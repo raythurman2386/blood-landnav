@@ -17,7 +17,7 @@ exports. All geospatial math is pure Blood and compiles both natively and to WAS
 |---|---|---|
 | `landnav-geo` | root `.blood` | WGS 84 ↔ UTM/UPS, MGRS, DMS, WMM2020/2025 declination, declination SVG, grid convergence, G-M/mils, haversine/bearing/area |
 | `landnav-raster` | `packages/landnav-raster` | Raster model + classic GeoTIFF reader/writer: strips/tiles, DEFLATE, Int16/UInt16/Float32/Float64, predictors, nodata, geotransform, EPSG |
-| `landnav-terrain` | `packages/landnav-terrain` | Hillshade, slope, aspect, TRI, TPI, roughness matching terrio 0.15.0 / GDAL semantics |
+| `landnav-terrain` | `packages/landnav-terrain` | Hillshade, slope, aspect, TRI, TPI, roughness matching terrio 0.15.0 / GDAL semantics; official science pack (Float32 hillshade, curvature, TPI r5, SPI/CTI via priority-flood/D8, fill depth, depression components/stats) |
 | `landnav-viewshed` | `packages/landnav-viewshed` | Single-observer viewshed (NORMAL, DEM, GROUND, cumulative) using GDAL's Wang edge recurrence |
 | `landnav-kit` | `packages/landnav-kit` | Native CLI host: `dem`, `viewshed`, `info`, `dump`, `geo`, file I/O with `caps` |
 | `landnav-kit-wasm` | `packages/landnav-kit-wasm` | Thin C-ABI/WASM adapter over the pure kernel |
@@ -44,7 +44,7 @@ export HOME=/tmp/opencode/blood-home
 cd /mnt/development/blood-landnav
 blood pkg fetch
 blood check
-blood test .          # 86 tests across all workspace members
+blood test .          # 104 tests across all workspace members
 sh tools/verify_all.sh  # check + test + lints + both WASM builds + 45/45 CLI/WASM parity
 ```
 
@@ -141,8 +141,8 @@ including all viewshed crop cases and bit-identical aspect fixtures. Details are
 [`packages/landnav-kit/README.md`](packages/landnav-kit/README.md) and
 [`demo/README.md`](demo/README.md).
 
-Workspace tests: **86/86 pass** (`landnav-geo` 33, `landnav-kit` 11, `landnav-kit-wasm` 4,
-`landnav-raster` 12, `landnav-terrain` 14, `landnav-viewshed` 12). The geodetic package has its
+Workspace tests: **104/104 pass** (including WMM/declination, kit geo helpers and the official
+terrain science pack: `landnav-terrain` now has 23 tests). The geodetic package has its
 own **33 tests** and **4,050 judged parity checks** against `landnav-maps` Rust/JS oracles and
 `mgrs-convert 0.1.0`, plus a stress harness, PROJ accuracy check, four-backend benchmark, and
 the 114,620-byte/0-import `landnav-geo.wasm` build; see

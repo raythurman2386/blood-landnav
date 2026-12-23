@@ -1,0 +1,602 @@
+//! Pinned-formula and behavior tests for the `landnav-terrain` science pack.
+namespace landnav_terrain
+
+priv fn sci_near(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+priv fn sci_vals(n: u64, v: f64) -> Vec<f64> {
+    let out: Vec<f64> = Vec.with_capacity<f64>(n)
+    let i: u64 = 0u64
+    while i < n {
+        out.push(v)
+        i += 1u64
+    }
+    out
+}
+
+priv fn sci_grid(cols: u64, rows: u64, cx: f64, cy: f64, values: Vec<f64>, nodata: Option<f64>) -> DemGrid {
+    DemGrid { cols, rows, cell_x: cx, cell_y: cy, values: values.clone(), nodata }
+}
+
+priv fn sci_flat(cols: u64, rows: u64, cx: f64, cy: f64, z: f64, nodata: Option<f64>) -> DemGrid {
+    sci_grid(cols, rows, cx, cy, sci_vals(cols * rows, z), nodata)
+}
+
+priv fn sci_pit_grid() -> DemGrid {
+    let vals = sci_vals(25u64, 10.0)
+    vals[12u64] = 5.0
+    sci_grid(5u64, 5u64, 10.0, 10.0, vals, .Some(-9999.0))
+}
+
+priv fn sci_east_plane() -> DemGrid {
+    let vals: Vec<f64> = Vec.with_capacity<f64>(12u64)
+    let r: u64 = 0u64
+    while r < 3u64 {
+        let c: u64 = 0u64
+        while c < 4u64 {
+            vals.push(100.0 - 10.0 * c.to_f64())
+            c += 1u64
+        }
+        r += 1u64
+    }
+    sci_grid(4u64, 3u64, 10.0, 10.0, vals, .None)
+}
+
+priv fn sci_spill_grid() -> DemGrid {
+    let vals = sci_vals(25u64, 20.0)
+    vals[2u64] = 12.0
+    let r: u64 = 1u64
+    while r < 4u64 {
+        let c: u64 = 1u64
+        while c < 4u64 {
+            vals[r * 5u64 + c] = 8.0
+            c += 1u64
+        }
+        r += 1u64
+    }
+    vals[12u64] = 4.0
+    sci_grid(5u64, 5u64, 10.0, 10.0, vals, .Some(-9999.0))
+}
+
+priv fn sci_hs_error(g: DemGrid) -> Option<TerrainError> {
+    try {
+        let _ = science_hillshade(g)?
+        .None
+    } catch { e => .Some(e) }
+}
+
+priv fn sci_curv_error(g: DemGrid) -> Option<TerrainError> {
+    try {
+        let _ = science_curvature(g)?
+        .None
+    } catch { e => .Some(e) }
+}
+
+priv fn sci_tpi_error(g: DemGrid) -> Option<TerrainError> {
+    try {
+        let _ = science_tpi(g)?
+        .None
+    } catch { e => .Some(e) }
+}
+
+priv fn sci_fill_error(g: DemGrid) -> Option<TerrainError> {
+    try {
+        let _ = fill_depth(g)?
+        .None
+    } catch { e => .Some(e) }
+}
+
+priv fn sci_wet_error(g: DemGrid) -> Option<TerrainError> {
+    try {
+        let _ = wetness_indices(g)?
+        .None
+    } catch { e => .Some(e) }
+}
+
+priv fn sci_dep_error(g: DemGrid, o: DepressionOptions) -> Option<TerrainError> {
+    try {
+        let _ = depressions(g, o)?
+        .None
+    } catch { e => .Some(e) }
+}
+
+test "science hillshade matches Horn flat and extrapolated plane constants" {
+    assert TPI_RADIUS_CELLS == 5u64
+    assert HILLSHADE_AZIMUTH_DEG == 315.0
+    assert HILLSHADE_ALTITUDE_DEG == 45.0
+    assert DEFAULT_DEPRESSION_MIN_DEPTH_M == 0.05
+    assert DEFAULT_MIN_DEPRESSION_CELLS == 25u64
+    assert FLAT_EPS == 1e-4
+
+    let flat = sci_flat(4u64, 3u64, 10.0, 10.0, 100.0, .Some(-9999.0))
+    let hs = science_hillshade(flat)?
+    assert hs.cols == 4u64 && hs.rows == 3u64
+    assert hs.cell_x == 10.0 && hs.cell_y == 10.0
+    assert hs.nodata == .Some(-9999.0)
+    let i = 0u64
+    while i < 12u64 {
+        assert sci_near(hs.values[i], 180.31222534179688, 1e-5)
+        i += 1u64
+    }
+
+    // Linear edge extrapolation keeps a tilted plane's hillshade constant at all borders.
+    let cols = 5u64
+    let rows = 5u64
+    let plane: Vec<f64> = Vec.with_capacity<f64>(25u64)
+    let r: u64 = 0u64
+    while r < rows {
+        let c: u64 = 0u64
+        while c < cols {
+            plane.push(100.0 + 3.0 * c.to_f64() - 2.0 * r.to_f64())
+            c += 1u64
+        }
+        r += 1u64
+    }
+    let pg = sci_grid(cols, rows, 10.0, 10.0, plane, .None)
+    let phs = science_hillshade(pg)?
+    let centre = phs.values[2u64 * cols + 2u64]
+    assert sci_near(centre, 181.61766052246094, 1e-5)
+    i = 0u64
+    while i < 25u64 {
+        assert sci_near(phs.values[i], centre, 1e-4)
+        i += 1u64
+    }
+
+    // Minimal 1x1 grid: the flat surface constant is still defined.
+    let one = sci_flat(1u64, 1u64, 10.0, 10.0, 42.0, .None)
+    let h1 = science_hillshade(one)?
+    assert sci_near(h1.values[0u64], 180.31222534179688, 1e-5)
+}
+
+test "science curvature planes stay zero and bowl center positive" {
+    let cols = 5u64
+    let rows = 5u64
+    let plane: Vec<f64> = Vec.with_capacity<f64>(25u64)
+    let r: u64 = 0u64
+    while r < rows {
+        let c: u64 = 0u64
+        while c < cols {
+            plane.push(50.0 + 2.0 * c.to_f64() + 3.0 * r.to_f64())
+            c += 1u64
+        }
+        r += 1u64
+    }
+    let pg = sci_grid(cols, rows, 10.0, 10.0, plane, .None)
+    let cur = science_curvature(pg)?
+    let i: u64 = 0u64
+    while i < 25u64 {
+        assert std.f64.abs(cur.values[i]) < 1e-6
+        i += 1u64
+    }
+
+    let bowl_vals = sci_vals(25u64, 10.0)
+    bowl_vals[12u64] = 0.0
+    let bowl = sci_grid(cols, rows, 10.0, 10.0, bowl_vals, .None)
+    let bc = science_curvature(bowl)?
+    assert sci_near(bc.values[12u64], 0.4000000059604645, 1e-6)
+    assert sci_near(bc.values[1u64 * 5u64 + 2u64], -0.10000000149011612, 1e-6)
+    assert bc.values[0u64] == 0.0
+
+    // A single cell has no curvature contribution.
+    let one = sci_flat(1u64, 1u64, 10.0, 10.0, 3.0, .None)
+    assert science_curvature(one)?.values[0u64] == 0.0
+}
+
+test "science TPI uses Weiss radius default five and clipped edges" {
+    let flat = sci_flat(5u64, 5u64, 10.0, 10.0, 100.0, .None)
+    let ft = science_tpi(flat)?
+    let i: u64 = 0u64
+    while i < 25u64 {
+        assert ft.values[i] == 0.0
+        i += 1u64
+    }
+
+    let bump_vals = sci_vals(25u64, 100.0)
+    bump_vals[12u64] = 110.0
+    let bump = sci_grid(5u64, 5u64, 10.0, 10.0, bump_vals, .None)
+
+    let t5 = science_tpi(bump)?
+    assert sci_near(t5.values[12u64], 10.0, 1e-5)
+    assert sci_near(t5.values[2u64 * 5u64 + 1u64], -0.4166666567325592, 1e-5)
+    // Clipped radius-5 windows cover the whole 5x5 grid, including corners.
+    assert sci_near(t5.values[0u64], -0.4166666567325592, 1e-5)
+    let t100 = science_tpi_radius(bump, 100u64)?
+    assert sci_near(t100.values[0u64], t5.values[0u64], 0.0)
+    assert sci_near(t100.values[12u64], t5.values[12u64], 0.0)
+
+    let t1 = science_tpi_radius(bump, 1u64)?
+    assert sci_near(t1.values[12u64], 10.0, 1e-5)
+    assert sci_near(t1.values[2u64 * 5u64 + 1u64], -1.25, 1e-5)
+
+    let t2 = science_tpi_radius(bump, 2u64)?
+    assert sci_near(t2.values[2u64 * 5u64 + 1u64], -0.5263158082962036, 1e-5)
+    assert sci_near(t2.values[0u64], -1.25, 1e-5)
+
+    let t0 = science_tpi_radius(bump, 0u64)?
+    i = 0u64
+    while i < 25u64 {
+        assert t0.values[i] == 0.0
+        i += 1u64
+    }
+}
+
+test "priority flood epsilon and zero-epsilon fills match science fixtures" {
+    let flat = sci_flat(5u64, 5u64, 10.0, 10.0, 10.0, .None)
+    let pf = priority_flood(flat)?
+    assert pf[0u64] == 10.0
+    assert sci_near(pf[6u64], 10.0001, 1e-9)
+    assert sci_near(pf[12u64], 10.0002, 1e-9)
+    assert sci_near(pf[16u64], 10.0001, 1e-9)
+    let pff = priority_flood_flat(flat)?
+    let i: u64 = 0u64
+    while i < 25u64 {
+        assert pff[i] == 10.0
+        i += 1u64
+    }
+
+    let pit = sci_pit_grid()
+    let pit_pf = priority_flood(pit)?
+    assert sci_near(pit_pf[12u64], 10.0002, 1e-9)
+    let pit_pff = priority_flood_flat(pit)?
+    assert pit_pff[12u64] == 10.0
+    assert pit_pff[0u64] == 10.0
+
+    let cond = condition(pit)?
+    assert sci_near(cond.filled[12u64], 10.0002, 1e-9)
+    assert cond.filled_exact[12u64] == 10.0
+    assert cond.depth[12u64] == 5.0
+    assert cond.depth[0u64] == 0.0
+
+    let fd = fill_depth(pit)?
+    assert fd.nodata == .Some(-9999.0)
+    assert fd.values[12u64] == 5.0
+    assert fd.values[0u64] == 0.0
+    assert fd.values[6u64] == 0.0
+
+    let st = fill_depth_stats(pit, 0.05)?
+    assert st.min_m == 0.0 && st.max_m == 5.0
+    assert st.p50_m == 0.0 && st.p90_m == 0.0 && st.p99_m == 5.0
+    assert st.cells_filled == 1u64
+    assert st.cells_ge_min_depth == 1u64
+    assert sci_near(st.total_volume_m3, 500.0, 1e-9)
+
+    // Supplying exact depth values directly gives identical statistics and raster.
+    let st2 = fill_depth_stats_from(pit, cond.depth, 0.05)?
+    assert st2.cells_filled == st.cells_filled
+    assert st2.total_volume_m3 == st.total_volume_m3
+    let fd2 = fill_depth_from_values(pit, cond.depth)?
+    assert fd2.values[12u64] == fd.values[12u64]
+}
+
+test "wetness indices use D8 accumulation and central-difference slope" {
+    let ep = sci_east_plane()
+    let wet = wetness_indices(ep)?
+
+    let want_order: [u64; 12] = [0, 4, 8, 1, 5, 9, 2, 6, 10, 3, 7, 11]
+    let order = sorted_descending(ep.values)
+    let i: u64 = 0u64
+    while i < 12u64 {
+        assert order[i] == want_order[i]
+        i += 1u64
+    }
+
+    let want_rec: [u64; 12] = [
+        1, 2, 3, NO_RECEIVER,
+        5, 6, 7, NO_RECEIVER,
+        9, 10, 11, NO_RECEIVER,
+    ]
+    let rec = d8_receivers(ep)?
+    i = 0u64
+    while i < 12u64 {
+        assert rec[i] == want_rec[i]
+        assert wet.receivers[i] == want_rec[i]
+        i += 1u64
+    }
+    let want_acc: [u64; 12] = [1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 4]
+    i = 0u64
+    while i < 12u64 {
+        assert wet.accumulation[i] == want_acc[i]
+        assert wet.tan_slope[i] == 1.0
+        i += 1u64
+    }
+    // Explicit flow accumulation agrees with the wetness result.
+    let acc2 = flow_accumulation(order, rec)
+    i = 0u64
+    while i < 12u64 {
+        assert acc2[i] == want_acc[i]
+        i += 1u64
+    }
+
+    let want_col: [f64; 4] = [
+        2.3025851249694824,
+        2.995732307434082,
+        3.4011974334716797,
+        3.6888794898986816,
+    ]
+    let r: u64 = 0u64
+    while r < 3u64 {
+        let c: u64 = 0u64
+        while c < 4u64 {
+            let idx = r * 4u64 + c
+            assert sci_near(wet.spi.values[idx], want_col[c], 1e-6)
+            assert sci_near(wet.cti.values[idx], want_col[c], 1e-6)
+            c += 1u64
+        }
+        r += 1u64
+    }
+    assert sci_near(wet.spi.values[1u64 * 4u64 + 1u64], 2.995732307434082, 1e-6)
+    let spi = science_spi(ep)?
+    let cti = science_cti(ep)?
+    assert sci_near(spi.values[5u64], want_col[1u64], 1e-6)
+    assert sci_near(cti.values[5u64], want_col[1u64], 1e-6)
+}
+
+test "fill depth and depression components follow 8-connected scan order" {
+    let opts = DepressionOptions {
+        min_depth_m: 0.05,
+        min_cells: 1u64,
+        origin_x: 0.0,
+        origin_y: 120.0,
+    }
+    let pit = sci_pit_grid()
+    let res = depressions(pit, opts)?
+    assert res.depressions.len() == 1u64
+    assert res.labels[12u64] == 1u64
+    assert res.labels[0u64] == 0u64
+    let d = res.depressions[0u64]
+    assert d.id == 1u64 && d.cells == 1u64
+    assert sci_near(d.area_km2, 0.0001, 1e-12)
+    assert d.max_depth_m == 5.0 && d.mean_depth_m == 5.0
+    assert sci_near(d.volume_m3, 500.0, 1e-9)
+    assert d.spill_elev_m == 10.0 && d.lowest_elev_m == 5.0
+    assert sci_near(d.centroid_e, 25.0, 1e-9)
+    assert sci_near(d.centroid_n, 95.0, 1e-9)
+
+    let opts2 = DepressionOptions { min_cells: 2u64, ..opts }
+    assert depressions(pit, opts2)?.depressions.len() == 0u64
+    let opts_depth = DepressionOptions { min_depth_m: 6.0, ..opts }
+    assert depressions(pit, opts_depth)?.depressions.len() == 0u64
+
+    // A large flat DEM has zero fill depth and no depressions.
+    let big_flat = sci_flat(60u64, 60u64, 10.0, 10.0, 100.0, .None)
+    let exact = priority_flood_flat(big_flat)?
+    let i: u64 = 0u64
+    while i < 3600u64 {
+        assert exact[i] == 100.0
+        i += 1u64
+    }
+    let zero_opts = DepressionOptions {
+        min_depth_m: 1e-6,
+        min_cells: 1u64,
+        origin_x: 0.0,
+        origin_y: 0.0,
+    }
+    assert depressions(big_flat, zero_opts)?.depressions.len() == 0u64
+
+    // Rim 20, pour notch 12 at (0,2), 3x3 interior at 8 with a 4 m deep centre.
+    let spill = sci_spill_grid()
+    let sres = depressions(spill, opts)?
+    assert sres.depressions.len() == 1u64
+    let sd = sres.depressions[0u64]
+    assert sd.cells == 9u64
+    assert sd.max_depth_m == 8.0
+    assert sci_near(sd.mean_depth_m, 40.0 / 9.0, 1e-9)
+    assert sci_near(sd.volume_m3, 4000.0, 1e-9)
+    assert sd.spill_elev_m == 12.0 && sd.lowest_elev_m == 4.0
+    assert sci_near(sd.centroid_e, 25.0, 1e-9)
+    assert sci_near(sd.centroid_n, 95.0, 1e-9)
+    assert sres.labels[0u64] == 0u64
+    assert sres.labels[2u64] == 0u64
+    assert sres.labels[12u64] == 1u64
+    assert sres.labels[6u64] == 1u64
+    let sfd = fill_depth(spill)?
+    assert sfd.values[12u64] == 8.0 && sfd.values[6u64] == 4.0 && sfd.values[2u64] == 0.0
+
+    // Two pits touching only diagonally form one 8-connected component.
+    let diag_vals = sci_vals(16u64, 10.0)
+    diag_vals[5u64] = 0.0
+    diag_vals[10u64] = 0.0
+    let diag = sci_grid(4u64, 4u64, 10.0, 10.0, diag_vals, .None)
+    let dres = depressions(diag, opts)?
+    assert dres.depressions.len() == 1u64
+    assert dres.depressions[0u64].cells == 2u64
+    assert dres.depressions[0u64].max_depth_m == 10.0
+    assert sci_near(dres.depressions[0u64].volume_m3, 2000.0, 1e-9)
+    assert sci_near(dres.depressions[0u64].centroid_e, 20.0, 1e-9)
+    assert sci_near(dres.depressions[0u64].centroid_n, 100.0, 1e-9)
+    assert dres.labels[5u64] == 1u64 && dres.labels[10u64] == 1u64
+    assert dres.labels[6u64] == 0u64
+
+    // Supplying conditioning products directly reproduces the same components.
+    let cond = condition(spill)?
+    let dres2 = depression_components(spill, cond.filled_exact, cond.depth, opts)?
+    assert dres2.depressions.len() == 1u64
+    assert dres2.depressions[0u64].cells == 9u64
+    assert dres2.labels[12u64] == 1u64
+}
+
+test "science statistics follow percentile rounding and top10 ordering" {
+    let ascending: Vec<f64> = Vec.with_capacity<f64>(10u64)
+    let i: u64 = 0u64
+    while i < 10u64 {
+        ascending.push(i.to_f64())
+        i += 1u64
+    }
+    // (n-1)*0.5 = 4.5 rounds half away from zero to index 5.
+    assert percentile_sorted(ascending, 0.50) == 5.0
+    assert percentile_sorted(ascending, 0.90) == 8.0
+    assert percentile_sorted(ascending, 0.99) == 9.0
+    assert percentile_sorted(ascending, 0.0) == 0.0
+    assert percentile_sorted(ascending, 1.0) == 9.0
+    let small: Vec<f64> = Vec.with_capacity<f64>(3u64)
+    small.push(1.0)
+    small.push(2.0)
+    small.push(3.0)
+    assert percentile_sorted(small, 0.50) == 2.0
+    assert percentile_sorted(small, 0.90) == 3.0
+    let empty: Vec<f64> = Vec.new<f64>()
+    assert std.f64.is_nan(percentile_sorted(empty, 0.5))
+
+    let mixed: Vec<f64> = Vec.with_capacity<f64>(5u64)
+    mixed.push(std.f64.NAN)
+    mixed.push(3.0)
+    mixed.push(1.0)
+    mixed.push(2.0)
+    mixed.push(std.f64.INFINITY)
+    let sum = raster_summary(mixed)
+    assert sum.min == 1.0 && sum.max == 3.0
+    assert sum.p50 == 2.0 && sum.p90 == 3.0 && sum.p99 == 3.0
+    let es = raster_summary(empty)
+    assert std.f64.is_nan(es.p50) && std.f64.is_nan(es.min)
+    let _ = RasterSummary.empty()
+
+    // Two pits in one row: id 1 (depth 2) is scanned before id 2 (depth 5), but top10 sorts by
+    // volume descending.
+    let vals = sci_vals(28u64, 20.0)
+    vals[1u64 * 7u64 + 1u64] = 18.0
+    vals[1u64 * 7u64 + 5u64] = 15.0
+    let g = sci_grid(7u64, 4u64, 10.0, 10.0, vals, .None)
+    let opts = DepressionOptions {
+        min_depth_m: 0.05,
+        min_cells: 1u64,
+        origin_x: 0.0,
+        origin_y: 120.0,
+    }
+    let dr = depressions(g, opts)?
+    assert dr.depressions.len() == 2u64
+    assert dr.depressions[0u64].id == 1u64
+    assert dr.depressions[0u64].max_depth_m == 2.0
+    assert dr.depressions[1u64].id == 2u64
+    assert dr.depressions[1u64].max_depth_m == 5.0
+    let ds = depression_stats(dr.depressions, opts)
+    assert ds.count == 2u64
+    assert sci_near(ds.total_area_km2, 0.0002, 1e-12)
+    assert sci_near(ds.total_volume_m3, 700.0, 1e-9)
+    assert ds.deepest_m == 5.0
+    assert sci_near(ds.largest_area_km2, 0.0001, 1e-12)
+    assert ds.top10.len() == 2u64
+    assert ds.top10[0u64].id == 2u64
+    assert ds.top10[1u64].id == 1u64
+    assert ds.min_depth_m == 0.05 && ds.min_cells == 1u64
+}
+
+test "science pack aggregates individual products consistently" {
+    let pit = sci_pit_grid()
+    let opts = DepressionOptions {
+        min_depth_m: 0.05,
+        min_cells: 1u64,
+        origin_x: 0.0,
+        origin_y: 120.0,
+    }
+    let pack = science_pack(pit, opts)?
+    let hs = science_hillshade(pit)?
+    let cur = science_curvature(pit)?
+    let tpi = science_tpi(pit)?
+    let fd = fill_depth(pit)?
+    assert pack.hillshade.values[0u64] == hs.values[0u64]
+    assert pack.curvature.values[12u64] == cur.values[12u64]
+    assert pack.tpi.values[12u64] == tpi.values[12u64]
+    assert pack.fill_depth.values[12u64] == fd.values[12u64]
+    assert pack.fill_depth_values[12u64] == 5.0
+    assert sci_near(pack.filled[12u64], 10.0002, 1e-9)
+    assert pack.labels[12u64] == 1u64 && pack.labels[0u64] == 0u64
+    assert pack.depressions.len() == 1u64
+    assert pack.fill_depth_stats.cells_filled == 1u64
+    assert sci_near(pack.fill_depth_stats.total_volume_m3, 500.0, 1e-9)
+    assert pack.depression_stats.count == 1u64
+    assert pack.depression_stats.top10[0u64].id == 1u64
+    let hsum = raster_summary(pack.hillshade.values)
+    assert pack.hillshade_summary.min == hsum.min
+    assert pack.hillshade_summary.max == hsum.max
+    assert pack.hillshade_summary.p50 == hsum.p50
+    let ssum = raster_summary(pack.spi.values)
+    assert pack.spi_summary.p90 == ssum.p90
+    assert pack.cti_summary.p99 == raster_summary(pack.cti.values).p99
+}
+
+test "science validation refuses incomplete grids and handles tiny grids" {
+    let opts = DepressionOptions.default()
+    assert opts.min_depth_m == 0.05
+    assert opts.min_cells == 25u64
+    assert opts.origin_x == 0.0 && opts.origin_y == 0.0
+
+    let empty = sci_grid(0u64, 0u64, 1.0, 1.0, Vec.new<f64>(), .None)
+    assert sci_hs_error(empty) == .Some(TerrainError.EmptyGrid)
+    assert sci_curv_error(empty) == .Some(TerrainError.EmptyGrid)
+    assert sci_tpi_error(empty) == .Some(TerrainError.EmptyGrid)
+    assert sci_fill_error(empty) == .Some(TerrainError.EmptyGrid)
+    assert sci_wet_error(empty) == .Some(TerrainError.EmptyGrid)
+    assert sci_dep_error(empty, opts) == .Some(TerrainError.EmptyGrid)
+
+    let odd = sci_grid(3u64, 3u64, 1.0, 1.0, sci_vals(2u64, 1.0), .None)
+    assert sci_hs_error(odd) == .Some(TerrainError.BadGrid)
+    let bad_x = sci_grid(3u64, 3u64, 0.0, 1.0, sci_vals(9u64, 0.0), .None)
+    assert sci_hs_error(bad_x) == .Some(TerrainError.BadGrid)
+    let bad_y = sci_grid(3u64, 3u64, 1.0, std.f64.NAN, sci_vals(9u64, 0.0), .None)
+    assert sci_hs_error(bad_y) == .Some(TerrainError.BadGrid)
+
+    let nan_grid = sci_grid(3u64, 3u64, 1.0, 1.0, sci_vals(9u64, std.f64.NAN), .None)
+    assert sci_hs_error(nan_grid) == .Some(TerrainError.NonFinite)
+    assert sci_fill_error(nan_grid) == .Some(TerrainError.NonFinite)
+    assert sci_wet_error(nan_grid) == .Some(TerrainError.NonFinite)
+
+    let nd_grid = sci_grid(3u64, 3u64, 1.0, 1.0, sci_vals(9u64, -9999.0), .Some(-9999.0))
+    assert sci_hs_error(nd_grid) == .Some(TerrainError.NoValidCells)
+    assert sci_tpi_error(nd_grid) == .Some(TerrainError.NoValidCells)
+    assert sci_dep_error(nd_grid, opts) == .Some(TerrainError.NoValidCells)
+
+    let nan_opts = DepressionOptions { min_depth_m: std.f64.NAN, ..opts }
+    let good = sci_pit_grid()
+    assert sci_dep_error(good, nan_opts) == .Some(TerrainError.BadOptions)
+
+    // Direct conditioning-product entry points validate buffer lengths and finite values.
+    let cond = condition(good)?
+    let bad_len: Vec<f64> = Vec.new<f64>()
+    let comp_bad: Option<TerrainError> = try {
+        let _ = depression_components(good, bad_len, cond.depth, opts)?
+        .None
+    } catch { e => .Some(e) }
+    assert comp_bad == .Some(TerrainError.BadGrid)
+    let comp_nan: Option<TerrainError> = try {
+        let _ = depression_components(good, cond.filled_exact, sci_vals(25u64, std.f64.NAN), opts)?
+        .None
+    } catch { e => .Some(e) }
+    assert comp_nan == .Some(TerrainError.NonFinite)
+    let wet_bad: Option<TerrainError> = try {
+        let _ = wetness_from_filled(good, bad_len)?
+        .None
+    } catch { e => .Some(e) }
+    assert wet_bad == .Some(TerrainError.BadGrid)
+    let wet_nan: Option<TerrainError> = try {
+        let _ = wetness_from_filled(good, sci_vals(25u64, std.f64.NAN))?
+        .None
+    } catch { e => .Some(e) }
+    assert wet_nan == .Some(TerrainError.NonFinite)
+    let stats_bad: Option<TerrainError> = try {
+        let _ = fill_depth_stats_from(good, bad_len, 0.05)?
+        .None
+    } catch { e => .Some(e) }
+    assert stats_bad == .Some(TerrainError.BadGrid)
+    let stats_nan_opts: Option<TerrainError> = try {
+        let _ = fill_depth_stats(good, std.f64.NAN)?
+        .None
+    } catch { e => .Some(e) }
+    assert stats_nan_opts == .Some(TerrainError.BadOptions)
+
+    // Flat grid has no D8 receivers, and 1x1 fill depth and wetness stay finite.
+    let flat = sci_flat(3u64, 3u64, 10.0, 10.0, 10.0, .None)
+    let rec = d8_receivers(flat)?
+    let i: u64 = 0u64
+    while i < 9u64 {
+        assert rec[i] == NO_RECEIVER
+        i += 1u64
+    }
+    let one = sci_flat(1u64, 1u64, 10.0, 10.0, 7.0, .None)
+    assert fill_depth(one)?.values[0u64] == 0.0
+    let w1 = wetness_indices(one)?
+    assert std.f64.is_finite(w1.spi.values[0u64])
+    assert std.f64.is_finite(w1.cti.values[0u64])
+    assert w1.accumulation[0u64] == 1u64
+    assert depressions(one, opts)?.depressions.len() == 0u64
+}

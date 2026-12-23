@@ -33,7 +33,7 @@ Blood 0.0.19 source/docs: `/tmp/opencode/blood-src` (`docs/guide/`, `blood guide
 ```sh
 blood pkg fetch
 blood check
-blood test .          # 86 tests across all members (some cached)
+blood test .          # 104 tests across all members (some cached)
 blood lint landnav-geo
 blood lint landnav-geo.wasm
 blood lint landnav-raster
@@ -89,7 +89,7 @@ sh tools/verify_all.sh   # full local validation chain
 - `landnav-geo`: **33 tests** and **4,050** judged Rust/JS/`mgrs-convert` parity checks pass;
   stress harness, PROJ accuracy check, and four-backend benchmark pass; `landnav_geo.wasm` is
   114,620 bytes with 27 `lg_*` exports and 0 imports.
-- Workspace: `blood check`, `blood test .` (**86/86**), all package lints, native CLI, both WASM
+- Workspace: `blood check`, `blood test .` (**104/104**), all package lints, native CLI, both WASM
   builds, strict demo smoke, and CLI/WASM terrio parity are clean; `tools/verify_all.sh`
   passes end to end.
 - `landnav-maps` integration remains unapplied and approval-gated; it is the canonical oracle

@@ -1,0 +1,1142 @@
+//! Pure-Blood terrain-science pack matching `landnav-maps/src/science.rs`.
+//!
+//! Every operation takes a complete `DemGrid` (all samples finite and none equal to the grid's
+//! nodata sentinel, matching same-area preparation that refuses nodata cells inside the frame).
+//! Outputs keep the input dimensions, spacing and `nodata` field, and store Float32-semantics
+//! results (rounded through `f32` and widened back to `f64`) in `DemGrid.values`.
+//!
+//! - `science_hillshade`: Horn (1981) 3x3 hillshade, azimuth 315°, altitude 45°, linearly
+//!   extrapolated edges (`2·edge − interior`), illumination clamped to 0..=255.
+//! - `science_curvature`: Zevenbergen–Thorne total curvature, 1/m, linearly extrapolated edges.
+//! - `science_tpi` / `science_tpi_radius`: Weiss (2001) TPI over a clipped square window
+//!   (default radius 5 cells).
+//! - `wetness_indices` / `science_spi` / `science_cti`: D8 flow accumulation on the
+//!   Priority-Flood surface (flat epsilon 1e-4 m), central-difference slope tangent floored 1e-4.
+//! - `condition` / `fill_depth`: zero-epsilon flat Priority-Flood fill and `max(0, filled-DEM)`.
+//! - `depressions` / `depression_stats` / `fill_depth_stats` / `raster_summary`: 8-connected
+//!   components and deterministic summary statistics matching `science_stats.json`.
+//!
+//! Component polygons, WGS 84 centroid reprojection / GeoJSON, GeoTIFF writing and CLI wiring
+//! remain host responsibilities; this package stays pure (`caps: []`).
+namespace landnav_terrain
+
+const SCI_D2R: f64 = std.f64.PI / 180.0
+
+/// Default TPI window radius in cells (`TPI_RADIUS_CELLS` in `science.rs`).
+pub const TPI_RADIUS_CELLS: u64 = 5u64
+/// Default hillshade light azimuth, degrees clockwise from north.
+pub const HILLSHADE_AZIMUTH_DEG: f64 = 315.0
+/// Default hillshade light altitude, degrees above the horizon.
+pub const HILLSHADE_ALTITUDE_DEG: f64 = 45.0
+/// Default minimum fill depth for depression components, metres.
+pub const DEFAULT_DEPRESSION_MIN_DEPTH_M: f64 = 0.05
+/// Default minimum cell count for depression components.
+pub const DEFAULT_MIN_DEPRESSION_CELLS: u64 = 25u64
+/// Epsilon gradient used by the routing Priority-Flood surface, metres.
+pub const FLAT_EPS: f64 = 1e-4
+/// Sentinel receiver index marking an outlet in D8 routing.
+pub const NO_RECEIVER: u64 = std.u64.MAX
+
+const SQRT2: f64 = 1.4142135623730951
+// Neighbour order matches `hydro.rs`: E, SE, S, SW, W, NW, N, NE.
+const D8_DX: [i64; 8] = [1i64, 1i64, 0i64, -1i64, -1i64, -1i64, 0i64, 1i64]
+const D8_DY: [i64; 8] = [0i64, 1i64, 1i64, 1i64, 0i64, -1i64, -1i64, -1i64]
+const D8_DIST: [f64; 8] = [1.0, SQRT2, 1.0, SQRT2, 1.0, SQRT2, 1.0, SQRT2]
+
+/// Percentile summary of a Float32 raster (finite samples only). Fields are NaN when the raster
+/// has no finite samples; otherwise match `science_stats.json` p50, p90, p99, min and max.
+@derive(Copy, Eq, Show)
+pub struct RasterSummary {
+    pub p50: f64
+    pub p90: f64
+    pub p99: f64
+    pub min: f64
+    pub max: f64
+}
+
+/// Summary statistics of the fill-depth raster (`science_stats.json` `fill_depth`).
+@derive(Copy, Eq, Show)
+pub struct FillDepthStats {
+    pub min_m: f64
+    pub max_m: f64
+    pub p50_m: f64
+    pub p90_m: f64
+    pub p99_m: f64
+    pub cells_filled: u64
+    pub cells_ge_min_depth: u64
+    pub total_volume_m3: f64
+}
+
+/// One 8-connected depression component with fill depth at least `min_depth_m` and at least
+/// `min_cells` cells. `id` is 1-based in row-major component-scan order.
+@derive(Eq, Show)
+pub struct Depression {
+    pub id: u64
+    pub cells: u64
+    pub area_km2: f64
+    pub max_depth_m: f64
+    pub mean_depth_m: f64
+    pub volume_m3: f64
+    pub spill_elev_m: f64
+    pub lowest_elev_m: f64
+    pub centroid_e: f64
+    pub centroid_n: f64
+}
+
+/// Options for [`depressions`] and [`depression_stats`]. `origin_x` is the west edge and
+/// `origin_y` the north edge of the grid in projected CRS units (GeoTIFF geotransform entries 0
+/// and 3), used only for `centroid_e` / `centroid_n`.
+@derive(Copy, Eq, Show)
+pub struct DepressionOptions {
+    pub min_depth_m: f64
+    pub min_cells: u64
+    pub origin_x: f64
+    pub origin_y: f64
+}
+
+/// Default depression options: 0.05 m minimum depth, 25 cells, origin (0, 0).
+pub fn DepressionOptions.default() -> DepressionOptions {
+    DepressionOptions {
+        min_depth_m: DEFAULT_DEPRESSION_MIN_DEPTH_M,
+        min_cells: DEFAULT_MIN_DEPRESSION_CELLS,
+        origin_x: 0.0,
+        origin_y: 0.0,
+    }
+}
+
+/// Label raster plus retained components from [`depression_components`].
+@derive(Eq, Show)
+pub struct DepressionResult {
+    pub labels: Vec<u64>
+    pub depressions: Vec<Depression>
+}
+
+/// Deterministic depression summary matching `science_stats.json` `depressions`; `top10` is
+/// ordered by volume descending then id ascending.
+@derive(Eq, Show)
+pub struct DepressionStats {
+    pub min_depth_m: f64
+    pub min_cells: u64
+    pub count: u64
+    pub total_area_km2: f64
+    pub total_volume_m3: f64
+    pub deepest_m: f64
+    pub largest_area_km2: f64
+    pub top10: Vec<Depression>
+}
+
+/// Priority-Flood conditioning products. `filled` carries the 1e-4 m routing gradient;
+/// `filled_exact` is the zero-epsilon fill for spill points; `depth` is `max(0, exact - DEM)`.
+@derive(Eq, Show)
+pub struct ConditionedGrid {
+    pub filled: Vec<f64>
+    pub filled_exact: Vec<f64>
+    pub depth: Vec<f64>
+}
+
+/// SPI/CTI rasters and the intermediate D8 routing fields.
+@derive(Eq, Show)
+pub struct WetnessGrids {
+    pub spi: DemGrid
+    pub cti: DemGrid
+    pub filled: Vec<f64>
+    pub receivers: Vec<u64>
+    pub accumulation: Vec<u64>
+    pub tan_slope: Vec<f64>
+}
+
+/// All terrain-science products computed from one conditioning pass.
+@derive(Eq, Show)
+pub struct ScienceResult {
+    pub hillshade: DemGrid
+    pub curvature: DemGrid
+    pub tpi: DemGrid
+    pub spi: DemGrid
+    pub cti: DemGrid
+    pub fill_depth: DemGrid
+    pub filled: Vec<f64>
+    pub fill_depth_values: Vec<f64>
+    pub labels: Vec<u64>
+    pub depressions: Vec<Depression>
+    pub hillshade_summary: RasterSummary
+    pub curvature_summary: RasterSummary
+    pub tpi_summary: RasterSummary
+    pub spi_summary: RasterSummary
+    pub cti_summary: RasterSummary
+    pub fill_depth_stats: FillDepthStats
+    pub depression_stats: DepressionStats
+}
+
+/// Require a complete grid: non-empty, matching buffer, positive finite spacing, all samples
+/// finite and not equal to a numeric nodata sentinel.
+priv fn validate_science_grid(g: DemGrid) -> () fails { TerrainError } {
+    if g.cols == 0u64 || g.rows == 0u64 { fail TerrainError.EmptyGrid }
+    if g.cols > std.u64.MAX / g.rows { fail TerrainError.BadGrid }
+    let n = g.cols * g.rows
+    if n != g.values.len() { fail TerrainError.BadGrid }
+    if !std.f64.is_finite(g.cell_x) || !std.f64.is_finite(g.cell_y) {
+        fail TerrainError.BadGrid
+    }
+    if !(g.cell_x > 0.0) || !(g.cell_y > 0.0) { fail TerrainError.BadGrid }
+    let saw_nonfinite = false
+    let saw_nodata = false
+    let i: u64 = 0
+    while i < n {
+        let v = g.values[i]
+        if !std.f64.is_finite(v) {
+            saw_nonfinite = true
+        } else if g.nodata is .Some(nd) && v == nd {
+            saw_nodata = true
+        }
+        i += 1
+    }
+    if saw_nonfinite { fail TerrainError.NonFinite }
+    if saw_nodata { fail TerrainError.NoValidCells }
+}
+
+priv fn output_grid(g: DemGrid, move values: Vec<f64>) -> DemGrid {
+    DemGrid {
+        cols: g.cols,
+        rows: g.rows,
+        cell_x: g.cell_x,
+        cell_y: g.cell_y,
+        values,
+        nodata: g.nodata,
+    }
+}
+
+/// Rust `f64::total_cmp` order for finite values (only distinguishes -0.0 < +0.0).
+priv fn total_less(a: f64, b: f64) -> bool {
+    if a < b { return true }
+    if a > b { return false }
+    if a == 0.0 && b == 0.0 {
+        let sa = std.f64.copysign(1.0, a)
+        let sb = std.f64.copysign(1.0, b)
+        if sa != sb { return sa < 0.0 }
+    }
+    false
+}
+
+/// Potential outcome of `RasterSummary` on an empty or all-NaN raster.
+pub fn RasterSummary.empty() -> RasterSummary {
+    RasterSummary {
+        p50: std.f64.NAN,
+        p90: std.f64.NAN,
+        p99: std.f64.NAN,
+        min: std.f64.NAN,
+        max: std.f64.NAN,
+    }
+}
+
+/// Rust `hydrology::percentile_sorted`: nearest-rank with half-away-from-zero rounding.
+pub fn percentile_sorted(sorted: Vec<f64>, q: f64) -> f64 {
+    let n = sorted.len()
+    if n == 0u64 { return std.f64.NAN }
+    let x = (n - 1u64).to_f64() * q
+    let rounded = std.f64.round(x)
+    let idx: u64 = if std.f64.is_nan(rounded) || rounded <= 0.0 {
+        0u64
+    } else if rounded >= (n - 1u64).to_f64() {
+        n - 1u64
+    } else {
+        rounded.to_u64()
+    }
+    sorted[idx]
+}
+
+priv fn sort_finite(values: Vec<f64>) -> Vec<f64> {
+    let out: Vec<f64> = Vec.with_capacity<f64>(values.len())
+    for v in values {
+        if std.f64.is_finite(v) { out.push(v) }
+    }
+    out.sort_unstable_by(|a: f64, b: f64| -> std.Ordering {
+        if total_less(a, b) {
+            std.Ordering.Less
+        } else if total_less(b, a) {
+            std.Ordering.Greater
+        } else {
+            std.Ordering.Equal
+        }
+    })
+    out
+}
+
+/// Sorted p50, p90, p99, min and max of the finite samples in `values`.
+pub fn raster_summary(values: Vec<f64>) -> RasterSummary {
+    let sorted = sort_finite(values)
+    let n = sorted.len()
+    if n == 0u64 { return RasterSummary.empty() }
+    RasterSummary {
+        p50: percentile_sorted(sorted, 0.50),
+        p90: percentile_sorted(sorted, 0.90),
+        p99: percentile_sorted(sorted, 0.99),
+        min: sorted[0],
+        max: sorted[n - 1u64],
+    }
+}
+
+// ------------------------------------------------------------------ priority flood
+
+priv fn heap_before(filled: Vec<f64>, a: u64, b: u64) -> bool {
+    if total_less(filled[a], filled[b]) { return true }
+    if total_less(filled[b], filled[a]) { return false }
+    a < b
+}
+
+priv fn heap_push(mut heap: Vec<u64>, filled: Vec<f64>, x: u64) {
+    heap.push(x)
+    let i = heap.len() - 1u64
+    while i > 0u64 {
+        let p = (i - 1u64) / 2u64
+        if heap_before(filled, heap[i], heap[p]) {
+            let tmp = heap[i]
+            heap[i] = heap[p]
+            heap[p] = tmp
+            i = p
+        } else {
+            i = 0u64
+        }
+    }
+}
+
+priv fn heap_pop(mut heap: Vec<u64>, filled: Vec<f64>) -> Option<u64> {
+    let n = heap.len()
+    if n == 0u64 { return .None }
+    let root = heap[0]
+    let last = heap[n - 1u64]
+    heap.truncate(n - 1u64)
+    if n > 1u64 {
+        heap[0] = last
+        let i = 0u64
+        let done = false
+        while !done {
+            let left = i * 2u64 + 1u64
+            if left >= heap.len() {
+                done = true
+            } else {
+                let right = left + 1u64
+                let best = left
+                if right < heap.len() && heap_before(filled, heap[right], heap[left]) {
+                    best = right
+                }
+                if heap_before(filled, heap[best], heap[i]) {
+                    let tmp = heap[i]
+                    heap[i] = heap[best]
+                    heap[best] = tmp
+                    i = best
+                } else {
+                    done = true
+                }
+            }
+        }
+    }
+    .Some(root)
+}
+
+/// Priority-Flood fill with the given epsilon gradient; boundary cells seed the heap and each
+/// cell pops in (elevation, index) order, matching `hydro.rs::priority_flood_with_eps`.
+priv fn priority_flood_values(cols: u64, rows: u64, elev: Vec<f64>, eps: f64) -> Vec<f64> {
+    let n = cols * rows
+    let filled = elev.clone()
+    let visited: Vec<bool> = Vec.with_capacity<bool>(n)
+    let z: u64 = 0u64
+    while z < n {
+        visited.push(false)
+        z += 1u64
+    }
+    let heap: Vec<u64> = Vec.with_capacity<u64>(n / 4u64 + 16u64)
+    let r: u64 = 0u64
+    while r < rows {
+        let c: u64 = 0u64
+        while c < cols {
+            if r == 0u64 || r + 1u64 == rows || c == 0u64 || c + 1u64 == cols {
+                let i = r * cols + c
+                visited[i] = true
+                heap_push(mut heap, filled, i)
+            }
+            c += 1u64
+        }
+        r += 1u64
+    }
+    let popping = true
+    while popping {
+        let popped = heap_pop(mut heap, filled)
+        if popped is .Some(i) {
+            let r = (i / cols).to_i64()
+            let c = (i % cols).to_i64()
+            let floor = filled[i] + eps
+            let k: u64 = 0u64
+            while k < 8u64 {
+                let nr = r + D8_DY[k]
+                let nc = c + D8_DX[k]
+                if nr >= 0i64 && nc >= 0i64
+                    && nr < rows.to_i64() && nc < cols.to_i64()
+                {
+                    let j = nr.to_u64() * cols + nc.to_u64()
+                    if !visited[j] {
+                        visited[j] = true
+                        if filled[j] < floor { filled[j] = floor }
+                        heap_push(mut heap, filled, j)
+                    }
+                }
+                k += 1u64
+            }
+        } else {
+            popping = false
+        }
+    }
+    filled
+}
+
+/// Priority-Flood depression fill with a 1e-4 m epsilon gradient across flats for D8 routing.
+pub fn priority_flood(g: DemGrid) -> Vec<f64> fails { TerrainError } {
+    validate_science_grid(g)?
+    priority_flood_values(g.cols, g.rows, g.values, FLAT_EPS)
+}
+
+/// Exact zero-epsilon Priority-Flood fill for fill depth and spill elevations.
+pub fn priority_flood_flat(g: DemGrid) -> Vec<f64> fails { TerrainError } {
+    validate_science_grid(g)?
+    priority_flood_values(g.cols, g.rows, g.values, 0.0)
+}
+
+priv fn condition_core(g: DemGrid) -> ConditionedGrid {
+    let n = g.cols * g.rows
+    let filled = priority_flood_values(g.cols, g.rows, g.values, FLAT_EPS)
+    let filled_exact = priority_flood_values(g.cols, g.rows, g.values, 0.0)
+    let depth: Vec<f64> = Vec.with_capacity<f64>(n)
+    let i: u64 = 0u64
+    while i < n {
+        let d = filled_exact[i] - g.values[i]
+        depth.push(if d > 0.0 { d } else { 0.0 })
+        i += 1u64
+    }
+    ConditionedGrid { filled, filled_exact, depth }
+}
+
+/// Condition the grid once, producing the routing surface, exact fill and exact fill depth.
+pub fn condition(g: DemGrid) -> ConditionedGrid fails { TerrainError } {
+    validate_science_grid(g)?
+    condition_core(g)
+}
+
+// ------------------------------------------------------------------ terrain derivatives
+
+/// Horn (1981) science hillshade with linearly extrapolated edges, 0..=255 Float32 values.
+pub fn science_hillshade(g: DemGrid) -> DemGrid fails { TerrainError } {
+    validate_science_grid(g)?
+    let cols = g.cols
+    let rows = g.rows
+    let cx = std.f64.max(g.cell_x, 1e-9)
+    let cy = std.f64.max(g.cell_y, 1e-9)
+    let az = HILLSHADE_AZIMUTH_DEG * SCI_D2R
+    let alt = HILLSHADE_ALTITUDE_DEG * SCI_D2R
+    let light_e = std.f64.sin(az) * std.f64.cos(alt)
+    let light_n = std.f64.cos(az) * std.f64.cos(alt)
+    let light_z = std.f64.sin(alt)
+    let pcols = cols + 2u64
+    let prows = rows + 2u64
+    let total_pad = pcols * prows
+    let pad: Vec<f64> = Vec.with_capacity<f64>(total_pad)
+    let q: u64 = 0u64
+    while q < total_pad {
+        pad.push(0.0)
+        q += 1u64
+    }
+    // Interior rows, horizontally extrapolated (`sample_col`).
+    let r: u64 = 0u64
+    while r < rows {
+        let base = r * cols
+        let pbase = (r + 1u64) * pcols
+        let c0: i64 = -1i64
+        while c0 <= cols.to_i64() {
+            let val: f64 = if c0 < 0i64 {
+                if cols > 1u64 { 2.0 * g.values[base] - g.values[base + 1u64] } else { g.values[base] }
+            } else if c0 >= cols.to_i64() {
+                if cols > 1u64 {
+                    2.0 * g.values[base + cols - 1u64] - g.values[base + cols - 2u64]
+                } else {
+                    g.values[base + cols - 1u64]
+                }
+            } else {
+                g.values[base + c0.to_u64()]
+            }
+            pad[pbase + (c0 + 1i64).to_u64()] = val
+            c0 += 1i64
+        }
+        r += 1u64
+    }
+    // Top and bottom padded rows, vertically extrapolated.
+    let pc: u64 = 0u64
+    while pc < pcols {
+        let top: f64 = if rows > 1u64 {
+            2.0 * pad[pcols + pc] - pad[2u64 * pcols + pc]
+        } else {
+            pad[pcols + pc]
+        }
+        pad[pc] = top
+        let bottom: f64 = if rows > 1u64 {
+            2.0 * pad[rows * pcols + pc] - pad[(rows - 1u64) * pcols + pc]
+        } else {
+            pad[rows * pcols + pc]
+        }
+        pad[(rows + 1u64) * pcols + pc] = bottom
+        pc += 1u64
+    }
+    let out: Vec<f64> = Vec.with_capacity<f64>(cols * rows)
+    let rr: u64 = 0u64
+    while rr < rows {
+        let cc: u64 = 0u64
+        while cc < cols {
+            let k = (rr + 1u64) * pcols + (cc + 1u64)
+            let nw = pad[k - pcols - 1u64]
+            let n = pad[k - pcols]
+            let ne = pad[k - pcols + 1u64]
+            let w = pad[k - 1u64]
+            let e = pad[k + 1u64]
+            let sw = pad[k + pcols - 1u64]
+            let s = pad[k + pcols]
+            let se = pad[k + pcols + 1u64]
+            let gx = ((ne + 2.0 * e + se) - (nw + 2.0 * w + sw)) / (8.0 * cx)
+            let gy_north = ((nw + 2.0 * n + ne) - (sw + 2.0 * s + se)) / (8.0 * cy)
+            let norm = (gx * gx + gy_north * gy_north + 1.0).sqrt()
+            let illum = (-gx * light_e - gy_north * light_n + light_z) / norm
+            let clamped: f64 = if illum <= 0.0 { 0.0 } else if illum >= 1.0 { 1.0 } else { illum }
+            out.push((clamped * 255.0).to_f32().to_f64())
+            cc += 1u64
+        }
+        rr += 1u64
+    }
+    output_grid(g, move out)
+}
+
+/// Zevenbergen–Thorne total curvature `(N+S+E+W-4C)/L^2` in 1/m, Float32 values; edge
+/// neighbours are linearly extrapolated so planes stay zero at the frame edge.
+pub fn science_curvature(g: DemGrid) -> DemGrid fails { TerrainError } {
+    validate_science_grid(g)?
+    let cols = g.cols
+    let rows = g.rows
+    let n = cols * rows
+    let cell = std.f64.max((g.cell_x + g.cell_y) / 2.0, 1e-9)
+    let inv = 1.0 / (cell * cell)
+    let out: Vec<f64> = Vec.with_capacity<f64>(n)
+    let r: u64 = 0u64
+    while r < rows {
+        let c: u64 = 0u64
+        while c < cols {
+            let i = r * cols + c
+            let z = g.values[i]
+            let zn: f64 = if r > 0u64 {
+                g.values[i - cols]
+            } else if rows > 1u64 {
+                2.0 * z - g.values[i + cols]
+            } else {
+                z
+            }
+            let zs: f64 = if r + 1u64 < rows {
+                g.values[i + cols]
+            } else if r > 0u64 {
+                2.0 * z - g.values[i - cols]
+            } else {
+                z
+            }
+            let zw: f64 = if c > 0u64 {
+                g.values[i - 1u64]
+            } else if cols > 1u64 {
+                2.0 * z - g.values[i + 1u64]
+            } else {
+                z
+            }
+            let ze: f64 = if c + 1u64 < cols {
+                g.values[i + 1u64]
+            } else if c > 0u64 {
+                2.0 * z - g.values[i - 1u64]
+            } else {
+                z
+            }
+            out.push(((zn + zs + zw + ze - 4.0 * z) * inv).to_f32().to_f64())
+            c += 1u64
+        }
+        r += 1u64
+    }
+    output_grid(g, move out)
+}
+
+/// Weiss (2001) TPI with a clipped square window of the given radius in cells, Float32 metres.
+/// Radius 0 (only the centre cell) yields zeros.
+pub fn science_tpi_radius(g: DemGrid, radius: u64) -> DemGrid fails { TerrainError } {
+    validate_science_grid(g)?
+    let cols = g.cols
+    let rows = g.rows
+    let stride = cols + 1u64
+    let integral: Vec<f64> = Vec.with_capacity<f64>(stride * (rows + 1u64))
+    let q: u64 = 0u64
+    while q < stride * (rows + 1u64) {
+        integral.push(0.0)
+        q += 1u64
+    }
+    let r: u64 = 0u64
+    while r < rows {
+        let row_sum = 0.0
+        let c: u64 = 0u64
+        while c < cols {
+            row_sum += g.values[r * cols + c]
+            integral[(r + 1u64) * stride + c + 1u64] =
+                integral[r * stride + c + 1u64] + row_sum
+            c += 1u64
+        }
+        r += 1u64
+    }
+    let out: Vec<f64> = Vec.with_capacity<f64>(cols * rows)
+    let rr: u64 = 0u64
+    while rr < rows {
+        let r0 = rr.saturating_sub(radius)
+        let r1_raw = rr.saturating_add(radius).saturating_add(1u64)
+        let r1 = if r1_raw < rows { r1_raw } else { rows }
+        let cc: u64 = 0u64
+        while cc < cols {
+            let c0 = cc.saturating_sub(radius)
+            let c1_raw = cc.saturating_add(radius).saturating_add(1u64)
+            let c1 = if c1_raw < cols { c1_raw } else { cols }
+            let total = integral[r1 * stride + c1]
+                - integral[r0 * stride + c1]
+                - integral[r1 * stride + c0]
+                + integral[r0 * stride + c0]
+            let count = (r1 - r0) * (c1 - c0)
+            let i = rr * cols + cc
+            let val: f64 = if count > 1u64 {
+                let mean = (total - g.values[i]) / (count - 1u64).to_f64()
+                g.values[i] - mean
+            } else {
+                0.0
+            }
+            out.push(val.to_f32().to_f64())
+            cc += 1u64
+        }
+        rr += 1u64
+    }
+    output_grid(g, move out)
+}
+
+/// Weiss (2001) TPI with the official science default radius of 5 cells (11x11 clipped window).
+pub fn science_tpi(g: DemGrid) -> DemGrid fails { TerrainError } {
+    science_tpi_radius(g, TPI_RADIUS_CELLS)?
+}
+
+priv fn tan_slope_values(g: DemGrid, filled: Vec<f64>) -> Vec<f64> {
+    let cols = g.cols
+    let rows = g.rows
+    let cell_x = std.f64.max(std.f64.abs(g.cell_x), 1e-9)
+    let cell_y = std.f64.max(std.f64.abs(g.cell_y), 1e-9)
+    let out: Vec<f64> = Vec.with_capacity<f64>(cols * rows)
+    let r: u64 = 0u64
+    while r < rows {
+        let rn = r.saturating_sub(1u64)
+        let rs_raw = r + 1u64
+        let rs = if rs_raw < rows { rs_raw } else { rows - 1u64 }
+        let dy: f64 = if r > 0u64 && r + 1u64 < rows { 2.0 * cell_y } else { cell_y }
+        let c: u64 = 0u64
+        while c < cols {
+            let cw = c.saturating_sub(1u64)
+            let ce_raw = c + 1u64
+            let ce = if ce_raw < cols { ce_raw } else { cols - 1u64 }
+            let dx: f64 = if c > 0u64 && c + 1u64 < cols { 2.0 * cell_x } else { cell_x }
+            let gx = (filled[r * cols + ce] - filled[r * cols + cw]) / dx
+            let gy_north = (filled[rn * cols + c] - filled[rs * cols + c]) / dy
+            let tangent = (gx * gx + gy_north * gy_north).sqrt()
+            out.push(if tangent > 1e-4 { tangent } else { 1e-4 })
+            c += 1u64
+        }
+        r += 1u64
+    }
+    out
+}
+
+priv fn d8_receivers_values(cols: u64, rows: u64, filled: Vec<f64>) -> Vec<u64> {
+    let n = cols * rows
+    let rec: Vec<u64> = Vec.with_capacity<u64>(n)
+    let q: u64 = 0u64
+    while q < n {
+        rec.push(NO_RECEIVER)
+        q += 1u64
+    }
+    let r: u64 = 0u64
+    while r < rows {
+        let c: u64 = 0u64
+        while c < cols {
+            let i = r * cols + c
+            let z = filled[i]
+            let best = NO_RECEIVER
+            let best_slope = 0.0
+            let k: u64 = 0u64
+            while k < 8u64 {
+                let nr = r.to_i64() + D8_DY[k]
+                let nc = c.to_i64() + D8_DX[k]
+                if nr >= 0i64 && nc >= 0i64
+                    && nr < rows.to_i64() && nc < cols.to_i64()
+                {
+                    let j = nr.to_u64() * cols + nc.to_u64()
+                    let drop = z - filled[j]
+                    if drop > 0.0 {
+                        let slope = drop / D8_DIST[k]
+                        if slope > best_slope {
+                            best_slope = slope
+                            best = j
+                        }
+                    }
+                }
+                k += 1u64
+            }
+            rec[i] = best
+            c += 1u64
+        }
+        r += 1u64
+    }
+    rec
+}
+
+/// Steepest-descent D8 receiver indices for `filled_grid.values`; outlets carry
+/// [`NO_RECEIVER`]. Distances use 1 for orthogonal and sqrt(2) for diagonal neighbours, with
+/// ties resolved in the fixed E, SE, S, SW, W, NW, N, NE scan order.
+pub fn d8_receivers(filled_grid: DemGrid) -> Vec<u64> fails { TerrainError } {
+    validate_science_grid(filled_grid)?
+    d8_receivers_values(filled_grid.cols, filled_grid.rows, filled_grid.values)
+}
+
+/// Cell indices ordered by elevation descending, ties by ascending index (Rust
+/// `total_cmp` semantics over finite samples).
+pub fn sorted_descending(filled: Vec<f64>) -> Vec<u64> {
+    let n = filled.len()
+    let order: Vec<u64> = Vec.with_capacity<u64>(n)
+    let i: u64 = 0u64
+    while i < n {
+        order.push(i)
+        i += 1u64
+    }
+    order.sort_unstable_by(|a: u64, b: u64| -> std.Ordering {
+        if total_less(filled[b], filled[a]) {
+            std.Ordering.Less
+        } else if total_less(filled[a], filled[b]) {
+            std.Ordering.Greater
+        } else if a < b {
+            std.Ordering.Less
+        } else if a > b {
+            std.Ordering.Greater
+        } else {
+            std.Ordering.Equal
+        }
+    })
+    order
+}
+
+/// D8 contributing-cell accumulation (including self), propagating in descending elevation
+/// order; `order_desc` comes from [`sorted_descending`].
+pub fn flow_accumulation(order_desc: Vec<u64>, receivers: Vec<u64>) -> Vec<u64> {
+    let n = receivers.len()
+    let acc: Vec<u64> = Vec.with_capacity<u64>(n)
+    let i: u64 = 0u64
+    while i < n {
+        acc.push(1u64)
+        i += 1u64
+    }
+    let k: u64 = 0u64
+    while k < order_desc.len() {
+        let i = order_desc[k]
+        if i < n {
+            let r = receivers[i]
+            if r != NO_RECEIVER && r < n {
+                acc[r] = acc[r].saturating_add(acc[i])
+            }
+        }
+        k += 1u64
+    }
+    acc
+}
+
+priv fn wetness_core(g: DemGrid, move filled: Vec<f64>) -> WetnessGrids {
+    let cols = g.cols
+    let rows = g.rows
+    let n = cols * rows
+    let cell_size = std.f64.max((std.f64.abs(g.cell_x) + std.f64.abs(g.cell_y)) / 2.0, 1e-9)
+    let tan = tan_slope_values(g, filled)
+    let receivers = d8_receivers_values(cols, rows, filled)
+    let order = sorted_descending(filled)
+    let acc = flow_accumulation(order, receivers)
+    let spi_vals: Vec<f64> = Vec.with_capacity<f64>(n)
+    let cti_vals: Vec<f64> = Vec.with_capacity<f64>(n)
+    let i: u64 = 0u64
+    while i < n {
+        let raw_area = acc[i].to_f64() * cell_size
+        let specific_area = if raw_area > 1e-6 { raw_area } else { 1e-6 }
+        let t = if tan[i] > 1e-4 { tan[i] } else { 1e-4 }
+        let spi_arg = specific_area * t
+        let cti_arg = specific_area / t
+        let spi_v = (if spi_arg > 1e-6 { spi_arg } else { 1e-6 }).ln()
+        let cti_v = (if cti_arg > 1e-6 { cti_arg } else { 1e-6 }).ln()
+        spi_vals.push(spi_v.to_f32().to_f64())
+        cti_vals.push(cti_v.to_f32().to_f64())
+        i += 1u64
+    }
+    WetnessGrids {
+        spi: output_grid(g, move spi_vals),
+        cti: output_grid(g, move cti_vals),
+        filled,
+        receivers,
+        accumulation: acc,
+        tan_slope: tan,
+    }
+}
+
+/// Compute SPI/CTI and D8 routing from an already conditioned routing surface. `filled` must
+/// have the same length as `g.values` and all finite samples.
+pub fn wetness_from_filled(g: DemGrid, filled: Vec<f64>) -> WetnessGrids fails { TerrainError } {
+    validate_science_grid(g)?
+    if filled.len() != g.cols * g.rows { fail TerrainError.BadGrid }
+    let i: u64 = 0u64
+    while i < filled.len() {
+        if !std.f64.is_finite(filled[i]) { fail TerrainError.NonFinite }
+        i += 1u64
+    }
+    wetness_core(g, move filled.clone())
+}
+
+/// Priority-Flood condition the DEM and compute SPI/CTI with D8 flow accumulation.
+pub fn wetness_indices(g: DemGrid) -> WetnessGrids fails { TerrainError } {
+    validate_science_grid(g)?
+    let cond = condition_core(g)
+    wetness_core(g, move cond.filled)
+}
+
+/// Stream-power index `ln(max(As*tan_beta, 1e-6))` as Float32 values.
+pub fn science_spi(g: DemGrid) -> DemGrid fails { TerrainError } {
+    let w = wetness_indices(g)?
+    w.spi
+}
+
+/// Compound topographic index `ln(max(As/tan_beta, 1e-6))` as Float32 values.
+pub fn science_cti(g: DemGrid) -> DemGrid fails { TerrainError } {
+    let w = wetness_indices(g)?
+    w.cti
+}
+
+// ------------------------------------------------------------------ fill depth and depressions
+
+priv fn depth_grid_values(depth: Vec<f64>) -> Vec<f64> {
+    let out: Vec<f64> = Vec.with_capacity<f64>(depth.len())
+    for d in depth {
+        out.push(d.to_f32().to_f64())
+    }
+    out
+}
+
+/// Build the Float32 fill-depth raster from exact f64 depth values.
+pub fn fill_depth_from_values(g: DemGrid, depth: Vec<f64>) -> DemGrid fails { TerrainError } {
+    validate_science_grid(g)?
+    if depth.len() != g.cols * g.rows { fail TerrainError.BadGrid }
+    let i: u64 = 0u64
+    while i < depth.len() {
+        if !std.f64.is_finite(depth[i]) { fail TerrainError.NonFinite }
+        i += 1u64
+    }
+    output_grid(g, move depth_grid_values(depth))
+}
+
+/// Depression fill depth `max(0, zero-epsilon filled - DEM)` as a Float32-semantics raster.
+pub fn fill_depth(g: DemGrid) -> DemGrid fails { TerrainError } {
+    validate_science_grid(g)?
+    let cond = condition_core(g)
+    output_grid(g, move depth_grid_values(cond.depth))
+}
+
+priv fn fill_depth_stats_core(g: DemGrid, depth: Vec<f64>, min_depth_m: f64) -> FillDepthStats {
+    let n = depth.len()
+    let cell_area = g.cell_x * g.cell_y
+    let d32: Vec<f64> = Vec.with_capacity<f64>(n)
+    let cells_filled = 0u64
+    let cells_ge = 0u64
+    let total_volume = 0.0
+    let i: u64 = 0u64
+    while i < n {
+        let d = depth[i]
+        d32.push(d.to_f32().to_f64())
+        if d > 0.0 { cells_filled += 1u64 }
+        if d >= min_depth_m { cells_ge += 1u64 }
+        total_volume += d * cell_area
+        i += 1u64
+    }
+    let sorted = sort_finite(d32)
+    let sn = sorted.len()
+    FillDepthStats {
+        min_m: if sn > 0u64 { sorted[0] } else { std.f64.NAN },
+        max_m: if sn > 0u64 { sorted[sn - 1u64] } else { std.f64.NAN },
+        p50_m: percentile_sorted(sorted, 0.50),
+        p90_m: percentile_sorted(sorted, 0.90),
+        p99_m: percentile_sorted(sorted, 0.99),
+        cells_filled,
+        cells_ge_min_depth: cells_ge,
+        total_volume_m3: total_volume,
+    }
+}
+
+/// Fill-depth summary from exact depth values; percentiles use the Float32-rounded depth
+/// raster while counts and volume use exact f64 depth, matching `science.rs`.
+pub fn fill_depth_stats_from(g: DemGrid, depth: Vec<f64>, min_depth_m: f64) -> FillDepthStats fails { TerrainError } {
+    validate_science_grid(g)?
+    if depth.len() != g.cols * g.rows { fail TerrainError.BadGrid }
+    if !std.f64.is_finite(min_depth_m) { fail TerrainError.BadOptions }
+    let i: u64 = 0u64
+    while i < depth.len() {
+        if !std.f64.is_finite(depth[i]) { fail TerrainError.NonFinite }
+        i += 1u64
+    }
+    fill_depth_stats_core(g, depth, min_depth_m)
+}
+
+/// Condition the DEM and compute fill-depth summary statistics for `min_depth_m`.
+pub fn fill_depth_stats(g: DemGrid, min_depth_m: f64) -> FillDepthStats fails { TerrainError } {
+    validate_science_grid(g)?
+    if !std.f64.is_finite(min_depth_m) { fail TerrainError.BadOptions }
+    let cond = condition_core(g)
+    fill_depth_stats_core(g, cond.depth, min_depth_m)
+}
+
+priv fn label_depressions_core(
+    g: DemGrid,
+    filled_exact: Vec<f64>,
+    depth: Vec<f64>,
+    o: DepressionOptions,
+) -> DepressionResult {
+    let cols = g.cols
+    let rows = g.rows
+    let n = cols * rows
+    let cell_area = g.cell_x * g.cell_y
+    let labels: Vec<u64> = Vec.with_capacity<u64>(n)
+    let seen: Vec<bool> = Vec.with_capacity<bool>(n)
+    let q: u64 = 0u64
+    while q < n {
+        labels.push(0u64)
+        seen.push(false)
+        q += 1u64
+    }
+    let stack: Vec<u64> = Vec.with_capacity<u64>(64u64)
+    let cells: Vec<u64> = Vec.with_capacity<u64>(64u64)
+    let out: Vec<Depression> = Vec.with_capacity<Depression>(8u64)
+    let next_id = 1u64
+    let start = 0u64
+    while start < n {
+        if seen[start] || depth[start] < o.min_depth_m {
+            start += 1u64
+        } else {
+            cells.clear()
+            stack.clear()
+            seen[start] = true
+            stack.push(start)
+            while stack.len() > 0u64 {
+                let top = stack.len() - 1u64
+                let i = stack[top]
+                stack.truncate(top)
+                cells.push(i)
+                let r = (i / cols).to_i64()
+                let c = (i % cols).to_i64()
+                let dr: i64 = -1i64
+                while dr <= 1i64 {
+                    let dc: i64 = -1i64
+                    while dc <= 1i64 {
+                        if !(dr == 0i64 && dc == 0i64) {
+                            let nr = r + dr
+                            let nc = c + dc
+                            if nr >= 0i64 && nc >= 0i64
+                                && nr < rows.to_i64() && nc < cols.to_i64()
+                            {
+                                let j = nr.to_u64() * cols + nc.to_u64()
+                                if !seen[j] && depth[j] >= o.min_depth_m {
+                                    seen[j] = true
+                                    stack.push(j)
+                                }
+                            }
+                        }
+                        dc += 1i64
+                    }
+                    dr += 1i64
+                }
+            }
+            if cells.len() < o.min_cells {
+                start += 1u64
+            } else {
+                let id = next_id
+                next_id += 1u64
+                let sum_depth = 0.0
+                let sum_e = 0.0
+                let sum_n = 0.0
+                let max_depth = 0.0
+                let spill = std.f64.INFINITY
+                let lowest = std.f64.INFINITY
+                let k: u64 = 0u64
+                while k < cells.len() {
+                    let i = cells[k]
+                    labels[i] = id
+                    let d = depth[i]
+                    sum_depth += d
+                    if d > max_depth { max_depth = d }
+                    if filled_exact[i] < spill { spill = filled_exact[i] }
+                    if g.values[i] < lowest { lowest = g.values[i] }
+                    let r = (i / cols).to_f64()
+                    let c = (i % cols).to_f64()
+                    sum_e += o.origin_x + (c + 0.5) * g.cell_x
+                    sum_n += o.origin_y - (r + 0.5) * g.cell_y
+                    k += 1u64
+                }
+                let count = cells.len()
+                out.push(Depression {
+                    id,
+                    cells: count,
+                    area_km2: count.to_f64() * cell_area / 1e6,
+                    max_depth_m: max_depth,
+                    mean_depth_m: sum_depth / count.to_f64(),
+                    volume_m3: sum_depth * cell_area,
+                    spill_elev_m: spill,
+                    lowest_elev_m: lowest,
+                    centroid_e: sum_e / count.to_f64(),
+                    centroid_n: sum_n / count.to_f64(),
+                })
+                start += 1u64
+            }
+        }
+    }
+    DepressionResult { labels, depressions: out }
+}
+
+/// Label 8-connected components of cells with `depth >= o.min_depth_m` and at least
+/// `o.min_cells` cells from supplied conditioning products.
+pub fn depression_components(
+    g: DemGrid,
+    filled_exact: Vec<f64>,
+    depth: Vec<f64>,
+    o: DepressionOptions,
+) -> DepressionResult fails { TerrainError } {
+    validate_science_grid(g)?
+    if !std.f64.is_finite(o.min_depth_m)
+        || !std.f64.is_finite(o.origin_x)
+        || !std.f64.is_finite(o.origin_y)
+    {
+        fail TerrainError.BadOptions
+    }
+    let n = g.cols * g.rows
+    if filled_exact.len() != n || depth.len() != n { fail TerrainError.BadGrid }
+    let i: u64 = 0u64
+    while i < n {
+        if !std.f64.is_finite(filled_exact[i]) || !std.f64.is_finite(depth[i]) {
+            fail TerrainError.NonFinite
+        }
+        i += 1u64
+    }
+    label_depressions_core(g, filled_exact, depth, o)
+}
+
+/// Condition the DEM and label depression components with `o`. The IDs are assigned in
+/// row-major component-scan order starting at 1; background cells are 0.
+pub fn depressions(g: DemGrid, o: DepressionOptions) -> DepressionResult fails { TerrainError } {
+    validate_science_grid(g)?
+    if !std.f64.is_finite(o.min_depth_m)
+        || !std.f64.is_finite(o.origin_x)
+        || !std.f64.is_finite(o.origin_y)
+    {
+        fail TerrainError.BadOptions
+    }
+    let cond = condition_core(g)
+    label_depressions_core(g, cond.filled_exact, cond.depth, o)
+}
+
+/// Deterministic depression summary statistics from retained components, matching
+/// `science_stats.json` (top10 ordered by volume descending, then id ascending).
+pub fn depression_stats(deps: Vec<Depression>, o: DepressionOptions) -> DepressionStats {
+    let total_area = 0.0
+    let total_volume = 0.0
+    let deepest = 0.0
+    let largest_area = 0.0
+    let i: u64 = 0u64
+    while i < deps.len() {
+        let d = deps[i]
+        total_area += d.area_km2
+        total_volume += d.volume_m3
+        if d.max_depth_m > deepest { deepest = d.max_depth_m }
+        if d.area_km2 > largest_area { largest_area = d.area_km2 }
+        i += 1u64
+    }
+    let ranked = deps.clone()
+    ranked.sort_unstable_by(|a: Depression, b: Depression| -> std.Ordering {
+        if a.volume_m3 > b.volume_m3 {
+            std.Ordering.Less
+        } else if a.volume_m3 < b.volume_m3 {
+            std.Ordering.Greater
+        } else if a.id < b.id {
+            std.Ordering.Less
+        } else if a.id > b.id {
+            std.Ordering.Greater
+        } else {
+            std.Ordering.Equal
+        }
+    })
+    let take = if ranked.len() < 10u64 { ranked.len() } else { 10u64 }
+    let top10: Vec<Depression> = Vec.with_capacity<Depression>(take)
+    let k: u64 = 0u64
+    while k < take {
+        top10.push(ranked[k].clone())
+        k += 1u64
+    }
+    DepressionStats {
+        min_depth_m: o.min_depth_m,
+        min_cells: o.min_cells,
+        count: deps.len(),
+        total_area_km2: total_area,
+        total_volume_m3: total_volume,
+        deepest_m: deepest,
+        largest_area_km2: largest_area,
+        top10,
+    }
+}
+
+/// Compute the full science pack in one conditioning pass, including all rasters, component
+/// labels/attributes and summary statistics.
+pub fn science_pack(g: DemGrid, o: DepressionOptions) -> ScienceResult fails { TerrainError } {
+    validate_science_grid(g)?
+    if !std.f64.is_finite(o.min_depth_m)
+        || !std.f64.is_finite(o.origin_x)
+        || !std.f64.is_finite(o.origin_y)
+    {
+        fail TerrainError.BadOptions
+    }
+    let hillshade = science_hillshade(g)?
+    let curvature = science_curvature(g)?
+    let tpi = science_tpi(g)?
+    let cond = condition_core(g)
+    let wet = wetness_core(g, move cond.filled)
+    let depth_raster = output_grid(g, move depth_grid_values(cond.depth))
+    let labeled = label_depressions_core(g, cond.filled_exact, cond.depth, o)
+    let fill_stats = fill_depth_stats_core(g, cond.depth, o.min_depth_m)
+    let dep_stats = depression_stats(labeled.depressions, o)
+    let hs_sum = raster_summary(hillshade.values)
+    let cur_sum = raster_summary(curvature.values)
+    let tpi_sum = raster_summary(tpi.values)
+    let spi_sum = raster_summary(wet.spi.values)
+    let cti_sum = raster_summary(wet.cti.values)
+    ScienceResult {
+        hillshade,
+        curvature,
+        tpi,
+        spi: wet.spi,
+        cti: wet.cti,
+        fill_depth: depth_raster,
+        filled: wet.filled,
+        fill_depth_values: cond.depth,
+        labels: labeled.labels,
+        depressions: labeled.depressions,
+        hillshade_summary: hs_sum,
+        curvature_summary: cur_sum,
+        tpi_summary: tpi_sum,
+        spi_summary: spi_sum,
+        cti_summary: cti_sum,
+        fill_depth_stats: fill_stats,
+        depression_stats: dep_stats,
+    }
+}
