@@ -171,6 +171,13 @@ Preflight results on real official map DEMs:
   tolerances (aspect/TRI/roughness exact; slope/TPI within Float32 tolerance; hillshade
   **287/2,254,068 cells ±1 LSB** rounding with default `--byte-abs 1`; `--byte-abs 0` for strict).
 
+Map-making speed comparison (`bench/map_pipeline.py`, cached inputs, 3 trials): legacy Python
+`prep+build+export` is **5.649 s** on `rapa_nui` vs canonical Rust **0.543 s** (10.4x faster),
+and **14.953 s** vs **5.394 s** on `stone_mountain` (2.8x faster). Current Blood overlapping
+compute (geodetic helpers + six terrain modes, no cartography yet) is **0.071 s** / **0.992 s**;
+full tables and caveats in [`bench/README.md`](bench/README.md) and
+[`bench/map_pipeline_results.json`](bench/map_pipeline_results.json).
+
 ## Capability and safety model
 
 - `landnav-geo`, `landnav-raster`, `landnav-terrain`, `landnav-viewshed`: `caps: []`, pure

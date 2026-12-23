@@ -77,6 +77,9 @@ sh tools/verify_all.sh   # full local validation chain
   `landnav-maps` area (geodetic checks + six terrain modes vs terrio on the full DEM; optional
   projected viewshed) and writes a report. This is the acceptance check for the next map run;
   never writes to `landnav-maps`.
+- **`bench/map_pipeline.py`**: times legacy Python, canonical Rust, and current Blood overlap
+  on real map prep/build/export vs terrain/geodetic work; results in
+  `bench/map_pipeline_results.json` (see `bench/README.md`).
 
 ## Parity status
 

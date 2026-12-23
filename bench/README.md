@@ -107,3 +107,51 @@ equivalent (map-core.js only exposes 5 pure helpers).
   UTF-16 code units; checksums prove the loops ran, not cross-language string equality.
 - Numbers are machine- and Node-version-dependent; use `bench/full.js` to reproduce on your
   host. First WASM compile is ~80× slower than the cached in-process repeat.
+
+
+## Map-making pipeline comparison
+
+`bench/map_pipeline.py` measures real map-making stages on `landnav-maps` areas (cached
+inputs copied to a temp workspace, no network/download time included):
+
+- **Legacy Python**: `scripts/prep_area.py` + `scripts/build_area.py` + `rustgis-cli layout.export`
+- **Canonical Rust**: `target/release/landnav prep` + `build` + `rustgis-cli layout.export`
+- **Current Blood work**: overlapping compute only — `landnav-kit geo` audit helpers + six
+  terrain modes on the prepared DEM. Blood does not yet do OSM/DEM prep, contours, or
+  cartographic project build/export, so it has no full-sheet total yet.
+- Context: standalone official `landnav geo`/`science`/`terrain`/`viewshed` timings.
+
+Run:
+
+```sh
+python3 bench/map_pipeline.py --slugs rapa_nui,stone_mountain --trials 3 \
+  --kit /tmp/opencode/landnav-verify/bin/landnav-kit --out bench/map_pipeline_results.json
+```
+
+Latest medians (Python 3.13, Rust release binary, Blood native kit, linux/x64, 3 trials;
+raw trials in [`map_pipeline_results.json`](map_pipeline_results.json)):
+
+| area | stage | legacy Python | canonical Rust | Rust vs Python | Blood overlap |
+|---|---|---:|---:|---:|---:|
+| rapa_nui | prep | 0.202 s | 0.049 s | 4.1x faster | — |
+| rapa_nui | build | 5.205 s | 0.248 s | 21.0x faster | — |
+| rapa_nui | export (rustgis 100 dpi) | 0.244 s | 0.244 s | 1.0x | — |
+| rapa_nui | **total** | **5.649 s** | **0.543 s** | **10.4x faster** | compute overlap 0.071 s (no sheet) |
+| stone_mountain | prep | 8.550 s | 4.186 s | 2.0x faster | — |
+| stone_mountain | build | 5.888 s | 0.717 s | 8.2x faster | — |
+| stone_mountain | export (rustgis 100 dpi) | 0.503 s | 0.500 s | 1.0x | — |
+| stone_mountain | **total** | **14.953 s** | **5.394 s** | **2.8x faster** | compute overlap 0.992 s (no sheet) |
+
+Context timings:
+
+- **Rust vs Blood geodetic**: Rust `landnav geo` 3.9 ms (rapa) / 3.6 ms (stone) vs Blood kit
+  geodetic helper sequence 12.7 ms / 12.6 ms (10 subprocess calls, no WMM).
+- **Six Blood terrain modes**: 0.060 s (rapa, 397x437) / 0.979 s (stone, 1546x1458).
+  For comparison on stone_mountain: Rust `science` 0.565 s (warp + 8 science products),
+  Rust `terrain` 0.143 s (slope/aspect/TRI/cliffs), Rust `viewshed` 0.101 s.
+- Python `build` is ~5 s even on rapa because `cartography.py` calls `rustgis-cli
+  map.convertPosition` repeatedly for layout geometry; Rust emits the same 119 commands in
+  ~3.8 ms and then runs `rustgis-cli` once (~0.24 s). Python prep on stone is slower partly
+  because it spawns the Rust binary separately for hydro/terrain/viewshed.
+- Export time is identical because both pipelines hand the project to the same `rustgis-cli`;
+  it is included in the totals.

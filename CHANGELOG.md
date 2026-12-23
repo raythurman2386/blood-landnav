@@ -40,6 +40,9 @@ Initial Blood LandNav Field Kit workspace (terrio-compatible field subset).
   viewshed), preflighted on `rapa_nui` (6/6 exact) and `stone_mountain` (6/6 within tolerance).
 - `tools/verify_all.sh`: one-command full local validation chain.
 - `landnav-kit geo` adds `convergence`, `gm` and `parse-latlon` JSON helpers.
+- Map-making speed comparison (`bench/map_pipeline.py`, `bench/map_pipeline_results.json`):
+  legacy Python vs canonical Rust full prep+build+export vs current Blood geodetic/terrain
+  overlap on `rapa_nui` and `stone_mountain`.
 
 ### Documentation
 
