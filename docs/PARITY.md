@@ -52,7 +52,7 @@ clean; both CI and `tools/verify_all.sh` lint all 16 targets.
 | Build command fixtures | `python3 parity/build_commands.py --kit <kit> --root <maps>` | **29/29** `*_commands.txt` byte-exact; with `--all-configs` **33/33** configs match official binary |
 | Project verify parity | `python3 tools/verify/parity.py --kit <kit>` | audit 29/29 (637 rows equal + extra raster row each), commands 29/29, summarize 29/29, portabilize 29/29, fixture 29/29 |
 | Map-run acceptance | `python3 tools/map-run/run_map.py --slug <slug> --kit <kit> ...` | manual harness; preflight results below |
-| Three-way map build | `python3 tools/map-run/three_way.py --kit <kit> --slugs ...` | manual harness comparing legacy Python, pure Rust and Blood/RustGIS command streams/projects/timings (+ optional `--render`); needs `rustgis-cli`; not in `verify_all.sh`/CI |
+| Three-way map build | `python3 tools/map-run/three_way.py --kit <kit> --slugs ...` (or `--all --render`) | manual harness comparing legacy Python, pure Rust and Blood/RustGIS command streams/projects/timings/PNG output; needs `rustgis-cli`; not in `verify_all.sh`/CI. Latest 29-sheet run: [`bench/three_way_results.md`](../bench/three_way_results.md) — all exact/identical, build totals 207.53 s / 37.49 s / 31.27 s |
 | Markdown docs links | see [`DEVELOPMENT.md`](DEVELOPMENT.md#documentation-link-check) | all relative links resolve |
 
 Parity metrics recorded from development validation (not all have standalone `verify_all.sh`

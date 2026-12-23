@@ -1,0 +1,1745 @@
+{
+  "schema": "blood-landnav-three-way-results/v1",
+  "landnav_maps": "/mnt/development/landnav-maps",
+  "kit": "/tmp/opencode/landnav-verify/bin/landnav-kit",
+  "render": true,
+  "summary": {
+    "slugs": 29,
+    "all_ok": true,
+    "fixture_commands_all_exact": 29,
+    "commands_equal_all": 29,
+    "project_bytes_equal_all": 29,
+    "verify_ok_all": 29,
+    "render_bytes_equal_all": 29,
+    "total_project_bytes": 998486066,
+    "build_ms": {
+      "python": {
+        "sum_ms": 207526.1,
+        "median_ms": 6509.4,
+        "min_ms": 5181.5,
+        "max_ms": 12686.3
+      },
+      "rust": {
+        "sum_ms": 37488.4,
+        "median_ms": 743.0,
+        "min_ms": 257.1,
+        "max_ms": 5934.6
+      },
+      "blood": {
+        "sum_ms": 31274.0,
+        "median_ms": 614.6,
+        "min_ms": 244.0,
+        "max_ms": 5189.8
+      }
+    },
+    "render_ms": {
+      "python": {
+        "sum_ms": 39341.0,
+        "median_ms": 1066.4,
+        "min_ms": 618.0,
+        "max_ms": 4556.7
+      },
+      "rust": {
+        "sum_ms": 39295.8,
+        "median_ms": 1070.6,
+        "min_ms": 617.0,
+        "max_ms": 4640.1
+      },
+      "blood": {
+        "sum_ms": 39243.8,
+        "median_ms": 1028.6,
+        "min_ms": 621.5,
+        "max_ms": 4567.2
+      }
+    },
+    "speedup_build_total": {
+      "python/rust": 5.54,
+      "python/blood": 6.64,
+      "rust/blood": 1.2
+    }
+  },
+  "slugs": {
+    "arches_national_park": {
+      "project_name": "arches_national_park_landnav.rgis",
+      "commands": 112,
+      "project_bytes": 20721753,
+      "project_sha256": "754e13db935556feabbf42505562fa59cbb36065699e235a2e4bc34a78947993",
+      "build_ms": {
+        "python": 6509.4,
+        "rust": 750.5,
+        "blood": 614.6
+      },
+      "render_ms": {
+        "python": 1066.4,
+        "rust": 1070.6,
+        "blood": 1071.2
+      },
+      "png_sha256": "b61d2abc5810798ab89730f15349243c4415b20146ddd1f176caceddf6ec5351",
+      "png_dimensions": "2834x3779",
+      "checks": {
+        "fixture_commands": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "commands_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "project_bytes_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "verify_ok": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "render_diff": {
+          "rust_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_rust": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          }
+        }
+      },
+      "all_ok": true
+    },
+    "badlands_national_park": {
+      "project_name": "badlands_national_park_landnav.rgis",
+      "commands": 121,
+      "project_bytes": 6957450,
+      "project_sha256": "825bf3287dc0b4ca513840c733b0c28fb4f800926317209a354aea918f54091e",
+      "build_ms": {
+        "python": 6285.2,
+        "rust": 409.8,
+        "blood": 368.9
+      },
+      "render_ms": {
+        "python": 837.1,
+        "rust": 821.4,
+        "blood": 816.1
+      },
+      "png_sha256": "b18d478a637b97e2914033933f2376744f15f76524f199433a30fdb21187a8ef",
+      "png_dimensions": "2834x3779",
+      "checks": {
+        "fixture_commands": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "commands_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "project_bytes_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "verify_ok": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "render_diff": {
+          "rust_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_rust": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          }
+        }
+      },
+      "all_ok": true
+    },
+    "bear_mountain": {
+      "project_name": "bear_mountain_landnav.rgis",
+      "commands": 123,
+      "project_bytes": 62791008,
+      "project_sha256": "5ccf96bc2c5ab5358a5a1d7bf6983de7a57981f73031b8d4120e40886f90f335",
+      "build_ms": {
+        "python": 8269.1,
+        "rust": 2495.3,
+        "blood": 2114.6
+      },
+      "render_ms": {
+        "python": 1545.5,
+        "rust": 1554.2,
+        "blood": 1564.4
+      },
+      "png_sha256": "e35e4a3c0feb8cc68955cad4d9676927393c967a877a4bb05ef098751cd82649",
+      "png_dimensions": "2834x3779",
+      "checks": {
+        "fixture_commands": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "commands_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "project_bytes_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "verify_ok": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "render_diff": {
+          "rust_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_rust": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          }
+        }
+      },
+      "all_ok": true
+    },
+    "devils_tower": {
+      "project_name": "devils_tower_landnav.rgis",
+      "commands": 119,
+      "project_bytes": 11850169,
+      "project_sha256": "def7e70cf20075af0883c6f79acdc9dbe62278c68d2d884601a9c11a3962f954",
+      "build_ms": {
+        "python": 5875.2,
+        "rust": 498.5,
+        "blood": 413.5
+      },
+      "render_ms": {
+        "python": 985.5,
+        "rust": 985.9,
+        "blood": 970.1
+      },
+      "png_sha256": "6d970503c9e1f6dc4b27a107a55e90604557cd04a3f2584a4aa4c1cafbc25125",
+      "png_dimensions": "2834x3779",
+      "checks": {
+        "fixture_commands": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "commands_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "project_bytes_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "verify_ok": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "render_diff": {
+          "rust_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_rust": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          }
+        }
+      },
+      "all_ok": true
+    },
+    "devils_tower_sheet": {
+      "project_name": "devils_tower_sheet_landnav.rgis",
+      "commands": 245,
+      "project_bytes": 54837708,
+      "project_sha256": "0e9358bb4eff12277a39ce7e88f48422f84808bcded088b3fca0dd4b6ce128c6",
+      "build_ms": {
+        "python": 12686.3,
+        "rust": 1628.7,
+        "blood": 1268.3
+      },
+      "render_ms": {
+        "python": 3907.2,
+        "rust": 3855.1,
+        "blood": 3867.7
+      },
+      "png_sha256": "2d698f07bf2838b76734e12bd6e87a2818c9bf06a180b9a7398ca1ffd737d906",
+      "png_dimensions": "5669x7559",
+      "checks": {
+        "fixture_commands": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "commands_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "project_bytes_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "verify_ok": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "render_diff": {
+          "rust_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_rust": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          }
+        }
+      },
+      "all_ok": true
+    },
+    "fort_sill": {
+      "project_name": "fort_sill_landnav.rgis",
+      "commands": 122,
+      "project_bytes": 16659930,
+      "project_sha256": "92c04783f2852495d704fc56ba4f86f1907749561de71e1236f95fffe0e39e54",
+      "build_ms": {
+        "python": 6355.6,
+        "rust": 661.0,
+        "blood": 531.0
+      },
+      "render_ms": {
+        "python": 1080.2,
+        "rust": 1074.6,
+        "blood": 1028.6
+      },
+      "png_sha256": "dcefe9ea56ed69f77a4ceb1602f980d7630665e2643b579ac69bb32d0c4c4ed2",
+      "png_dimensions": "2834x3779",
+      "checks": {
+        "fixture_commands": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "commands_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "project_bytes_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "verify_ok": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "render_diff": {
+          "rust_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_rust": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          }
+        }
+      },
+      "all_ok": true
+    },
+    "giants_causeway": {
+      "project_name": "giants_causeway_landnav.rgis",
+      "commands": 127,
+      "project_bytes": 5442576,
+      "project_sha256": "d9a5cb4f00b6de357d9eebf3f2105a45133e01eed358e8f9039a9750e844d361",
+      "build_ms": {
+        "python": 6811.5,
+        "rust": 464.6,
+        "blood": 418.9
+      },
+      "render_ms": {
+        "python": 777.8,
+        "rust": 760.0,
+        "blood": 781.8
+      },
+      "png_sha256": "d48a0edc4c44c3ee281f16ac35587a79813fb29d4c672cc6a1151e0eb39ee1ee",
+      "png_dimensions": "2834x3779",
+      "checks": {
+        "fixture_commands": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "commands_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "project_bytes_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "verify_ok": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "render_diff": {
+          "rust_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_rust": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          }
+        }
+      },
+      "all_ok": true
+    },
+    "gobekli": {
+      "project_name": "gobekli_landnav.rgis",
+      "commands": 117,
+      "project_bytes": 20072734,
+      "project_sha256": "36c13de7a1d313e9667131e10136129a4f044ce39a60e712ded9f97aa301cf88",
+      "build_ms": {
+        "python": 6182.2,
+        "rust": 1093.2,
+        "blood": 938.8
+      },
+      "render_ms": {
+        "python": 918.5,
+        "rust": 919.2,
+        "blood": 925.5
+      },
+      "png_sha256": "ddf47c1d8321ce09e34b2efde564c5e219bf4bb4697f2cfc6a39e8d68b30566a",
+      "png_dimensions": "2834x3779",
+      "checks": {
+        "fixture_commands": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "commands_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "project_bytes_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "verify_ok": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "render_diff": {
+          "rust_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_rust": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          }
+        }
+      },
+      "all_ok": true
+    },
+    "gobekli_adventure": {
+      "project_name": "gobekli_adventure.rgis",
+      "commands": 130,
+      "project_bytes": 20075036,
+      "project_sha256": "2a97dc787c4843beb6489721d87f77a6186387bc81162231cca7f2e99b979278",
+      "build_ms": {
+        "python": 6121.6,
+        "rust": 1113.3,
+        "blood": 943.3
+      },
+      "render_ms": {
+        "python": 939.2,
+        "rust": 939.4,
+        "blood": 938.9
+      },
+      "png_sha256": "ba2e9fabe647b06f438c40289800e3fcde18308acfb557dfa178b6b12d107538",
+      "png_dimensions": "2834x3779",
+      "checks": {
+        "fixture_commands": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "commands_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "project_bytes_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "verify_ok": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "render_diff": {
+          "rust_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_rust": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          }
+        }
+      },
+      "all_ok": true
+    },
+    "grand_canyon": {
+      "project_name": "grand_canyon_landnav.rgis",
+      "commands": 125,
+      "project_bytes": 22055410,
+      "project_sha256": "9dcefa654f0ec5336a31a9dbf4f4ca62c493e645da44d131672440fd0be841cb",
+      "build_ms": {
+        "python": 6532.1,
+        "rust": 759.6,
+        "blood": 615.3
+      },
+      "render_ms": {
+        "python": 1138.8,
+        "rust": 1148.9,
+        "blood": 1154.7
+      },
+      "png_sha256": "24f482909090c3cec2ea1bae69042460a58f8a423e43e50d510ca820a71554bd",
+      "png_dimensions": "2834x3779",
+      "checks": {
+        "fixture_commands": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "commands_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "project_bytes_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "verify_ok": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "render_diff": {
+          "rust_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_rust": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          }
+        }
+      },
+      "all_ok": true
+    },
+    "great_smoky_mountains": {
+      "project_name": "great_smoky_mountains_landnav.rgis",
+      "commands": 111,
+      "project_bytes": 84110256,
+      "project_sha256": "47bd62aa7b38820b89ac6d3b81bf93a10d7b23ff1724c2cb7126323c266731f1",
+      "build_ms": {
+        "python": 8718.2,
+        "rust": 2119.1,
+        "blood": 1610.7
+      },
+      "render_ms": {
+        "python": 2012.0,
+        "rust": 2018.3,
+        "blood": 2028.9
+      },
+      "png_sha256": "eb70163db94432f0cd9170ee6637bb5373d8fc8893b5027762952b11d819cf0b",
+      "png_dimensions": "2834x3779",
+      "checks": {
+        "fixture_commands": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "commands_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "project_bytes_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "verify_ok": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "render_diff": {
+          "rust_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_rust": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          }
+        }
+      },
+      "all_ok": true
+    },
+    "kansas_city": {
+      "project_name": "kansas_city_property.rgis",
+      "commands": 110,
+      "project_bytes": 138078989,
+      "project_sha256": "71e0a249acc171f53143c3b453cda221a6c33453f584428813e20bf446d3eb06",
+      "build_ms": {
+        "python": 11595.4,
+        "rust": 5934.6,
+        "blood": 5189.8
+      },
+      "render_ms": {
+        "python": 2296.1,
+        "rust": 2268.5,
+        "blood": 2283.3
+      },
+      "png_sha256": "1deb8bf92aaab91851c36b958511d982fdc349aa1aeff69c8efb77c2a69ffec6",
+      "png_dimensions": "2834x3779",
+      "checks": {
+        "fixture_commands": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "commands_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "project_bytes_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "verify_ok": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "render_diff": {
+          "rust_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_rust": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          }
+        }
+      },
+      "all_ok": true
+    },
+    "kilauea": {
+      "project_name": "kilauea_landnav.rgis",
+      "commands": 115,
+      "project_bytes": 7018918,
+      "project_sha256": "bab43d4ce773c825c2b91a554c95550fb4e706c8bfd9efb4fb15f482166f5d68",
+      "build_ms": {
+        "python": 5725.8,
+        "rust": 432.2,
+        "blood": 381.0
+      },
+      "render_ms": {
+        "python": 896.3,
+        "rust": 906.1,
+        "blood": 896.0
+      },
+      "png_sha256": "8d545a754106bf5bb98a1d2a1736005a28baaccfd6c4c5d07f320da2612c0c9a",
+      "png_dimensions": "2834x3779",
+      "checks": {
+        "fixture_commands": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "commands_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "project_bytes_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "verify_ok": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "render_diff": {
+          "rust_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_rust": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          }
+        }
+      },
+      "all_ok": true
+    },
+    "machu_picchu": {
+      "project_name": "machu_picchu_landnav.rgis",
+      "commands": 128,
+      "project_bytes": 13689054,
+      "project_sha256": "eb288f9b1173f18f70931d58574db34ddebd80465da1fcf8b651ef6bcd87c836",
+      "build_ms": {
+        "python": 5701.2,
+        "rust": 614.2,
+        "blood": 514.8
+      },
+      "render_ms": {
+        "python": 927.2,
+        "rust": 943.9,
+        "blood": 940.6
+      },
+      "png_sha256": "90e71ba362de832449f38cbd91405044e26ae2a41845daa9accb0110e28398b1",
+      "png_dimensions": "2834x3779",
+      "checks": {
+        "fixture_commands": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "commands_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "project_bytes_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "verify_ok": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "render_diff": {
+          "rust_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_rust": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          }
+        }
+      },
+      "all_ok": true
+    },
+    "mammoth_cave": {
+      "project_name": "mammoth_cave_landnav.rgis",
+      "commands": 121,
+      "project_bytes": 55072977,
+      "project_sha256": "cec14ff536a67b66b4f5a54b794f1b47c44d08441b8a097b20d31abd1cf8ee80",
+      "build_ms": {
+        "python": 7222.4,
+        "rust": 1498.7,
+        "blood": 1152.6
+      },
+      "render_ms": {
+        "python": 1297.2,
+        "rust": 1273.5,
+        "blood": 1280.2
+      },
+      "png_sha256": "d4ae064734236227fad7e6c045056b4f445e8494ccd7fb1f0a663eef8eb84234",
+      "png_dimensions": "2834x3779",
+      "checks": {
+        "fixture_commands": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "commands_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "project_bytes_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "verify_ok": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "render_diff": {
+          "rust_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_rust": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          }
+        }
+      },
+      "all_ok": true
+    },
+    "monte_capanne": {
+      "project_name": "monte_capanne_landnav.rgis",
+      "commands": 135,
+      "project_bytes": 9351598,
+      "project_sha256": "902e1c0ac8fbc556e47c99917476e1ed5f99b3a184f7af4a31b785ce21fc30e6",
+      "build_ms": {
+        "python": 6107.7,
+        "rust": 569.0,
+        "blood": 504.7
+      },
+      "render_ms": {
+        "python": 885.7,
+        "rust": 898.5,
+        "blood": 887.7
+      },
+      "png_sha256": "b70d509d4f94c790aea284f811dd78175e84735836e3d2bd7983e3d9546b8bb8",
+      "png_dimensions": "2834x3779",
+      "checks": {
+        "fixture_commands": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "commands_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "project_bytes_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "verify_ok": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "render_diff": {
+          "rust_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_rust": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          }
+        }
+      },
+      "all_ok": true
+    },
+    "mount_everest": {
+      "project_name": "mount_everest_landnav.rgis",
+      "commands": 105,
+      "project_bytes": 8845621,
+      "project_sha256": "f2467784399272ba7cf2c06a6607cadb9d5d26275bc812c21517176bf0b94b14",
+      "build_ms": {
+        "python": 6043.1,
+        "rust": 427.9,
+        "blood": 372.6
+      },
+      "render_ms": {
+        "python": 838.6,
+        "rust": 842.5,
+        "blood": 828.6
+      },
+      "png_sha256": "6126bd4d6bd233e4655ab60e54ae276d6684c48e73e84d1de6b8ed5cb99db6c2",
+      "png_dimensions": "2834x3779",
+      "checks": {
+        "fixture_commands": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "commands_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "project_bytes_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "verify_ok": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "render_diff": {
+          "rust_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_rust": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          }
+        }
+      },
+      "all_ok": true
+    },
+    "mount_rainier": {
+      "project_name": "mount_rainier_landnav.rgis",
+      "commands": 126,
+      "project_bytes": 74334457,
+      "project_sha256": "0a16885b3dc5b4bd778abc14ad08fbac04a9e7088a80a86fcdb949a86cf6acaa",
+      "build_ms": {
+        "python": 8640.4,
+        "rust": 1939.3,
+        "blood": 1486.2
+      },
+      "render_ms": {
+        "python": 4556.7,
+        "rust": 4640.1,
+        "blood": 4567.2
+      },
+      "png_sha256": "3ef3be842989c3c5fc732b0f7a6feb23ce568faab8f4b0688ddea5b5df141586",
+      "png_dimensions": "2834x3779",
+      "checks": {
+        "fixture_commands": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "commands_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "project_bytes_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "verify_ok": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "render_diff": {
+          "rust_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_rust": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          }
+        }
+      },
+      "all_ok": true
+    },
+    "mount_st_helens": {
+      "project_name": "mount_st_helens_landnav.rgis",
+      "commands": 120,
+      "project_bytes": 15564003,
+      "project_sha256": "2dae79df31c3c373390eef40bd0e9a164b8e081a9a142cf902f73bdbb5cc287e",
+      "build_ms": {
+        "python": 6534.7,
+        "rust": 582.2,
+        "blood": 470.5
+      },
+      "render_ms": {
+        "python": 1342.2,
+        "rust": 1364.0,
+        "blood": 1335.8
+      },
+      "png_sha256": "be646ea9513578fe1c1ad7fd0bc8d3deed87fd31c8aec80f9ebb42ffeb9e473c",
+      "png_dimensions": "2834x3779",
+      "checks": {
+        "fixture_commands": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "commands_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "project_bytes_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "verify_ok": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "render_diff": {
+          "rust_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_rust": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          }
+        }
+      },
+      "all_ok": true
+    },
+    "niagara_escarpment": {
+      "project_name": "niagara_escarpment_landnav.rgis",
+      "commands": 124,
+      "project_bytes": 56554469,
+      "project_sha256": "712f9241e2794f36a95ad555d6e012950472e3b8157f1b5a840e119ff3276456",
+      "build_ms": {
+        "python": 8397.6,
+        "rust": 2577.2,
+        "blood": 2218.3
+      },
+      "render_ms": {
+        "python": 1416.9,
+        "rust": 1408.4,
+        "blood": 1419.6
+      },
+      "png_sha256": "89987e6d1298af50c9d7e3535f9439e3b9c6c81aab2d6acbadc94cb3b4ca4204",
+      "png_dimensions": "2834x3779",
+      "checks": {
+        "fixture_commands": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "commands_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "project_bytes_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "verify_ok": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "render_diff": {
+          "rust_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_rust": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          }
+        }
+      },
+      "all_ok": true
+    },
+    "petra": {
+      "project_name": "petra_landnav.rgis",
+      "commands": 127,
+      "project_bytes": 6484720,
+      "project_sha256": "ec900aa12b75dd5f5aae22f2aecd813589791f8a830b4e11e04329e653033b1b",
+      "build_ms": {
+        "python": 5719.3,
+        "rust": 465.8,
+        "blood": 415.6
+      },
+      "render_ms": {
+        "python": 804.2,
+        "rust": 797.0,
+        "blood": 800.6
+      },
+      "png_sha256": "4539c024cbe60d11a67a540ab2bc9c5d1e6245c664b04250dcddacd780058ccb",
+      "png_dimensions": "2834x3779",
+      "checks": {
+        "fixture_commands": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "commands_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "project_bytes_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "verify_ok": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "render_diff": {
+          "rust_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_rust": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          }
+        }
+      },
+      "all_ok": true
+    },
+    "rapa_nui": {
+      "project_name": "rapa_nui_landnav.rgis",
+      "commands": 119,
+      "project_bytes": 1429877,
+      "project_sha256": "4ecd0f5226cab6e6b1978e76109ca768c0b2505aca11e33d45f4bf082df73952",
+      "build_ms": {
+        "python": 5181.5,
+        "rust": 257.1,
+        "blood": 244.0
+      },
+      "render_ms": {
+        "python": 641.6,
+        "rust": 638.4,
+        "blood": 635.9
+      },
+      "png_sha256": "1dc0e97b2385f186d85cf5e6cbfeb6c6deb48dc39ebaa47f46fa90a3ad6a002d",
+      "png_dimensions": "2834x3779",
+      "checks": {
+        "fixture_commands": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "commands_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "project_bytes_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "verify_ok": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "render_diff": {
+          "rust_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_rust": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          }
+        }
+      },
+      "all_ok": true
+    },
+    "slade": {
+      "project_name": "slade_landnav.rgis",
+      "commands": 119,
+      "project_bytes": 91810687,
+      "project_sha256": "3f21b7678db27b4cbf59896863df448cd17e9f783f811e01bf045a74ab1d450b",
+      "build_ms": {
+        "python": 8641.6,
+        "rust": 2277.0,
+        "blood": 1733.4
+      },
+      "render_ms": {
+        "python": 1616.4,
+        "rust": 1598.1,
+        "blood": 1615.5
+      },
+      "png_sha256": "c1ebff9031dd98a2a8dab4f18723fca7cac9266f87045d741af062ca7d101129",
+      "png_dimensions": "2834x3779",
+      "checks": {
+        "fixture_commands": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "commands_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "project_bytes_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "verify_ok": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "render_diff": {
+          "rust_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_rust": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          }
+        }
+      },
+      "all_ok": true
+    },
+    "stone_mountain": {
+      "project_name": "stone_mountain_landnav.rgis",
+      "commands": 116,
+      "project_bytes": 20484925,
+      "project_sha256": "65b479dada17ece0e66f24f69d278f5849a133f71bf784faa35a67731dbd334d",
+      "build_ms": {
+        "python": 5948.1,
+        "rust": 743.0,
+        "blood": 621.1
+      },
+      "render_ms": {
+        "python": 1128.1,
+        "rust": 1125.0,
+        "blood": 1122.2
+      },
+      "png_sha256": "2ccbe545fe76a8cc3672316587b024b96556ed31c9c640be1fea0b1406e9e434",
+      "png_dimensions": "2834x3779",
+      "checks": {
+        "fixture_commands": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "commands_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "project_bytes_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "verify_ok": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "render_diff": {
+          "rust_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_rust": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          }
+        }
+      },
+      "all_ok": true
+    },
+    "table_mountain": {
+      "project_name": "table_mountain_landnav.rgis",
+      "commands": 127,
+      "project_bytes": 105277865,
+      "project_sha256": "c5830c64690173e0ec989ce018bc840f9dfd31f2c0d0099779f42d15b2a07bc6",
+      "build_ms": {
+        "python": 10151.6,
+        "rust": 4612.1,
+        "blood": 3998.8
+      },
+      "render_ms": {
+        "python": 1826.5,
+        "rust": 1813.7,
+        "blood": 1812.0
+      },
+      "png_sha256": "53a287c7c0218257b5561fefe0e293a25772a063e4d874727b63dca8b65f3fb9",
+      "png_dimensions": "2834x3779",
+      "checks": {
+        "fixture_commands": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "commands_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "project_bytes_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "verify_ok": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "render_diff": {
+          "rust_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_rust": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          }
+        }
+      },
+      "all_ok": true
+    },
+    "thingvellir": {
+      "project_name": "thingvellir_landnav.rgis",
+      "commands": 137,
+      "project_bytes": 1982758,
+      "project_sha256": "ff1926ef458f8d3a2ba1f7f8ae2914e3f21dc65ffd0bdab04713d3ab2ebdfe04",
+      "build_ms": {
+        "python": 6856.3,
+        "rust": 327.1,
+        "blood": 309.8
+      },
+      "render_ms": {
+        "python": 676.5,
+        "rust": 682.8,
+        "blood": 679.8
+      },
+      "png_sha256": "ead9d4fa4ec56b73108b38746e813c5e6f6b1feee9b828aba49f41e5591194dd",
+      "png_dimensions": "2834x3779",
+      "checks": {
+        "fixture_commands": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "commands_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "project_bytes_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "verify_ok": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "render_diff": {
+          "rust_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_rust": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          }
+        }
+      },
+      "all_ok": true
+    },
+    "uluru": {
+      "project_name": "uluru_landnav.rgis",
+      "commands": 109,
+      "project_bytes": 1964072,
+      "project_sha256": "91cee3f8b1a336048bd88a59237c59ff6015941760264118436cd2f9af8b58d7",
+      "build_ms": {
+        "python": 5219.9,
+        "rust": 271.9,
+        "blood": 256.2
+      },
+      "render_ms": {
+        "python": 618.0,
+        "rust": 617.0,
+        "blood": 621.5
+      },
+      "png_sha256": "a53ad91fc1e82653af6542ce2023395d50c66a6c4b6aa9bd232a6cc90ee31a7e",
+      "png_dimensions": "2834x3779",
+      "checks": {
+        "fixture_commands": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "commands_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "project_bytes_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "verify_ok": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "render_diff": {
+          "rust_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_rust": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          }
+        }
+      },
+      "all_ok": true
+    },
+    "white_sands": {
+      "project_name": "white_sands_landnav.rgis",
+      "commands": 98,
+      "project_bytes": 18689084,
+      "project_sha256": "07fa0bcc16c23ec8e71189c59ef9cf884a483efafd3129775ad3741149ab5245",
+      "build_ms": {
+        "python": 6117.1,
+        "rust": 660.6,
+        "blood": 542.9
+      },
+      "render_ms": {
+        "python": 826.0,
+        "rust": 825.2,
+        "blood": 836.3
+      },
+      "png_sha256": "15d751860de9e3e287598c1a6d6e0c609c0f244543ac05f4a59758ab70c0af27",
+      "png_dimensions": "2834x3779",
+      "checks": {
+        "fixture_commands": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "commands_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "project_bytes_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "verify_ok": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "render_diff": {
+          "rust_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_rust": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          }
+        }
+      },
+      "all_ok": true
+    },
+    "yosemite": {
+      "project_name": "yosemite_landnav.rgis",
+      "commands": 124,
+      "project_bytes": 46277962,
+      "project_sha256": "1a0b9305c3671314814da590899391af81d8567dcb6b06e1fe18aed3b9da93f4",
+      "build_ms": {
+        "python": 7375.7,
+        "rust": 1304.9,
+        "blood": 1024.0
+      },
+      "render_ms": {
+        "python": 1538.8,
+        "rust": 1505.5,
+        "blood": 1533.2
+      },
+      "png_sha256": "d7b18694b5148208679a7240bcf830ba4f76d00573757cbe69f4ee48a569bcb5",
+      "png_dimensions": "2834x3779",
+      "checks": {
+        "fixture_commands": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "commands_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "project_bytes_equal": {
+          "rust==python": true,
+          "blood==python": true,
+          "blood==rust": true
+        },
+        "verify_ok": {
+          "python": true,
+          "rust": true,
+          "blood": true
+        },
+        "render_diff": {
+          "rust_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_python": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          },
+          "blood_vs_rust": {
+            "ok": true,
+            "ae": 0,
+            "identical_bytes": true
+          }
+        }
+      },
+      "all_ok": true
+    }
+  }
+}

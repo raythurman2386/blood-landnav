@@ -164,3 +164,12 @@ Context timings:
   because it spawns the Rust binary separately for hydro/terrain/viewshed.
 - Export time is identical because both pipelines hand the project to the same `rustgis-cli`;
   it is included in the totals.
+
+## Three-way build comparison
+
+[`three_way_results.md`](three_way_results.md) and
+[`three_way_results.json`](three_way_results.json) record the 29-sheet comparison run by
+[`tools/map-run/three_way.py`](../tools/map-run/three_way.py): legacy Python, pure Rust, and
+Blood + rustgis-cli produced identical command streams, byte-identical `.rgis` projects, passing
+audits/structural diffs, and byte-identical 300 DPI layout PNGs on all 29 golden-fixture areas.
+Build time totals: Python 207.53 s, Rust 37.49 s, Blood 31.27 s (6.64x faster than Python).
