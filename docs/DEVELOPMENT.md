@@ -39,20 +39,20 @@ Blood 0.0.19 source/docs are at `/tmp/opencode/blood-src` (`docs/guide/`, `blood
 cd /mnt/development/blood-landnav
 blood pkg fetch
 blood check
-blood test .                         # 249/249 workspace tests (some cached)
+blood test .                         # 260/260 workspace tests (some cached)
 sh tools/verify_all.sh               # full local validation chain
 ```
 
-Lints (all 17 package names; run each `blood lint <name>`):
+Lints (all 18 package names; run each `blood lint <name>`):
 
 ```text
 landnav-geo  landnav-geo.wasm  landnav-raster  landnav-terrain  landnav-viewshed
 landnav-build  landnav-vector  landnav-osm  landnav-hydro  landnav-analysis
-landnav-prep  landnav-export  landnav-qa  landnav-verify  landnav-ingest
+landnav-prep  landnav-export  landnav-qa  landnav-verify  landnav-ingest  blood-gis
 landnav_kit  landnav-kit-wasm
 ```
 
-Both CI and `tools/verify_all.sh` list all 17 lint targets.
+Both CI and `tools/verify_all.sh` list all 18 lint targets.
 
 Builds:
 
@@ -74,8 +74,8 @@ point `parity/run_parity.js` at the fresh file).
 
 `.github/workflows/ci.yml` runs on push to `main`, pull requests and manual dispatch with
 Ubuntu, pinned Blood 0.0.19 and Clang/lld: `blood pkg fetch`, `blood check`, `blood test .`,
-the 17 lint targets (including `landnav-export`/`landnav-qa`/`landnav-prep`/
-`landnav-ingest`), the geo + kit WASM builds, the kit CLI build, CLI terrio parity, geodetic
+the 18 lint targets (including `landnav-export`/`landnav-qa`/`landnav-prep`/
+`landnav-ingest`/`blood-gis`), the geo + kit WASM builds, the kit CLI build, CLI terrio parity, geodetic
 parity (`node parity/run_parity.js`), and strict demo smoke (`node demo/smoke.js --strict`).
 
 `tools/verify_all.sh` locally adds the `landnav-maps`-dependent gates when
@@ -96,7 +96,7 @@ runs `node parity/accuracy_proj.js` and `node parity/declination_svg.js`. Set
 - Pure kernel packages (`landnav-geo`, `landnav-raster`, `landnav-terrain`,
   `landnav-viewshed`, `landnav-build`, `landnav-vector`, `landnav-osm`, `landnav-hydro`,
   `landnav-analysis`, `landnav-prep`, `landnav-export`, `landnav-qa`, `landnav-verify`,
-  `landnav-ingest`) remain `caps: []`, FFI-free, no runtime deps; `verify` is test-only.
+  `landnav-ingest`, `blood-gis`) remain `caps: []`, FFI-free, no runtime deps; `verify` is test-only.
 - `packages/landnav-kit` is the only native host with `[.Fs, .Stdio, .Env, .Process]`;
   keep parsers and conversions pure and tested. `.Process` is used only for host tools:
   `rustgis-cli` (non-dry-run `build`), `magick` (batch declination PNGs), and `curl` (live

@@ -30,6 +30,7 @@ only; features not present in the source are not documented as available.
 | [`WASM_SPIKE.md`](WASM_SPIKE.md) | WASM feasibility findings and ABI decisions (historical spike notes; current sizes in README/package docs) |
 | [`INTEGRATION_PLAN.md`](INTEGRATION_PLAN.md) | Proposed, unapplied additive viewer integration into `landnav-maps` |
 | [`OPENGEOS_COMPARISON.md`](OPENGEOS_COMPARISON.md) | OpenGeos ecosystem comparison, scientific-accuracy gaps, prioritized must-haves, licensing cautions and sources |
+| [`BLOOD_GIS_PLAN.md`](BLOOD_GIS_PLAN.md) | BloodGIS architecture, accuracy charter, licensing audit and phased roadmap for the pure-Blood GIS core |
 
 ## Package READMEs
 
@@ -47,6 +48,7 @@ only; features not present in the source are not documented as available.
 - [`packages/landnav-qa`](../packages/landnav-qa/README.md)
 - [`packages/landnav-verify`](../packages/landnav-verify/README.md)
 - [`packages/landnav-ingest`](../packages/landnav-ingest/README.md)
+- [`packages/blood-gis`](../packages/blood-gis/README.md)
 - [`packages/landnav-kit`](../packages/landnav-kit/README.md)
 - [`packages/landnav-kit-wasm`](../packages/landnav-kit-wasm/README.md)
 

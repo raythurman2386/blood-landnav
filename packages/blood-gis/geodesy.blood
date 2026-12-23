@@ -1,0 +1,157 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Ellipsoidal geodesic length (Vincenty 1975 inverse on WGS 84) and antimeridian-safe
+/// spherical polygon area (Chamberlain & Duquette 2007) on the WGS 84 authalic sphere.
+///
+/// Citations:
+/// - T. Vincenty, "Direct and Inverse Solutions of Geodesics on the Ellipsoid with
+///   Application of Nested Equations", Survey Review 23(176), 1975, 88-93.
+/// - R. G. Chamberlain & W. H. Duquette, "Some Algorithms for Polygons on a Sphere",
+///   JPL Memorandum, 2007 (spherical excess line-integral form).
+namespace blood_gis
+
+pub const WGS84_A_M: f64 = 6378137.0
+pub const WGS84_F: f64 = 1.0 / 298.257223563
+pub const WGS84_B_M: f64 = 6356752.314245179
+/// Mean Earth radius used by `landnav-geo` / `map-core.js` spherical helpers.
+pub const EARTH_MEAN_RADIUS_M: f64 = 6371008.8
+/// WGS 84 authalic sphere radius (equal-area sphere for the WGS 84 ellipsoid).
+pub const WGS84_AUTHALIC_RADIUS_M: f64 = 6371007.1809
+pub const PI: f64 = 3.141_592_653_589_793
+pub const DEG_TO_RAD: f64 = PI / 180.0
+pub const RAD_TO_DEG: f64 = 180.0 / PI
+
+/// Result of a geodesic inverse solution (WGS 84 ellipsoid).
+pub struct GeodesicInverse {
+    pub distance_m: f64
+    pub azimuth1_deg: f64
+    pub azimuth2_deg: f64
+}
+
+fn wrap_rad(x: f64) -> f64 {
+    let two_pi: f64 = 2.0 * PI
+    let v: f64 = x % two_pi
+    if v > PI { return v - two_pi }
+    if v < -PI { return v + two_pi }
+    v
+}
+
+fn az_deg(y: f64, x: f64) -> f64 {
+    let d: f64 = std.f64.atan2(y, x) * RAD_TO_DEG
+    let n: f64 = d % 360.0
+    if n < 0.0 { n + 360.0 } else { n }
+}
+
+/// Vincenty inverse solution on the WGS 84 ellipsoid for two lon/lat points (degrees).
+/// Antimeridian-safe: longitude differences are wrapped to (-180, 180]. Fails explicitly
+/// for coincident points where the algorithm cannot define azimuths in its iterative loop
+/// only if non-convergent; coincident points return distance 0 with azimuth 0, and near
+/// antipodal points fail with [[GisError.AntipodalOrNonConvergent]] instead of returning a
+/// low-quality guess. Accuracy is ~0.5 mm for non-antipodal pairs (Vincenty 1975).
+pub fn vincenty_inverse(lon1_deg: f64, lat1_deg: f64, lon2_deg: f64, lat2_deg: f64) -> GeodesicInverse fails { GisError } {
+    if !std.f64.is_finite(lon1_deg) || !std.f64.is_finite(lat1_deg)
+        || !std.f64.is_finite(lon2_deg) || !std.f64.is_finite(lat2_deg) {
+        fail GisError.NonFinite
+    }
+    if std.f64.abs(lat1_deg) > 90.0 || std.f64.abs(lat2_deg) > 90.0
+        || std.f64.abs(lon1_deg) > 180.0 || std.f64.abs(lon2_deg) > 180.0 {
+        fail GisError.OutOfRange
+    }
+    let phi1: f64 = lat1_deg * DEG_TO_RAD
+    let phi2: f64 = lat2_deg * DEG_TO_RAD
+    let l_rad: f64 = wrap_rad((lon2_deg - lon1_deg) * DEG_TO_RAD)
+    if phi1 == phi2 && l_rad == 0.0 {
+        return GeodesicInverse { distance_m: 0.0, azimuth1_deg: 0.0, azimuth2_deg: 0.0 }
+    }
+    let a: f64 = WGS84_A_M
+    let b: f64 = WGS84_B_M
+    let f: f64 = (a - b) / a
+    let tan_u1: f64 = (1.0 - f) * std.f64.tan(phi1)
+    let tan_u2: f64 = (1.0 - f) * std.f64.tan(phi2)
+    let cos_u1: f64 = 1.0 / std.f64.sqrt(1.0 + tan_u1 * tan_u1)
+    let sin_u1: f64 = tan_u1 * cos_u1
+    let cos_u2: f64 = 1.0 / std.f64.sqrt(1.0 + tan_u2 * tan_u2)
+    let sin_u2: f64 = tan_u2 * cos_u2
+
+    let mut_lambda: f64 = l_rad
+    let lambda_prev: f64 = l_rad
+    let sin_sigma: f64 = 0.0
+    let cos_sigma: f64 = 0.0
+    let sigma: f64 = 0.0
+    let sin_alpha: f64 = 0.0
+    let cos_sq_alpha: f64 = 0.0
+    let cos2_sigma_m: f64 = 0.0
+    let converged: bool = false
+    let it: u64 = 0u64
+    while it < 200u64 {
+        let sin_lambda: f64 = std.f64.sin(mut_lambda)
+        let cos_lambda: f64 = std.f64.cos(mut_lambda)
+        let t1: f64 = cos_u2 * sin_lambda
+        let t2: f64 = cos_u1 * sin_u2 - sin_u1 * cos_u2 * cos_lambda
+        sin_sigma = std.f64.sqrt(t1 * t1 + t2 * t2)
+        if sin_sigma == 0.0 {
+            if std.f64.cos(mut_lambda) > 0.0 {
+                return GeodesicInverse { distance_m: 0.0, azimuth1_deg: 0.0, azimuth2_deg: 0.0 }
+            }
+            fail GisError.AntipodalOrNonConvergent
+        }
+        cos_sigma = sin_u1 * sin_u2 + cos_u1 * cos_u2 * cos_lambda
+        sigma = std.f64.atan2(sin_sigma, cos_sigma)
+        sin_alpha = cos_u1 * cos_u2 * sin_lambda / sin_sigma
+        cos_sq_alpha = 1.0 - sin_alpha * sin_alpha
+        if cos_sq_alpha == 0.0 {
+            cos2_sigma_m = 0.0
+        } else {
+            cos2_sigma_m = cos_sigma - 2.0 * sin_u1 * sin_u2 / cos_sq_alpha
+        }
+        let c: f64 = f / 16.0 * cos_sq_alpha * (4.0 + f * (4.0 - 3.0 * cos_sq_alpha))
+        lambda_prev = mut_lambda
+        mut_lambda = l_rad + (1.0 - c) * f * sin_alpha
+            * (sigma + c * sin_sigma * (cos2_sigma_m + c * cos_sigma * (-1.0 + 2.0 * cos2_sigma_m * cos2_sigma_m)))
+        if std.f64.abs(mut_lambda - lambda_prev) <= 1.0e-12 {
+            converged = true
+            break
+        }
+        it += 1u64
+    }
+    if !converged { fail GisError.AntipodalOrNonConvergent }
+    let u_sq: f64 = cos_sq_alpha * (a * a - b * b) / (b * b)
+    let big_a: f64 = 1.0 + u_sq / 16384.0 * (4096.0 + u_sq * (-768.0 + u_sq * (320.0 - 175.0 * u_sq)))
+    let big_b: f64 = u_sq / 1024.0 * (256.0 + u_sq * (-128.0 + u_sq * (74.0 - 47.0 * u_sq)))
+    let c2m2: f64 = cos2_sigma_m * cos2_sigma_m
+    let delta_sigma: f64 = big_b * sin_sigma * (cos2_sigma_m + big_b / 4.0
+        * (cos_sigma * (-1.0 + 2.0 * c2m2)
+            - big_b / 6.0 * cos2_sigma_m * (-3.0 + 4.0 * sin_sigma * sin_sigma) * (-3.0 + 4.0 * c2m2)))
+    let distance: f64 = b * big_a * (sigma - delta_sigma)
+    let sin_lambda: f64 = std.f64.sin(mut_lambda)
+    let cos_lambda: f64 = std.f64.cos(mut_lambda)
+    let az1: f64 = az_deg(cos_u2 * sin_lambda, cos_u1 * sin_u2 - sin_u1 * cos_u2 * cos_lambda)
+    let az2: f64 = az_deg(cos_u1 * sin_lambda, -sin_u1 * cos_u2 + cos_u1 * sin_u2 * cos_lambda)
+    GeodesicInverse { distance_m: distance, azimuth1_deg: az1, azimuth2_deg: az2 }
+}
+
+/// Spherical polygon area (m^2) via the Chamberlain-Duquette line integral on a sphere of
+/// radius `radius_m`. Points are `(x=longitude, y=latitude)` in degrees; longitude steps
+/// are wrapped to (-180, 180] so antimeridian-crossing rings are handled correctly.
+/// Self-intersecting rings are undefined; holes are subtracted by the caller.
+pub fn spherical_ring_area_m2(ring: Vec<Point>, radius_m: f64) -> f64 {
+    let n: u64 = ring.len()
+    if n < 3u64 { return 0.0 }
+    let sum: f64 = 0.0
+    let i: u64 = 0u64
+    while i < n {
+        let p1 = ring[i]
+        let p2 = ring[(i + 1u64) % n]
+        let lat1: f64 = p1.y * DEG_TO_RAD
+        let lat2: f64 = p2.y * DEG_TO_RAD
+        let dlon: f64 = wrap_rad((p2.x - p1.x) * DEG_TO_RAD)
+        sum = sum + dlon * (2.0 + std.f64.sin(lat1) + std.f64.sin(lat2))
+        i += 1u64
+    }
+    std.f64.abs(sum) * radius_m * radius_m / 2.0
+}
+
+/// Spherical polygon area (m^2) using the mean Earth radius (Chamberlain-Duquette).
+pub fn spherical_ring_area_mean_m2(ring: Vec<Point>) -> f64 {
+    spherical_ring_area_m2(ring, EARTH_MEAN_RADIUS_M)
+}

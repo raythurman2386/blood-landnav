@@ -1,0 +1,13 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// `blood-gis`: pure-Blood GIS core foundation (CRS/vertical metadata, geometry,
+/// geodesic measures, validation and a deterministic project/layer/feature model).
+///
+/// Pure (`caps: []`), no FFI, no runtime dependencies. Hosts own all I/O.
+Package {
+    name: "blood-gis"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

@@ -1,7 +1,7 @@
 # AGENTS.md — Blood LandNav Field Kit
 
 Workspace project (`workspace.blood`) with a pure-Blood geospatial kernel, native CLI host,
-C-ABI WASM adapters, parity fixtures, and an offline browser demo. Current tree: **249
+C-ABI WASM adapters, parity fixtures, and an offline browser demo. Current tree: **260
 workspace tests**, all lints clean, `tools/verify_all.sh` passing.
 
 ## First rules
@@ -11,7 +11,7 @@ workspace tests**, all lints clean, `tools/verify_all.sh` passing.
     `packages/landnav-viewshed`, `packages/landnav-build`, `packages/landnav-vector`,
     `packages/landnav-osm`, `packages/landnav-hydro`, `packages/landnav-analysis`,
     `packages/landnav-prep`, `packages/landnav-export`, `packages/landnav-qa`,
-    `packages/landnav-verify`, `packages/landnav-ingest`: `caps: []`, no FFI, no runtime
+    `packages/landnav-verify`, `packages/landnav-ingest`, `packages/blood-gis`: `caps: []`, no FFI, no runtime
     dependencies; `verify` is test-only (`test_deps`).
   - `packages/landnav-kit`: the only native host with `[.Fs, .Stdio, .Env, .Process]`; keep
     parsing/conversion helpers pure and tested. `Process` is used only for host tools:
@@ -48,7 +48,7 @@ Blood 0.0.19 source/docs: `/tmp/opencode/blood-src` (`docs/guide/`, `blood guide
 ```sh
 blood pkg fetch
 blood check
-blood test .          # 249 tests across all members (some cached)
+blood test .          # 260 tests across all members (some cached)
 blood lint landnav-geo
 blood lint landnav-geo.wasm
 blood lint landnav-raster
@@ -64,11 +64,12 @@ blood lint landnav-qa
 blood lint landnav-prep
 blood lint landnav-verify
 blood lint landnav-ingest
+blood lint blood-gis
 blood lint landnav_kit
 blood lint landnav-kit-wasm
 ```
 
-Both `tools/verify_all.sh` and `.github/workflows/ci.yml` lint all 17 targets above.
+Both `tools/verify_all.sh` and `.github/workflows/ci.yml` lint all 18 targets above.
 
 Builds:
 
@@ -90,7 +91,7 @@ runs `parity/build_commands.py`, `tools/verify/parity.py`, `parity/contours.py`,
 `parity/run_parity.js`, `parity/accuracy_proj.js` and `parity/declination_svg.js`.
 `LANDNAV_VERIFY_SKIP_SLOW=1` skips QA parity and the field-pack export section. CI
 (`.github/workflows/ci.yml`) runs
-check/test/17 lints/both WASM + CLI builds/CLI terrio parity/geodetic parity/strict demo
+check/test/18 lints/both WASM + CLI builds/CLI terrio parity/geodetic parity/strict demo
 smoke; it has no `landnav-maps` checkout.
 
 ## Package notes
@@ -225,6 +226,14 @@ smoke; it has no `landnav-maps` checkout.
   `landnav_ingest_tests.blood` (7 tests). CLI host `data_cli.blood` wires `materialize`,
   `fetch-arcgis` (curl) and `census-grid` (curl/zip extraction/cache reuse); see
   `packages/landnav-ingest/README.md`.
+- **`packages/blood-gis`**: pure-Blood BloodGIS core foundation (`blood_gis`; `caps: []`, no
+  runtime deps, tests 11). Explicit horizontal/vertical CRS descriptors and no-fallback
+  equality checks, ordered strict JSON DOM/serializer, Point/LineString/Polygon(holes)
+  validation with self-intersection/hole/bounds checks, planar measures (projected CRS only),
+  Vincenty (1975) WGS 84 geodesic length, antimeridian-safe Chamberlain-Duquette spherical
+  area (mean/authalic radius), deterministic GeoJSON, project/layer/feature schema with
+  provenance/license validation, deterministic save/parse/validate, attribute filters and
+  bbox selection. Plan/accuracy charter/licensing audit: `docs/BLOOD_GIS_PLAN.md`.
 - **`packages/landnav-kit`**: CLI host files `args.blood`, `transform.blood`, `report.blood`,
   `prep.blood`, `osm_cli.blood`, `verify_cli.blood`, `prepare_cli.blood`,
   `export_cli.blood`, `field_cli.blood`, `qa_cli.blood`, `data_cli.blood`, `geo_audit.blood`,
@@ -288,7 +297,7 @@ smoke; it has no `landnav-maps` checkout.
 - Index: `docs/README.md`; architecture: `docs/ARCHITECTURE.md`; CLI: `docs/CLI.md`;
   parity/testing: `docs/PARITY.md`; development: `docs/DEVELOPMENT.md`; assets:
   `docs/ASSETS.md`; subsystem pages `GEODETIC.md`, `RASTER.md`, `TERRAIN.md`,
-  `OSM_VECTOR.md`, `EXPORT.md`, `QA.md`, `PREP.md`, `BUILD_COMMANDS.md`, `VERIFY.md`,
+  `OSM_VECTOR.md`, `EXPORT.md`, `QA.md`, `PREP.md`, `BUILD_COMMANDS.md`, `VERIFY.md`, `BLOOD_GIS_PLAN.md`,
   `WASM_SPIKE.md`, `INTEGRATION_PLAN.md`.
 - Every package has a README (purpose, API/types, CLI, boundary, tests, parity, limits).
 - Assets in `assets/` (banner/logo/social-preview) are documented in `docs/ASSETS.md` and
@@ -332,7 +341,7 @@ smoke; it has no `landnav-maps` checkout.
   `dem.rs` (8 KiB) and terrio default (64 KiB) budgets; direct 455 MB single-stream fetch hit
   the 300 s curl timeout at ~1.3 MB/s; raw tiles remain uncommitted and `parity/live_dem.py`
   validates on demand (skips by default).
-- Workspace: `blood check`, `blood test .` (**249/249**), all package lints, native CLI +
+- Workspace: `blood check`, `blood test .` (**260/260**), all package lints, native CLI +
   both WASM builds, strict demo smoke, CLI/WASM terrio parity and
   `tools/verify_all.sh` pass end to end on this environment (including optional maps gates;
   full default run ~4 minutes local (231 s measured); `LANDNAV_VERIFY_SKIP_SLOW=1` skips QA parity and the

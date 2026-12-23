@@ -10,7 +10,7 @@ harness details.
 
 ## Test suite
 
-`blood test .` at the workspace root currently reports **249** tests passed, 0 failed. Breakdown
+`blood test .` at the workspace root currently reports **260** tests passed, 0 failed. Breakdown
 by workspace member/package:
 
 | Package | Test files | Count |
@@ -29,21 +29,22 @@ by workspace member/package:
 | `landnav-qa` | `landnav_qa_tests` | 10 |
 | `landnav-verify` | `landnav_verify_tests` | 12 |
 | `landnav-ingest` | `landnav_ingest_tests` | 7 |
+| `blood-gis` | `blood_gis_tests` | 11 |
 | `landnav-kit` | `kit_tests`, `prep_tests`, `osm_cli_tests`, `prepare_cli_tests`, `data_cli_tests`, `geo_audit_tests` | 32 |
 | `landnav-kit-wasm` | `landnav_kit_wasm_tests` | 4 |
-| **Total** | | **249** |
+| **Total** | | **260** |
 
 Blood may execute a subset fresh and report the rest cached depending on the store; the
-reported pass count is 249/249. Lints for all 17 package names (including `landnav-geo.wasm`,
-`landnav-prep`, `landnav-export`, `landnav-qa` and `landnav-ingest`) report 0 findings.
-`blood check` is clean; both CI and `tools/verify_all.sh` lint all 17 targets.
+reported pass count is 260/260. Lints for all 18 package names (including `landnav-geo.wasm`,
+`landnav-prep`, `landnav-export`, `landnav-qa`, `landnav-ingest` and `blood-gis`) report 0 findings.
+`blood check` is clean; both CI and `tools/verify_all.sh` lint all 18 targets.
 
 ## Validation gates
 
 | Gate | Command | Current result / evidence |
 |---|---|---|
-| Workspace check/tests | `blood check`; `blood test .` | clean; 249/249 pass |
-| Package lints | `blood lint <17 package names>` | 0 findings; both CI and `tools/verify_all.sh` lint all 17 targets |
+| Workspace check/tests | `blood check`; `blood test .` | clean; 260/260 pass |
+| Package lints | `blood lint <18 package names>` | 0 findings; both CI and `tools/verify_all.sh` lint all 18 targets |
 | Native/WASM builds | see [`DEVELOPMENT.md`](DEVELOPMENT.md) | CLI builds; `landnav_geo.wasm` 186,930 B, 28 `lg_*` exports, 0 imports; `demo/landnav_kit.wasm` 341,599 B, 10 `lk_*` exports, 0 imports |
 | Terrio CLI parity | `python3 tools/terrio-parity/compare.py run --cmd "<kit> {subcommand} {args} {input} {output}" ...` | **45/45** cases pass; 7 inputs; includes 4 viewshed cases (`--md 120` crop), 10 aspect fixtures bit-identical |
 | WASM demo smoke/parity | `node demo/smoke.js --strict` | **45/45** cases pass; glue checks (`info`/`parseTiff`, `-1`, `-2`) pass |
@@ -179,10 +180,10 @@ gates because they need read-only `landnav-maps` data or precomputed expectation
 checkout) runs:
 
 1. `blood pkg fetch`, `blood check`, `blood test .`
-2. lints for all 17 package names (`landnav-geo`, `landnav-geo.wasm`, `landnav-raster`,
+2. lints for all 18 package names (`landnav-geo`, `landnav-geo.wasm`, `landnav-raster`,
    `landnav-terrain`, `landnav-viewshed`, `landnav-build`, `landnav-vector`, `landnav-osm`,
    `landnav-hydro`, `landnav-analysis`, `landnav-verify`, `landnav-export`, `landnav-qa`,
-   `landnav-prep`, `landnav-ingest`, `landnav_kit`, `landnav-kit-wasm`)
+   `landnav-prep`, `landnav-ingest`, `blood-gis`, `landnav_kit`, `landnav-kit-wasm`)
 3. builds `landnav_geo.wasm`, `demo/landnav_kit.wasm` (to `demo/`), and `landnav-kit` CLI
 4. native CLI terrio parity (`compare.py run`)
 5. `node parity/run_parity.js`
@@ -195,7 +196,7 @@ checkout) runs:
 gates (the last two include the slow QA + field-pack sections skipped by
 `LANDNAV_VERIFY_SKIP_SLOW=1`); it also runs `node parity/accuracy_proj.js` and
 `node parity/declination_svg.js` (both skip cleanly when their external requirements are
-absent), builds into `$LANDNAV_VERIFY_TMP` instead of the tree, lints all 17 targets as
+absent), builds into `$LANDNAV_VERIFY_TMP` instead of the tree, lints all 18 targets as
 above, and does not pass `--all-configs` to build parity. Neither CI nor `verify_all` runs
 the manual `tools/map-run` acceptance harness or the `bench/*` drivers.
 

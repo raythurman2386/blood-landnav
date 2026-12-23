@@ -54,9 +54,10 @@ its Python-compatible formatting rules differ from the build package's JSON modu
 | `landnav-qa` | `packages/landnav-qa` | `[]` | none | 10 |
 | `landnav-verify` | `packages/landnav-verify` | `[]` | none | 12 |
 | `landnav-ingest` | `packages/landnav-ingest` | `[]` | none | 7 |
+| `blood-gis` | `packages/blood-gis` | `[]` | none | 11 |
 | `landnav-kit` (`landnav_kit`) | `packages/landnav-kit` | `[.Fs, .Stdio, .Env, .Process]` | none | 32 |
 | `landnav-kit-wasm` | `packages/landnav-kit-wasm` | `[]` | `Ffi { symbols: ["lk_*"] }` | 4 |
-| **Total** | | | | **249** |
+| **Total** | | | | **260** |
 
 All pure packages list `verify` only as a `test_deps` entry (`source: .Blood`); there are no
 runtime dependencies. `bench/native` is a workspace member for benchmarking only.
@@ -64,7 +65,7 @@ runtime dependencies. `bench/native` is a workspace member for benchmarking only
 ## I/O ownership and boundaries
 
 - **Pure kernel** (`landnav-geo`, `raster`, `terrain`, `viewshed`, `build`, `vector`, `osm`,
-  `hydro`, `analysis`, `prep`, `export`, `qa`, `verify`, `ingest`): functions take owned
+  `hydro`, `analysis`, `prep`, `export`, `qa`, `verify`, `ingest`, `blood-gis`): functions take owned
   values and/or byte slices and return values or byte vectors. No file paths are opened, no
   network calls are made, no process environment is read.
   - The `landnav-osm` URL/tile/Overpass planners return strings/plans; they never fetch.

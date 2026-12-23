@@ -69,6 +69,7 @@ jobs:
           blood lint landnav-qa
           blood lint landnav-prep
           blood lint landnav-ingest
+          blood lint blood-gis
           blood lint landnav_kit
           blood lint landnav-kit-wasm
 

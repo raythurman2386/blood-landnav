@@ -1,0 +1,401 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Behavior and reference-value tests for the pure-Blood BloodGIS core foundation.
+namespace blood_gis
+
+priv fn near(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+priv fn sample_provenance() -> Provenance {
+    provenance("test-source", "https://example.org/source", "CC0-1.0",
+        "Example Data Authors", "2026-01-01", "sha256:abc", "blood-gis test fixture")
+}
+
+priv fn utm17n() -> Crs {
+    projected_crs("EPSG", 32617u32, "WGS 84 / UTM zone 17N", "WGS84")
+}
+
+priv fn square_ring(minx: f64, miny: f64, maxx: f64, maxy: f64) -> Vec<Point> {
+    [point(minx, miny), point(maxx, miny), point(maxx, maxy), point(minx, maxy), point(minx, miny)]
+}
+
+priv fn sample_polygon_layer() -> Layer {
+    let ext: Vec<Point> = square_ring(-1.0, -1.0, 1.0, 1.0)
+    let hole: Vec<Point> = square_ring(-0.25, -0.25, 0.25, 0.25)
+    let line: Vec<Point> = [point(-1.0, 0.0), point(0.0, 1.0), point(1.0, 0.0)]
+    let fields: Vec<Field> = [
+        field("name", .String, false, "feature name"),
+        field("pop", .Integer, true, "population"),
+        field("weight", .Float, true, "weight"),
+        field("active", .Boolean, true, "active flag"),
+    ]
+    let features: Vec<Feature> = [
+        Feature {
+            id: "a".clone(),
+            geometry: .Polygon(ext.clone(), [hole.clone()]),
+            attributes: [Attr { name: "name".clone(), value: attr_str("Alpha") },
+                Attr { name: "pop".clone(), value: attr_int(100) },
+                Attr { name: "weight".clone(), value: attr_float(1.5) },
+                Attr { name: "active".clone(), value: attr_bool(true) }],
+        },
+        Feature {
+            id: "b".clone(),
+            geometry: .LineString(line),
+            attributes: [Attr { name: "name".clone(), value: attr_str("Beta") },
+                Attr { name: "pop".clone(), value: attr_null() },
+                Attr { name: "weight".clone(), value: attr_float(2.5) },
+                Attr { name: "active".clone(), value: attr_bool(false) }],
+        },
+        Feature {
+            id: "c".clone(),
+            geometry: .Point(point(0.5, 0.5)),
+            attributes: [Attr { name: "name".clone(), value: attr_str("Alpha Extended") },
+                Attr { name: "pop".clone(), value: attr_int(200) },
+                Attr { name: "weight".clone(), value: attr_float(3.5) }],
+        },
+        Feature {
+            id: "d".clone(),
+            geometry: .Point(point(-0.75, 0.25)),
+            attributes: [Attr { name: "name".clone(), value: attr_str("Gamma") },
+                Attr { name: "pop".clone(), value: attr_int(50) },
+                Attr { name: "weight".clone(), value: attr_float(0.5) },
+                Attr { name: "active".clone(), value: attr_bool(false) }],
+        },
+    ]
+    Layer {
+        name: "parcels".clone(),
+        description: "test parcel layer".clone(),
+        crs: wgs84_crs(),
+        provenance: sample_provenance(),
+        fields,
+        features,
+    }
+}
+
+priv fn sample_project() -> Project {
+    let layer: Layer = sample_polygon_layer()
+    Project {
+        name: "demo".clone(),
+        title: "BloodGIS Demo Project".clone(),
+        description: "round-trip fixture".clone(),
+        crs: wgs84_crs(),
+        provenance: sample_provenance(),
+        layers: [layer],
+    }
+}
+
+// ------------------------------------------------------------------ CRS
+
+test "crs descriptors require explicit horizontal and vertical metadata" {
+    let w = wgs84_crs()
+    validate_crs(w.clone())?
+    assert is_wgs84_geographic(w.clone())
+    assert is_geographic(w.clone())
+    assert vertical_crs_eq(w.vertical.clone(), wgs84_ellipsoidal_vertical())
+    let u = utm17n()
+    validate_crs(u.clone())?
+    assert !is_geographic(u.clone())
+    assert u.vertical.kind is .Unknown
+    // Deterministic CRS JSON round-trip.
+    let text = json_stringify(crs_to_json(w.clone()))
+    let back = crs_from_json(parse_json(text.clone())?)?
+    assert crs_eq(w.clone(), back)
+    assert json_stringify(crs_to_json(back)) == text
+    assert text.starts_with("{\"horizontal\":{\"authority\":\"EPSG\",\"code\":4326,")
+    // Orthometric vertical CRS must name a geoid model; no implicit EGM/NAVD88 fallback.
+    let bad_v = VerticalCrs {
+        authority: "EPSG".clone(), code: 5703u32, name: "NAVD88 height".clone(),
+        kind: .Orthometric, datum: "NAVD88".clone(), geoid_model: "".clone(),
+    }
+    let refused = try { validate_vertical_crs(bad_v.clone())?; false } catch { GisError.InvalidCrs(_) => true, _ => ? }
+    assert refused
+    let good_v = VerticalCrs {
+        authority: "EPSG".clone(), code: 5703u32, name: "NAVD88 height".clone(),
+        kind: .Orthometric, datum: "NAVD88".clone(), geoid_model: "GEOID18".clone(),
+    }
+    validate_vertical_crs(good_v)?
+    let ok_unknown = unknown_vertical("not specified")
+    validate_vertical_crs(ok_unknown)?
+    // Horizontal mismatch is explicit; vertical/geoid mismatch is distinct.
+    assert try { require_same_crs(w.clone(), u.clone())?; false } catch { GisError.CrsMismatch => true, _ => ? }
+    let h_mismatch = try { require_same_horizontal(w.clone(), u.clone())?; false } catch { GisError.CrsMismatch => true, _ => ? }
+    assert h_mismatch
+    let v_mismatch_proj = Crs { horizontal: u.horizontal.clone(), vertical: good_v.clone() }
+    let v_diff = Crs { horizontal: u.horizontal.clone(), vertical: good_v.clone() }
+    validate_crs(v_mismatch_proj.clone())?
+    validate_crs(v_diff.clone())?
+    require_same_crs(v_mismatch_proj.clone(), v_diff)?
+    let w_orth = Crs { horizontal: w.horizontal.clone(), vertical: good_v.clone() }
+    let vm = try { require_same_crs(w.clone(), w_orth)?; false } catch { GisError.VerticalDatumMismatch => true, _ => ? }
+    assert vm
+    // Invalid axis/unit combinations are refused instead of guessed.
+    let bad_h = horizontal_crs("EPSG", 4326u32, "WGS 84", .Geographic, "metre", "longitude", "latitude", "WGS84")
+    assert try { validate_horizontal_crs(bad_h)?; false } catch { GisError.InvalidCrs(_) => true, _ => ? }
+}
+
+test "json parser and serializer are strict and deterministic" {
+    let v = parse_json("{\"b\": [1, 2.5, \"x\", true, null], \"a\": {\"k\": \"\\u0041\"}}")?
+    assert json_stringify(v) == "{\"b\":[1,2.5,\"x\",true,null],\"a\":{\"k\":\"A\"}}"
+    assert jval_eq(jstr("é"), JVal.Str("é".clone()))
+    let dup = parse_json("{\"a\":1,\"a\":2}")?
+    assert (jget_f64(dup.clone(), "a") ?? 0.0) == 2.0
+    assert json_stringify(dup) == "{\"a\":2}"
+    assert try { parse_json("{\"a\":}")?; false } catch { GisError.InvalidJson => true, _ => ? }
+    assert try { parse_json("1 2")?; false } catch { GisError.InvalidJson => true, _ => ? }
+    assert try { parse_json("\"\\ud800\"")?; false } catch { GisError.InvalidJson => true, _ => ? }
+    assert json_stringify(JVal.Float(1.0)) == "1.0"
+    assert json_stringify(JVal.Float(-0.0)) == "0.0"
+    assert json_stringify(JVal.Str("a\n\"b\"")) == "\"a\\n\\\"b\\\"\""
+    assert jval_eq(JVal.Int(1), JVal.Float(1.0))
+}
+
+// ------------------------------------------------------------------ geometry validation
+
+test "coordinate and geometry validation catches explicit failure modes" {
+    let w = wgs84_crs()
+    validate_geometry(.Point(point(-83.5, 37.8)), w.clone())?
+    assert try { validate_geometry(.Point(point(181.0, 0.0)), w.clone())?; false } catch { GisError.OutOfRange => true, _ => ? }
+    assert try { validate_geometry(.Point(point(0.0, std.f64.NAN)), w.clone())?; false } catch { GisError.NonFinite => true, _ => ? }
+    let u = utm17n()
+    validate_geometry(.Point(point(271500.0, 4193500.0)), u.clone())?
+    assert try { validate_geometry(.LineString([point(0.0, 0.0)]), w.clone())?; false } catch { GisError.TooFewPoints => true, _ => ? }
+    // Self-intersecting open polyline (bow).
+    let bow_line: Vec<Point> = [point(0.0, 0.0), point(2.0, 2.0), point(0.0, 2.0), point(2.0, 0.0)]
+    assert try { validate_geometry(.LineString(bow_line), w.clone())?; false } catch { GisError.SelfIntersection => true, _ => ? }
+    // Unclosed ring.
+    let open: Vec<Point> = [point(0.0, 0.0), point(1.0, 0.0), point(1.0, 1.0)]
+    assert try { validate_geometry(.Polygon(open, Vec.new<Vec<Point>>()), w.clone())?; false } catch { GisError.RingNotClosed => true, _ => ? }
+    // Bow-tie exterior.
+    let bowtie: Vec<Point> = [point(0.0, 0.0), point(1.0, 1.0), point(1.0, 0.0), point(0.0, 1.0), point(0.0, 0.0)]
+    assert try { validate_geometry(.Polygon(bowtie, Vec.new<Vec<Point>>()), w.clone())?; false } catch { GisError.SelfIntersection => true, _ => ? }
+    // Hole outside / crossing exterior.
+    let ext: Vec<Point> = square_ring(0.0, 0.0, 2.0, 2.0)
+    let outside: Vec<Point> = square_ring(3.0, 3.0, 4.0, 4.0)
+    assert try { validate_geometry(.Polygon(ext.clone(), [outside]), w.clone())?; false } catch { GisError.HoleOutsideExterior => true, _ => ? }
+    let inside: Vec<Point> = square_ring(0.5, 0.5, 1.5, 1.5)
+    validate_geometry(.Polygon(ext, [inside]), w)?
+}
+
+// ------------------------------------------------------------------ planar measures
+
+test "planar length and area match analytic values and reject geographic CRS" {
+    let u = utm17n()
+    let line: Geometry = .LineString([point(0.0, 0.0), point(3.0, 4.0)])
+    assert near(planar_length(line, u.clone())?, 5.0, 1e-12)
+    let ring: Vec<Point> = square_ring(0.0, 0.0, 10.0, 5.0)
+    assert near(planar_ring_area(ring.clone()), 50.0, 1e-12)
+    assert near(planar_area(.Polygon(ring.clone(), Vec.new<Vec<Point>>()), u.clone())?, 50.0, 1e-12)
+    assert near(planar_length(.Polygon(ring.clone(), Vec.new<Vec<Point>>()), u.clone())?, 30.0, 1e-12)
+    let hole: Vec<Point> = square_ring(1.0, 1.0, 3.0, 3.0)
+    let with_hole: Geometry = .Polygon(ring, [hole])
+    assert near(planar_area(with_hole.clone(), u.clone())?, 46.0, 1e-12)
+    assert near(planar_length(with_hole, u.clone())?, 38.0, 1e-12)
+    assert near(planar_length(.Point(point(1.0, 2.0)), u.clone())?, 0.0, 1e-12)
+    // Geographic degrees are not silently treated as metres.
+    assert try { planar_length(line.clone(), wgs84_crs())?; false } catch { GisError.PlanarMeasurementOnGeographic => true, _ => ? }
+    assert try { planar_area(.Polygon(square_ring(0.0, 0.0, 1.0, 1.0), Vec.new<Vec<Point>>()), wgs84_crs())?; false } catch { GisError.PlanarMeasurementOnGeographic => true, _ => ? }
+}
+
+// ------------------------------------------------------------------ geodesic measures
+
+test "vincenty inverse matches the published Flinders Peak to Buninyong value" {
+    // Vincenty (1975) test line: Flinders Peak -> Buninyong, 54,972.271 m on WGS 84.
+    let r = vincenty_inverse(144.42486788888888, -37.95103341666667,
+        143.92649552777777, -37.65282113888889)?
+    assert near(r.distance_m, 54972.271, 0.002)
+    assert r.azimuth1_deg >= 0.0 && r.azimuth1_deg < 360.0
+    assert r.azimuth2_deg >= 0.0 && r.azimuth2_deg < 360.0
+    let same = vincenty_inverse(-83.5, 37.8, -83.5, 37.8)?
+    assert same.distance_m == 0.0
+    // Antipodal pair must fail explicitly, not return a low-quality guess.
+    assert try { let _ = vincenty_inverse(0.0, 0.0, 180.0, 0.0)?; false } catch { GisError.AntipodalOrNonConvergent => true, _ => ? }
+    assert try { let _ = vincenty_inverse(200.0, 0.0, 0.0, 0.0)?; false } catch { GisError.OutOfRange => true, _ => ? }
+}
+
+test "geodesic length is antimeridian-safe and ellipsoidal" {
+    let w = wgs84_crs()
+    let eq_deg = vincenty_inverse(0.0, 0.0, 0.0, 1.0)?
+    assert near(eq_deg.distance_m, 110574.388558, 0.01) // 1 degree of latitude at equator
+    let eq_lon = vincenty_inverse(0.0, 0.0, 1.0, 0.0)?
+    assert near(eq_lon.distance_m, 111319.490793, 0.01) // 1 degree of longitude at equator
+    let anti = vincenty_inverse(179.0, 0.0, -179.0, 0.0)?
+    let direct = vincenty_inverse(-1.0, 0.0, 1.0, 0.0)?
+    assert near(anti.distance_m, direct.distance_m, 1e-6)
+    assert near(anti.distance_m, 222638.981586, 0.01)
+    let seg: Geometry = .LineString([point(179.0, 0.0), point(-179.0, 0.0)])
+    assert near(geodesic_length(seg.clone(), w.clone())?, 222638.981586, 0.01)
+    let poly: Geometry = .Polygon(square_ring(0.0, 0.0, 1.0, 1.0), Vec.new<Vec<Point>>())
+    let perim = geodesic_length(poly, w.clone())?
+    assert near(perim, 2.0 * (110574.388558 + 111319.490793), 700.0) // northern parallel shorter; coarse sanity
+    assert try { geodesic_length(seg, utm17n())?; false } catch { GisError.GeodesicMeasurementNeedsWgs84 => true, _ => ? }
+}
+
+test "spherical area matches Chamberlain-Duquette reference and handles antimeridian" {
+    let ring: Vec<Point> = square_ring(0.0, 0.0, 1.0, 1.0)
+    let area = spherical_ring_area_mean_m2(ring)
+    assert near(area, 12363718145.179935, 1e-2)
+    // Same 1-degree square straddling the antimeridian must have the same area.
+    let anti_ring: Vec<Point> = [
+        point(179.5, 0.0), point(179.5, 1.0), point(-179.5, 1.0),
+        point(-179.5, 0.0), point(179.5, 0.0),
+    ]
+    let anti_area = spherical_ring_area_mean_m2(anti_ring)
+    assert near(anti_area, area, 1.0)
+    // Not the naive 359-degree span (~360x too large).
+    assert anti_area < area * 1.01
+    // WGS 84 authalic sphere area for the same 1-degree square.
+    let w = wgs84_crs()
+    let gpoly: Geometry = .Polygon(square_ring(0.0, 0.0, 1.0, 1.0), Vec.new<Vec<Point>>())
+    let ga = geodesic_area(gpoly, w.clone())?
+    assert near(ga, 12363711861.059435, 1e-1)
+    // Exterior minus hole on the authalic sphere.
+    let ext: Vec<Point> = square_ring(0.0, 0.0, 2.0, 2.0)
+    let hole: Vec<Point> = square_ring(0.5, 0.5, 1.5, 1.5)
+    let holed: Geometry = .Polygon(ext, [hole])
+    assert near(geodesic_area(holed, w)?, 37085015705.08877, 1.0)
+    assert try { geodesic_area(gpoly, utm17n())?; false } catch { GisError.GeodesicMeasurementNeedsWgs84 => true, _ => ? }
+}
+
+// ------------------------------------------------------------------ GeoJSON
+
+test "geojson interop is deterministic for Point LineString and Polygon holes" {
+    let p: Geometry = .Point(point(1.5, -2.25))
+    assert geometry_to_geojson_text(p.clone()) == "{\"type\":\"Point\",\"coordinates\":[1.5,-2.25]}"
+    let parsed_p = geometry_from_geojson(parse_json(geometry_to_geojson_text(p.clone()))?)?
+    assert geometry_type(parsed_p.clone()) == "Point"
+    validate_geometry(parsed_p, wgs84_crs())?
+    let line: Geometry = .LineString([point(0.0, 0.0), point(1.0, 2.0), point(3.0, 4.0)])
+    let line_text = geometry_to_geojson_text(line.clone())
+    assert line_text == "{\"type\":\"LineString\",\"coordinates\":[[0.0,0.0],[1.0,2.0],[3.0,4.0]]}"
+    assert geometry_to_geojson_text(geometry_from_geojson(parse_json(line_text)?)?) == line_text
+    let ext: Vec<Point> = square_ring(0.0, 0.0, 4.0, 4.0)
+    let hole: Vec<Point> = square_ring(1.0, 1.0, 2.0, 2.0)
+    let poly: Geometry = .Polygon(ext, [hole])
+    let poly_text = geometry_to_geojson_text(poly.clone())
+    let back = geometry_from_geojson(parse_json(poly_text.clone())?)?
+    assert geometry_type(back) == "Polygon"
+    validate_geometry(back.clone(), wgs84_crs())?
+    assert geometry_to_geojson_text(back) == poly_text
+    assert poly_text.starts_with("{\"type\":\"Polygon\",\"coordinates\":[[[0.0,0.0],")
+    // Malformed GeoJSON fails explicitly.
+    assert try { let _ = geometry_from_geojson(parse_json("{\"type\":\"MultiPoint\",\"coordinates\":[]}")?)?; false } catch { GisError.UnsupportedGeometry(_) => true, _ => ? }
+    assert try { let _ = geometry_from_geojson(parse_json("{\"type\":\"Point\",\"coordinates\":[\"x\",1]}")?)?; false } catch { GisError.BadType(_) => true, _ => ? }
+    assert try { let _ = geometry_from_geojson(parse_json("{\"type\":\"Polygon\",\"coordinates\":[[[0,0],[1,0],[1,1],[0,1]]]}")?)?; false } catch { GisError.RingNotClosed => true, _ => ? }
+}
+
+// ------------------------------------------------------------------ project/layer model
+
+test "project save parse validate round-trips deterministically" {
+    let p: Project = sample_project()
+    let text1: str = project_save(p.clone())?
+    let text2: str = project_save(p.clone())?
+    assert text1 == text2
+    assert text1.starts_with("{\"schema\":\"blood-gis/0.1\",\"name\":\"demo\",\"title\":\"BloodGIS Demo Project\",")
+    let parsed = project_parse(text1.clone())?
+    assert parsed.name == "demo"
+    assert parsed.layers.len() == 1u64
+    assert parsed.layers[0].features.len() == 4u64
+    assert parsed.layers[0].provenance.license == "CC0-1.0"
+    assert parsed.layers[0].crs.vertical.kind is .Ellipsoidal
+    assert project_save(parsed.clone())? == text1
+    validate_project(parsed.clone())?
+    // Parse failures are explicit.
+    assert try { let _ = project_parse("{not json")?; false } catch { GisError.InvalidJson => true, _ => ? }
+    let wrong_schema = text1.replace("blood-gis/0.1", "blood-gis/9.9")
+    assert try { let _ = project_parse(wrong_schema)?; false } catch { GisError.BadType(_) => true, _ => ? }
+    let missing = text1.replace("\"provenance\":", "\"prov\":")
+    assert try { let _ = project_parse(missing)?; false } catch { GisError.MissingField(_) => true, _ => ? }
+}
+
+test "project validation rejects provenance type CRS field and topology errors" {
+    let base = sample_project()
+    // Missing provenance/license/attribution.
+    let bad_prov = base.clone()
+    bad_prov.provenance.license = "".clone()
+    assert try { validate_project(bad_prov)?; false } catch { GisError.ProvenanceMissing(_) => true, _ => ? }
+    // Layer CRS mismatch against project CRS.
+    let crs_bad = base.clone()
+    crs_bad.layers[0].crs = utm17n()
+    assert try { validate_project(crs_bad)?; false } catch { GisError.CrsMismatch => true, _ => ? }
+    // Vertical/geoid mismatch.
+    let vert_bad = base.clone()
+    let orth = VerticalCrs {
+        authority: "EPSG".clone(), code: 5703u32, name: "NAVD88 height".clone(),
+        kind: .Orthometric, datum: "NAVD88".clone(), geoid_model: "GEOID18".clone(),
+    }
+    vert_bad.layers[0].crs.vertical = orth
+    assert try { validate_project(vert_bad)?; false } catch { GisError.VerticalDatumMismatch => true, _ => ? }
+    // Unknown attribute.
+    let unknown = base.clone()
+    unknown.layers[0].features[0].attributes.push(Attr { name: "extra".clone(), value: attr_int(1) })
+    assert try { validate_project(unknown)?; false } catch { GisError.UnknownField(_) => true, _ => ? }
+    // Type mismatch.
+    let wrong_type = base.clone()
+    wrong_type.layers[0].features[0].attributes[0].value = attr_int(7)
+    assert try { validate_project(wrong_type)?; false } catch { GisError.ValueTypeMismatch(_) => true, _ => ? }
+    // Missing non-nullable field value (absent = null).
+    let missing = base.clone()
+    let attrs: Vec<Attr> = []
+    for a in missing.layers[0].features[0].attributes.clone() {
+        if a.name != "name" { attrs.push(a.clone()) }
+    }
+    missing.layers[0].features[0].attributes = attrs
+    assert try { validate_project(missing)?; false } catch { GisError.ValueTypeMismatch(_) => true, _ => ? }
+    // Duplicate field.
+    let dup_field = base.clone()
+    dup_field.layers[0].fields.push(field("name", .String, true, "dup"))
+    assert try { validate_project(dup_field)?; false } catch { GisError.DuplicateField(_) => true, _ => ? }
+    let dup_attr = base.clone()
+    dup_attr.layers[0].features[0].attributes.push(Attr { name: "name".clone(), value: attr_str("Dup") })
+    assert try { validate_project(dup_attr)?; false } catch { GisError.DuplicateField(_) => true, _ => ? }
+    // Duplicate layer / feature id.
+    let dup_layer = base.clone()
+    dup_layer.layers.push(base.layers[0].clone())
+    assert try { validate_project(dup_layer)?; false } catch { GisError.DuplicateLayer(_) => true, _ => ? }
+    let dup_feat = base.clone()
+    dup_feat.layers[0].features[1].id = "a".clone()
+    assert try { validate_project(dup_feat)?; false } catch { GisError.DuplicateFeature(_) => true, _ => ? }
+    // Invalid geometry inside a feature (bow-tie polygon).
+    let bad_geom = base.clone()
+    let bowtie: Vec<Point> = [point(0.0, 0.0), point(1.0, 1.0), point(1.0, 0.0), point(0.0, 1.0), point(0.0, 0.0)]
+    bad_geom.layers[0].features[0].geometry = .Polygon(bowtie, Vec.new<Vec<Point>>())
+    assert try { validate_project(bad_geom)?; false } catch { GisError.SelfIntersection => true, _ => ? }
+}
+
+// ------------------------------------------------------------------ queries
+
+test "attribute filters and bbox selection return deterministic matches" {
+    let layer: Layer = sample_polygon_layer()
+    let eq = query_filter(layer.clone(), "name", .Eq, attr_str("Alpha"))?
+    assert eq.len() == 1u64 && eq[0].id == "a"
+    let contains = query_filter(layer.clone(), "name", .Contains, attr_str("Alpha"))?
+    assert contains.len() == 2u64 && contains[0].id == "a" && contains[1].id == "c"
+    let gt = query_filter(layer.clone(), "pop", .Gt, attr_int(100))?
+    assert gt.len() == 1u64 && gt[0].id == "c"
+    let ge = query_filter(layer.clone(), "weight", .Ge, attr_float(2.5))?
+    assert ge.len() == 2u64 && ge[0].id == "b" && ge[1].id == "c"
+    let le = query_filter(layer.clone(), "pop", .Le, attr_int(100))?
+    assert le.len() == 2u64 && le[0].id == "a" && le[1].id == "d"
+    let ne_null = query_filter(layer.clone(), "pop", .Ne, attr_null())?
+    assert ne_null.len() == 3u64
+    let bools = query_filter(layer.clone(), "active", .Eq, attr_bool(false))?
+    assert bools.len() == 2u64 && bools[0].id == "b" && bools[1].id == "d"
+    assert try { let _ = query_filter(layer.clone(), "nope", .Eq, attr_int(1))?; false } catch { GisError.UnknownField(_) => true, _ => ? }
+    // bbox: inclusive intersection, polygon envelope covers Alpha; Beta line bbox y 0..1.
+    let box1: BBox = BBox { min_x: 0.4, min_y: 0.4, max_x: 0.6, max_y: 0.6 }
+    let sel = select_bbox(layer.clone(), box1)?
+    assert sel.len() == 3u64 && sel[0].id == "a" && sel[1].id == "b" && sel[2].id == "c"
+    let box2: BBox = BBox { min_x: -0.9, min_y: 0.0, max_x: -0.6, max_y: 0.5 }
+    let sel2 = select_bbox(layer.clone(), box2)?
+    assert sel2.len() == 3u64 && sel2[0].id == "a" && sel2[1].id == "b" && sel2[2].id == "d"
+    let none = select_bbox(layer.clone(), BBox { min_x: 5.0, min_y: 5.0, max_x: 6.0, max_y: 6.0 })?
+    assert none.len() == 0u64
+    let bad = try { let _ = select_bbox(layer.clone(), BBox { min_x: 2.0, min_y: 0.0, max_x: 1.0, max_y: 1.0 })?; false } catch { GisError.InvalidBBox => true, _ => ? }
+    assert bad
+    let bb = geometry_bbox(.LineString([point(0.0, 0.0), point(2.0, -1.0)]))?
+    assert bb.min_x == 0.0 && bb.max_x == 2.0 && bb.min_y == -1.0 && bb.max_y == 0.0
+    assert bbox_intersects(bb, BBox { min_x: 2.0, min_y: 0.0, max_x: 3.0, max_y: 1.0 })
+    assert !bbox_intersects(bb, BBox { min_x: 2.1, min_y: 0.0, max_x: 3.0, max_y: 1.0 })
+}
+

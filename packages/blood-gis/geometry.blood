@@ -1,0 +1,523 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Geometry primitives, explicit CRS-bound validation, planar and geodesic measures,
+/// self-intersection/bounds checks and deterministic GeoJSON interop.
+namespace blood_gis
+
+/// 2D coordinate. For geographic CRS x is longitude and y is latitude in degrees;
+/// for projected CRS x/y are in the CRS linear units.
+@derive(Copy, Eq, Show)
+pub struct Point {
+    pub x: f64
+    pub y: f64
+}
+
+pub fn point(x: f64, y: f64) -> Point { Point { x, y } }
+
+/// Axis-aligned bounding box in CRS coordinates (no antimeridian wrap).
+@derive(Copy, Eq, Show)
+pub struct BBox {
+    pub min_x: f64
+    pub min_y: f64
+    pub max_x: f64
+    pub max_y: f64
+}
+
+/// Supported geometry types. Polygon rings are closed (first point equals last point);
+/// `Polygon(exterior, holes)` stores rings as vertex lists.
+@derive(Eq, Show)
+pub enum Geometry {
+    Point(Point)
+    LineString(Vec<Point>)
+    Polygon(Vec<Point>, Vec<Vec<Point>>)
+}
+
+pub fn geometry_type(g: Geometry) -> str {
+    match g {
+        .Point(_) => "Point",
+        .LineString(_) => "LineString",
+        .Polygon(_, _) => "Polygon",
+    }
+}
+
+// ------------------------------------------------------------------ validation
+
+pub fn point_is_finite(p: Point) -> bool {
+    std.f64.is_finite(p.x) && std.f64.is_finite(p.y)
+}
+
+fn valid_coord(p: Point, crs: Crs) fails { GisError } {
+    if !point_is_finite(p) { fail GisError.NonFinite }
+    match crs.horizontal.kind {
+        .Geographic => {
+            if p.x < -180.0 || p.x > 180.0 || p.y < -90.0 || p.y > 90.0 {
+                fail GisError.OutOfRange
+            }
+        },
+        .Projected => {},
+    }
+}
+
+fn same_point(a: Point, b: Point) -> bool {
+    a.x == b.x && a.y == b.y
+}
+
+fn cross(a: Point, b: Point, c: Point) -> f64 {
+    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+}
+
+fn on_segment(a: Point, b: Point, p: Point) -> bool {
+    if cross(a, b, p) != 0.0 { return false }
+    let minx: f64 = std.f64.min(a.x, b.x)
+    let maxx: f64 = std.f64.max(a.x, b.x)
+    let miny: f64 = std.f64.min(a.y, b.y)
+    let maxy: f64 = std.f64.max(a.y, b.y)
+    p.x >= minx && p.x <= maxx && p.y >= miny && p.y <= maxy
+}
+
+/// Closed segment intersection test (touching/overlap counts as intersecting).
+pub fn segments_intersect(a: Point, b: Point, c: Point, d: Point) -> bool {
+    let o1: f64 = cross(a, b, c)
+    let o2: f64 = cross(a, b, d)
+    let o3: f64 = cross(c, d, a)
+    let o4: f64 = cross(c, d, b)
+    if ((o1 > 0.0 && o2 < 0.0) || (o1 < 0.0 && o2 > 0.0))
+        && ((o3 > 0.0 && o4 < 0.0) || (o3 < 0.0 && o4 > 0.0)) {
+        return true
+    }
+    if o1 == 0.0 && on_segment(a, b, c) { return true }
+    if o2 == 0.0 && on_segment(a, b, d) { return true }
+    if o3 == 0.0 && on_segment(c, d, a) { return true }
+    if o4 == 0.0 && on_segment(c, d, b) { return true }
+    false
+}
+
+/// True when a closed ring (last point == first point) has any non-adjacent edge
+/// intersection or repeated non-adjacent vertex.
+pub fn ring_self_intersects(ring: Vec<Point>) -> bool {
+    let n: u64 = ring.len()
+    if n < 4u64 { return false }
+    let segs: u64 = n - 1u64
+    let i: u64 = 0u64
+    while i < segs {
+        let a: Point = ring[i]
+        let b: Point = ring[(i + 1u64) % segs]
+        let j: u64 = i + 2u64
+        while j < segs {
+            if !(i == 0u64 && j == segs - 1u64) {
+                let c: Point = ring[j]
+                let d: Point = ring[(j + 1u64) % segs]
+                if segments_intersect(a, b, c, d) { return true }
+            }
+            j += 1u64
+        }
+        i += 1u64
+    }
+    false
+}
+
+/// True when an open polyline has any non-adjacent segment intersection.
+pub fn line_self_intersects(pts: Vec<Point>) -> bool {
+    let n: u64 = pts.len()
+    if n < 4u64 { return false }
+    let segs: u64 = n - 1u64
+    let i: u64 = 0u64
+    while i < segs {
+        let j: u64 = i + 2u64
+        while j < segs {
+            if segments_intersect(pts[i], pts[i + 1u64], pts[j], pts[j + 1u64]) { return true }
+            j += 1u64
+        }
+        i += 1u64
+    }
+    false
+}
+
+/// Point-in-ring test (even-odd ray casting); boundary points are not guaranteed inside.
+pub fn point_in_ring(p: Point, ring: Vec<Point>) -> bool {
+    let n: u64 = ring.len()
+    if n < 3u64 { return false }
+    let inside: bool = false
+    let j: u64 = n - 1u64
+    let i: u64 = 0u64
+    while i < n {
+        let pi: Point = ring[i]
+        let pj: Point = ring[j]
+        if ((pi.y > p.y) != (pj.y > p.y)) {
+            let x_at: f64 = (pj.x - pi.x) * (p.y - pi.y) / (pj.y - pi.y) + pi.x
+            if p.x < x_at { inside = !inside }
+        }
+        j = i
+        i += 1u64
+    }
+    inside
+}
+
+fn point_on_ring_boundary(p: Point, ring: Vec<Point>) -> bool {
+    let n: u64 = ring.len()
+    if n < 2u64 { return false }
+    let i: u64 = 0u64
+    while i + 1u64 < n {
+        if on_segment(ring[i], ring[i + 1u64], p) { return true }
+        i += 1u64
+    }
+    false
+}
+
+fn rings_intersect(a: Vec<Point>, b: Vec<Point>) -> bool {
+    let na: u64 = a.len()
+    let nb: u64 = b.len()
+    if na < 2u64 || nb < 2u64 { return false }
+    let i: u64 = 0u64
+    while i + 1u64 < na {
+        let j: u64 = 0u64
+        while j + 1u64 < nb {
+            if segments_intersect(a[i], a[i + 1u64], b[j], b[j + 1u64]) { return true }
+            j += 1u64
+        }
+        i += 1u64
+    }
+    false
+}
+
+fn validate_ring(ring: Vec<Point>, crs: Crs) fails { GisError } {
+    let n: u64 = ring.len()
+    if n < 2u64 { fail GisError.TooFewPoints }
+    if !same_point(ring[0], ring[n - 1u64]) { fail GisError.RingNotClosed }
+    if n < 4u64 { fail GisError.TooFewPoints }
+    let i: u64 = 0u64
+    while i < n {
+        valid_coord(ring[i], crs.clone())?
+        i += 1u64
+    }
+    if ring_self_intersects(ring) { fail GisError.SelfIntersection }
+}
+
+/// Validate a geometry against an explicit CRS: finite/in-range coordinates, ring closure,
+/// minimum vertex counts, line/ring self-intersection and hole containment.
+pub fn validate_geometry(g: Geometry, crs: Crs) fails { GisError } {
+    validate_crs(crs.clone())?
+    match g {
+        .Point(p) => valid_coord(p, crs)?,
+        .LineString(pts) => {
+            if pts.len() < 2u64 { fail GisError.TooFewPoints }
+            let i: u64 = 0u64
+            while i < pts.len() {
+                valid_coord(pts[i], crs.clone())?
+                if i > 0u64 && same_point(pts[i - 1u64], pts[i]) {
+                    fail GisError.InvalidGeometry("consecutive duplicate vertices".clone())
+                }
+                i += 1u64
+            }
+            if line_self_intersects(pts) { fail GisError.SelfIntersection }
+        },
+        .Polygon(ext, holes) => {
+            validate_ring(ext.clone(), crs.clone())?
+            // exterior ring must enclose a non-zero area (reject all-collinear rings)
+            if ring_area_abs(ext) == 0.0 { fail GisError.InvalidGeometry("degenerate zero-area ring".clone()) }
+            let h: u64 = 0u64
+            while h < holes.len() {
+                let hole = holes[h].clone()
+                validate_ring(hole.clone(), crs.clone())?
+                if ring_area_abs(hole) == 0.0 { fail GisError.InvalidGeometry("degenerate zero-area hole".clone()) }
+                if rings_intersect(ext.clone(), hole.clone()) { fail GisError.HoleOutsideExterior }
+                if point_on_ring_boundary(hole[0], ext.clone()) { fail GisError.HoleOutsideExterior }
+                if !point_in_ring(hole[0], ext.clone()) { fail GisError.HoleOutsideExterior }
+                let prev: u64 = 0u64
+                while prev < h {
+                    let other = holes[prev].clone()
+                    if rings_intersect(hole.clone(), other.clone()) { fail GisError.HoleOutsideExterior }
+                    if point_in_ring(hole[0], other.clone()) || point_in_ring(other[0], hole.clone()) {
+                        fail GisError.HoleOutsideExterior
+                    }
+                    prev += 1u64
+                }
+                h += 1u64
+            }
+        },
+    }
+}
+
+pub fn validate_bbox(b: BBox) fails { GisError } {
+    if !std.f64.is_finite(b.min_x) || !std.f64.is_finite(b.min_y)
+        || !std.f64.is_finite(b.max_x) || !std.f64.is_finite(b.max_y) {
+        fail GisError.InvalidBBox
+    }
+    if b.min_x > b.max_x || b.min_y > b.max_y { fail GisError.InvalidBBox }
+}
+
+/// Bounding box of a geometry (including polygon holes). Fails on empty/no vertices.
+pub fn geometry_bbox(g: Geometry) -> BBox fails { GisError } {
+    let pts: Vec<Point> = match g {
+        .Point(p) => [p],
+        .LineString(v) => v,
+        .Polygon(ext, holes) => {
+            let all: Vec<Point> = ext.clone()
+            for h in holes { for p in h { all.push(p) } }
+            all
+        },
+    }
+    if pts.len() == 0u64 { fail GisError.EmptyGeometry }
+    let minx: f64 = pts[0].x
+    let maxx: f64 = pts[0].x
+    let miny: f64 = pts[0].y
+    let maxy: f64 = pts[0].y
+    let i: u64 = 1u64
+    while i < pts.len() {
+        minx = std.f64.min(minx, pts[i].x)
+        maxx = std.f64.max(maxx, pts[i].x)
+        miny = std.f64.min(miny, pts[i].y)
+        maxy = std.f64.max(maxy, pts[i].y)
+        i += 1u64
+    }
+    BBox { min_x: minx, min_y: miny, max_x: maxx, max_y: maxy }
+}
+
+pub fn bbox_intersects(a: BBox, b: BBox) -> bool {
+    !(a.max_x < b.min_x || b.max_x < a.min_x || a.max_y < b.min_y || b.max_y < a.min_y)
+}
+
+// ------------------------------------------------------------------ measures
+
+fn ring_area_abs(ring: Vec<Point>) -> f64 {
+    let n: u64 = ring.len()
+    if n < 3u64 { return 0.0 }
+    let sum: f64 = 0.0
+    let i: u64 = 0u64
+    while i < n {
+        let p1: Point = ring[i]
+        let p2: Point = ring[(i + 1u64) % n]
+        sum = sum + (p1.x * p2.y - p2.x * p1.y)
+        i += 1u64
+    }
+    std.f64.abs(sum) / 2.0
+}
+
+/// Planar ring area in CRS linear units squared (shoelace, absolute value).
+pub fn planar_ring_area(ring: Vec<Point>) -> f64 {
+    ring_area_abs(ring)
+}
+
+fn segment_len(a: Point, b: Point) -> f64 {
+    std.f64.hypot(b.x - a.x, b.y - a.y)
+}
+
+/// Planar length in CRS units: LineString length; Polygon perimeter (exterior + holes);
+/// Point length 0. Refuses geographic CRS (degrees are not lengths).
+pub fn planar_length(g: Geometry, crs: Crs) -> f64 fails { GisError } {
+    validate_crs(crs.clone())?
+    if is_geographic(crs.clone()) { fail GisError.PlanarMeasurementOnGeographic }
+    match g {
+        .Point(_) => 0.0,
+        .LineString(pts) => {
+            let total: f64 = 0.0
+            let i: u64 = 1u64
+            while i < pts.len() {
+                total = total + segment_len(pts[i - 1u64], pts[i])
+                i += 1u64
+            }
+            total
+        },
+        .Polygon(ext, holes) => {
+            let total: f64 = ring_perimeter(ext)
+            for hole in holes { total = total + ring_perimeter(hole) }
+            total
+        },
+    }
+}
+
+fn ring_perimeter(ring: Vec<Point>) -> f64 {
+    let total: f64 = 0.0
+    let i: u64 = 1u64
+    while i < ring.len() {
+        total = total + segment_len(ring[i - 1u64], ring[i])
+        i += 1u64
+    }
+    total
+}
+
+/// Planar polygon area in CRS units squared (exterior minus holes, clamped at 0).
+/// Non-polygon geometries return 0. Refuses geographic CRS.
+pub fn planar_area(g: Geometry, crs: Crs) -> f64 fails { GisError } {
+    validate_crs(crs.clone())?
+    if is_geographic(crs.clone()) { fail GisError.PlanarMeasurementOnGeographic }
+    match g {
+        .Point(_) => 0.0,
+        .LineString(_) => 0.0,
+        .Polygon(ext, holes) => {
+            let area: f64 = ring_area_abs(ext)
+            for hole in holes { area = area - ring_area_abs(hole) }
+            std.f64.max(0.0, area)
+        },
+    }
+}
+
+fn require_geodesic_crs(crs: Crs) fails { GisError } {
+    validate_crs(crs.clone())?
+    if !is_wgs84_geographic(crs) { fail GisError.GeodesicMeasurementNeedsWgs84 }
+}
+
+/// Ellipsoidal (Vincenty WGS 84) length in metres: LineString length; Polygon perimeter
+/// including holes; Point 0. Requires an explicit WGS 84 geographic CRS.
+pub fn geodesic_length(g: Geometry, crs: Crs) -> f64 fails { GisError } {
+    require_geodesic_crs(crs)?
+    match g {
+        .Point(_) => 0.0,
+        .LineString(pts) => geodesic_ring_len(pts, false)?,
+        .Polygon(ext, holes) => {
+            let total: f64 = geodesic_ring_len(ext, true)?
+            for hole in holes { total = total + geodesic_ring_len(hole, true)? }
+            total
+        },
+    }
+}
+
+fn geodesic_ring_len(pts: Vec<Point>, closed: bool) -> f64 fails { GisError } {
+    if pts.len() < 2u64 { return 0.0 }
+    let total: f64 = 0.0
+    let i: u64 = 1u64
+    let n: u64 = pts.len()
+    let last: u64 = if closed { n } else { n }
+    while i < last {
+        let a: Point = pts[i - 1u64]
+        let b: Point = pts[i % n]
+        if closed && i == n - 1u64 && same_point(a, b) { break }
+        let r = vincenty_inverse(a.x, a.y, b.x, b.y)?
+        total = total + r.distance_m
+        i += 1u64
+    }
+    total
+}
+
+/// Geodesic polygon area in m^2 on the WGS 84 authalic sphere using the antimeridian-safe
+/// Chamberlain-Duquette formula (exterior minus holes). Requires an explicit WGS 84
+/// geographic CRS. Limitation: spherical approximation (~0.1-0.4% vs exact ellipsoidal
+/// geodesic polygon area for large low-latitude polygons); length uses the WGS 84 ellipsoid.
+pub fn geodesic_area(g: Geometry, crs: Crs) -> f64 fails { GisError } {
+    require_geodesic_crs(crs)?
+    match g {
+        .Point(_) => 0.0,
+        .LineString(_) => 0.0,
+        .Polygon(ext, holes) => {
+            let area: f64 = spherical_ring_area_m2(ext, WGS84_AUTHALIC_RADIUS_M)
+            for hole in holes {
+                area = area - spherical_ring_area_m2(hole, WGS84_AUTHALIC_RADIUS_M)
+            }
+            std.f64.max(0.0, area)
+        },
+    }
+}
+
+// ------------------------------------------------------------------ GeoJSON
+
+/// Deterministic GeoJSON geometry object (ordered keys: type, coordinates).
+pub fn geometry_to_geojson(g: Geometry) -> JVal {
+    match g {
+        .Point(p) => jobj([
+            jfield("type", jstr("Point".clone())),
+            jfield("coordinates", JVal.Arr([
+                JVal.Float(p.x), JVal.Float(p.y),
+            ])),
+        ]),
+        .LineString(pts) => {
+            let coords: Vec<JVal> = []
+            for p in pts { coords.push(JVal.Arr([JVal.Float(p.x), JVal.Float(p.y)])) }
+            jobj([
+                jfield("type", jstr("LineString".clone())),
+                jfield("coordinates", JVal.Arr(coords)),
+            ])
+        },
+        .Polygon(ext, holes) => {
+            let rings: Vec<JVal> = []
+            rings.push(ring_to_jcoords(ext))
+            for h in holes { rings.push(ring_to_jcoords(h)) }
+            jobj([
+                jfield("type", jstr("Polygon".clone())),
+                jfield("coordinates", JVal.Arr(rings)),
+            ])
+        },
+    }
+}
+
+fn ring_to_jcoords(ring: Vec<Point>) -> JVal {
+    let coords: Vec<JVal> = []
+    for p in ring { coords.push(JVal.Arr([JVal.Float(p.x), JVal.Float(p.y)])) }
+    JVal.Arr(coords)
+}
+
+/// Compact deterministic GeoJSON text for one geometry.
+pub fn geometry_to_geojson_text(g: Geometry) -> str {
+    json_stringify(geometry_to_geojson(g))
+}
+
+fn parse_coord(v: JVal) -> Point fails { GisError } {
+    let arr: Vec<JVal> = match v {
+        .Arr(items) => items,
+        _ => fail GisError.BadType("coordinates".clone()),
+    }
+    if arr.len() < 2u64 { fail GisError.TooFewPoints }
+    let x: f64 = match jnum_f64(arr[0].clone()) {
+        .Some(x) => x,
+        .None => fail GisError.BadType("coordinate.x".clone()),
+    }
+    let y: f64 = match jnum_f64(arr[1].clone()) {
+        .Some(y) => y,
+        .None => fail GisError.BadType("coordinate.y".clone()),
+    }
+    if !std.f64.is_finite(x) || !std.f64.is_finite(y) { fail GisError.NonFinite }
+    Point { x, y }
+}
+
+fn parse_ring(v: JVal) -> Vec<Point> fails { GisError } {
+    let items: Vec<JVal> = match v {
+        .Arr(items) => items,
+        _ => fail GisError.BadType("ring".clone()),
+    }
+    let pts: Vec<Point> = []
+    for item in items { pts.push(parse_coord(item)?) }
+    pts
+}
+
+/// Parse a GeoJSON Point/LineString/Polygon object. Structural checks only (ring closure
+/// and vertex counts); call [[validate_geometry]] for self-intersection/hole/topology checks.
+pub fn geometry_from_geojson(v: JVal) -> Geometry fails { GisError } {
+    let kind: str = jreq_str(v.clone(), "type")?
+    if kind == "Point" {
+        let c = match jget(v, "coordinates") {
+            .Some(x) => x,
+            .None => fail GisError.MissingField("coordinates".clone()),
+        }
+        return .Point(parse_coord(c)?)
+    } else if kind == "LineString" {
+        let items = match jget(v, "coordinates") {
+            .Some(JVal.Arr(x)) => x,
+            .Some(_) => fail GisError.BadType("coordinates".clone()),
+            .None => fail GisError.MissingField("coordinates".clone()),
+        }
+        let pts: Vec<Point> = []
+        for item in items { pts.push(parse_coord(item)?) }
+        if pts.len() < 2u64 { fail GisError.TooFewPoints }
+        return .LineString(pts)
+    } else if kind == "Polygon" {
+        let rings_v = match jget(v, "coordinates") {
+            .Some(JVal.Arr(x)) => x,
+            .Some(_) => fail GisError.BadType("coordinates".clone()),
+            .None => fail GisError.MissingField("coordinates".clone()),
+        }
+        if rings_v.len() == 0u64 { fail GisError.TooFewPoints }
+        let ext: Vec<Point> = parse_ring(rings_v[0].clone())?
+        if ext.len() < 4u64 { fail GisError.TooFewPoints }
+        if !same_point(ext[0], ext[ext.len() - 1u64]) { fail GisError.RingNotClosed }
+        let holes: Vec<Vec<Point>> = []
+        let h: u64 = 1u64
+        while h < rings_v.len() {
+            let ring: Vec<Point> = parse_ring(rings_v[h].clone())?
+            if ring.len() < 4u64 { fail GisError.TooFewPoints }
+            if !same_point(ring[0], ring[ring.len() - 1u64]) { fail GisError.RingNotClosed }
+            holes.push(ring)
+            h += 1u64
+        }
+        return .Polygon(ext, holes)
+    }
+    fail GisError.UnsupportedGeometry(kind)
+}

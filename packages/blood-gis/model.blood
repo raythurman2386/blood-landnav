@@ -1,0 +1,505 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Project / layer / feature model with field schemas, attributes, provenance/license,
+/// explicit CRS + vertical metadata, deterministic JSON save/parse/validate and queries.
+namespace blood_gis
+
+pub const BLOOD_GIS_SCHEMA: str = "blood-gis/0.1"
+
+/// Provenance/license metadata required on every project and layer.
+@derive(Eq, Show)
+pub struct Provenance {
+    pub source: str
+    pub source_url: str
+    pub license: str
+    pub attribution: str
+    pub acquisition_date: str
+    pub checksum: str
+    pub processing: str
+}
+
+/// Attribute field type in a layer schema.
+@derive(Copy, Eq, Show)
+pub enum FieldType {
+    String
+    Integer
+    Float
+    Boolean
+}
+
+/// One field in a layer attribute schema.
+@derive(Eq, Show)
+pub struct Field {
+    pub name: str
+    pub field_type: FieldType
+    pub nullable: bool
+    pub description: str
+}
+
+/// Typed attribute value.
+@derive(Eq, Show)
+pub enum AttrValue {
+    Null
+    String(str)
+    Int(i64)
+    Float(f64)
+    Bool(bool)
+}
+
+/// One named attribute value.
+@derive(Eq, Show)
+pub struct Attr {
+    pub name: str
+    pub value: AttrValue
+}
+
+/// One vector feature: stable id, geometry and attribute values.
+@derive(Eq, Show)
+pub struct Feature {
+    pub id: str
+    pub geometry: Geometry
+    pub attributes: Vec<Attr>
+}
+
+/// One layer: explicit CRS + vertical metadata, schema, features and provenance/license.
+@derive(Eq, Show)
+pub struct Layer {
+    pub name: str
+    pub description: str
+    pub crs: Crs
+    pub provenance: Provenance
+    pub fields: Vec<Field>
+    pub features: Vec<Feature>
+}
+
+/// One BloodGIS project document.
+@derive(Eq, Show)
+pub struct Project {
+    pub name: str
+    pub title: str
+    pub description: str
+    pub crs: Crs
+    pub provenance: Provenance
+    pub layers: Vec<Layer>
+}
+
+/// Attribute filter operator.
+@derive(Copy, Eq, Show)
+pub enum FilterOp {
+    Eq
+    Ne
+    Lt
+    Le
+    Gt
+    Ge
+    Contains
+}
+
+pub fn provenance(
+    source: str, source_url: str, license: str, attribution: str,
+    acquisition_date: str, checksum: str, processing: str,
+) -> Provenance {
+    Provenance {
+        source: source.clone(), source_url: source_url.clone(), license: license.clone(),
+        attribution: attribution.clone(), acquisition_date: acquisition_date.clone(),
+        checksum: checksum.clone(), processing: processing.clone(),
+    }
+}
+
+/// Require source, license and attribution (empty metadata is refused).
+pub fn validate_provenance(p: Provenance, context: str) fails { GisError } {
+    if p.source.len() == 0u64 { fail GisError.ProvenanceMissing("${context}: source".clone()) }
+    if p.license.len() == 0u64 { fail GisError.ProvenanceMissing("${context}: license".clone()) }
+    if p.attribution.len() == 0u64 { fail GisError.ProvenanceMissing("${context}: attribution".clone()) }
+}
+
+pub fn attr_null() -> AttrValue { AttrValue.Null }
+pub fn attr_str(s: str) -> AttrValue { AttrValue.String(s.clone()) }
+pub fn attr_int(v: i64) -> AttrValue { AttrValue.Int(v) }
+pub fn attr_float(v: f64) -> AttrValue { AttrValue.Float(v) }
+pub fn attr_bool(v: bool) -> AttrValue { AttrValue.Bool(v) }
+
+pub fn field(name: str, field_type: FieldType, nullable: bool, description: str) -> Field {
+    Field { name: name.clone(), field_type, nullable, description: description.clone() }
+}
+
+fn type_name(t: FieldType) -> str {
+    match t {
+        .String => "string",
+        .Integer => "integer",
+        .Float => "float",
+        .Boolean => "boolean",
+    }
+}
+
+fn parse_field_type(s: str) -> FieldType fails { GisError } {
+    if s == "string" { return .String }
+    if s == "integer" { return .Integer }
+    if s == "float" { return .Float }
+    if s == "boolean" { return .Boolean }
+    fail GisError.BadType("field.type".clone())
+}
+
+// ------------------------------------------------------------------ JSON
+
+pub fn provenance_to_json(p: Provenance) -> JVal {
+    jobj([
+        jfield("source", jstr(p.source.clone())),
+        jfield("source_url", jstr(p.source_url.clone())),
+        jfield("license", jstr(p.license.clone())),
+        jfield("attribution", jstr(p.attribution.clone())),
+        jfield("acquisition_date", jstr(p.acquisition_date.clone())),
+        jfield("checksum", jstr(p.checksum.clone())),
+        jfield("processing", jstr(p.processing.clone())),
+    ])
+}
+
+pub fn provenance_from_json(v: JVal) -> Provenance fails { GisError } {
+    Provenance {
+        source: jreq_str(v.clone(), "source")?,
+        source_url: jreq_str(v.clone(), "source_url")?,
+        license: jreq_str(v.clone(), "license")?,
+        attribution: jreq_str(v.clone(), "attribution")?,
+        acquisition_date: jreq_str(v.clone(), "acquisition_date")?,
+        checksum: jreq_str(v.clone(), "checksum")?,
+        processing: jreq_str(v, "processing")?,
+    }
+}
+
+pub fn attr_to_json(a: AttrValue) -> JVal {
+    match a {
+        .Null => JVal.Null,
+        .String(s) => JVal.Str(s.clone()),
+        .Int(v) => JVal.Int(v),
+        .Float(v) => JVal.Float(v),
+        .Bool(b) => JVal.Bool(b),
+    }
+}
+
+pub fn attr_from_json(v: JVal) -> AttrValue fails { GisError } {
+    match v {
+        .Null => AttrValue.Null,
+        .Str(s) => AttrValue.String(s.clone()),
+        .Int(x) => AttrValue.Int(x),
+        .Float(x) => AttrValue.Float(x),
+        .Bool(b) => AttrValue.Bool(b),
+        .Arr(_) | .Obj(_) => fail GisError.BadType("attribute value".clone()),
+    }
+}
+
+pub fn field_to_json(f: Field) -> JVal {
+    jobj([
+        jfield("name", jstr(f.name.clone())),
+        jfield("type", jstr(type_name(f.field_type))),
+        jfield("nullable", jbool(f.nullable)),
+        jfield("description", jstr(f.description.clone())),
+    ])
+}
+
+pub fn field_from_json(v: JVal) -> Field fails { GisError } {
+    let t: FieldType = parse_field_type(jreq_str(v.clone(), "type")?)?
+    Field {
+        name: jreq_str(v.clone(), "name")?,
+        field_type: t,
+        nullable: jreq_bool(v.clone(), "nullable")?,
+        description: jreq_str(v, "description")?,
+    }
+}
+
+pub fn feature_to_json(f: Feature) -> JVal {
+    let props: Vec<JField> = []
+    for a in f.attributes {
+        props.push(JField { key: a.name.clone(), val: attr_to_json(a.value.clone()) })
+    }
+    jobj([
+        jfield("id", jstr(f.id.clone())),
+        jfield("geometry", geometry_to_geojson(f.geometry.clone())),
+        jfield("properties", JVal.Obj(props)),
+    ])
+}
+
+pub fn layer_to_json(l: Layer) -> JVal {
+    let fs: Vec<JVal> = []
+    for f in l.fields { fs.push(field_to_json(f)) }
+    let feats: Vec<JVal> = []
+    for ft in l.features { feats.push(feature_to_json(ft)) }
+    jobj([
+        jfield("name", jstr(l.name.clone())),
+        jfield("description", jstr(l.description.clone())),
+        jfield("crs", crs_to_json(l.crs.clone())),
+        jfield("provenance", provenance_to_json(l.provenance.clone())),
+        jfield("fields", JVal.Arr(fs)),
+        jfield("features", JVal.Arr(feats)),
+    ])
+}
+
+pub fn layer_from_json(v: JVal) -> Layer fails { GisError } {
+    let crs_v = jreq_obj(v.clone(), "crs")?
+    let prov_v = jreq_obj(v.clone(), "provenance")?
+    let fields_v = jreq_arr(v.clone(), "fields")?
+    let feats_v = jreq_arr(v.clone(), "features")?
+    let fields: Vec<Field> = []
+    for f in fields_v { fields.push(field_from_json(f)?) }
+    let feats: Vec<Feature> = []
+    for ft in feats_v { feats.push(feature_from_json(ft)?) }
+    Layer {
+        name: jreq_str(v.clone(), "name")?,
+        description: jreq_str(v.clone(), "description")?,
+        crs: crs_from_json(crs_v)?,
+        provenance: provenance_from_json(prov_v)?,
+        fields,
+        features: feats,
+    }
+}
+
+pub fn feature_from_json(v: JVal) -> Feature fails { GisError } {
+    let geom_v = match jget(v.clone(), "geometry") {
+        .Some(x) => x,
+        .None => fail GisError.MissingField("feature.geometry".clone()),
+    }
+    let props_v = match jget(v.clone(), "properties") {
+        .Some(JVal.Obj(fields)) => fields,
+        .Some(_) => fail GisError.BadType("feature.properties".clone()),
+        .None => fail GisError.MissingField("feature.properties".clone()),
+    }
+    let geom = geometry_from_geojson(geom_v)?
+    let attrs: Vec<Attr> = []
+    for p in props_v {
+        attrs.push(Attr { name: p.key.clone(), value: attr_from_json(p.val)? })
+    }
+    Feature { id: jreq_str(v, "id")?, geometry: geom, attributes: attrs }
+}
+
+pub fn project_to_json(p: Project) -> JVal {
+    let ls: Vec<JVal> = []
+    for l in p.layers { ls.push(layer_to_json(l)) }
+    jobj([
+        jfield("schema", jstr(BLOOD_GIS_SCHEMA.clone())),
+        jfield("name", jstr(p.name.clone())),
+        jfield("title", jstr(p.title.clone())),
+        jfield("description", jstr(p.description.clone())),
+        jfield("crs", crs_to_json(p.crs.clone())),
+        jfield("provenance", provenance_to_json(p.provenance.clone())),
+        jfield("layers", JVal.Arr(ls)),
+    ])
+}
+
+pub fn project_from_json(v: JVal) -> Project fails { GisError } {
+    let schema: str = jreq_str(v.clone(), "schema")?
+    if schema != BLOOD_GIS_SCHEMA { fail GisError.BadType("schema".clone()) }
+    let crs_v = jreq_obj(v.clone(), "crs")?
+    let prov_v = jreq_obj(v.clone(), "provenance")?
+    let layers_v = jreq_arr(v.clone(), "layers")?
+    let layers: Vec<Layer> = []
+    for l in layers_v { layers.push(layer_from_json(l)?) }
+    Project {
+        name: jreq_str(v.clone(), "name")?,
+        title: jreq_str(v.clone(), "title")?,
+        description: jreq_str(v.clone(), "description")?,
+        crs: crs_from_json(crs_v)?,
+        provenance: provenance_from_json(prov_v)?,
+        layers,
+    }
+}
+
+// ------------------------------------------------------------------ validation
+
+fn find_field(fields: Vec<Field>, name: str) -> Option<Field> {
+    for f in fields {
+        if f.name == name { return .Some(f.clone()) }
+    }
+    .None
+}
+
+fn find_attr(attrs: Vec<Attr>, name: str) -> Option<Attr> {
+    for a in attrs {
+        if a.name == name { return .Some(a.clone()) }
+    }
+    .None
+}
+
+fn validate_attr_value(f: Field, a: AttrValue) fails { GisError } {
+    let ok: bool = match (f.field_type, a) {
+        (_, .Null) => f.nullable,
+        (.String, .String(_)) => true,
+        (.Integer, .Int(_)) => true,
+        (.Float, .Float(_)) => true,
+        (.Boolean, .Bool(_)) => true,
+        _ => false,
+    }
+    if !ok { fail GisError.ValueTypeMismatch(f.name.clone()) }
+}
+
+/// Validate one layer: CRS/vertical metadata, provenance, schema uniqueness and every
+/// feature's geometry and attributes.
+pub fn validate_layer(l: Layer) fails { GisError } {
+    if l.name.len() == 0u64 { fail GisError.MissingField("layer.name".clone()) }
+    validate_crs(l.crs.clone())?
+    validate_provenance(l.provenance.clone(), "layer ${l.name}")?
+    let i: u64 = 0u64
+    while i < l.fields.len() {
+        let name: str = l.fields[i].name.clone()
+        if name.len() == 0u64 { fail GisError.MissingField("field.name".clone()) }
+        let j: u64 = 0u64
+        while j < i {
+            if l.fields[j].name == name { fail GisError.DuplicateField(name.clone()) }
+            j += 1u64
+        }
+        i += 1u64
+    }
+    let fi: u64 = 0u64
+    while fi < l.features.len() {
+        let feat: Feature = l.features[fi].clone()
+        if feat.id.len() == 0u64 { fail GisError.MissingField("feature.id".clone()) }
+        let fj: u64 = 0u64
+        while fj < fi {
+            if l.features[fj].id == feat.id { fail GisError.DuplicateFeature(feat.id.clone()) }
+            fj += 1u64
+        }
+        validate_geometry(feat.geometry.clone(), l.crs.clone())?
+        // every attribute must be declared; duplicate keys rejected
+        let ai: u64 = 0u64
+        while ai < feat.attributes.len() {
+            let a = feat.attributes[ai].clone()
+            if find_field(l.fields.clone(), a.name.clone()) is .None {
+                fail GisError.UnknownField(a.name.clone())
+            }
+            let aj: u64 = 0u64
+            while aj < ai {
+                if feat.attributes[aj].name == a.name { fail GisError.DuplicateField(a.name.clone()) }
+                aj += 1u64
+            }
+            ai += 1u64
+        }
+        // every declared field validated (missing = null)
+        for f in l.fields.clone() {
+            match find_attr(feat.attributes.clone(), f.name.clone()) {
+                .Some(a) => validate_attr_value(f.clone(), a.value)?,
+                .None => {
+                    if !f.nullable { fail GisError.ValueTypeMismatch(f.name.clone()) }
+                },
+            }
+        }
+        fi += 1u64
+    }
+}
+
+/// Validate a project: explicit CRS/vertical metadata, provenance, unique layer names and
+/// every layer. Because no implicit transform exists in phase 1, every layer CRS must
+/// match the project CRS exactly (horizontal datum + vertical CRS/geoid).
+pub fn validate_project(p: Project) fails { GisError } {
+    if p.name.len() == 0u64 { fail GisError.MissingField("project.name".clone()) }
+    validate_crs(p.crs.clone())?
+    validate_provenance(p.provenance.clone(), "project ${p.name}")?
+    let i: u64 = 0u64
+    while i < p.layers.len() {
+        let l: Layer = p.layers[i].clone()
+        validate_layer(l.clone())?
+        require_same_crs(p.crs.clone(), l.crs.clone())?
+        let j: u64 = 0u64
+        while j < i {
+            if p.layers[j].name == l.name { fail GisError.DuplicateLayer(l.name.clone()) }
+            j += 1u64
+        }
+        i += 1u64
+    }
+}
+
+/// Validate and serialize a project to canonical deterministic compact JSON.
+pub fn project_save(p: Project) -> str fails { GisError } {
+    validate_project(p.clone())?
+    json_stringify(project_to_json(p))
+}
+
+/// Parse, validate and return a project document.
+pub fn project_parse(text: str) -> Project fails { GisError } {
+    let v: JVal = parse_json(text)?
+    let p: Project = project_from_json(v)?
+    validate_project(p.clone())?
+    p
+}
+
+// ------------------------------------------------------------------ queries
+
+fn numeric(a: AttrValue) -> Option<f64> {
+    match a {
+        .Int(x) => .Some(x.to_f64()),
+        .Float(x) => .Some(x),
+        _ => .None,
+    }
+}
+
+fn eval_attr(a: AttrValue, b: AttrValue, op: FilterOp) -> bool {
+    match op {
+        .Eq => match (a.clone(), b.clone()) {
+            (.Null, .Null) => true,
+            (.String(x), .String(y)) => x == y,
+            (.Bool(x), .Bool(y)) => x == y,
+            _ => match (numeric(a.clone()), numeric(b.clone())) {
+                (.Some(x), .Some(y)) => x == y,
+                _ => false,
+            },
+        },
+        .Ne => match (a.clone(), b.clone()) {
+            (.Null, .Null) => false,
+            (.String(x), .String(y)) => x != y,
+            (.Bool(x), .Bool(y)) => x != y,
+            _ => match (numeric(a.clone()), numeric(b.clone())) {
+                (.Some(x), .Some(y)) => x != y,
+                _ => true,
+            },
+        },
+        .Lt | .Le | .Gt | .Ge => match (numeric(a.clone()), numeric(b.clone())) {
+            (.Some(x), .Some(y)) => match op {
+                .Lt => x < y,
+                .Le => x <= y,
+                .Gt => x > y,
+                .Ge => x >= y,
+                _ => false,
+            },
+            _ => match (a, b) {
+                (.String(x), .String(y)) => match op {
+                    .Lt => x < y,
+                    .Le => x <= y,
+                    .Gt => x > y,
+                    .Ge => x >= y,
+                    _ => false,
+                },
+                _ => false,
+            },
+        },
+        .Contains => match (a, b) {
+            (.String(x), .String(y)) => x.contains(y),
+            _ => false,
+        },
+    }
+}
+
+/// Attribute query: return features whose attribute matches `op value`. Unknown fields or
+/// filters against an undeclared schema field fail explicitly.
+pub fn query_filter(l: Layer, field_name: str, op: FilterOp, value: AttrValue) -> Vec<Feature> fails { GisError } {
+    if find_field(l.fields.clone(), field_name.clone()) is .None {
+        fail GisError.UnknownField(field_name.clone())
+    }
+    let out: Vec<Feature> = []
+    for f in l.features.clone() {
+        let a: AttrValue = match find_attr(f.attributes.clone(), field_name.clone()) {
+            .Some(x) => x.value,
+            .None => AttrValue.Null,
+        }
+        if eval_attr(a, value.clone(), op) { out.push(f.clone()) }
+    }
+    out
+}
+
+/// Bounding-box query: return features whose geometry envelope intersects `bbox`.
+/// The bbox must be valid; antimeridian-spanning queries use two boxes (east + west).
+pub fn select_bbox(l: Layer, bbox: BBox) -> Vec<Feature> fails { GisError } {
+    validate_bbox(bbox)?
+    let out: Vec<Feature> = []
+    for f in l.features.clone() {
+        let gb: BBox = geometry_bbox(f.geometry.clone())?
+        if bbox_intersects(gb, bbox) { out.push(f.clone()) }
+    }
+    out
+}

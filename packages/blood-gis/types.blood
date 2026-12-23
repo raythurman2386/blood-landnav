@@ -1,0 +1,66 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Shared error type for `blood-gis`.
+namespace blood_gis
+
+/// Why a BloodGIS operation was refused. Every failure is explicit: unsupported
+/// CRS/vertical combinations and malformed documents never silently degrade.
+@derive(Eq, Show)
+pub enum GisError {
+    InvalidJson
+    MissingField(str)
+    BadType(str)
+    NonFinite
+    OutOfRange
+    InvalidCrs(str)
+    CrsMismatch
+    VerticalDatumMismatch
+    ProvenanceMissing(str)
+    RingNotClosed
+    TooFewPoints
+    SelfIntersection
+    HoleOutsideExterior
+    DuplicateField(str)
+    DuplicateLayer(str)
+    DuplicateFeature(str)
+    UnknownField(str)
+    ValueTypeMismatch(str)
+    UnsupportedGeometry(str)
+    EmptyGeometry
+    InvalidBBox
+    InvalidGeometry(str)
+    AntipodalOrNonConvergent
+    PlanarMeasurementOnGeographic
+    GeodesicMeasurementNeedsWgs84
+}
+
+/// Human-readable explanation for a [[GisError]].
+pub fn GisError.message(e: GisError) -> str {
+    match e {
+        .InvalidJson => "invalid JSON document",
+        .MissingField(name) => "missing required field: ${name}",
+        .BadType(name) => "wrong JSON type for field: ${name}",
+        .NonFinite => "coordinate or measurement is not finite",
+        .OutOfRange => "coordinate is outside the valid range for its CRS",
+        .InvalidCrs(detail) => "invalid CRS definition: ${detail}",
+        .CrsMismatch => "layers/project use different horizontal CRS; explicit transform required",
+        .VerticalDatumMismatch => "vertical CRS/geoid differ; explicit vertical transform required",
+        .ProvenanceMissing(detail) => "incomplete provenance/license metadata: ${detail}",
+        .RingNotClosed => "polygon ring is not closed (first point must equal last point)",
+        .TooFewPoints => "geometry has too few points",
+        .SelfIntersection => "geometry ring/line self-intersects",
+        .HoleOutsideExterior => "polygon hole is outside the exterior or overlaps another hole",
+        .DuplicateField(name) => "duplicate field name: ${name}",
+        .DuplicateLayer(name) => "duplicate layer name: ${name}",
+        .DuplicateFeature(id) => "duplicate feature id: ${id}",
+        .UnknownField(name) => "attribute is not declared in the layer schema: ${name}",
+        .ValueTypeMismatch(name) => "attribute value does not match field type: ${name}",
+        .UnsupportedGeometry(kind) => "unsupported geometry type: ${kind}",
+        .EmptyGeometry => "empty geometry",
+        .InvalidBBox => "invalid bounding box (min must be <= max and finite)",
+        .InvalidGeometry(detail) => "invalid geometry: ${detail}",
+        .AntipodalOrNonConvergent => "geodesic inverse did not converge (coincident/antipodal points)",
+        .PlanarMeasurementOnGeographic => "planar measurement refused on a geographic CRS; use geodesic measurement",
+        .GeodesicMeasurementNeedsWgs84 => "geodesic measurement requires an explicit WGS 84 geographic CRS",
+    }
+}

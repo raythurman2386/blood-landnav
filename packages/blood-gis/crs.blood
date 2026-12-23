@@ -1,0 +1,309 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Explicit horizontal and vertical CRS descriptors. BloodGIS never invents a datum,
+/// vertical datum or geoid model: every layer/project names both, and mismatches are errors.
+namespace blood_gis
+
+/// Horizontal CRS kind.
+@derive(Copy, Eq, Show)
+pub enum HorizontalKind {
+    Geographic
+    Projected
+}
+
+/// Horizontal CRS descriptor (authority/code, datum, axis order and units).
+@derive(Eq, Show)
+pub struct HorizontalCrs {
+    pub authority: str
+    pub code: u32
+    pub name: str
+    pub kind: HorizontalKind
+    pub units: str
+    pub axis0: str
+    pub axis1: str
+    pub datum: str
+}
+
+/// Vertical CRS kind. `Unknown` is an explicit declaration that no vertical datum is known;
+/// it is never silently treated as ellipsoidal or orthometric.
+@derive(Copy, Eq, Show)
+pub enum VerticalKind {
+    Ellipsoidal
+    Orthometric
+    Unknown
+}
+
+/// Vertical CRS / geoid metadata. Orthometric heights require an explicit geoid model.
+@derive(Eq, Show)
+pub struct VerticalCrs {
+    pub authority: str
+    pub code: u32
+    pub name: str
+    pub kind: VerticalKind
+    pub datum: str
+    pub geoid_model: str
+}
+
+/// Compound spatial reference: explicit horizontal CRS + explicit vertical CRS.
+@derive(Eq, Show)
+pub struct Crs {
+    pub horizontal: HorizontalCrs
+    pub vertical: VerticalCrs
+}
+
+pub fn horizontal_crs(
+    authority: str, code: u32, name: str, kind: HorizontalKind, units: str,
+    axis0: str, axis1: str, datum: str,
+) -> HorizontalCrs {
+    HorizontalCrs {
+        authority: authority.clone(), code, name: name.clone(), kind, units: units.clone(),
+        axis0: axis0.clone(), axis1: axis1.clone(), datum: datum.clone(),
+    }
+}
+
+/// EPSG:4326 WGS 84 geographic, lon/lat degrees, WGS84 datum.
+pub fn wgs84_horizontal() -> HorizontalCrs {
+    horizontal_crs("EPSG", 4326u32, "WGS 84", .Geographic, "degree", "longitude", "latitude", "WGS84")
+}
+
+/// Explicit WGS 84 ellipsoidal vertical CRS (EPSG:4979 component style, height in metres).
+pub fn wgs84_ellipsoidal_vertical() -> VerticalCrs {
+    VerticalCrs {
+        authority: "EPSG".clone(), code: 4979u32, name: "WGS 84 ellipsoidal height".clone(),
+        kind: .Ellipsoidal, datum: "WGS84".clone(), geoid_model: "".clone(),
+    }
+}
+
+/// Explicit `Unknown` vertical CRS with no geoid model (must be declared, not assumed).
+pub fn unknown_vertical(label: str) -> VerticalCrs {
+    VerticalCrs {
+        authority: "".clone(), code: 0u32, name: label.clone(), kind: .Unknown,
+        datum: "unspecified".clone(), geoid_model: "".clone(),
+    }
+}
+
+/// WGS 84 geographic + ellipsoidal height.
+pub fn wgs84_crs() -> Crs {
+    Crs { horizontal: wgs84_horizontal(), vertical: wgs84_ellipsoidal_vertical() }
+}
+
+/// Common projected CRS helper (e.g. EPSG:32617 WGS 84 / UTM zone 17N, metre units).
+pub fn projected_crs(authority: str, code: u32, name: str, datum: str) -> Crs {
+    Crs {
+        horizontal: horizontal_crs(authority.clone(), code, name, .Projected, "metre", "easting", "northing", datum),
+        vertical: unknown_vertical("not specified"),
+    }
+}
+
+/// Validate a horizontal CRS descriptor; fails explicitly rather than guessing units or axes.
+pub fn validate_horizontal_crs(h: HorizontalCrs) fails { GisError } {
+    if h.authority.len() == 0u64 || h.name.len() == 0u64 || h.datum.len() == 0u64 {
+        fail GisError.InvalidCrs("horizontal authority/name/datum must be non-empty".clone())
+    }
+    if h.code == 0u32 {
+        fail GisError.InvalidCrs("horizontal code must be non-zero".clone())
+    }
+    if h.axis0.len() == 0u64 || h.axis1.len() == 0u64 {
+        fail GisError.InvalidCrs("horizontal axis names must be non-empty".clone())
+    }
+    match h.kind {
+        .Geographic => {
+            if h.units != "degree" {
+                fail GisError.InvalidCrs("geographic horizontal CRS must use degree units".clone())
+            }
+            if h.axis0 != "longitude" || h.axis1 != "latitude" {
+                fail GisError.InvalidCrs("geographic axis order must be longitude,latitude".clone())
+            }
+        },
+        .Projected => {
+            if h.units == "degree" || h.units.len() == 0u64 {
+                fail GisError.InvalidCrs("projected horizontal CRS needs a linear unit".clone())
+            }
+        },
+    }
+}
+
+/// Validate vertical CRS/geoid metadata.
+pub fn validate_vertical_crs(v: VerticalCrs) fails { GisError } {
+    if v.name.len() == 0u64 || v.datum.len() == 0u64 {
+        fail GisError.InvalidCrs("vertical name and datum must be non-empty".clone())
+    }
+    match v.kind {
+        .Ellipsoidal => {
+            if v.datum != "WGS84" && v.authority.len() == 0u64 {
+                fail GisError.InvalidCrs("ellipsoidal vertical CRS needs a named datum or authority".clone())
+            }
+        },
+        .Orthometric => {
+            if v.geoid_model.len() == 0u64 {
+                fail GisError.InvalidCrs("orthometric vertical CRS requires an explicit geoid model".clone())
+            }
+        },
+        .Unknown => {
+            if v.geoid_model.len() != 0u64 {
+                fail GisError.InvalidCrs("unknown vertical CRS cannot name a geoid model".clone())
+            }
+        },
+    }
+}
+
+/// Validate a full CRS descriptor.
+pub fn validate_crs(c: Crs) fails { GisError } {
+    validate_horizontal_crs(c.horizontal)?
+    validate_vertical_crs(c.vertical)?
+}
+
+/// Exact horizontal CRS equality (authority, code, datum, units, axes).
+pub fn horizontal_crs_eq(a: HorizontalCrs, b: HorizontalCrs) -> bool {
+    a.authority == b.authority && a.code == b.code && a.name == b.name
+        && a.kind == b.kind && a.units == b.units && a.axis0 == b.axis0
+        && a.axis1 == b.axis1 && a.datum == b.datum
+}
+
+/// Exact vertical CRS equality including geoid model.
+pub fn vertical_crs_eq(a: VerticalCrs, b: VerticalCrs) -> bool {
+    a.authority == b.authority && a.code == b.code && a.name == b.name
+        && a.kind == b.kind && a.datum == b.datum && a.geoid_model == b.geoid_model
+}
+
+/// Exact CRS equality; there is no implied datum equivalence.
+pub fn crs_eq(a: Crs, b: Crs) -> bool {
+    horizontal_crs_eq(a.horizontal, b.horizontal) && vertical_crs_eq(a.vertical, b.vertical)
+}
+
+/// Require identical horizontal CRS; never falls back between datums.
+pub fn require_same_horizontal(a: Crs, b: Crs) fails { GisError } {
+    if !horizontal_crs_eq(a.horizontal, b.horizontal) { fail GisError.CrsMismatch }
+}
+
+/// Require identical vertical CRS including geoid model; never silently mixes heights.
+pub fn require_same_vertical(a: Crs, b: Crs) fails { GisError } {
+    if !vertical_crs_eq(a.vertical, b.vertical) { fail GisError.VerticalDatumMismatch }
+}
+
+/// Require fully identical CRS (horizontal + vertical).
+pub fn require_same_crs(a: Crs, b: Crs) fails { GisError } {
+    require_same_horizontal(a.clone(), b.clone())?
+    require_same_vertical(a, b)?
+}
+
+/// True when the horizontal CRS is EPSG:4326 / WGS84 geographic lon/lat degrees.
+pub fn is_wgs84_geographic(c: Crs) -> bool {
+    c.horizontal.authority == "EPSG" && c.horizontal.code == 4326u32
+        && c.horizontal.kind is .Geographic && c.horizontal.units == "degree"
+        && c.horizontal.datum == "WGS84"
+}
+
+/// True when the horizontal CRS is geographic (lon/lat degrees).
+pub fn is_geographic(c: Crs) -> bool {
+    c.horizontal.kind is .Geographic
+}
+
+// ------------------------------------------------------------------ JSON
+
+pub fn horizontal_to_json(h: HorizontalCrs) -> JVal {
+    let kind: str = match h.kind { .Geographic => "geographic", .Projected => "projected" }
+    jobj([
+        jfield("authority", jstr(h.authority.clone())),
+        jfield("code", jint(h.code.to_i64())),
+        jfield("name", jstr(h.name.clone())),
+        jfield("kind", jstr(kind.clone())),
+        jfield("units", jstr(h.units.clone())),
+        jfield("axis0", jstr(h.axis0.clone())),
+        jfield("axis1", jstr(h.axis1.clone())),
+        jfield("datum", jstr(h.datum.clone())),
+    ])
+}
+
+pub fn vertical_to_json(v: VerticalCrs) -> JVal {
+    let kind: str = match v.kind {
+        .Ellipsoidal => "ellipsoidal",
+        .Orthometric => "orthometric",
+        .Unknown => "unknown",
+    }
+    jobj([
+        jfield("authority", jstr(v.authority.clone())),
+        jfield("code", jint(v.code.to_i64())),
+        jfield("name", jstr(v.name.clone())),
+        jfield("kind", jstr(kind.clone())),
+        jfield("datum", jstr(v.datum.clone())),
+        jfield("geoid_model", jstr(v.geoid_model.clone())),
+    ])
+}
+
+pub fn crs_to_json(c: Crs) -> JVal {
+    jobj([
+        jfield("horizontal", horizontal_to_json(c.horizontal.clone())),
+        jfield("vertical", vertical_to_json(c.vertical.clone())),
+    ])
+}
+
+fn parse_code(v: JVal, name: str) -> u32 fails { GisError } {
+    match jget(v, "code") {
+        .Some(JVal.Int(x)) => {
+            if x < 0i64 || x > 4294967295i64 { fail GisError.BadType(name.clone()) }
+            x.to_u32()
+        },
+        .Some(_) => fail GisError.BadType(name.clone()),
+        .None => fail GisError.MissingField("code".clone()),
+    }
+}
+
+pub fn horizontal_from_json(v: JVal) -> HorizontalCrs fails { GisError } {
+    let kind_text: str = jreq_str(v.clone(), "kind")?
+    let kind: HorizontalKind = if kind_text == "geographic" {
+        .Geographic
+    } else if kind_text == "projected" {
+        .Projected
+    } else {
+        fail GisError.UnsupportedGeometry(kind_text.clone())
+    }
+    let code: u32 = parse_code(v.clone(), "horizontal.code")?
+    HorizontalCrs {
+        authority: jreq_str(v.clone(), "authority")?,
+        code,
+        name: jreq_str(v.clone(), "name")?,
+        kind,
+        units: jreq_str(v.clone(), "units")?,
+        axis0: jreq_str(v.clone(), "axis0")?,
+        axis1: jreq_str(v.clone(), "axis1")?,
+        datum: jreq_str(v, "datum")?,
+    }
+}
+
+pub fn vertical_from_json(v: JVal) -> VerticalCrs fails { GisError } {
+    let kind_text: str = jreq_str(v.clone(), "kind")?
+    let kind: VerticalKind = if kind_text == "ellipsoidal" {
+        .Ellipsoidal
+    } else if kind_text == "orthometric" {
+        .Orthometric
+    } else if kind_text == "unknown" {
+        .Unknown
+    } else {
+        fail GisError.InvalidCrs("vertical kind must be ellipsoidal, orthometric or unknown".clone())
+    }
+    let code: u32 = parse_code(v.clone(), "vertical.code")?
+    VerticalCrs {
+        authority: jreq_str(v.clone(), "authority")?,
+        code,
+        name: jreq_str(v.clone(), "name")?,
+        kind,
+        datum: jreq_str(v.clone(), "datum")?,
+        geoid_model: jreq_str(v, "geoid_model")?,
+    }
+}
+
+pub fn crs_from_json(v: JVal) -> Crs fails { GisError } {
+    let h_val = match jget(v.clone(), "horizontal") {
+        .Some(x) => x,
+        .None => fail GisError.MissingField("crs.horizontal".clone()),
+    }
+    let vert_val = match jget(v, "vertical") {
+        .Some(x) => x,
+        .None => fail GisError.MissingField("crs.vertical".clone()),
+    }
+    Crs {
+        horizontal: horizontal_from_json(h_val)?,
+        vertical: vertical_from_json(vert_val)?,
+    }
+}

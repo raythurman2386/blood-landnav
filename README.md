@@ -34,7 +34,7 @@ WASM.
 ## Packages
 
 Workspace members (`workspace.blood`) and their committed test counts (`blood test .`:
-**249 tests** total):
+**260 tests** total):
 
 | Package | Path | Tests | What it does |
 |---|---|---:|---|
@@ -53,6 +53,7 @@ Workspace members (`workspace.blood`) and their committed test counts (`blood te
 | `landnav-qa` | [`packages/landnav-qa`](packages/landnav-qa) | 10 | Pure delivery/QA stack: sources-registry provenance show/check-all/summary, schema-1 sheet/delivery catalog with `.rgis` scanner/LFS fallback, embedded SQLite GPKG metadata reader and OSM/vector QA reports |
 | `landnav-verify` | [`packages/landnav-verify`](packages/landnav-verify) | 12 | Pure project audit (`verify.rs` checks + raster overlay paths), structural summary/diff, command-fixture gate, `.rgis` `portabilize`/`strip_sources` |
 | `landnav-ingest` | [`packages/landnav-ingest`](packages/landnav-ingest) | 7 | Pure data-ingestion utilities: project layer materialization to GeoJSON/GeoPackage with R-tree, ArcGIS pagination/validation state machine, all-six-region Census 2026 Albers GPKG/ACLF parsing and WGS 84 UTM reprojection, read-only SQLite/GPKG reader |
+| `blood-gis` | [`packages/blood-gis`](packages/blood-gis) | 11 | Pure-Blood GIS core foundation: explicit horizontal/vertical CRS descriptors + no-fallback checks, validated Point/LineString/Polygon(holes), planar measures, Vincenty WGS 84 geodesic length, antimeridian-safe Chamberlain-Duquette area, GeoJSON, deterministic project/layer/feature model with provenance/license, attribute/bbox queries |
 | `landnav-kit` | [`packages/landnav-kit`](packages/landnav-kit) | 32 | Native CLI host (`[.Fs, .Stdio, .Env, .Process]`): all commands below, including materialize/fetch-arcgis/census-grid, geo audit, batch declination and live host DEM/OSM fetch; pure parsing/conversion modules with tests |
 | `landnav-kit-wasm` | [`packages/landnav-kit-wasm`](packages/landnav-kit-wasm) | 4 | Thin C-ABI WASM adapter over raster/terrain/viewshed: 10 `lk_*` exports; committed `demo/landnav_kit.wasm` 341,599 B, 0 imports |
 
@@ -97,11 +98,11 @@ export HOME=/tmp/opencode/blood-home
 cd /mnt/development/blood-landnav
 blood pkg fetch
 blood check
-blood test .               # 249 tests across all workspace members
+blood test .               # 260 tests across all workspace members
 sh tools/verify_all.sh     # full local validation chain (see below)
 ```
 
-`tools/verify_all.sh` runs `blood check`, `blood test .`, all 17 lints, native CLI + both
+`tools/verify_all.sh` runs `blood check`, `blood test .`, all 18 lints, native CLI + both
 WASM builds, terrio CLI/WASM parity, then when
 `${LANDNAV_MAPS_ROOT:-/mnt/development/landnav-maps}/areas` exists runs build-command,
 project-verify, contour/GeoPackage, OSM cache/vector, prep orchestration, analysis-stage,
@@ -264,6 +265,8 @@ boundary, tests, parity status and limitations:
   [`packages/landnav-qa/README.md`](packages/landnav-qa/README.md)
 - **Prep orchestration**: [`docs/PREP.md`](docs/PREP.md),
   [`packages/landnav-prep/README.md`](packages/landnav-prep/README.md)
+- **BloodGIS core foundation**: [`docs/BLOOD_GIS_PLAN.md`](docs/BLOOD_GIS_PLAN.md),
+  [`packages/blood-gis/README.md`](packages/blood-gis/README.md)
 - **Hosts/adapters**: [`landnav-kit`](packages/landnav-kit/README.md),
   [`landnav-kit-wasm`](packages/landnav-kit-wasm/README.md), [`demo`](demo/README.md)
 
@@ -274,7 +277,7 @@ boundary, tests, parity status and limitations:
 ```sh
 # Workspace
 blood check
-blood test .                                  # 249/249 tests
+blood test .                                  # 260/260 tests
 blood lint landnav-geo                        # and the other package lint targets; see AGENTS.md
 sh tools/verify_all.sh                        # full local chain incl. optional maps gates
 
@@ -322,7 +325,7 @@ python3 tools/check_docs_links.py             # relative Markdown links
 
 ### Verified evidence (current tree)
 
-- **Tests**: `blood test .` passes **249/249** (breakdown in
+- **Tests**: `blood test .` passes **260/260** (breakdown in
   [`docs/PARITY.md`](docs/PARITY.md#test-suite)); all package lints report 0 findings (see
   [`docs/PARITY.md`](docs/PARITY.md) for the current lint-target/CI script state).
 - **Terrio terrain/viewshed parity**: **45/45** deterministic cases pass strict mode through
@@ -435,7 +438,8 @@ python3 tools/verify/parity.py --kit /tmp/opencode/landnav-kit
 
 - `landnav-geo` (root), `landnav-raster`, `landnav-terrain`, `landnav-viewshed`,
   `landnav-build`, `landnav-vector`, `landnav-osm`, `landnav-hydro`, `landnav-analysis`,
-  `landnav-prep`, `landnav-export`, `landnav-qa`, `landnav-verify`, `landnav-ingest`:
+  `landnav-prep`, `landnav-export`, `landnav-qa`, `landnav-verify`, `landnav-ingest`,
+  `blood-gis`:
   `caps: []`, no FFI, no runtime dependencies; `verify` is a test-only dependency. Pure
   functions over owned values/bytes; `verify.property` shrinking property tests alongside
   behavior/parity tests.
