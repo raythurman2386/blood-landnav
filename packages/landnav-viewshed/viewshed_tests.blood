@@ -1,0 +1,516 @@
+/// Tests for `landnav-viewshed`: analytic terrain cases, validation, and
+/// property invariants against terrio/GDAL NORMAL semantics.
+namespace landnav_viewshed
+
+priv fn zeros(n: u64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    let i: u64 = 0u64
+    while i < n {
+        out.push(0.0)
+        i += 1u64
+    }
+    out
+}
+
+priv fn dem(cols: u64, rows: u64, cell: f64, values: Vec<f64>) -> DemGrid {
+    DemGrid { cols, rows, cell_x: cell, cell_y: cell, values: values.clone(), nodata: .None }
+}
+
+priv fn err_of(g: DemGrid, o: ViewshedOptions) -> Option<TerrainError> {
+    try {
+        let _v = viewshed(g, o)?
+        .None
+    } catch {
+        TerrainError.BadGrid => .Some(TerrainError.BadGrid),
+        TerrainError.EmptyGrid => .Some(TerrainError.EmptyGrid),
+        TerrainError.TooSmall => .Some(TerrainError.TooSmall),
+        TerrainError.NonFinite => .Some(TerrainError.NonFinite),
+        TerrainError.BadOptions => .Some(TerrainError.BadOptions),
+        TerrainError.NoValidCells => .Some(TerrainError.NoValidCells),
+    }
+}
+
+priv fn err_of_cumulative(
+    g: DemGrid,
+    o: ViewshedOptions,
+    spacing: u64,
+) -> Option<TerrainError> {
+    try {
+        let _v = viewshed_cumulative(g, o, spacing)?
+        .None
+    } catch {
+        TerrainError.BadGrid => .Some(TerrainError.BadGrid),
+        TerrainError.EmptyGrid => .Some(TerrainError.EmptyGrid),
+        TerrainError.TooSmall => .Some(TerrainError.TooSmall),
+        TerrainError.NonFinite => .Some(TerrainError.NonFinite),
+        TerrainError.BadOptions => .Some(TerrainError.BadOptions),
+        TerrainError.NoValidCells => .Some(TerrainError.NoValidCells),
+    }
+}
+
+priv fn run_opt(g: DemGrid, o: ViewshedOptions) -> Option<DemGrid> {
+    try {
+        let v = viewshed(g, o)?
+        .Some(v)
+    } catch {
+        TerrainError.BadGrid
+        | TerrainError.EmptyGrid
+        | TerrainError.TooSmall
+        | TerrainError.NonFinite
+        | TerrainError.BadOptions
+        | TerrainError.NoValidCells => .None,
+    }
+}
+
+test "defaults and mode parsing" {
+    let d = ViewshedOptions.default()
+    assert d.observer_x == 0.0
+    assert d.observer_y == 0.0
+    assert d.observer_height == 2.0
+    assert d.target_height == 0.0
+    assert d.max_distance == 0.0
+    assert d.curvature_coefficient == .None
+    assert d.out_of_range == 0u8
+    assert ViewshedMode.parse("normal") == .Some(ViewshedMode.Normal)
+    assert ViewshedMode.parse("DEM") == .Some(ViewshedMode.Dem)
+    assert ViewshedMode.parse("Ground") == .Some(ViewshedMode.Ground)
+    assert ViewshedMode.parse("accum") == .Some(ViewshedMode.Cumulative)
+    assert ViewshedMode.parse("bogus") == .None
+}
+
+test "flat terrain all visible with preserved metadata" {
+    let g = DemGrid {
+        cols: 5u64,
+        rows: 4u64,
+        cell_x: 10.0,
+        cell_y: 10.0,
+        values: zeros(20u64),
+        nodata: .Some(-9999.0),
+    }
+    let o = ViewshedOptions {
+        observer_x: 25.0,
+        observer_y: -15.0,
+        curvature_coefficient: .Some(0.0),
+        ..ViewshedOptions.default()
+    }
+    let v = viewshed(g, o)?
+    assert v.cols == 5u64
+    assert v.rows == 4u64
+    assert v.cell_x == 10.0
+    assert v.cell_y == 10.0
+    assert v.values.len() == 20u64
+    assert v.nodata == .Some(-9999.0)
+    let i: u64 = 0u64
+    while i < 20u64 {
+        assert v.values[i] == 255.0
+        i += 1u64
+    }
+}
+
+test "single ridge shadows behind it and modes match terrio reference" {
+    // Every row is [0, 0, 10, 0, 0] with 10 m cells; observer at pixel (0, 1).
+    let values: Vec<f64> = []
+    let row: u64 = 0u64
+    while row < 3u64 {
+        values.push(0.0)
+        values.push(0.0)
+        values.push(10.0)
+        values.push(0.0)
+        values.push(0.0)
+        row += 1u64
+    }
+    let g = dem(5u64, 3u64, 10.0, values)
+    let base = ViewshedOptions {
+        observer_x: 5.0,
+        observer_y: -15.0,
+        curvature_coefficient: .Some(0.0),
+        ..ViewshedOptions.default()
+    }
+    let normal = viewshed(g, base)?
+    // Middle row (indices 5..9): observer, adjacent, ridge visible; shadow behind.
+    assert normal.values[5] == 255.0
+    assert normal.values[6] == 255.0
+    assert normal.values[7] == 255.0
+    assert normal.values[8] == 0.0
+    assert normal.values[9] == 0.0
+
+    let ground = viewshed_mode(g, base, ViewshedMode.Ground)?
+    assert ground.values[5] == 0.0
+    assert ground.values[6] == 0.0
+    assert ground.values[7] == 0.0
+    assert ground.values[8] == 14.0
+    assert ground.values[9] == 18.0
+
+    let min_elev = viewshed_mode(g, base, ViewshedMode.Dem)?
+    assert min_elev.values[5] == 0.0
+    assert min_elev.values[6] == 0.0
+    assert min_elev.values[7] == 10.0
+    assert min_elev.values[8] == 14.0
+    assert min_elev.values[9] == 18.0
+
+    // A higher observer clears the ridge.
+    let high = viewshed(
+        g,
+        ViewshedOptions { observer_height: 40.0, ..base },
+    )?
+    assert high.values[8] == 255.0
+    assert high.values[9] == 255.0
+
+    // Target height filters marginal visibility (strict less-than comparison).
+    let tall_target = viewshed(
+        g,
+        ViewshedOptions { target_height: 14.0, ..base },
+    )?
+    assert tall_target.values[8] == 255.0
+    assert tall_target.values[9] == 0.0
+    let low_target = viewshed(
+        g,
+        ViewshedOptions { target_height: 13.5, ..base },
+    )?
+    assert low_target.values[8] == 0.0
+}
+
+test "max distance marks out of range and rejects empty crop" {
+    let g = dem(7u64, 7u64, 10.0, zeros(49u64))
+    let o = ViewshedOptions {
+        observer_x: 35.0,
+        observer_y: -35.0,
+        max_distance: 20.0,
+        out_of_range: 7u8,
+        curvature_coefficient: .Some(0.0),
+        ..ViewshedOptions.default()
+    }
+    let v = viewshed(g, o)?
+    // Observer is pixel (3, 3); horizontal separations 3 cells are out of range.
+    assert v.values[3u64 * 7u64 + 3u64] == 255.0
+    assert v.values[3u64 * 7u64 + 0u64] == 7.0
+    assert v.values[3u64 * 7u64 + 1u64] == 255.0
+    assert v.values[3u64 * 7u64 + 5u64] == 255.0
+    assert v.values[3u64 * 7u64 + 6u64] == 7.0
+    // Diagonal distance sqrt(20^2 + 20^2) > 20.
+    assert v.values[5u64 * 7u64 + 5u64] == 7.0
+    // Default radius (0) is unlimited and out-of-range defaults to 0.
+    let unlimited = viewshed(
+        g,
+        ViewshedOptions {
+            observer_x: 35.0,
+            observer_y: -35.0,
+            curvature_coefficient: .Some(0.0),
+            ..ViewshedOptions.default()
+        },
+    )?
+    assert unlimited.values[0] == 255.0
+    assert unlimited.values[48] == 255.0
+
+    let far = ViewshedOptions {
+        observer_x: -1000.0,
+        observer_y: -35.0,
+        max_distance: 5.0,
+        ..ViewshedOptions.default()
+    }
+    assert err_of(g, far) == .Some(TerrainError.BadOptions)
+}
+
+test "outside observer boundary behavior matches GDAL" {
+    // Mirrors terrio's outside_observers_and_radius_mask case (5x5, 10 m, origin
+    // top-left (0, 50), observer (-15, 25), radius 25, out_of_range 7). The
+    // full-grid result extends the 3x5 terrio crop with out-of-range values.
+    let g = DemGrid {
+        cols: 5u64,
+        rows: 5u64,
+        cell_x: 10.0,
+        cell_y: 10.0,
+        values: zeros(25u64),
+        nodata: .None,
+    }
+    let o = ViewshedOptions {
+        observer_x: -15.0,
+        observer_y: -25.0,
+        max_distance: 25.0,
+        curvature_coefficient: .Some(0.0),
+        out_of_range: 7u8,
+        ..ViewshedOptions.default()
+    }
+    let v = viewshed(g, o)?
+    let want: [f64; 25] = [
+        255.0, 7.0, 7.0, 7.0, 7.0,
+        255.0, 255.0, 7.0, 7.0, 7.0,
+        255.0, 255.0, 7.0, 7.0, 7.0,
+        255.0, 255.0, 7.0, 7.0, 7.0,
+        255.0, 7.0, 7.0, 7.0, 7.0,
+    ]
+    let i: u64 = 0u64
+    while i < 25u64 {
+        assert v.values[i] == want[i]
+        i += 1u64
+    }
+}
+
+test "flat terrain with curvature hides distant cells and is symmetric" {
+    let g = dem(9u64, 9u64, 10.0, zeros(81u64))
+    let o = ViewshedOptions {
+        observer_x: 45.0,
+        observer_y: -45.0,
+        observer_height: 0.0,
+        curvature_coefficient: .Some(1.0),
+        ..ViewshedOptions.default()
+    }
+    let v = viewshed(g, o)?
+    assert v.values[4u64 * 9u64 + 8u64] == 0.0
+    assert v.values[8u64 * 9u64 + 4u64] == 0.0
+    assert v.values[4u64 * 9u64 + 4u64] == 255.0
+    let y: u64 = 0u64
+    while y < 9u64 {
+        let x: u64 = 0u64
+        while x < 9u64 {
+            assert v.values[y * 9u64 + x] == v.values[(8u64 - y) * 9u64 + (8u64 - x)]
+            x += 1u64
+        }
+        y += 1u64
+    }
+    let flat = viewshed(
+        g,
+        ViewshedOptions { curvature_coefficient: .Some(0.0), ..o },
+    )?
+    let i: u64 = 0u64
+    while i < 81u64 {
+        assert flat.values[i] == 255.0
+        i += 1u64
+    }
+}
+
+test "numeric nodata is treated as elevation" {
+    let values: Vec<f64> = [0.0, 0.0, 0.0, 0.0, -9999.0, 0.0, 0.0, 0.0, 0.0]
+    let g_none = DemGrid {
+        cols: 3u64,
+        rows: 3u64,
+        cell_x: 10.0,
+        cell_y: 10.0,
+        values: values.clone(),
+        nodata: .None,
+    }
+    let g_nd = DemGrid {
+        cols: 3u64,
+        rows: 3u64,
+        cell_x: 10.0,
+        cell_y: 10.0,
+        values,
+        nodata: .Some(-9999.0),
+    }
+    let o = ViewshedOptions {
+        observer_x: 5.0,
+        observer_y: -5.0,
+        curvature_coefficient: .Some(0.0),
+        ..ViewshedOptions.default()
+    }
+    let a = viewshed(g_none, o)?
+    let b = viewshed(g_nd, o)?
+    assert b.nodata == .Some(-9999.0)
+    let i: u64 = 0u64
+    while i < 9u64 {
+        assert a.values[i] == b.values[i]
+        i += 1u64
+    }
+}
+
+test "cumulative reduces to single observer when spacing exceeds dimensions" {
+    let values: Vec<f64> = [
+        0.0, 0.0, 10.0, 0.0, 0.0,
+        0.0, 0.0, 10.0, 0.0, 0.0,
+        0.0, 0.0, 10.0, 0.0, 0.0,
+    ]
+    let g = dem(5u64, 3u64, 10.0, values)
+    let single_o = ViewshedOptions {
+        observer_x: 5.0,
+        observer_y: -5.0,
+        curvature_coefficient: .Some(0.0),
+        ..ViewshedOptions.default()
+    }
+    let single = viewshed(g, single_o)?
+    // Spacing 10 > 5x3 yields exactly one observer, at pixel (0, 0) center.
+    let cum_o = ViewshedOptions {
+        curvature_coefficient: .Some(1.0),
+        ..ViewshedOptions.default()
+    }
+    let cum = viewshed_cumulative(g, cum_o, 10u64)?
+    let i: u64 = 0u64
+    while i < 15u64 {
+        assert cum.values[i] == single.values[i]
+        i += 1u64
+    }
+
+    // All-visible flat 3x3 with spacing 1 scales the maximum sum to 255.
+    let flat = dem(3u64, 3u64, 10.0, zeros(9u64))
+    let all = viewshed_cumulative(flat, ViewshedOptions.default(), 1u64)?
+    let j: u64 = 0u64
+    while j < 9u64 {
+        assert all.values[j] == 255.0
+        j += 1u64
+    }
+}
+
+test "invalid grids and options fail with specific errors" {
+    let default = ViewshedOptions.default()
+    let empty = DemGrid { cols: 0u64, rows: 0u64, cell_x: 1.0, cell_y: 1.0, values: [], nodata: .None }
+    assert err_of(empty, default) == .Some(TerrainError.EmptyGrid)
+
+    let too_small = DemGrid { cols: 2u64, rows: 2u64, cell_x: 1.0, cell_y: 1.0, values: [0.0, 0.0, 0.0, 0.0], nodata: .None }
+    assert err_of(too_small, default) == .Some(TerrainError.TooSmall)
+
+    let bad_len = DemGrid { cols: 3u64, rows: 3u64, cell_x: 1.0, cell_y: 1.0, values: [0.0, 0.0], nodata: .None }
+    assert err_of(bad_len, default) == .Some(TerrainError.BadGrid)
+
+    let bad_cell = DemGrid { cols: 3u64, rows: 3u64, cell_x: 0.0, cell_y: 1.0, values: zeros(9u64), nodata: .None }
+    assert err_of(bad_cell, default) == .Some(TerrainError.BadGrid)
+
+    let nan_cell = DemGrid { cols: 3u64, rows: 3u64, cell_x: std.f64.NAN, cell_y: 1.0, values: zeros(9u64), nodata: .None }
+    assert err_of(nan_cell, default) == .Some(TerrainError.BadGrid)
+
+    let huge = DemGrid { cols: std.u64.MAX, rows: std.u64.MAX, cell_x: 1.0, cell_y: 1.0, values: [0.0], nodata: .None }
+    assert err_of(huge, default) == .Some(TerrainError.BadGrid)
+
+    let nonfinite_values: Vec<f64> = [0.0, 0.0, 0.0, 0.0, std.f64.NAN, 0.0, 0.0, 0.0, 0.0]
+    let nonfinite = DemGrid { cols: 3u64, rows: 3u64, cell_x: 1.0, cell_y: 1.0, values: nonfinite_values, nodata: .None }
+    assert err_of(nonfinite, default) == .Some(TerrainError.NonFinite)
+
+    let inf_values: Vec<f64> = [0.0, 0.0, 0.0, 0.0, std.f64.INFINITY, 0.0, 0.0, 0.0, 0.0]
+    let inf_grid = DemGrid { cols: 3u64, rows: 3u64, cell_x: 1.0, cell_y: 1.0, values: inf_values, nodata: .None }
+    assert err_of(inf_grid, default) == .Some(TerrainError.NonFinite)
+
+    let valid = dem(3u64, 3u64, 1.0, zeros(9u64))
+    assert err_of(valid, ViewshedOptions { observer_x: std.f64.NAN, ..default }) == .Some(TerrainError.BadOptions)
+    assert err_of(valid, ViewshedOptions { observer_y: std.f64.INFINITY, ..default }) == .Some(TerrainError.BadOptions)
+    assert err_of(valid, ViewshedOptions { observer_height: std.f64.NAN, ..default }) == .Some(TerrainError.BadOptions)
+    assert err_of(valid, ViewshedOptions { target_height: std.f64.INFINITY, ..default }) == .Some(TerrainError.BadOptions)
+    assert err_of(valid, ViewshedOptions { max_distance: -1.0, ..default }) == .Some(TerrainError.BadOptions)
+    assert err_of(valid, ViewshedOptions { max_distance: std.f64.NAN, ..default }) == .Some(TerrainError.BadOptions)
+    assert err_of(valid, ViewshedOptions { curvature_coefficient: .Some(std.f64.NAN), ..default }) == .Some(TerrainError.BadOptions)
+    assert err_of(valid, ViewshedOptions { observer_x: 1e30, ..default }) == .Some(TerrainError.BadOptions)
+    assert err_of_cumulative(valid, default, 0u64) == .Some(TerrainError.BadOptions)
+    assert err_of_cumulative(valid, ViewshedOptions { max_distance: 1.0, ..default }, 2u64) == .Some(TerrainError.BadOptions)
+    let mode_err = try {
+        let _v = viewshed_mode(valid, default, ViewshedMode.Cumulative)?
+        false
+    } catch {
+        TerrainError.BadGrid
+        | TerrainError.EmptyGrid
+        | TerrainError.TooSmall
+        | TerrainError.NonFinite
+        | TerrainError.BadOptions
+        | TerrainError.NoValidCells => true,
+    }
+    assert mode_err
+}
+
+test "extreme finite values do not trap and keep normal output domain" {
+    let values: Vec<f64> = [
+        1e308, -1e308, 0.0,
+        1e308, 1e308, -1e308,
+        0.0, -1e308, 1e308,
+    ]
+    let g = DemGrid {
+        cols: 3u64,
+        rows: 3u64,
+        cell_x: 1e-300,
+        cell_y: 1e-300,
+        values,
+        nodata: .None,
+    }
+    let o = ViewshedOptions {
+        observer_x: 1.5e-300,
+        observer_y: -1.5e-300,
+        curvature_coefficient: .Some(0.0),
+        ..ViewshedOptions.default()
+    }
+    let v = viewshed(g, o)?
+    let i: u64 = 0u64
+    while i < 9u64 {
+        assert v.values[i] == 0.0 || v.values[i] == 255.0
+        i += 1u64
+    }
+    assert v.values[4] == 255.0
+}
+
+test "property: shape preservation, normal values, observer visibility, no traps" {
+    verify.property(
+        name: "viewshed_normal_invariants",
+        seed: 0x7673_6864_0001u64,
+        trials: 64u64,
+        shrink_replays: 128u64,
+    ) { mut t =>
+        let cols = t.uint_span(3u64, 7u64)
+        let rows = t.uint_span(3u64, 7u64)
+        let cell_x = t.uint_span(1u64, 5u64).to_f64()
+        let cell_y = t.uint_span(1u64, 5u64).to_f64()
+        let n = cols * rows
+        let values: Vec<f64> = []
+        let i: u64 = 0u64
+        while i < n {
+            if t.bool() && t.bool() {
+                values.push(if t.bool() { 1e308 } else { -1e308 })
+            } else {
+                values.push(t.int_span(-100i64, 100i64).to_f64())
+            }
+            i += 1u64
+        }
+        let nodata: Option<f64> = if t.bool() { .Some(-9999.0) } else { .None }
+        let g = DemGrid { cols, rows, cell_x, cell_y, values, nodata }
+        let observer_x = t.int_span(-20i64, 50i64).to_f64()
+        let observer_y = t.int_span(-50i64, 20i64).to_f64()
+        let observer_height = t.uint_span(0u64, 5u64).to_f64()
+        let target_height = t.uint_span(0u64, 3u64).to_f64()
+        let max_distance = if t.bool() {
+            0.0
+        } else {
+            t.uint_span(1u64, 40u64).to_f64()
+        }
+        let out_of_range = t.uint_span(0u64, 256u64).to_u8()
+        let curvature: Option<f64> = if t.bool() {
+            .None
+        } else if t.bool() {
+            .Some(0.0)
+        } else {
+            .Some(0.25 + t.uint_span(0u64, 3u64).to_f64())
+        }
+        let o = ViewshedOptions {
+            observer_x,
+            observer_y,
+            observer_height,
+            target_height,
+            max_distance,
+            curvature_coefficient: curvature,
+            out_of_range,
+        }
+        let px = observer_x / cell_x
+        let py = (0.0 - observer_y) / cell_y
+        let ix = px.to_i64()
+        let iy = py.to_i64()
+        let inside = ix >= 0i64
+            && ix < cols.to_i64()
+            && iy >= 0i64
+            && iy < rows.to_i64()
+        if run_opt(g, o) is .Some(v) {
+            if v.cols != cols || v.rows != rows { return false }
+            if v.cell_x != cell_x || v.cell_y != cell_y { return false }
+            if v.nodata != nodata { return false }
+            if v.values.len() != n { return false }
+            let out_f = out_of_range.to_u64().to_f64()
+            let j: u64 = 0u64
+            while j < n {
+                let value = v.values[j]
+                if value != 0.0 && value != 255.0 && value != out_f {
+                    return false
+                }
+                j += 1u64
+            }
+            if inside {
+                let p = iy.to_u64() * cols + ix.to_u64()
+                if v.values[p] != 255.0 { return false }
+            }
+            return true
+        }
+        // Outside observers can legitimately fail the radius-empty check; a
+        // finite observer inside the grid must always succeed.
+        !inside
+    }
+}

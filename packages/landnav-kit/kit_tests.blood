@@ -1,0 +1,411 @@
+/// Behavior and parity checks for the `landnav-kit` CLI host.
+namespace landnav_kit
+
+priv fn near(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+priv fn parse_failure(args: [str]) -> bool {
+    try {
+        let _ = parse_command(args)?
+        false
+    } catch {
+        KitError { .. } => true,
+    }
+}
+
+priv fn flat_u16(n: u64, v: u16) -> Vec<u16> {
+    let out: Vec<u16> = Vec.with_capacity<u16>(n)
+    let i: u64 = 0u64
+    while i < n {
+        out.push(v)
+        i += 1u64
+    }
+    out
+}
+
+priv fn flat_raster(epsg: Option<u32>) -> landnav_raster.Raster {
+    landnav_raster.Raster {
+        cols: 5u64,
+        rows: 5u64,
+        data: landnav_raster.RasterData.U16(flat_u16(25u64, 100u16)),
+        nodata: .None,
+        epsg,
+        transform: landnav_raster.GeoTransform {
+            x0: 0.0,
+            dx: 10.0,
+            rx: 0.0,
+            y0: 50.0,
+            ry: 0.0,
+            dy: -10.0,
+        },
+    }
+}
+
+test "parse dem flags and defaults" {
+    match parse_command(["dem", "hillshade", "in.tif", "out.tif"])? {
+        .Dem(spec) => {
+            assert spec.mode == .Hillshade
+            assert spec.azimuth == 315.0 && spec.altitude == 45.0
+            assert spec.z_factor == 1.0 && spec.scale is .None
+            assert spec.compute_edges == false && spec.band == 1u64
+            assert spec.input_path == "in.tif" && spec.output_path == "out.tif"
+        },
+        _ => assert false,
+    }
+    match parse_command([
+        "dem", "Slope", "--compute-edges", "-p", "-s", "111120",
+        "--alg", "ZevenbergenThorne", "--az", "270", "--alt", "30",
+        "--kernel-version", "3.13", "--threads", "2", "-b", "1",
+        "--combined", "in.tif", "out.tif",
+    ])? {
+        .Dem(spec) => {
+            assert spec.mode == .Slope
+            assert spec.compute_edges && spec.percent && spec.combined
+            assert spec.scale == .Some(111120.0)
+            assert spec.alg == .Some(.ZevenbergenThorne)
+            assert spec.azimuth == 270.0 && spec.altitude == 30.0
+            assert spec.kernel_version == "3.13" && spec.threads == 2u64
+        },
+        _ => assert false,
+    }
+    match parse_command(["dem", "TRI", "--alg", "Wilson", "--radius", "2", "a", "b"])? {
+        .Dem(spec) => {
+            assert spec.mode == .Tri
+            assert spec.alg == .Some(.Wilson)
+            assert spec.radius == 2u64
+        },
+        _ => assert false,
+    }
+}
+
+test "parse viewshed, metadata and geo commands" {
+    match parse_command([
+        "viewshed", "--ox", "500045", "--oy", "4000155", "--oz", "3",
+        "--tz", "1", "--md", "120", "--cc", "0.8", "--om", "GROUND",
+        "--os", "5", "--ov", "7", "-b", "1", "in.tif", "out.tif",
+    ])? {
+        .Viewshed(spec) => {
+            assert spec.ox == 500045.0 && spec.oy == 4000155.0
+            assert spec.oz == 3.0 && spec.tz == 1.0 && spec.md == 120.0
+            assert spec.cc == .Some(0.8)
+            assert spec.om == .Ground
+            assert spec.observer_spacing == 5u64 && spec.out_of_range == 7u8
+        },
+        _ => assert false,
+    }
+    match parse_command(["info", "x.tif"])? {
+        .Info(path) => assert path == "x.tif",
+        _ => assert false,
+    }
+    match parse_command(["dump", "x.tif"])? {
+        .Dump(path) => assert path == "x.tif",
+        _ => assert false,
+    }
+    match parse_command(["version"])? {
+        .Version => assert true,
+        _ => assert false,
+    }
+    match parse_command(["geo", "mgrs", "37.86", "-83.59"])? {
+        .Geo(g) => match g {
+            .Mgrs { lat, lon, precision } => {
+                assert lat == 37.86 && lon == -83.59 && precision == 5u8
+            },
+            _ => assert false,
+        },
+        _ => assert false,
+    }
+    match parse_command(["geo", "measure", "0", "0", "0", "1"])? {
+        .Geo(g) => match g {
+            .Measure { lat1, lon1, lat2, lon2 } => {
+                assert lat1 == 0.0 && lon1 == 0.0 && lat2 == 0.0 && lon2 == 1.0
+            },
+            _ => assert false,
+        },
+        _ => assert false,
+    }
+}
+
+test "parse error paths reject malformed command lines" {
+    assert parse_failure(["bogus"])
+    assert parse_failure(["dem"])
+    assert parse_failure(["dem", "wat", "in", "out"])
+    assert parse_failure(["dem", "slope", "--bogus", "in", "out"])
+    assert parse_failure(["dem", "slope", "--az"])
+    assert parse_failure(["dem", "slope", "--threads", "nope", "in", "out"])
+    assert parse_failure(["dem", "slope", "-b", "2", "in", "out"])
+    assert parse_failure(["dem", "slope", "--alg", "Wilson", "in", "out"])
+    assert parse_failure(["dem", "TRI", "--alg", "Horn", "in", "out"])
+    assert parse_failure(["dem", "slope", "--scale", "2", "--xscale", "1", "in", "out"])
+    assert parse_failure(["dem", "slope", "--xscale", "1", "in", "out"])
+    assert parse_failure(["dem", "slope", "--kernel-version", "3.14", "in", "out"])
+    assert parse_failure(["dem", "slope", "only-input"])
+    assert parse_failure(["viewshed", "--om", "BAD", "in", "out"])
+    assert parse_failure(["viewshed", "--ov", "256", "in", "out"])
+    assert parse_failure(["viewshed", "--os", "0", "in", "out"])
+    assert parse_failure(["viewshed", "only-input"])
+    assert parse_failure(["info"])
+    assert parse_failure(["dump", "a", "b"])
+    assert parse_failure(["geo"])
+    assert parse_failure(["geo", "utm", "1"])
+    assert parse_failure(["geo", "mgrs", "1", "2", "12"])
+}
+
+test "scale derivation matches GDAL geographic and projected rules" {
+    let proj = derive_scales(.Some(32617u32), 64u64, 4000320.0, -10.0, .None, .None, .None)
+    assert proj.x == 1.0 && proj.y == 1.0
+    let geo = derive_scales(
+        .Some(4326u32), 64u64, -27.100138888888893, -0.0002777777777777778,
+        .None, .None, .None,
+    )
+    assert near(geo.y, 111319.4907932736, 1e-9)
+    assert near(geo.x, 99090.04462195377, 1e-8)
+    let explicit = derive_scales(.Some(4326u32), 64u64, 0.0, -0.001, .Some(111120.0), .None, .None)
+    assert explicit.x == 111120.0 && explicit.y == 111120.0
+    let axes = derive_scales(.Some(4326u32), 64u64, 0.0, -0.001, .None, .Some(2.0), .Some(3.0))
+    assert axes.x == 2.0 && axes.y == 3.0
+    let unknown = derive_scales(.None, 5u64, 0.0, -1.0, .None, .None, .None)
+    assert unknown.x == 1.0 && unknown.y == 1.0
+}
+
+test "terrain output conversion applies terrio data types and nodata" {
+    let t = landnav_raster.GeoTransform { x0: 1.0, dx: 2.0, rx: 0.0, y0: 9.0, ry: 0.0, dy: -2.0 }
+    let hgrid = landnav_terrain.DemGrid {
+        cols: 2u64, rows: 2u64, cell_x: 2.0, cell_y: 2.0,
+        values: [-9999.0, 0.4, 10.6, 300.0], nodata: .Some(-9999.0),
+    }
+    let h = terrain_output_raster(hgrid, .Hillshade, false, .Some(4326u32), t)
+    assert landnav_raster.Raster.data_type(h) == landnav_raster.DataType.U8
+    assert h.nodata == .Some(0.0)
+    assert h.epsg == .Some(4326u32)
+    match h.data {
+        landnav_raster.RasterData.U8(v) => {
+            assert v[0] == 0u8 && v[1] == 0u8 && v[2] == 11u8 && v[3] == 255u8
+        },
+        _ => assert false,
+    }
+    let sgrid = landnav_terrain.DemGrid {
+        cols: 2u64, rows: 2u64, cell_x: 2.0, cell_y: 2.0,
+        values: [-32768.0, 1.25, std.f64.NAN, 3.5], nodata: .Some(-32768.0),
+    }
+    let s = terrain_output_raster(sgrid, .Slope, false, .Some(32617u32), t)
+    assert landnav_raster.Raster.data_type(s) == landnav_raster.DataType.F32
+    assert s.nodata == .Some(-9999.0)
+    match s.data {
+        landnav_raster.RasterData.F32(v) => {
+            assert v[0] == -9999.0f32 && v[1] == 1.25f32
+            assert v[2] == -9999.0f32 && v[3] == 3.5f32
+        },
+        _ => assert false,
+    }
+    let agrid = landnav_terrain.DemGrid {
+        cols: 2u64, rows: 2u64, cell_x: 2.0, cell_y: 2.0,
+        values: [-32768.0, 0.0, 90.5, 359.0], nodata: .Some(-32768.0),
+    }
+    let a = terrain_output_raster(agrid, .Aspect, true, .Some(32617u32), t)
+    assert landnav_raster.Raster.data_type(a) == landnav_raster.DataType.F32
+    assert a.nodata is .None
+    match a.data {
+        landnav_raster.RasterData.F32(v) => {
+            assert v[0] == 0.0f32 && v[1] == 0.0f32 && v[2] == 90.5f32 && v[3] == 359.0f32
+        },
+        _ => assert false,
+    }
+}
+
+test "run_dem produces flat hillshade and slope rasters" {
+    let raster = flat_raster(.Some(32617u32))
+    match parse_command(["dem", "hillshade", "in.tif", "out.tif"])? {
+        .Dem(spec) => {
+            let out = run_dem(spec, raster)?
+            assert out.cols == 5u64 && out.rows == 5u64
+            assert out.nodata == .Some(0.0)
+            assert out.epsg == .Some(32617u32)
+            assert out.transform == raster.transform
+            match out.data {
+                landnav_raster.RasterData.U8(v) => {
+                    assert v[0u64] == 0u8 && v[6u64] == 181u8 && v[24u64] == 0u8
+                },
+                _ => assert false,
+            }
+            let bytes = landnav_raster.parse_geotiff(landnav_raster.write_geotiff_deflate(out).view_of())?
+            assert landnav_raster.Raster.data_type(bytes) == landnav_raster.DataType.U8
+            assert bytes.nodata == .Some(0.0)
+            assert bytes.epsg == .Some(32617u32)
+        },
+        _ => assert false,
+    }
+    match parse_command(["dem", "slope", "in.tif", "out.tif"])? {
+        .Dem(spec) => {
+            let out = run_dem(spec, flat_raster(.Some(32617u32)))?
+            assert out.nodata == .Some(-9999.0)
+            match out.data {
+                landnav_raster.RasterData.F32(v) => {
+                    assert v[0u64] == -9999.0f32 && v[6u64] == 0.0f32
+                },
+                _ => assert false,
+            }
+        },
+        _ => assert false,
+    }
+}
+
+test "viewshed crop and observer pixel math match terrio" {
+    let (ox, oy) = observer_pixels(500045.0, 4000155.0, 500000.0, 4000320.0, 10.0, -10.0)?
+    assert ox == 4i64 && oy == 16i64
+    let crop = viewshed_crop(32u64, 32u64, 4i64, 16i64, 120.0, 10.0, -10.0)?
+    assert crop.x0 == 0u64 && crop.x1 == 17u64
+    assert crop.y0 == 4u64 && crop.y1 == 29u64
+    let full = viewshed_crop(32u64, 32u64, 4i64, 16i64, 0.0, 10.0, -10.0)?
+    assert full.x0 == 0u64 && full.y0 == 0u64 && full.x1 == 32u64 && full.y1 == 32u64
+    let clipped = viewshed_crop(32u64, 32u64, 4i64, 16i64, 10000.0, 10.0, -10.0)?
+    assert clipped.x0 == 0u64 && clipped.y0 == 0u64 && clipped.x1 == 32u64 && clipped.y1 == 32u64
+    let missed = try {
+        let _ = viewshed_crop(10u64, 10u64, -100i64, -100i64, 1.0, 1.0, -1.0)?
+        false
+    } catch {
+        KitError { .. } => true,
+    }
+    assert missed
+}
+
+test "run_viewshed computes flat visibility and crops with md" {
+    let raster = flat_raster(.Some(32617u32))
+    match parse_command([
+        "viewshed", "--ox", "25", "--oy", "25", "--oz", "2", "--tz", "0",
+        "--md", "0", "--om", "NORMAL", "in.tif", "out.tif",
+    ])? {
+        .Viewshed(spec) => {
+            let out = run_viewshed(spec, raster)?
+            assert out.cols == 5u64 && out.rows == 5u64
+            assert out.nodata is .None
+            match out.data {
+                landnav_raster.RasterData.U8(v) => {
+                    for x in v { assert x == 255u8 }
+                },
+                _ => assert false,
+            }
+        },
+        _ => assert false,
+    }
+    match parse_command([
+        "viewshed", "--ox", "25", "--oy", "25", "--oz", "2", "--tz", "0",
+        "--md", "10", "--om", "NORMAL", "in.tif", "out.tif",
+    ])? {
+        .Viewshed(spec) => {
+            let out = run_viewshed(spec, flat_raster(.Some(32617u32)))?
+            assert out.cols == 3u64 && out.rows == 3u64
+            assert out.transform.x0 == 10.0 && out.transform.y0 == 40.0
+            assert out.transform.dx == 10.0 && out.transform.dy == -10.0
+            match out.data {
+                landnav_raster.RasterData.U8(v) => {
+                    assert v[0u64] == 0u8 && v[1u64] == 255u8 && v[2u64] == 0u8
+                    assert v[3u64] == 255u8 && v[4u64] == 255u8 && v[5u64] == 255u8
+                    assert v[6u64] == 0u8 && v[7u64] == 255u8 && v[8u64] == 0u8
+                },
+                _ => assert false,
+            }
+        },
+        _ => assert false,
+    }
+    let geo_rejected = try {
+        match parse_command(["viewshed", "--ox", "1", "--oy", "1", "a", "b"])? {
+            .Viewshed(spec) => {
+                let _ = run_viewshed(spec, flat_raster(.Some(4326u32)))?
+                false
+            },
+            _ => false,
+        }
+    } catch {
+        KitError { .. } => true,
+    }
+    assert geo_rejected
+}
+
+test "dump and info JSON follow the terrio parity shape" {
+    let t = landnav_raster.GeoTransform { x0: 10.0, dx: 1.0, rx: 0.0, y0: 20.0, ry: 0.0, dy: -1.0 }
+    let f32r = landnav_raster.Raster {
+        cols: 2u64,
+        rows: 1u64,
+        data: landnav_raster.RasterData.F32([319.93265f32, -9999.0f32]),
+        nodata: .Some(-9999.0),
+        epsg: .Some(4326u32),
+        transform: t,
+    }
+    let text = dump_json(f32r, true)
+    assert text.starts_with("{\"cols\":2,\"rows\":1,\"data_type\":\"Float32\",\"nodata\":-9999,")
+    assert text.contains("\"geo_transform\":[10.0,1.0,0.0,20.0,0.0,-1.0]")
+    assert text.contains("\"epsg\":4326,\"values\":[319.932648,-9999.0]")
+    let info = info_json(f32r)
+    assert !info.contains("\"values\"")
+    assert info.contains("\"data_type\":\"Float32\"")
+    let byte_r = landnav_raster.Raster {
+        cols: 2u64,
+        rows: 1u64,
+        data: landnav_raster.RasterData.U8([0u8, 255u8]),
+        nodata: .Some(0.0),
+        epsg: .None,
+        transform: t,
+    }
+    let btext = dump_json(byte_r, true)
+    assert btext.contains("\"data_type\":\"Byte\",\"nodata\":0,")
+    assert btext.contains("\"epsg\":null,\"values\":[0,255]")
+    assert data_type_name(.U8) == "Byte"
+    assert data_type_name(.U16) == "UInt16"
+    assert data_type_name(.I16) == "Int16"
+    assert data_type_name(.U32) == "UInt32"
+    assert data_type_name(.I32) == "Int32"
+    assert data_type_name(.F32) == "Float32"
+    assert data_type_name(.F64) == "Float64"
+}
+
+test "geo helper JSON contains expected UTM, MGRS, DMS and measure values" {
+    let utm_json = geo_utm_json(37.860342945, -83.597444784)?
+    let u: GeoUtmJson = std.json.decode<GeoUtmJson>(utm_json)?
+    assert u.zone == 17u8 && u.north
+    assert near(u.easting, 271500.0000124085, 1e-6)
+    assert near(u.northing, 4193499.999998765, 1e-6)
+    assert u.mgrs == "17SKB7150093499"
+    let mgrs_json = geo_mgrs_json(37.860342945, -83.597444784, 5u8)?
+    let m: GeoMgrsJson = std.json.decode<GeoMgrsJson>(mgrs_json)?
+    assert m.mgrs == "17SKB7150093499" && m.precision == 5u8
+    let dms_json = geo_dms_json(-83.597444784, 37.860342945)
+    let d: GeoDmsJson = std.json.decode<GeoDmsJson>(dms_json)?
+    assert d.lat == "37°51′37.2″N"
+    assert d.lon == "83°35′50.8″W"
+    assert d.pair == "37°51′37.2″N  83°35′50.8″W"
+    let measure_json = geo_measure_json(0.0, 0.0, 0.0, 1.0)
+    let mr: GeoMeasureJson = std.json.decode<GeoMeasureJson>(measure_json)?
+    assert near(mr.distance_m, 111195.0802335329, 1e-4)
+    assert near(mr.bearing_deg, 90.0, 1e-9)
+}
+
+test "geo convergence, G-M and corner DMS parsers match landnav audit helpers" {
+    match parse_command(["geo", "convergence", "17", "N", "271500", "4193500"])? {
+        .Geo(.Convergence { zone, north, easting, northing }) => {
+            assert zone == 17u8 && north && near(easting, 271500.0, 1e-9) && near(northing, 4193500.0, 1e-9)
+        },
+        _ => assert false,
+    }
+    match parse_command(["geo", "gm", "-6.6", "-1.6"])? {
+        .Geo(.Gm { decl_deg, conv_deg }) => assert near(decl_deg, -6.6, 1e-12) && near(conv_deg, -1.6, 1e-12),
+        _ => assert false,
+    }
+    let conv_json = geo_convergence_json(17u8, true, 271500.0, 4193500.0)?
+    let c: GeoConvergenceJson = std.json.decode<GeoConvergenceJson>(conv_json)?
+    assert near(c.deg, -1.5957369567658057, 1e-9)
+    assert c.mils == 28i64 && c.dms == "1°36′W"
+    let gm_json = geo_gm_json(-6.6, -1.6)
+    let gm: GeoGmJson = std.json.decode<GeoGmJson>(gm_json)?
+    assert gm.text == "G-M ANGLE 5.0° W  •  MAGNETIC NORTH 6.6° W OF TRUE"
+    assert gm.direction == "W" && gm.mils == 90i64
+    let label = "37°54′47.1″ N  83°39′22.2″ W"
+    let parsed_json = geo_parse_latlon_json(label)?
+    let ll: GeoParseLatLonJson = std.json.decode<GeoParseLatLonJson>(parsed_json)?
+    assert near(ll.lat, 37.91308333333333, 1e-9)
+    assert near(ll.lon, -83.65616666666667, 1e-9)
+    assert parse_failure(["geo", "convergence", "17", "X", "1", "2"])
+    let bad_text = try { let _ = geo_parse_latlon_json("not a coordinate")?; false } catch { KitError { .. } => true }
+    assert bad_text
+    assert parse_failure(["geo", "gm", "1"])
+}

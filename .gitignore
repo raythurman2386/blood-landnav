@@ -1,0 +1,17 @@
+.blood/
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+*.wat
+node_modules/
+target/
+bench/native/bench-native
+bench/native/*.o
+bench/native/*.so
+__pycache__/
+*.pyc
+/landnav-kit

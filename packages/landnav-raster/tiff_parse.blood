@@ -1,0 +1,614 @@
+//! Classic single-band TIFF / GeoTIFF decoding: IFD tags, strips and tiles, no compression and
+//! Adobe Deflate (8), predictor 1 and integer predictor 2, little- and big-endian samples.
+
+namespace landnav_raster
+
+/// Upper bound on decoded sample bytes so a forged header cannot trigger an unbounded allocation.
+priv const MAX_DECODED_BYTES: u64 = 536_870_912u64
+
+@derive(Copy)
+priv struct TagRef {
+    typ: u16
+    count: u32
+    data_off: u64
+    byte_len: u64
+}
+
+@derive(Copy)
+priv struct SampleSpec {
+    /// 0=U8, 1=U16, 2=I16, 3=U32, 4=I32, 5=F32, 6=F64, 7=signed 8 widened to I16.
+    kind: u8
+    bits: u16
+    format: u16
+    predictor: u16
+    little: bool
+    /// Bytes per source sample (1, 2, 4 or 8).
+    bps: u64
+}
+
+priv fn tiff_type_size(typ: u16) -> u64 {
+    if typ == 1u16 { 1u64 }
+    else if typ == 2u16 { 1u64 }
+    else if typ == 3u16 { 2u64 }
+    else if typ == 4u16 { 4u64 }
+    else if typ == 5u16 { 8u64 }
+    else if typ == 6u16 { 1u64 }
+    else if typ == 7u16 { 1u64 }
+    else if typ == 8u16 { 2u64 }
+    else if typ == 9u16 { 4u64 }
+    else if typ == 10u16 { 8u64 }
+    else if typ == 11u16 { 4u64 }
+    else if typ == 12u16 { 8u64 }
+    else { 0u64 }
+}
+
+priv fn read_u8_at(bytes: [u8], at: u64) -> u8 fails { RasterError } {
+    if at >= bytes.len() { fail RasterError.Truncated }
+    bytes[at]
+}
+
+priv fn read_u16_at(bytes: [u8], at: u64, little: bool) -> u16 fails { RasterError } {
+    if at > bytes.len() || bytes.len() - at < 2u64 { fail RasterError.Truncated }
+    if little { return std.bytes.load_u16_le(bytes, at) }
+    std.bytes.load_u16_be(bytes, at)
+}
+
+priv fn read_u32_at(bytes: [u8], at: u64, little: bool) -> u32 fails { RasterError } {
+    if at > bytes.len() || bytes.len() - at < 4u64 { fail RasterError.Truncated }
+    if little { return std.bytes.load_u32_le(bytes, at) }
+    std.bytes.load_u32_be(bytes, at)
+}
+
+priv fn read_u64_at(bytes: [u8], at: u64, little: bool) -> u64 fails { RasterError } {
+    if at > bytes.len() || bytes.len() - at < 8u64 { fail RasterError.Truncated }
+    if little { return std.bytes.load_u64_le(bytes, at) }
+    std.bytes.load_u64_be(bytes, at)
+}
+
+/// Find `tag` in the first IFD and resolve its contiguous value bytes, checking all bounds.
+priv fn find_tag(
+    bytes: [u8], little: bool, entries_start: u64, entry_count: u64, tag: u16,
+) -> Option<TagRef> fails { RasterError } {
+    let i: u64 = 0u64
+    while i < entry_count {
+        let e = entries_start + i * 12u64
+        let t = read_u16_at(bytes, e, little)?
+        if t == tag {
+            let typ = read_u16_at(bytes, e + 2u64, little)?
+            let count = read_u32_at(bytes, e + 4u64, little)?
+            let sz = tiff_type_size(typ)
+            if sz == 0u64 { fail RasterError.BadTag }
+            let total = count.to_u64() * sz
+            let data_off = if total <= 4u64 {
+                e + 8u64
+            } else {
+                read_u32_at(bytes, e + 8u64, little)?.to_u64()
+            }
+            if data_off > bytes.len() || total > bytes.len() - data_off {
+                fail RasterError.Truncated
+            }
+            return .Some(TagRef { typ, count, data_off, byte_len: total })
+        }
+        i += 1u64
+    }
+    .None
+}
+
+/// Read unsigned integer element `idx` from a BYTE / SHORT / LONG tag.
+priv fn tag_uint(bytes: [u8], little: bool, tr: TagRef, idx: u64) -> u64 fails { RasterError } {
+    if idx >= tr.count.to_u64() { fail RasterError.BadTag }
+    if tr.typ == 1u16 {
+        return read_u8_at(bytes, tr.data_off + idx)?.to_u64()
+    }
+    if tr.typ == 3u16 {
+        return read_u16_at(bytes, tr.data_off + idx * 2u64, little)?.to_u64()
+    }
+    if tr.typ == 4u16 {
+        return read_u32_at(bytes, tr.data_off + idx * 4u64, little)?.to_u64()
+    }
+    fail RasterError.BadTag
+}
+
+/// Read floating element `idx` from a FLOAT or DOUBLE tag as `f64`.
+priv fn tag_double(bytes: [u8], little: bool, tr: TagRef, idx: u64) -> f64 fails { RasterError } {
+    if idx >= tr.count.to_u64() { fail RasterError.BadTag }
+    if tr.typ == 12u16 {
+        let bits = read_u64_at(bytes, tr.data_off + idx * 8u64, little)?
+        return std.f64.from_bits(bits)
+    }
+    if tr.typ == 11u16 {
+        let bits = read_u32_at(bytes, tr.data_off + idx * 4u64, little)?
+        return std.f32.from_bits(bits).to_f64()
+    }
+    fail RasterError.BadTag
+}
+
+priv fn require_tag(
+    bytes: [u8], little: bool, entries_start: u64, entry_count: u64, tag: u16,
+) -> TagRef fails { RasterError } {
+    match find_tag(bytes, little, entries_start, entry_count, tag)? {
+        .Some(tr) => tr,
+        .None => fail RasterError.BadData,
+    }
+}
+
+priv fn required_uint(
+    bytes: [u8], little: bool, entries_start: u64, entry_count: u64, tag: u16,
+) -> u64 fails { RasterError } {
+    let tr = require_tag(bytes, little, entries_start, entry_count, tag)?
+    tag_uint(bytes, little, tr, 0u64)?
+}
+
+priv fn optional_uint(
+    bytes: [u8], little: bool, entries_start: u64, entry_count: u64, tag: u16,
+) -> Option<u64> fails { RasterError } {
+    match find_tag(bytes, little, entries_start, entry_count, tag)? {
+        .Some(tr) => .Some(tag_uint(bytes, little, tr, 0u64)?),
+        .None => .None,
+    }
+}
+
+priv fn tag_u64_array(bytes: [u8], little: bool, tr: TagRef) -> Vec<u64> fails { RasterError } {
+    let n = tr.count.to_u64()
+    let out: Vec<u64> = Vec.with_capacity<u64>(n)
+    let i: u64 = 0u64
+    while i < n {
+        out.push(tag_uint(bytes, little, tr, i)?)
+        i += 1u64
+    }
+    out
+}
+
+priv fn clipped_u16(v: u64) -> u16 {
+    if v > 65_535u64 { 65_535u16 } else { v.to_u16() }
+}
+
+/// Decode one strip or tile (already inflated when compressed) into the canonical little-endian
+/// raw sample buffer at the placement rectangle. Horizontal differencing (predictor 2) is applied
+/// across each full chunk row, including padding columns of an edge tile.
+priv fn place_chunk(
+    chunk: [u8], spec: SampleSpec,
+    dst_x: u64, dst_y: u64,
+    chunk_cols: u64, valid_cols: u64, valid_rows: u64,
+    out_cols: u64, mut raw: Vec<u8>,
+) -> () fails { RasterError } {
+    let bps = spec.bps
+    let mask: u64 = if bps == 1u64 { 0xffu64 }
+        else if bps == 2u64 { 0xffffu64 }
+        else if bps == 4u64 { 0xffff_ffffu64 }
+        else { 0xffff_ffff_ffff_ffffu64 }
+    let row: u64 = 0u64
+    while row < valid_rows {
+        let acc: u64 = 0u64
+        let col: u64 = 0u64
+        while col < chunk_cols {
+            let src_at = (row * chunk_cols + col) * bps
+            let v = load_sample(chunk, src_at, bps, spec.little)?
+            let value: u64 = if spec.predictor == 2u16 {
+                acc = (acc + v) & mask
+                acc
+            } else {
+                v
+            }
+            if col < valid_cols {
+                let dst_at = ((dst_y + row) * out_cols + (dst_x + col)) * bps
+                store_sample(mut raw, dst_at, value, bps)?
+            }
+            col += 1u64
+        }
+        row += 1u64
+    }
+}
+
+priv fn load_sample(chunk: [u8], at: u64, bps: u64, little: bool) -> u64 fails { RasterError } {
+    if at > chunk.len() || chunk.len() - at < bps { fail RasterError.Truncated }
+    if bps == 1u64 { return chunk[at].to_u64() }
+    if bps == 2u64 {
+        if little { return std.bytes.load_u16_le(chunk, at).to_u64() }
+        return std.bytes.load_u16_be(chunk, at).to_u64()
+    }
+    if bps == 4u64 {
+        if little { return std.bytes.load_u32_le(chunk, at).to_u64() }
+        return std.bytes.load_u32_be(chunk, at).to_u64()
+    }
+    if bps == 8u64 {
+        if little { return std.bytes.load_u64_le(chunk, at) }
+        return std.bytes.load_u64_be(chunk, at)
+    }
+    fail RasterError.BadData
+}
+
+priv fn store_sample(mut raw: Vec<u8>, at: u64, value: u64, bps: u64) -> () fails { RasterError } {
+    if at > raw.len() || raw.len() - at < bps { fail RasterError.BadData }
+    if bps == 1u64 {
+        raw[at] = value.to_u8()
+    } else if bps == 2u64 {
+        raw.put_u16_le(at, value.to_u16())
+    } else if bps == 4u64 {
+        raw.put_u32_le(at, value.to_u32())
+    } else if bps == 8u64 {
+        raw.put_u64_le(at, value)
+    } else {
+        fail RasterError.BadData
+    }
+}
+
+priv fn inflate_chunk(compressed: [u8], expected: u64) -> Vec<u8> fails { RasterError } {
+    let opts = std.compress.deflate.Options {
+        max_out: expected,
+        max_blocks: 1_000_000u64,
+        size_hint: expected,
+    }
+    let buf: Vec<u8> = try {
+        std.compress.deflate.inflate_zlib(compressed, opts)?
+    } catch {
+        _ => fail RasterError.Decompress,
+    }
+    if buf.len() != expected { fail RasterError.Decompress }
+    buf
+}
+
+priv fn get_offsets_and_counts(
+    bytes: [u8], little: bool, entries_start: u64, entry_count: u64,
+    off_tag: u16, byte_count_tag: u16,
+) -> (Vec<u64>, Vec<u64>) fails { RasterError } {
+    let tr_off = require_tag(bytes, little, entries_start, entry_count, off_tag)?
+    let tr_cnt = require_tag(bytes, little, entries_start, entry_count, byte_count_tag)?
+    if tr_off.count != tr_cnt.count { fail RasterError.BadData }
+    (tag_u64_array(bytes, little, tr_off)?, tag_u64_array(bytes, little, tr_cnt)?)
+}
+
+priv fn decode_strips(
+    bytes: [u8], little: bool, entries_start: u64, entry_count: u64,
+    cols: u64, rows: u64, spec: SampleSpec, compression: u16, mut raw: Vec<u8>,
+) -> () fails { RasterError } {
+    let rps = optional_uint(bytes, little, entries_start, entry_count, 278u16)? ?? rows
+    if rps == 0u64 { fail RasterError.BadGeometry }
+    let strips = rows / rps + (if rows % rps != 0u64 { 1u64 } else { 0u64 })
+    let (offsets, counts) = get_offsets_and_counts(bytes, little, entries_start, entry_count, 273u16, 279u16)?
+    if offsets.len() != strips || counts.len() != strips { fail RasterError.BadData }
+    let s: u64 = 0u64
+    while s < strips {
+        let row0 = s * rps
+        let rem = rows - row0
+        let chunk_rows = if rem < rps { rem } else { rps }
+        let expected = chunk_rows * cols * spec.bps
+        let off = offsets[s]
+        let count = counts[s]
+        if off > bytes.len() || count > bytes.len() - off { fail RasterError.Truncated }
+        let chunk = bytes[off..off + count]
+        if compression == 1u16 {
+            if count < expected { fail RasterError.Truncated }
+            place_chunk(chunk, spec, 0u64, row0, cols, cols, chunk_rows, cols, mut raw)?
+        } else {
+            let inflated = inflate_chunk(chunk, expected)?
+            place_chunk(inflated.view_of(), spec, 0u64, row0, cols, cols, chunk_rows, cols, mut raw)?
+        }
+        s += 1u64
+    }
+}
+
+priv fn decode_tiles(
+    bytes: [u8], little: bool, entries_start: u64, entry_count: u64,
+    cols: u64, rows: u64, spec: SampleSpec, compression: u16, mut raw: Vec<u8>,
+) -> () fails { RasterError } {
+    let tw = required_uint(bytes, little, entries_start, entry_count, 322u16)?
+    let tl = required_uint(bytes, little, entries_start, entry_count, 323u16)?
+    if tw == 0u64 || tl == 0u64 { fail RasterError.BadGeometry }
+    if tw > MAX_DECODED_BYTES / spec.bps || tl > (MAX_DECODED_BYTES / spec.bps) / tw {
+        fail RasterError.BadGeometry
+    }
+    let expected = tw * tl * spec.bps
+    let across = cols / tw + (if cols % tw != 0u64 { 1u64 } else { 0u64 })
+    let down = rows / tl + (if rows % tl != 0u64 { 1u64 } else { 0u64 })
+    if across == 0u64 || down == 0u64 { fail RasterError.BadGeometry }
+    let tile_count = across * down
+    let (offsets, counts) = get_offsets_and_counts(bytes, little, entries_start, entry_count, 324u16, 325u16)?
+    if offsets.len() != tile_count || counts.len() != tile_count { fail RasterError.BadData }
+    let ty: u64 = 0u64
+    while ty < down {
+        let row0 = ty * tl
+        let valid_rows = if rows - row0 < tl { rows - row0 } else { tl }
+        let tx: u64 = 0u64
+        while tx < across {
+            let col0 = tx * tw
+            let valid_cols = if cols - col0 < tw { cols - col0 } else { tw }
+            let idx = ty * across + tx
+            let off = offsets[idx]
+            let count = counts[idx]
+            if off > bytes.len() || count > bytes.len() - off { fail RasterError.Truncated }
+            let chunk = bytes[off..off + count]
+            if compression == 1u16 {
+                if count < expected { fail RasterError.Truncated }
+                place_chunk(chunk, spec, col0, row0, tw, valid_cols, valid_rows, cols, mut raw)?
+            } else {
+                let inflated = inflate_chunk(chunk, expected)?
+                place_chunk(inflated.view_of(), spec, col0, row0, tw, valid_cols, valid_rows, cols, mut raw)?
+            }
+            tx += 1u64
+        }
+        ty += 1u64
+    }
+}
+
+priv fn parse_transform(
+    bytes: [u8], little: bool, entries_start: u64, entry_count: u64,
+) -> GeoTransform fails { RasterError } {
+    match find_tag(bytes, little, entries_start, entry_count, 34264u16)? {
+        .Some(tr) => {
+            if tr.typ != 12u16 && tr.typ != 11u16 { fail RasterError.BadTag }
+            if tr.count.to_u64() < 16u64 { fail RasterError.BadTag }
+            let m0 = tag_double(bytes, little, tr, 0u64)?
+            let m1 = tag_double(bytes, little, tr, 1u64)?
+            let m3 = tag_double(bytes, little, tr, 3u64)?
+            let m4 = tag_double(bytes, little, tr, 4u64)?
+            let m5 = tag_double(bytes, little, tr, 5u64)?
+            let m7 = tag_double(bytes, little, tr, 7u64)?
+            return GeoTransform { x0: m3, dx: m0, rx: m1, y0: m7, ry: m4, dy: m5 }
+        },
+        .None => (),
+    }
+    let tr_s = find_tag(bytes, little, entries_start, entry_count, 33550u16)?
+    let tr_p = find_tag(bytes, little, entries_start, entry_count, 33922u16)?
+    let dx: f64 = 1.0
+    let dy: f64 = 1.0
+    if tr_s is .Some(tr) {
+        if tr.typ != 12u16 && tr.typ != 11u16 { fail RasterError.BadTag }
+        if tr.count.to_u64() < 3u64 { fail RasterError.BadTag }
+        let sx = tag_double(bytes, little, tr, 0u64)?
+        let sy = tag_double(bytes, little, tr, 1u64)?
+        dx = sx
+        dy = -sy
+    } else if tr_p is .Some(_) {
+        dx = 1.0
+        dy = -1.0
+    }
+    let x0: f64 = 0.0
+    let y0: f64 = 0.0
+    if tr_p is .Some(tr) {
+        if tr.typ != 12u16 && tr.typ != 11u16 { fail RasterError.BadTag }
+        if tr.count.to_u64() < 6u64 { fail RasterError.BadTag }
+        let ti = tag_double(bytes, little, tr, 0u64)?
+        let tj = tag_double(bytes, little, tr, 1u64)?
+        let tx = tag_double(bytes, little, tr, 3u64)?
+        let ty = tag_double(bytes, little, tr, 4u64)?
+        x0 = tx - ti * dx
+        y0 = ty - tj * dy
+    }
+    GeoTransform { x0, dx, rx: 0.0, y0, ry: 0.0, dy }
+}
+
+priv fn parse_epsg(
+    bytes: [u8], little: bool, entries_start: u64, entry_count: u64,
+) -> Option<u32> fails { RasterError } {
+    let tr = match find_tag(bytes, little, entries_start, entry_count, 34735u16)? {
+        .Some(t) => t,
+        .None => return .None,
+    }
+    if tr.typ != 3u16 { fail RasterError.BadTag }
+    let n = tr.count.to_u64()
+    if n < 4u64 { fail RasterError.BadTag }
+    let num_keys = tag_uint(bytes, little, tr, 3u64)?
+    if num_keys > (n - 4u64) / 4u64 { fail RasterError.BadTag }
+    let projected: Option<u32> = .None
+    let geographic: Option<u32> = .None
+    let k: u64 = 0u64
+    while k < num_keys {
+        let at = 4u64 + k * 4u64
+        let key = tag_uint(bytes, little, tr, at)?
+        let loc = tag_uint(bytes, little, tr, at + 1u64)?
+        let cnt = tag_uint(bytes, little, tr, at + 2u64)?
+        let val = tag_uint(bytes, little, tr, at + 3u64)?
+        if loc == 0u64 && cnt >= 1u64 && val != 0u64 && val != 32_767u64 {
+            if key == 3072u64 {
+                projected = .Some(val.to_u32())
+            } else if key == 2048u64 {
+                geographic = .Some(val.to_u32())
+            }
+        }
+        k += 1u64
+    }
+    if projected is .Some(_) { return projected }
+    geographic
+}
+
+priv fn ascii_ws(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+}
+
+priv fn parse_nodata(bytes: [u8], tr: TagRef) -> f64 fails { RasterError } {
+    if tr.typ != 2u16 { fail RasterError.BadTag }
+    let n = tr.count.to_u64()
+    if n == 0u64 { fail RasterError.BadData }
+    let start = tr.data_off
+    let end: u64 = 0u64
+    while end < n && bytes[start + end] != 0u8 { end += 1u64 }
+    let a: u64 = 0u64
+    let b: u64 = end
+    while a < b && ascii_ws(bytes[start + a]) { a += 1u64 }
+    while b > a && ascii_ws(bytes[start + b - 1u64]) { b -= 1u64 }
+    if a >= b { fail RasterError.BadData }
+    let text = bytes[start + a..start + b]
+    let value: f64 = try {
+        std.num.parse_f64_bytes(text)?
+    } catch {
+        std.Malformed { .. } => fail RasterError.BadData,
+    }
+    value
+}
+
+priv fn raw_to_typed(move raw: Vec<u8>, kind: u8) -> RasterData {
+    if kind == 0u8 { return RasterData.U8(raw) }
+    let bytes: [u8] = raw.view_of()
+    let len: u64 = bytes.len()
+    if kind == 7u8 {
+        let out: Vec<i16> = Vec.with_capacity<i16>(len)
+        let i: u64 = 0u64
+        while i < len {
+            out.push(bytes[i].to_i8().to_i16())
+            i += 1u64
+        }
+        return RasterData.I16(out)
+    }
+    let width: u64 = if kind == 1u8 || kind == 2u8 { 2u64 }
+        else if kind == 3u8 || kind == 4u8 || kind == 5u8 { 4u64 }
+        else { 8u64 }
+    let count = len / width
+    if kind == 1u8 {
+        let out: Vec<u16> = Vec.with_capacity<u16>(count)
+        let at: u64 = 0u64
+        while at + width <= len {
+            out.push(std.bytes.load_u16_le(bytes, at))
+            at += width
+        }
+        return RasterData.U16(out)
+    }
+    if kind == 2u8 {
+        let out: Vec<i16> = Vec.with_capacity<i16>(count)
+        let at: u64 = 0u64
+        while at + width <= len {
+            out.push(std.bytes.load_u16_le(bytes, at).to_i16())
+            at += width
+        }
+        return RasterData.I16(out)
+    }
+    if kind == 3u8 {
+        let out: Vec<u32> = Vec.with_capacity<u32>(count)
+        let at: u64 = 0u64
+        while at + width <= len {
+            out.push(std.bytes.load_u32_le(bytes, at))
+            at += width
+        }
+        return RasterData.U32(out)
+    }
+    if kind == 4u8 {
+        let out: Vec<i32> = Vec.with_capacity<i32>(count)
+        let at: u64 = 0u64
+        while at + width <= len {
+            out.push(std.bytes.load_u32_le(bytes, at).to_i32())
+            at += width
+        }
+        return RasterData.I32(out)
+    }
+    if kind == 5u8 {
+        let out: Vec<f32> = Vec.with_capacity<f32>(count)
+        let at: u64 = 0u64
+        while at + width <= len {
+            out.push(std.f32.from_bits(std.bytes.load_u32_le(bytes, at)))
+            at += width
+        }
+        return RasterData.F32(out)
+    }
+    let out: Vec<f64> = Vec.with_capacity<f64>(count)
+    let at: u64 = 0u64
+    while at + width <= len {
+        out.push(std.f64.from_bits(std.bytes.load_u64_le(bytes, at)))
+        at += width
+    }
+    RasterData.F64(out)
+}
+
+/// Parse a classic single-band TIFF/GeoTIFF byte buffer into a [[Raster]].
+pub fn parse_geotiff(bytes: [u8]) -> Raster fails { RasterError } {
+    if bytes.len() < 2u64 { fail RasterError.NotTiff }
+    let b0 = bytes[0u64]
+    let b1 = bytes[1u64]
+    let little: bool = if b0 == 0x49u8 && b1 == 0x49u8 {
+        true
+    } else if b0 == 0x4du8 && b1 == 0x4du8 {
+        false
+    } else {
+        fail RasterError.NotTiff
+    }
+    if bytes.len() < 4u64 { fail RasterError.Truncated }
+    let magic = read_u16_at(bytes, 2u64, little)?
+    if magic == 43u16 { fail RasterError.UnsupportedBigTiff }
+    if magic != 42u16 { fail RasterError.NotTiff }
+    if bytes.len() < 8u64 { fail RasterError.Truncated }
+    let ifd_off = read_u32_at(bytes, 4u64, little)?.to_u64()
+    if ifd_off < 8u64 { fail RasterError.BadTag }
+    if ifd_off > bytes.len() || bytes.len() - ifd_off < 2u64 { fail RasterError.Truncated }
+    let entry_count = read_u16_at(bytes, ifd_off, little)?.to_u64()
+    let entries_start = ifd_off + 2u64
+    let tail_len = entry_count * 12u64 + 4u64
+    if entries_start > bytes.len() || bytes.len() - entries_start < tail_len {
+        fail RasterError.Truncated
+    }
+    let cols = required_uint(bytes, little, entries_start, entry_count, 256u16)?
+    let rows = required_uint(bytes, little, entries_start, entry_count, 257u16)?
+    if cols == 0u64 || rows == 0u64 { fail RasterError.BadGeometry }
+    let samples = optional_uint(bytes, little, entries_start, entry_count, 277u16)? ?? 1u64
+    if samples != 1u64 { fail RasterError.UnsupportedSamples(clipped_u16(samples)) }
+    let planar = optional_uint(bytes, little, entries_start, entry_count, 284u16)? ?? 1u64
+    if planar != 1u64 { fail RasterError.BadData }
+    let compression = optional_uint(bytes, little, entries_start, entry_count, 259u16)? ?? 1u64
+    if compression != 1u64 && compression != 8u64 {
+        fail RasterError.UnsupportedCompression(clipped_u16(compression))
+    }
+    let predictor = optional_uint(bytes, little, entries_start, entry_count, 317u16)? ?? 1u64
+    if predictor != 1u64 && predictor != 2u64 {
+        fail RasterError.UnsupportedPredictor(clipped_u16(predictor))
+    }
+    let bits = optional_uint(bytes, little, entries_start, entry_count, 258u16)? ?? 1u64
+    if bits != 8u64 && bits != 16u64 && bits != 32u64 && bits != 64u64 {
+        fail RasterError.UnsupportedBits(clipped_u16(bits))
+    }
+    let format = optional_uint(bytes, little, entries_start, entry_count, 339u16)? ?? 1u64
+    if format != 1u64 && format != 2u64 && format != 3u64 {
+        fail RasterError.UnsupportedSampleFormat(clipped_u16(format))
+    }
+    let kind: u8 = 0u8
+    if format == 1u64 {
+        if bits == 8u64 { kind = 0u8 }
+        else if bits == 16u64 { kind = 1u8 }
+        else if bits == 32u64 { kind = 3u8 }
+        else { fail RasterError.UnsupportedBits(clipped_u16(bits)) }
+    } else if format == 2u64 {
+        if bits == 8u64 { kind = 7u8 }
+        else if bits == 16u64 { kind = 2u8 }
+        else if bits == 32u64 { kind = 4u8 }
+        else { fail RasterError.UnsupportedBits(clipped_u16(bits)) }
+    } else {
+        if bits == 32u64 { kind = 5u8 }
+        else if bits == 64u64 { kind = 6u8 }
+        else { fail RasterError.UnsupportedBits(clipped_u16(bits)) }
+    }
+    if predictor == 2u64 && format == 3u64 {
+        fail RasterError.UnsupportedPredictor(2u16)
+    }
+    let bps = bits / 8u64
+    if cols > MAX_DECODED_BYTES / bps || rows > (MAX_DECODED_BYTES / bps) / cols {
+        fail RasterError.BadGeometry
+    }
+    let raw_len = cols * rows * bps
+    let spec = SampleSpec {
+        kind,
+        bits: bits.to_u16(),
+        format: format.to_u16(),
+        predictor: predictor.to_u16(),
+        little,
+        bps,
+    }
+    let raw = Vec.zeroed_u8(raw_len)
+    let tr_tw = find_tag(bytes, little, entries_start, entry_count, 322u16)?
+    let tr_tl = find_tag(bytes, little, entries_start, entry_count, 323u16)?
+    let tr_to = find_tag(bytes, little, entries_start, entry_count, 324u16)?
+    let tr_tc = find_tag(bytes, little, entries_start, entry_count, 325u16)?
+    let use_tiles = tr_tw is .Some(_) || tr_tl is .Some(_) || tr_to is .Some(_) || tr_tc is .Some(_)
+    if use_tiles {
+        if tr_tw is .None || tr_tl is .None || tr_to is .None || tr_tc is .None {
+            fail RasterError.BadGeometry
+        }
+        decode_tiles(bytes, little, entries_start, entry_count, cols, rows, spec, compression.to_u16(), mut raw)?
+    } else {
+        decode_strips(bytes, little, entries_start, entry_count, cols, rows, spec, compression.to_u16(), mut raw)?
+    }
+    let nodata: Option<f64> = match find_tag(bytes, little, entries_start, entry_count, 42113u16)? {
+        .Some(tr) => .Some(parse_nodata(bytes, tr)?),
+        .None => .None,
+    }
+    let epsg = parse_epsg(bytes, little, entries_start, entry_count)?
+    let transform = parse_transform(bytes, little, entries_start, entry_count)?
+    let data = raw_to_typed(move raw, kind)
+    Raster { cols, rows, data, nodata, epsg, transform }
+}

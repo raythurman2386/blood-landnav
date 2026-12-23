@@ -1,0 +1,371 @@
+namespace landnav_raster
+
+priv const FIXTURE_DEFLATE_I16: [u8; 356] = [
+    73u8, 73u8, 42u8, 0u8, 8u8, 0u8, 0u8, 0u8, 16u8, 0u8, 0u8, 1u8, 4u8, 0u8, 1u8, 0u8,
+    0u8, 0u8, 4u8, 0u8, 0u8, 0u8, 1u8, 1u8, 4u8, 0u8, 1u8, 0u8, 0u8, 0u8, 3u8, 0u8,
+    0u8, 0u8, 2u8, 1u8, 3u8, 0u8, 1u8, 0u8, 0u8, 0u8, 16u8, 0u8, 0u8, 0u8, 3u8, 1u8,
+    3u8, 0u8, 1u8, 0u8, 0u8, 0u8, 8u8, 0u8, 0u8, 0u8, 6u8, 1u8, 3u8, 0u8, 1u8, 0u8,
+    0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 17u8, 1u8, 4u8, 0u8, 2u8, 0u8, 0u8, 0u8, 206u8, 0u8,
+    0u8, 0u8, 21u8, 1u8, 3u8, 0u8, 1u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 22u8, 1u8,
+    4u8, 0u8, 1u8, 0u8, 0u8, 0u8, 2u8, 0u8, 0u8, 0u8, 23u8, 1u8, 4u8, 0u8, 2u8, 0u8,
+    0u8, 0u8, 214u8, 0u8, 0u8, 0u8, 28u8, 1u8, 3u8, 0u8, 1u8, 0u8, 0u8, 0u8, 1u8, 0u8,
+    0u8, 0u8, 61u8, 1u8, 3u8, 0u8, 1u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 83u8, 1u8,
+    3u8, 0u8, 1u8, 0u8, 0u8, 0u8, 2u8, 0u8, 0u8, 0u8, 14u8, 131u8, 12u8, 0u8, 3u8, 0u8,
+    0u8, 0u8, 222u8, 0u8, 0u8, 0u8, 130u8, 132u8, 12u8, 0u8, 6u8, 0u8, 0u8, 0u8, 246u8, 0u8,
+    0u8, 0u8, 175u8, 135u8, 3u8, 0u8, 8u8, 0u8, 0u8, 0u8, 38u8, 1u8, 0u8, 0u8, 129u8, 164u8,
+    2u8, 0u8, 6u8, 0u8, 0u8, 0u8, 54u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 60u8, 1u8,
+    0u8, 0u8, 84u8, 1u8, 0u8, 0u8, 24u8, 0u8, 0u8, 0u8, 16u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 208u8, 63u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 208u8, 63u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 36u8, 192u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 52u8, 64u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 1u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 8u8,
+    0u8, 0u8, 1u8, 0u8, 230u8, 16u8, 45u8, 57u8, 57u8, 57u8, 57u8, 0u8, 120u8, 218u8, 99u8, 100u8,
+    248u8, 247u8, 95u8, 135u8, 241u8, 207u8, 127u8, 86u8, 6u8, 54u8, 134u8, 159u8, 255u8, 57u8, 24u8, 0u8,
+    55u8, 30u8, 6u8, 50u8, 120u8, 218u8, 123u8, 206u8, 204u8, 208u8, 240u8, 191u8, 254u8, 227u8, 13u8, 0u8,
+    18u8, 8u8, 4u8, 178u8,
+]
+
+priv const FIXTURE_BIG_ENDIAN_STRIPS: [u8; 214] = [
+    77u8, 77u8, 0u8, 42u8, 0u8, 0u8, 0u8, 8u8, 0u8, 12u8, 1u8, 0u8, 0u8, 4u8, 0u8, 0u8,
+    0u8, 1u8, 0u8, 0u8, 0u8, 5u8, 1u8, 1u8, 0u8, 4u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8,
+    0u8, 4u8, 1u8, 2u8, 0u8, 3u8, 0u8, 0u8, 0u8, 1u8, 0u8, 16u8, 0u8, 0u8, 1u8, 3u8,
+    0u8, 3u8, 0u8, 0u8, 0u8, 1u8, 0u8, 1u8, 0u8, 0u8, 1u8, 6u8, 0u8, 3u8, 0u8, 0u8,
+    0u8, 1u8, 0u8, 1u8, 0u8, 0u8, 1u8, 17u8, 0u8, 4u8, 0u8, 0u8, 0u8, 2u8, 0u8, 0u8,
+    0u8, 158u8, 1u8, 21u8, 0u8, 3u8, 0u8, 0u8, 0u8, 1u8, 0u8, 1u8, 0u8, 0u8, 1u8, 22u8,
+    0u8, 4u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 2u8, 1u8, 23u8, 0u8, 4u8, 0u8, 0u8,
+    0u8, 2u8, 0u8, 0u8, 0u8, 166u8, 1u8, 28u8, 0u8, 3u8, 0u8, 0u8, 0u8, 1u8, 0u8, 1u8,
+    0u8, 0u8, 1u8, 61u8, 0u8, 3u8, 0u8, 0u8, 0u8, 1u8, 0u8, 1u8, 0u8, 0u8, 1u8, 83u8,
+    0u8, 3u8, 0u8, 0u8, 0u8, 1u8, 0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 174u8, 0u8, 0u8, 0u8, 194u8, 0u8, 0u8, 0u8, 20u8, 0u8, 0u8, 0u8, 20u8, 0u8, 100u8,
+    0u8, 200u8, 1u8, 44u8, 1u8, 144u8, 255u8, 255u8, 0u8, 0u8, 0u8, 1u8, 0u8, 2u8, 0u8, 3u8,
+    0u8, 4u8, 0u8, 5u8, 0u8, 10u8, 0u8, 15u8, 0u8, 20u8, 0u8, 25u8, 128u8, 0u8, 127u8, 255u8,
+    1u8, 0u8, 0u8, 255u8, 0u8, 1u8,
+]
+
+priv const FIXTURE_TILED_I32: [u8; 438] = [
+    73u8, 73u8, 42u8, 0u8, 8u8, 0u8, 0u8, 0u8, 14u8, 0u8, 0u8, 1u8, 4u8, 0u8, 1u8, 0u8,
+    0u8, 0u8, 5u8, 0u8, 0u8, 0u8, 1u8, 1u8, 4u8, 0u8, 1u8, 0u8, 0u8, 0u8, 3u8, 0u8,
+    0u8, 0u8, 2u8, 1u8, 3u8, 0u8, 1u8, 0u8, 0u8, 0u8, 32u8, 0u8, 0u8, 0u8, 3u8, 1u8,
+    3u8, 0u8, 1u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 6u8, 1u8, 3u8, 0u8, 1u8, 0u8,
+    0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 21u8, 1u8, 3u8, 0u8, 1u8, 0u8, 0u8, 0u8, 1u8, 0u8,
+    0u8, 0u8, 28u8, 1u8, 3u8, 0u8, 1u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 61u8, 1u8,
+    3u8, 0u8, 1u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 66u8, 1u8, 4u8, 0u8, 1u8, 0u8,
+    0u8, 0u8, 3u8, 0u8, 0u8, 0u8, 67u8, 1u8, 4u8, 0u8, 1u8, 0u8, 0u8, 0u8, 2u8, 0u8,
+    0u8, 0u8, 68u8, 1u8, 4u8, 0u8, 4u8, 0u8, 0u8, 0u8, 182u8, 0u8, 0u8, 0u8, 69u8, 1u8,
+    4u8, 0u8, 4u8, 0u8, 0u8, 0u8, 198u8, 0u8, 0u8, 0u8, 83u8, 1u8, 3u8, 0u8, 1u8, 0u8,
+    0u8, 0u8, 2u8, 0u8, 0u8, 0u8, 216u8, 133u8, 12u8, 0u8, 16u8, 0u8, 0u8, 0u8, 214u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 86u8, 1u8, 0u8, 0u8, 110u8, 1u8, 0u8, 0u8, 134u8, 1u8,
+    0u8, 0u8, 158u8, 1u8, 0u8, 0u8, 24u8, 0u8, 0u8, 0u8, 24u8, 0u8, 0u8, 0u8, 24u8, 0u8,
+    0u8, 0u8, 24u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 64u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 224u8, 63u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 89u8, 64u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 208u8, 191u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 192u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 105u8, 64u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 240u8, 63u8, 255u8, 255u8, 255u8, 255u8, 2u8, 0u8, 0u8, 0u8, 253u8, 255u8,
+    255u8, 255u8, 160u8, 134u8, 1u8, 0u8, 192u8, 242u8, 252u8, 255u8, 224u8, 147u8, 4u8, 0u8, 4u8, 0u8,
+    0u8, 0u8, 5u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 128u8, 229u8, 249u8, 255u8, 32u8, 161u8,
+    7u8, 0u8, 0u8, 0u8, 0u8, 0u8, 7u8, 0u8, 0u8, 0u8, 8u8, 0u8, 0u8, 0u8, 9u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 10u8, 0u8,
+    0u8, 0u8, 11u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+]
+
+priv const FIXTURE_PREDICTOR2_DEFLATE: [u8; 203] = [
+    73u8, 73u8, 42u8, 0u8, 8u8, 0u8, 0u8, 0u8, 12u8, 0u8, 0u8, 1u8, 4u8, 0u8, 1u8, 0u8,
+    0u8, 0u8, 4u8, 0u8, 0u8, 0u8, 1u8, 1u8, 4u8, 0u8, 1u8, 0u8, 0u8, 0u8, 3u8, 0u8,
+    0u8, 0u8, 2u8, 1u8, 3u8, 0u8, 1u8, 0u8, 0u8, 0u8, 16u8, 0u8, 0u8, 0u8, 3u8, 1u8,
+    3u8, 0u8, 1u8, 0u8, 0u8, 0u8, 8u8, 0u8, 0u8, 0u8, 6u8, 1u8, 3u8, 0u8, 1u8, 0u8,
+    0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 17u8, 1u8, 4u8, 0u8, 2u8, 0u8, 0u8, 0u8, 158u8, 0u8,
+    0u8, 0u8, 21u8, 1u8, 3u8, 0u8, 1u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 22u8, 1u8,
+    4u8, 0u8, 1u8, 0u8, 0u8, 0u8, 2u8, 0u8, 0u8, 0u8, 23u8, 1u8, 4u8, 0u8, 2u8, 0u8,
+    0u8, 0u8, 166u8, 0u8, 0u8, 0u8, 28u8, 1u8, 3u8, 0u8, 1u8, 0u8, 0u8, 0u8, 1u8, 0u8,
+    0u8, 0u8, 61u8, 1u8, 3u8, 0u8, 1u8, 0u8, 0u8, 0u8, 2u8, 0u8, 0u8, 0u8, 83u8, 1u8,
+    3u8, 0u8, 1u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 174u8, 0u8,
+    0u8, 0u8, 189u8, 0u8, 0u8, 0u8, 15u8, 0u8, 0u8, 0u8, 14u8, 0u8, 0u8, 0u8, 120u8, 218u8,
+    227u8, 98u8, 224u8, 2u8, 67u8, 86u8, 40u8, 13u8, 0u8, 2u8, 184u8, 0u8, 76u8, 120u8, 218u8, 251u8,
+    255u8, 159u8, 137u8, 129u8, 17u8, 8u8, 1u8, 15u8, 11u8, 2u8, 3u8,
+]
+
+
+
+priv fn parse_error(bytes: [u8]) -> Option<RasterError> {
+    let r: Result<Raster, RasterError> = try {
+        .Ok(parse_geotiff(bytes)?)
+    } catch {
+        e => .Err(e),
+    }
+    match r {
+        .Ok(_) => .None,
+        .Err(e) => .Some(e),
+    }
+}
+
+priv fn entry_off(bytes: [u8], tag: u16) -> u64 {
+    let ifd = std.bytes.load_u32_le(bytes, 4u64).to_u64()
+    let n = std.bytes.load_u16_le(bytes, ifd).to_u64()
+    let i = 0u64
+    while i < n {
+        let e = ifd + 2u64 + i * 12u64
+        if std.bytes.load_u16_le(bytes, e) == tag { return e }
+        i += 1u64
+    }
+    0u64
+}
+
+priv fn patch_u16(mut bytes: Vec<u8>, tag: u16, value: u16) -> bool {
+    let e = entry_off(bytes.view_of(), tag)
+    if e == 0u64 { return false }
+    bytes.put_u16_le(e + 8u64, value)
+    true
+}
+
+priv fn patch_u32(mut bytes: Vec<u8>, tag: u16, value: u32) -> bool {
+    let e = entry_off(bytes.view_of(), tag)
+    if e == 0u64 { return false }
+    bytes.put_u32_le(e + 8u64, value)
+    true
+}
+
+priv fn tiny_plain() -> Raster {
+    Raster {
+        cols: 2u64,
+        rows: 2u64,
+        data: RasterData.U8([1u8, 2, 3, 4]),
+        nodata: .None,
+        epsg: .None,
+        transform: GeoTransform { x0: 0.0, dx: 1.0, rx: 0.0, y0: 0.0, ry: 0.0, dy: -1.0 },
+    }
+}
+
+priv fn northup() -> GeoTransform {
+    GeoTransform { x0: -10.5, dx: 0.25, rx: 0.0, y0: 20.25, ry: 0.0, dy: -0.25 }
+}
+
+priv fn values_match(r: Raster, want: [f64]) -> bool {
+    let got = r.values_f64()
+    if got.len() != want.len() { return false }
+    let i = 0u64
+    while i < got.len() {
+        if got[i] != want[i] { return false }
+        i += 1u64
+    }
+    true
+}
+
+test "write and parse round-trips every data type" {
+    let t = northup()
+    let cases: Vec<Raster> = [
+        Raster { cols: 3u64, rows: 2u64, data: RasterData.U8([0u8, 1, 255, 7, 8, 9]), nodata: .None, epsg: .Some(4326u32), transform: t },
+        Raster { cols: 3u64, rows: 2u64, data: RasterData.U16([0u16, 1, 65535, 300, 400, 500]), nodata: .Some(65535.0), epsg: .Some(32610u32), transform: t },
+        Raster { cols: 3u64, rows: 2u64, data: RasterData.I16([-32768i16, -1, 0, 1, 1234, 32767]), nodata: .Some(-9999.0), epsg: .Some(4326u32), transform: t },
+        Raster { cols: 3u64, rows: 2u64, data: RasterData.U32([0u32, 1, 4_000_000_000, 7, 8, 9]), nodata: .None, epsg: .None, transform: t },
+        Raster { cols: 3u64, rows: 2u64, data: RasterData.I32([-2_000_000_000i32, -1, 0, 1, 42, 2_000_000_000]), nodata: .Some(-9999.0), epsg: .Some(32610u32), transform: t },
+        Raster { cols: 3u64, rows: 2u64, data: RasterData.F32([-1.5f32, 0.0, 0.25, 12.5, -100.0, 3.5]), nodata: .Some(-9999.0), epsg: .Some(4326u32), transform: t },
+        Raster { cols: 3u64, rows: 2u64, data: RasterData.F64([1.5f64, -2.25, 3.125, 0.0, -0.5, 1.0e100]), nodata: .None, epsg: .Some(4326u32), transform: t },
+    ]
+    for r in cases {
+        let bytes = write_geotiff(r)
+        let p = parse_geotiff(bytes.view_of())?
+        assert p == r
+        assert p.cols == r.cols && p.rows == r.rows
+        assert p.nodata == r.nodata
+        assert p.epsg == r.epsg
+        assert p.transform == r.transform
+        assert p.data_type() == r.data_type()
+    }
+    let rotated = Raster {
+        cols: 2u64, rows: 2u64, data: RasterData.I16([-1i16, 2, -3, 4]),
+        nodata: .None, epsg: .None,
+        transform: GeoTransform { x0: 100.0, dx: 2.0, rx: 0.5, y0: 200.0, ry: -0.25, dy: -2.0 },
+    }
+    let rb = write_geotiff(rotated)
+    let rp = parse_geotiff(rb.view_of())?
+    assert rp == rotated
+    let db = write_geotiff_deflate(rotated)
+    let dp = parse_geotiff(db.view_of())?
+    assert dp == rotated
+}
+
+test "deflate fixture with strips nodata GeoKeys and scale tiepoint" {
+    let r = parse_geotiff(FIXTURE_DEFLATE_I16)?
+    assert r.cols == 4u64 && r.rows == 3u64
+    assert r.data_type() == DataType.I16
+    assert values_match(r, [1.0, -2.0, 300.0, -4.0, 5.0, 6.0, -7.0, 8.0, 999.0, -32768.0, 32767.0, -9999.0])
+    assert r.nodata == .Some(-9999.0)
+    assert r.epsg == .Some(4326u32)
+    assert r.transform == GeoTransform { x0: -10.0, dx: 0.25, rx: 0.0, y0: 20.0, ry: 0.0, dy: -0.25 }
+    assert r.sample(0u64, 0u64) == 1.0
+    assert r.sample(3u64, 2u64) == -9999.0
+    assert r.sample(4u64, 2u64) == -9999.0
+}
+
+test "big-endian multi-strip uncompressed fixture and default transform" {
+    let r = parse_geotiff(FIXTURE_BIG_ENDIAN_STRIPS)?
+    assert r.cols == 5u64 && r.rows == 4u64
+    assert r.data_type() == DataType.U16
+    assert values_match(r, [
+        100.0, 200.0, 300.0, 400.0, 65535.0,
+        0.0, 1.0, 2.0, 3.0, 4.0,
+        5.0, 10.0, 15.0, 20.0, 25.0,
+        32768.0, 32767.0, 256.0, 255.0, 1.0,
+    ])
+    assert r.nodata is .None
+    assert r.epsg is .None
+    assert r.transform == GeoTransform { x0: 0.0, dx: 1.0, rx: 0.0, y0: 0.0, ry: 0.0, dy: 1.0 }
+    assert r.sample(4u64, 3u64) == 1.0
+}
+
+test "tiled predictor-1 I32 fixture with ModelTransformation" {
+    let r = parse_geotiff(FIXTURE_TILED_I32)?
+    assert r.cols == 5u64 && r.rows == 3u64
+    assert r.data_type() == DataType.I32
+    assert values_match(r, [
+        -1.0, 2.0, -3.0, 4.0, 5.0,
+        100000.0, -200000.0, 300000.0, -400000.0, 500000.0,
+        7.0, 8.0, 9.0, 10.0, 11.0,
+    ])
+    assert r.transform == GeoTransform { x0: 100.0, dx: 2.0, rx: 0.5, y0: 200.0, ry: -0.25, dy: -2.0 }
+    assert r.sample(4u64, 1u64) == 500000.0
+}
+
+test "predictor-2 deflate fixture" {
+    let r = parse_geotiff(FIXTURE_PREDICTOR2_DEFLATE)?
+    assert r.cols == 4u64 && r.rows == 3u64
+    assert r.data_type() == DataType.U16
+    assert values_match(r, [10.0, 20.0, 30.0, 40.0, 5.0, 15.0, 25.0, 35.0, 65535.0, 1.0, 2.0, 3.0])
+    assert r.sample(2u64, 2u64) == 2.0
+}
+
+test "malformed and unsupported inputs are classified" {
+    let empty: Vec<u8> = []
+    assert parse_error(empty.view_of()) == .Some(RasterError.NotTiff)
+    assert parse_error(b"nope") == .Some(RasterError.NotTiff)
+    let bigtiff: [u8; 4] = [0x49u8, 0x49, 43, 0]
+    assert parse_error(bigtiff) == .Some(RasterError.UnsupportedBigTiff)
+    let short_magic: [u8; 3] = [0x49u8, 0x49, 42]
+    assert parse_error(short_magic) == .Some(RasterError.Truncated)
+    let short_header: [u8; 6] = [0x49u8, 0x49, 42, 0, 8, 0]
+    assert parse_error(short_header) == .Some(RasterError.Truncated)
+
+    let base = write_geotiff(tiny_plain())
+    let b = base.clone()
+    assert patch_u16(mut b, 259u16, 5u16)
+    assert parse_error(b.view_of()) == .Some(RasterError.UnsupportedCompression(5))
+
+    let b = base.clone()
+    assert patch_u16(mut b, 317u16, 3u16)
+    assert parse_error(b.view_of()) == .Some(RasterError.UnsupportedPredictor(3))
+
+    let b = base.clone()
+    assert patch_u16(mut b, 339u16, 4u16)
+    assert parse_error(b.view_of()) == .Some(RasterError.UnsupportedSampleFormat(4))
+
+    let b = base.clone()
+    assert patch_u16(mut b, 258u16, 12u16)
+    assert parse_error(b.view_of()) == .Some(RasterError.UnsupportedBits(12))
+
+    let b = base.clone()
+    assert patch_u16(mut b, 277u16, 3u16)
+    assert parse_error(b.view_of()) == .Some(RasterError.UnsupportedSamples(3))
+
+    let b = base.clone()
+    assert patch_u32(mut b, 256u16, 0u32)
+    assert parse_error(b.view_of()) == .Some(RasterError.BadGeometry)
+
+    let b = base.clone()
+    assert patch_u32(mut b, 257u16, 0u32)
+    assert parse_error(b.view_of()) == .Some(RasterError.BadGeometry)
+
+    let b = base.clone()
+    let e = entry_off(b.view_of(), 256u16)
+    assert e > 0u64
+    b.put_u16_le(e + 2u64, 0u16)
+    assert parse_error(b.view_of()) == .Some(RasterError.BadTag)
+
+    let b = base.clone()
+    let e = entry_off(b.view_of(), 256u16)
+    assert e > 0u64
+    b.put_u16_le(e, 999u16)
+    assert parse_error(b.view_of()) == .Some(RasterError.BadData)
+
+    let b = base.clone()
+    b.put_u32_le(4u64, 0u32)
+    assert parse_error(b.view_of()) == .Some(RasterError.BadTag)
+
+    let truncated = base.slice(0u64, 20u64)
+    assert parse_error(truncated.view_of()) == .Some(RasterError.Truncated)
+    let short_tail = base.slice(0u64, base.len() - 1u64)
+    assert parse_error(short_tail.view_of()) == .Some(RasterError.Truncated)
+
+    let d = write_geotiff_deflate(tiny_plain())
+    let e = entry_off(d.view_of(), 273u16)
+    assert e > 0u64
+    let strip_off = std.bytes.load_u32_le(d.view_of(), e + 8u64).to_u64()
+    let bad = d.clone()
+    bad.put_u32_le(strip_off, 0u32)
+    assert parse_error(bad.view_of()) == .Some(RasterError.Decompress)
+}
+
+test "error messages cover every variant" {
+    let list: [RasterError; 12] = [
+        RasterError.NotTiff,
+        RasterError.Truncated,
+        RasterError.BadTag,
+        RasterError.UnsupportedBigTiff,
+        RasterError.UnsupportedCompression(5u16),
+        RasterError.UnsupportedPredictor(3u16),
+        RasterError.UnsupportedSampleFormat(4u16),
+        RasterError.UnsupportedBits(12u16),
+        RasterError.UnsupportedSamples(3u16),
+        RasterError.BadGeometry,
+        RasterError.BadData,
+        RasterError.Decompress,
+    ]
+    for e in list {
+        assert RasterError.message(e).len() > 0u64
+    }
+}
+
+test "sample values_f64 data_type and bounds safety" {
+    let t = northup()
+    let r = Raster {
+        cols: 2u64, rows: 2u64, data: RasterData.F32([1.5f32, -2.5, 3.0, 4.25]),
+        nodata: .Some(-9999.0), epsg: .Some(4326u32), transform: t,
+    }
+    assert r.data_type() == DataType.F32
+    assert r.sample(0u64, 0u64) == 1.5
+    assert r.sample(1u64, 0u64) == -2.5
+    assert r.sample(0u64, 1u64) == 3.0
+    assert r.sample(1u64, 1u64) == 4.25
+    assert r.sample(2u64, 0u64) == -9999.0
+    assert r.sample(0u64, 2u64) == -9999.0
+    assert values_match(r, [1.5, -2.5, 3.0, 4.25])
+    let ragged = Raster {
+        cols: 3u64, rows: 2u64, data: RasterData.U8([7u8]),
+        nodata: .Some(-1.0), epsg: .None, transform: t,
+    }
+    assert ragged.sample(0u64, 0u64) == 7.0
+    assert ragged.sample(2u64, 1u64) == -1.0
+    assert ragged.sample(3u64, 0u64) == -1.0
+    let no_nodata = Raster {
+        cols: 2u64, rows: 2u64, data: RasterData.U8([1u8]),
+        nodata: .None, epsg: .None, transform: t,
+    }
+    assert std.f64.is_nan(no_nodata.sample(1u64, 1u64))
+}
+
+test "nan nodata round-trips" {
+    let nan = std.f64.from_bits(0x7ff8_0000_0000_0000u64)
+    let r = Raster {
+        cols: 1u64, rows: 1u64, data: RasterData.F32([1.5f32]),
+        nodata: .Some(nan), epsg: .Some(4326u32), transform: northup(),
+    }
+    let bytes = write_geotiff(r)
+    let p = parse_geotiff(bytes.view_of())?
+    assert p.epsg == .Some(4326u32)
+    assert std.f64.is_nan(p.sample(9u64, 9u64))
+}

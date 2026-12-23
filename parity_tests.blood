@@ -1,0 +1,2105 @@
+//! Generated parity tests pinned from landnav-maps (Rust audit + JS map-core.js) and
+//! the Rust mgrs-convert oracle. Do not edit by hand: regenerate with
+//!   python3 parity/generate_blood_parity.py
+namespace landnav_geo
+
+priv fn near_parity(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+priv fn assert_sheet_case(lat: f64, lon: f64, zone: u8, north: bool, e: f64, n: f64,
+    mgrs: str, conv_audit: f64, decl: f64, conv_cfg: f64, gm: f64, gm_text: str) fails { GeoError } {
+    let u: Utm = utm_forward(lat, lon)?
+    assert u.zone == zone
+    assert u.north == north
+    assert near_parity(u.easting, e, 1.0)
+    assert near_parity(u.northing, n, 1.0)
+    let sq: str = mgrs_square(lat, lon)?
+    assert normalize_mgrs_square(sq) == normalize_mgrs_square(mgrs)
+    let conv: f64 = grid_convergence(u)?
+    assert near_parity(conv, conv_audit, 1.0e-4)
+    assert format_gm_text(gm, decl) == gm_text
+    let gm_calc: f64 = gm_angle_deg(decl, conv_cfg)
+    assert near_parity(gm_calc, gm, 0.06)
+    assert gm_direction(gm) == (if gm < 0.0 { "W" } else { "E" })
+    assert gm_mils(gm) % 10i64 == 0i64
+}
+
+priv fn assert_corner(label: str, lat: f64, lon: f64) {
+    let ll: Option<LatLon> = parse_latlon_dms(label)
+    if ll is .Some(p) {
+        assert near_parity(p.lat, lat, 1.0e-12)
+        assert near_parity(p.lon, lon, 1.0e-12)
+    } else {
+        assert false
+    }
+}
+
+test "all landnav-maps configs: UTM, MGRS, convergence and G-M text" {
+    // arches_national_park (EPSG:32612)
+    assert_sheet_case(38.736547377, -109.579053571, 12u8, true, 623500.0, 4288500.0, "12SXH", 0.8897, 9.486, 0.886495, 8.6, "G-M ANGLE 8.6° E  •  MAGNETIC NORTH 9.5° E OF TRUE")?
+    // badlands_national_park (EPSG:32614)
+    assert_sheet_case(43.734126347, -101.924272153, 14u8, true, 264500.0, 4846500.0, "14TKP", -2.0234, 6.029, -2.024173, 8.1, "G-M ANGLE 8.1° E  •  MAGNETIC NORTH 6.0° E OF TRUE")?
+    // bear_mountain (EPSG:32618)
+    assert_sheet_case(41.3087448, -74.0144358, 18u8, true, 582500.0, 4573500.0, "18TWL", 0.6509, -12.551, 0.64919, -13.2, "G-M ANGLE 13.2° W  •  MAGNETIC NORTH 12.6° W OF TRUE")?
+    // devils_tower (EPSG:32613)
+    assert_sheet_case(44.590492323, -104.716534332, 13u8, true, 522500.0, 4937500.0, "13TEK", 0.1991, 7.777, 0.199162, 7.577838, "G-M ANGLE 7.6° E  •  MAGNETIC NORTH 7.8° E OF TRUE")?
+    // devils_tower_sheet (EPSG:32613)
+    assert_sheet_case(44.590492323, -104.716534332, 13u8, true, 522500.0, 4937500.0, "13TEK", 0.1991, 7.777, 0.199162, 7.577838, "G-M ANGLE 7.6° E  •  MAGNETIC NORTH 7.8° E OF TRUE")?
+    // fort_sill (EPSG:32614)
+    assert_sheet_case(34.72, -98.53, 14u8, true, 543034.031, 3842093.378, "14SND", 0.2679, 3.6, 0.27, 3.3, "G-M ANGLE 3.3° E  •  MAGNETIC NORTH 3.6° E OF TRUE")?
+    // giants_causeway (EPSG:32629)
+    assert_sheet_case(55.23252615, -6.507511231, 29u8, true, 658500.0, 6123500.0, "29UPB", 2.0486, -1.492, 2.049049, -3.541049, "G-M ANGLE 3.5° W  •  MAGNETIC NORTH 1.5° W OF TRUE")?
+    // gobekli (EPSG:32637)
+    assert_sheet_case(37.221977211, 38.926733119, 37u8, true, 493500.0, 4119500.0, "37SDB", -0.0443, 5.8, -0.05, 5.9, "G-M ANGLE 5.9° E  •  MAGNETIC NORTH 5.8° E OF TRUE")?
+    // gobekli_adventure (EPSG:32637)
+    assert_sheet_case(37.221977211, 38.926733119, 37u8, true, 493500.0, 4119500.0, "37SDB", -0.0443, 5.8, -0.05, 5.9, "G-M ANGLE 5.9° E  •  MAGNETIC NORTH 5.8° E OF TRUE")?
+    // grand_canyon (EPSG:32612)
+    assert_sheet_case(36.001969494, -111.848807809, 12u8, true, 423500.0, 3984500.0, "12SVE", -0.4993, 9.932, -0.500477313, 10.432477313, "G-M ANGLE 10.4° E  •  MAGNETIC NORTH 9.9° E OF TRUE")?
+    // great_smoky_mountains (EPSG:32617)
+    assert_sheet_case(35.563850924, -83.521217595, 17u8, true, 271500.0, 3938500.0, "17SKV", -1.4679, -6.378, -1.462099, -4.916, "G-M ANGLE 4.9° W  •  MAGNETIC NORTH 6.4° W OF TRUE")?
+    // kansas_city (EPSG:32615)
+    assert_sheet_case(39.075982319, -94.647369535, 15u8, true, 357500.0, 4326500.0, "15SUD", -1.0392, 1.092, -1.035398, 2.127, "G-M ANGLE 2.1° E  •  MAGNETIC NORTH 1.1° E OF TRUE")?
+    // kc_surface_prototype (EPSG:32615)
+    assert_sheet_case(39.094799986, -94.589992727, 15u8, true, 362500.0, 4328500.0, "15SUD", -1.0034, 1.048, -1.003353, 2.051353, "G-M ANGLE 2.1° E  •  MAGNETIC NORTH 1.0° E OF TRUE")?
+    // kilauea (EPSG:32605)
+    assert_sheet_case(19.416750963, -155.261765003, 5u8, true, 262500.0, 2148500.0, "05QKB", -0.7532, 9.258, -0.749439, 10.0, "G-M ANGLE 10.0° E  •  MAGNETIC NORTH 9.3° E OF TRUE")?
+    // machu_picchu (EPSG:32718)
+    assert_sheet_case(-13.163413425, -72.550732725, 18u8, false, 765500.0, 8543500.0, "18LYL", -0.5571, -7.144, -0.552481, -6.591519, "G-M ANGLE 6.6° W  •  MAGNETIC NORTH 7.1° W OF TRUE")?
+    // mammoth_cave (EPSG:32616)
+    assert_sheet_case(37.191485524, -86.092993078, 16u8, true, 580500.0, 4116500.0, "16SEG", 0.5486, -4.821, 0.54653, -5.4, "G-M ANGLE 5.4° W  •  MAGNETIC NORTH 4.8° W OF TRUE")?
+    // monte_capanne (EPSG:32632)
+    assert_sheet_case(42.78421587, 10.155349432, 32u8, true, 594500.0, 4737500.0, "32TNN", 0.7852, 3.753, 0.7855, 2.9675, "G-M ANGLE 3.0° E  •  MAGNETIC NORTH 3.8° E OF TRUE")?
+    // mount_everest (EPSG:32645)
+    assert_sheet_case(27.984582462, 86.883054676, 45u8, true, 488500.0, 3095500.0, "45RVL", -0.0549, 0.302, -0.0549, 0.3569, "G-M ANGLE 0.4° E  •  MAGNETIC NORTH 0.3° E OF TRUE")?
+    // mount_rainier (EPSG:32610)
+    assert_sheet_case(46.852185596, -121.747288108, 10u8, true, 595500.0, 5189500.0, "10TES", 0.9144, 14.585, 0.911838, 13.673, "G-M ANGLE 13.7° E  •  MAGNETIC NORTH 14.6° E OF TRUE")?
+    // mount_st_helens (EPSG:32610)
+    assert_sheet_case(46.199206632, -122.189930355, 10u8, true, 562500.0, 5116500.0, "10TES", 0.5849, 14.523, 0.583246, 13.94, "G-M ANGLE 13.9° E  •  MAGNETIC NORTH 14.5° E OF TRUE")?
+    // niagara_escarpment (EPSG:32617)
+    assert_sheet_case(43.178227211, -79.025184647, 17u8, true, 660500.0, 4782500.0, "17TPH", 1.3522, -10.258, 1.349891, -11.607891, "G-M ANGLE 11.6° W  •  MAGNETIC NORTH 10.3° W OF TRUE")?
+    // petra (EPSG:32636)
+    assert_sheet_case(30.326429539, 35.449427154, 36u8, true, 735500.0, 3357500.0, "36RYU", 1.2383, 4.783, 1.239014, 3.543986, "G-M ANGLE 3.5° E  •  MAGNETIC NORTH 4.8° E OF TRUE")?
+    // rapa_nui (EPSG:32712)
+    assert_sheet_case(-27.107548428, -109.290111892, 12u8, false, 669500.0, 7000500.0, "12JXR", -0.7787, 14.896, -0.778658, 15.674658, "G-M ANGLE 15.7° E  •  MAGNETIC NORTH 14.9° E OF TRUE")?
+    // slade (EPSG:32617)
+    assert_sheet_case(37.860342945, -83.597444784, 17u8, true, 271500.0, 4193500.0, "17SKB", -1.5957, -6.6, -1.6, -5.0, "G-M ANGLE 5.0° W  •  MAGNETIC NORTH 6.6° W OF TRUE")?
+    // stone_mountain (EPSG:32616)
+    assert_sheet_case(33.807646732, -84.142708696, 16u8, true, 764500.0, 3744500.0, "16SGC", 1.5918, -5.801, 1.585238, -7.4, "G-M ANGLE 7.4° W  •  MAGNETIC NORTH 5.8° W OF TRUE")?
+    // stone_mountain_landcover_prototype (EPSG:32616)
+    assert_sheet_case(33.807646732, -84.142708696, 16u8, true, 764500.0, 3744500.0, "16SGC", 1.5918, -5.801, 1.585238, -7.4, "G-M ANGLE 7.4° W  •  MAGNETIC NORTH 5.8° W OF TRUE")?
+    // stone_mountain_science_prototype (EPSG:32616)
+    assert_sheet_case(33.807646732, -84.142708696, 16u8, true, 764500.0, 3744500.0, "16SGC", 1.5918, -5.801, 1.585238, -7.4, "G-M ANGLE 7.4° W  •  MAGNETIC NORTH 5.8° W OF TRUE")?
+    // stone_mountain_thematic_prototype (EPSG:32616)
+    assert_sheet_case(33.807646732, -84.142708696, 16u8, true, 764500.0, 3744500.0, "16SGC", 1.5918, -5.801, 1.585238, -7.4, "G-M ANGLE 7.4° W  •  MAGNETIC NORTH 5.8° W OF TRUE")?
+    // table_mountain (EPSG:32734)
+    assert_sheet_case(-33.939744173, 18.408708237, 34u8, false, 260500.0, 6241500.0, "34HBH", 1.4465, -26.855, 1.446522, -28.301522, "G-M ANGLE 28.3° W  •  MAGNETIC NORTH 26.9° W OF TRUE")?
+    // thingvellir (EPSG:32627)
+    assert_sheet_case(64.237628226, -21.123720684, 27u8, true, 494000.0, 7123500.0, "27WVM", -0.1114, -10.599, -0.111448, -10.487552, "G-M ANGLE 10.5° W  •  MAGNETIC NORTH 10.6° W OF TRUE")?
+    // uluru (EPSG:32752)
+    assert_sheet_case(-25.34275612, 131.061767081, 52u8, false, 707500.0, 7195500.0, "52JGS", -0.882, 3.768, -0.877759, 4.645759, "G-M ANGLE 4.6° E  •  MAGNETIC NORTH 3.8° E OF TRUE")?
+    // white_sands (EPSG:32613)
+    assert_sheet_case(32.788376063, -106.233431168, 13u8, true, 384500.0, 3628500.0, "13SCS", -0.6685, 7.388, -0.665671, 8.1, "G-M ANGLE 8.1° E  •  MAGNETIC NORTH 7.4° E OF TRUE")?
+    // yosemite (EPSG:32611)
+    assert_sheet_case(37.752545003, -119.582320347, 11u8, true, 272500.0, 4181500.0, "11SKB", -1.5826, 12.3, -1.579884, 13.9, "G-M ANGLE 13.9° E  •  MAGNETIC NORTH 12.3° E OF TRUE")?
+}
+
+test "all landnav-maps corner DMS labels parse to their oracle values" {
+    assert_corner("38°47′28.6″ N  109°38′07.9″ W", 38.79127777777778, -109.63552777777778) // arches_national_park corner 0
+    assert_corner("38°47′23.6″ N  109°31′13.5″ W", 38.78988888888889, -109.52041666666666) // arches_national_park corner 1
+    assert_corner("38°40′59.4″ N  109°38′15.3″ W", 38.683166666666665, -109.63758333333334) // arches_national_park corner 2
+    assert_corner("38°40′54.4″ N  109°31′21.6″ W", 38.681777777777775, -109.52266666666667) // arches_national_park corner 3
+    assert_corner("43°47′11.3″ N  101°59′20.3″ W", 43.78647222222222, -101.98897222222222) // badlands_national_park corner 0
+    assert_corner("43°47′22.8″ N  101°51′53.4″ W", 43.78966666666666, -101.86483333333332) // badlands_national_park corner 1
+    assert_corner("43°40′42.9″ N  101°59′00.9″ W", 43.67858333333333, -101.98358333333333) // badlands_national_park corner 2
+    assert_corner("43°40′54.3″ N  101°51′34.9″ W", 43.68175, -101.85969444444444) // badlands_national_park corner 3
+    assert_corner("41°21′47.8″ N  74°04′24.2″ W", 41.36327777777778, -74.07338888888889) // bear_mountain corner 0
+    assert_corner("41°21′44.1″ N  73°57′13.9″ W", 41.36225, -73.95386111111111) // bear_mountain corner 1
+    assert_corner("41°15′18.7″ N  74°04′29.7″ W", 41.25519444444444, -74.07491666666667) // bear_mountain corner 2
+    assert_corner("41°15′15.0″ N  73°57′20.1″ W", 41.25416666666667, -73.95558333333334) // bear_mountain corner 3
+    assert_corner("44°38′40.7″ N  104°46′45.6″ W", 44.64463888888889, -104.77933333333333) // devils_tower corner 0
+    assert_corner("44°38′39.6″ N  104°39′11.6″ W", 44.644333333333336, -104.65322222222223) // devils_tower corner 1
+    assert_corner("44°32′11.8″ N  104°46′47.0″ W", 44.53661111111111, -104.77972222222222) // devils_tower corner 2
+    assert_corner("44°32′10.7″ N  104°39′13.9″ W", 44.53630555555555, -104.65386111111111) // devils_tower corner 3
+    assert_corner("44°43′00.4″ N  104°51′17.3″ W", 44.71677777777778, -104.85480555555554) // devils_tower_sheet corner 0
+    assert_corner("44°42′57.9″ N  104°34′37.3″ W", 44.71608333333334, -104.57702777777777) // devils_tower_sheet corner 1
+    assert_corner("44°27′53.0″ N  104°51′19.5″ W", 44.46472222222223, -104.85541666666666) // devils_tower_sheet corner 2
+    assert_corner("44°27′50.5″ N  104°34′43.9″ W", 44.46402777777778, -104.57886111111111) // devils_tower_sheet corner 3
+    assert_corner("34°46′27.5″N  98°35′03.6″W", 34.77430555555556, -98.58433333333333) // fort_sill corner 0
+    assert_corner("34°46′26.0″N  98°28′30.2″W", 34.77388888888889, -98.47505555555556) // fort_sill corner 1
+    assert_corner("34°39′57.9″N  98°35′05.6″W", 34.66608333333333, -98.58488888888888) // fort_sill corner 2
+    assert_corner("34°39′56.4″N  98°28′32.6″W", 34.66566666666667, -98.47572222222223) // fort_sill corner 3
+    assert_corner("55°17′16.7″ N  6°34′58.0″ W", 55.28797222222222, -6.582777777777777) // giants_causeway corner 0
+    assert_corner("55°17′05.1″ N  6°25′31.8″ W", 55.284749999999995, -6.4255) // giants_causeway corner 1
+    assert_corner("55°10′48.9″ N  6°35′21.5″ W", 55.18025, -6.589305555555555) // giants_causeway corner 2
+    assert_corner("55°10′37.3″ N  6°25′56.8″ W", 55.177027777777774, -6.432444444444445) // giants_causeway corner 3
+    assert_corner("37°16′33.6″ N  38°52′13.0″ E", 37.275999999999996, 38.87027777777778) // gobekli corner 0
+    assert_corner("37°16′33.9″ N  38°58′59.1″ E", 37.27608333333333, 38.98308333333333) // gobekli corner 1
+    assert_corner("37°10′04.2″ N  38°52′13.7″ E", 37.167833333333334, 38.870472222222226) // gobekli corner 2
+    assert_corner("37°10′04.5″ N  38°58′59.2″ E", 37.16791666666666, 38.983111111111114) // gobekli corner 3
+    assert_corner("37°16′33.6″ N  38°52′13.0″ E", 37.275999999999996, 38.87027777777778) // gobekli_adventure corner 0
+    assert_corner("37°16′33.9″ N  38°58′59.1″ E", 37.27608333333333, 38.98308333333333) // gobekli_adventure corner 1
+    assert_corner("37°10′04.2″ N  38°52′13.7″ E", 37.167833333333334, 38.870472222222226) // gobekli_adventure corner 2
+    assert_corner("37°10′04.5″ N  38°58′59.2″ E", 37.16791666666666, 38.983111111111114) // gobekli_adventure corner 3
+    assert_corner("36°03′20.3″N  111°54′17.6″W", 36.055638888888886, -111.90488888888889) // grand_canyon corner 0
+    assert_corner("36°03′23.2″N  111°47′38.0″W", 36.056444444444445, -111.79388888888889) // grand_canyon corner 1
+    assert_corner("35°56′50.9″N  111°54′13.2″W", 35.94747222222222, -111.90366666666667) // grand_canyon corner 2
+    assert_corner("35°56′53.7″N  111°47′34.1″W", 35.948249999999994, -111.79280555555556) // grand_canyon corner 3
+    assert_corner("35°37′00.2″ N  83°34′41.1″ W", 35.61672222222222, -83.57808333333332) // great_smoky_mountains corner 0
+    assert_corner("35°37′08.5″ N  83°28′03.9″ W", 35.61902777777778, -83.46775) // great_smoky_mountains corner 1
+    assert_corner("35°30′31.1″ N  83°34′28.6″ W", 35.50863888888889, -83.57461111111111) // great_smoky_mountains corner 2
+    assert_corner("35°30′39.4″ N  83°27′52.0″ W", 35.51094444444445, -83.46444444444445) // great_smoky_mountains corner 3
+    assert_corner("39°07′45.1″ N  94°42′23.2″ W", 39.129194444444444, -94.70644444444444) // kansas_city corner 0
+    assert_corner("39°07′51.0″ N  94°35′26.9″ W", 39.130833333333335, -94.59080555555555) // kansas_city corner 1
+    assert_corner("39°01′16.0″ N  94°42′13.9″ W", 39.02111111111111, -94.70386111111111) // kansas_city corner 2
+    assert_corner("39°01′21.9″ N  94°35′18.2″ W", 39.02275, -94.58838888888889) // kansas_city corner 3
+    assert_corner("39°07′17.1″ N  94°37′10.2″ W", 39.12141666666667, -94.61949999999999) // kc_surface_prototype corner 0
+    assert_corner("39°07′20.0″ N  94°33′42.1″ W", 39.12222222222222, -94.56169444444444) // kc_surface_prototype corner 1
+    assert_corner("39°04′02.6″ N  94°37′05.8″ W", 39.06738888888889, -94.61827777777778) // kc_surface_prototype corner 2
+    assert_corner("39°04′05.4″ N  94°33′37.8″ W", 39.06816666666667, -94.56049999999999) // kc_surface_prototype corner 3
+    assert_corner("19°28′13.2″ N  155°18′36.4″ W", 19.470333333333333, -155.31011111111113) // kilauea corner 0
+    assert_corner("19°28′17.5″ N  155°12′53.7″ W", 19.471527777777776, -155.21491666666665) // kilauea corner 1
+    assert_corner("19°21′43.1″ N  155°18′30.9″ W", 19.361972222222224, -155.30858333333333) // kilauea corner 2
+    assert_corner("19°21′47.4″ N  155°12′48.4″ W", 19.363166666666668, -155.21344444444443) // kilauea corner 3
+    assert_corner("13°06′34.7″ S  72°35′50.5″ W", -13.109638888888888, -72.59736111111111) // machu_picchu corner 0
+    assert_corner("13°06′31.6″ S  72°30′18.7″ W", -13.108777777777778, -72.50519444444444) // machu_picchu corner 1
+    assert_corner("13°13′05.0″ S  72°35′46.7″ W", -13.218055555555555, -72.59630555555555) // machu_picchu corner 2
+    assert_corner("13°13′01.8″ S  72°30′14.7″ W", -13.217166666666667, -72.50408333333333) // machu_picchu corner 3
+    assert_corner("37°14′45.5″ N  86°08′55.4″ W", 37.24597222222222, -86.14872222222223) // mammoth_cave corner 0
+    assert_corner("37°14′42.4″ N  86°02′09.5″ W", 37.245111111111115, -86.03597222222223) // mammoth_cave corner 1
+    assert_corner("37°08′16.2″ N  86°08′59.7″ W", 37.13783333333333, -86.14991666666667) // mammoth_cave corner 2
+    assert_corner("37°08′13.1″ N  86°02′14.5″ W", 37.13697222222222, -86.03736111111111) // mammoth_cave corner 3
+    assert_corner("42°50′19.8″ N  10°05′42.7″ E", 42.83883333333333, 10.095194444444445) // monte_capanne corner 0
+    assert_corner("42°50′15.4″ N  10°13′03.1″ E", 42.837611111111116, 10.217527777777779) // monte_capanne corner 1
+    assert_corner("42°43′50.9″ N  10°05′35.8″ E", 42.730805555555555, 10.093277777777779) // monte_capanne corner 2
+    assert_corner("42°43′46.4″ N  10°12′55.5″ E", 42.72955555555556, 10.215416666666666) // monte_capanne corner 3
+    assert_corner("28°02′19.3″ N  86°49′55.7″ E", 28.038694444444445, 86.83213888888889) // mount_everest corner 0
+    assert_corner("28°02′19.6″ N  86°56′01.9″ E", 28.038777777777778, 86.93386111111111) // mount_everest corner 1
+    assert_corner("27°55′49.3″ N  86°49′56.3″ E", 27.93036111111111, 86.83230555555555) // mount_everest corner 2
+    assert_corner("27°55′49.6″ N  86°56′02.2″ E", 27.930444444444447, 86.93394444444445) // mount_everest corner 3
+    assert_corner("46°54′24.7″ N  121°48′42.0″ W", 46.90686111111111, -121.81166666666667) // mount_rainier corner 0
+    assert_corner("46°54′19.5″ N  121°40′49.4″ W", 46.90541666666667, -121.6803888888889) // mount_rainier corner 1
+    assert_corner("46°47′56.0″ N  121°48′50.6″ W", 46.79888888888889, -121.81405555555556) // mount_rainier corner 2
+    assert_corner("46°47′50.9″ N  121°40′58.9″ W", 46.79747222222222, -121.68302777777778) // mount_rainier corner 3
+    assert_corner("46°15′13.1″ N  122°15′14.4″ W", 46.25363888888889, -122.254) // mount_st_helens corner 0
+    assert_corner("46°15′09.8″ N  122°07′27.4″ W", 46.252722222222225, -122.12427777777778) // mount_st_helens corner 1
+    assert_corner("46°08′44.3″ N  122°15′19.7″ W", 46.14563888888889, -122.25547222222222) // mount_st_helens corner 2
+    assert_corner("46°08′41.0″ N  122°07′33.6″ W", 46.14472222222222, -122.12599999999999) // mount_st_helens corner 3
+    assert_corner("43°13′59.8″ N  79°05′05.9″ W", 43.23327777777778, -79.08497222222222) // niagara_escarpment corner 0
+    assert_corner("43°13′52.1″ N  78°57′42.9″ W", 43.23113888888889, -78.96191666666667) // niagara_escarpment corner 1
+    assert_corner("43°07′31.0″ N  79°05′18.1″ W", 43.125277777777775, -79.08836111111111) // niagara_escarpment corner 2
+    assert_corner("43°07′23.4″ N  78°57′55.8″ W", 43.12316666666667, -78.9655) // niagara_escarpment corner 3
+    assert_corner("30°22′53.4″ N  35°23′55.6″ E", 30.3815, 35.39877777777778) // petra corner 0
+    assert_corner("30°22′46.3″ N  35°30′10.0″ E", 30.379527777777778, 35.50277777777778) // petra corner 1
+    assert_corner("30°16′23.9″ N  35°23′46.1″ E", 30.273305555555556, 35.39613888888889) // petra corner 2
+    assert_corner("30°16′16.9″ N  35°30′00.1″ E", 30.27136111111111, 35.50002777777778) // petra corner 3
+    assert_corner("27°03′14.4″ S  109°20′28.8″ W", -27.054000000000002, -109.34133333333332) // rapa_nui corner 0
+    assert_corner("27°03′10.0″ S  109°14′25.9″ W", -27.052777777777777, -109.24052777777779) // rapa_nui corner 1
+    assert_corner("27°09′44.3″ S  109°20′23.0″ W", -27.162305555555555, -109.33972222222222) // rapa_nui corner 2
+    assert_corner("27°09′39.9″ S  109°14′19.8″ W", -27.16108333333333, -109.23883333333333) // rapa_nui corner 3
+    assert_corner("37°54′47.1″ N  83°39′22.2″ W", 37.91308333333333, -83.65616666666668) // slade corner 0
+    assert_corner("37°54′56.2″ N  83°32′33.1″ W", 37.91561111111111, -83.54252777777778) // slade corner 1
+    assert_corner("37°48′18.2″ N  83°39′08.2″ W", 37.805055555555555, -83.65227777777778) // slade corner 2
+    assert_corner("37°48′27.2″ N  83°32′19.7″ W", 37.80755555555555, -83.53880555555556) // slade corner 3
+    assert_corner("33°51′46.6″ N  84°11′41.6″ W", 33.862944444444445, -84.1948888888889) // stone_mountain corner 0
+    assert_corner("33°51′37.5″ N  84°05′12.9″ W", 33.860416666666666, -84.08691666666667) // stone_mountain corner 1
+    assert_corner("33°45′17.4″ N  84°11′54.3″ W", 33.75483333333333, -84.19841666666667) // stone_mountain corner 2
+    assert_corner("33°45′08.4″ N  84°05′26.1″ W", 33.75233333333333, -84.09058333333333) // stone_mountain corner 3
+    assert_corner("33°51′46.6″ N  84°11′41.6″ W", 33.862944444444445, -84.1948888888889) // stone_mountain_landcover_prototype corner 0
+    assert_corner("33°51′37.5″ N  84°05′12.9″ W", 33.860416666666666, -84.08691666666667) // stone_mountain_landcover_prototype corner 1
+    assert_corner("33°45′17.4″ N  84°11′54.3″ W", 33.75483333333333, -84.19841666666667) // stone_mountain_landcover_prototype corner 2
+    assert_corner("33°45′08.4″ N  84°05′26.1″ W", 33.75233333333333, -84.09058333333333) // stone_mountain_landcover_prototype corner 3
+    assert_corner("33°51′46.6″ N  84°11′41.6″ W", 33.862944444444445, -84.1948888888889) // stone_mountain_science_prototype corner 0
+    assert_corner("33°51′37.5″ N  84°05′12.9″ W", 33.860416666666666, -84.08691666666667) // stone_mountain_science_prototype corner 1
+    assert_corner("33°45′17.4″ N  84°11′54.3″ W", 33.75483333333333, -84.19841666666667) // stone_mountain_science_prototype corner 2
+    assert_corner("33°45′08.4″ N  84°05′26.1″ W", 33.75233333333333, -84.09058333333333) // stone_mountain_science_prototype corner 3
+    assert_corner("33°51′46.6″ N  84°11′41.6″ W", 33.862944444444445, -84.1948888888889) // stone_mountain_thematic_prototype corner 0
+    assert_corner("33°51′37.5″ N  84°05′12.9″ W", 33.860416666666666, -84.08691666666667) // stone_mountain_thematic_prototype corner 1
+    assert_corner("33°45′17.4″ N  84°11′54.3″ W", 33.75483333333333, -84.19841666666667) // stone_mountain_thematic_prototype corner 2
+    assert_corner("33°45′08.4″ N  84°05′26.1″ W", 33.75233333333333, -84.09058333333333) // stone_mountain_thematic_prototype corner 3
+    assert_corner("33°53′04.3″ S  18°21′22.8″ E", -33.88452777777778, 18.356333333333335) // table_mountain corner 0
+    assert_corner("33°53′12.5″ S  18°27′51.7″ E", -33.886805555555554, 18.46436111111111) // table_mountain corner 1
+    assert_corner("33°59′33.5″ S  18°21′10.7″ E", -33.99263888888889, 18.352972222222224) // table_mountain corner 2
+    assert_corner("33°59′41.8″ S  18°27′40.1″ E", -33.99494444444444, 18.46113888888889) // table_mountain corner 3
+    assert_corner("64°17′28.8″ N  21°13′38.1″ W", 64.29133333333333, -21.227249999999998) // thingvellir corner 0
+    assert_corner("64°17′29.5″ N  21°01′14.4″ W", 64.29152777777777, -21.020666666666667) // thingvellir corner 1
+    assert_corner("64°11′1.2″ N  21°13′35.0″ W", 64.18366666666667, -21.226388888888888) // thingvellir corner 2
+    assert_corner("64°11′1.8″ N  21°01′14.1″ W", 64.18383333333334, -21.02058333333333) // thingvellir corner 3
+    assert_corner("25°17′21.5″ S  131°00′40.4″ E", -25.289305555555558, 131.01122222222222) // uluru corner 0
+    assert_corner("25°17′16.5″ S  131°06′37.7″ E", -25.287916666666668, 131.11047222222223) // uluru corner 1
+    assert_corner("25°23′51.3″ S  131°00′46.8″ E", -25.397583333333333, 131.013) // uluru corner 2
+    assert_corner("25°23′46.3″ S  131°06′44.5″ E", -25.396194444444443, 131.1123611111111) // uluru corner 3
+    assert_corner("32°50′31.0″ N  106°17′15.3″ W", 32.841944444444444, -106.28758333333333) // white_sands corner 0
+    assert_corner("32°50′34.8″ N  106°10′50.7″ W", 32.843, -106.18075) // white_sands corner 1
+    assert_corner("32°44′01.4″ N  106°17′09.7″ W", 32.73372222222223, -106.28602777777778) // white_sands corner 2
+    assert_corner("32°44′05.2″ N  106°10′45.6″ W", 32.73477777777778, -106.17933333333333) // white_sands corner 3
+    assert_corner("37°48′19.1″ N  119°38′27.4″ W", 37.805305555555556, -119.64094444444446) // yosemite corner 0
+    assert_corner("37°48′28.1″ N  119°31′38.8″ W", 37.807805555555554, -119.52744444444444) // yosemite corner 1
+    assert_corner("37°41′50.2″ N  119°38′13.6″ W", 37.69727777777778, -119.63711111111112) // yosemite corner 2
+    assert_corner("37°41′59.1″ N  119°31′25.6″ W", 37.699749999999995, -119.52377777777778) // yosemite corner 3
+}
+
+priv fn assert_mgrs_case(lat: f64, lon: f64, zone: u8, north: bool, e: f64, n: f64,
+    m0: str, m5: str, m11: str) fails { GeoError } {
+    let u: Utm = utm_forward(lat, lon)?
+    assert u.zone == zone
+    assert u.north == north
+    assert near_parity(u.easting, e, 1.0e-5)
+    assert near_parity(u.northing, n, 1.0e-5)
+    assert mgrs_square(lat, lon)? == m0
+    assert mgrs_at(lat, lon, 5u8)? == m5
+    assert mgrs_at(lat, lon, 11u8)? == m11
+}
+
+test "mgrs-convert oracle edge cases: UTM/UPS and MGRS at p0, p5, p11" {
+    // equator_prime
+    assert_mgrs_case(0.0, 0.0, 31u8, true, 166021.44308053947, 0.0, "31NAA", "31NAA6602100000", "31NAA6602144308000000000000")?
+    // equator_west
+    assert_mgrs_case(0.0, -0.0001, 30u8, true, 833967.4140497674, 0.0, "30NZF", "30NZF3396700000", "30NZF3396741404900000000000")?
+    // equator_east
+    assert_mgrs_case(0.0, 0.0001, 31u8, true, 166032.58595023258, 0.0, "31NAA", "31NAA6603200000", "31NAA6603258595000000000000")?
+    // zone31_edge_east
+    assert_mgrs_case(0.0, 5.999999, 31u8, true, 833978.4454907584, 0.0, "31NHA", "31NHA3397800000", "31NHA3397844549000000000000")?
+    // zone32_edge_east
+    assert_mgrs_case(0.0, 6.0, 32u8, true, 166021.44308053947, 0.0, "32NJF", "32NJF6602100000", "32NJF6602144308000000000000")?
+    // antimeridian_east
+    assert_mgrs_case(10.0, 179.999999, 60u8, true, 828928.6263209102, 1106908.853244455, "60PZS", "60PZS2892806908", "60PZS2892862632006908853244")?
+    // antimeridian_west
+    assert_mgrs_case(10.0, -179.999999, 1u8, true, 171071.37367908988, 1106908.853244455, "01PAM", "01PAM7107106908", "01PAM7107137367906908853244")?
+    // lon_180
+    assert_mgrs_case(10.0, 180.0, 1u8, true, 171071.26394131233, 1106908.8542431428, "01PAM", "01PAM7107106908", "01PAM7107126394106908854243")?
+    // lon_neg180
+    assert_mgrs_case(10.0, -180.0, 1u8, true, 171071.26394131233, 1106908.8542431428, "01PAM", "01PAM7107106908", "01PAM7107126394106908854243")?
+    // zone17_west_edge
+    assert_mgrs_case(37.86, -84.0, 17u8, true, 236078.0529189963, 4194524.681882901, "17SKB", "17SKB3607894524", "17SKB3607805291894524681882")?
+    // zone17_west_inside
+    assert_mgrs_case(37.86, -83.999999, 17u8, true, 236078.14091296896, 4194524.679052603, "17SKB", "17SKB3607894524", "17SKB3607814091294524679052")?
+    // zone17_east_inside
+    assert_mgrs_case(37.86, -78.000001, 17u8, true, 763921.8590870311, 4194524.679052603, "17SQB", "17SQB6392194524", "17SQB6392185908794524679052")?
+    // zone17_east_edge
+    assert_mgrs_case(37.86, -78.0, 18u8, true, 236078.0529189963, 4194524.681882901, "18STG", "18STG3607894524", "18STG3607805291894524681882")?
+    // slade
+    assert_mgrs_case(37.860342945, -83.597444784, 17u8, true, 271500.00001240824, 4193499.999998766, "17SKB", "17SKB7150093499", "17SKB7150000001293499999998")?
+    // kilauea
+    assert_mgrs_case(19.416750963, -155.261765003, 5u8, true, 262499.99996879755, 2148499.9999926398, "05QKB", "05QKB6249948499", "05QKB6249999996848499999992")?
+    // machu_picchu
+    assert_mgrs_case(-13.163413425, -72.550732725, 18u8, false, 765499.9999658037, 8543500.00004093, "18LYL", "18LYL6549943500", "18LYL6549999996543500000040")?
+    // table_mountain
+    assert_mgrs_case(-33.939744173, 18.408708237, 34u8, false, 260499.9999708189, 6241499.999952275, "34HBH", "34HBH6049941499", "34HBH6049999997041499999952")?
+    // norway_inside
+    assert_mgrs_case(60.0, 3.0, 32u8, true, 165640.33210771502, 6666593.572146889, "32VJM", "32VJM6564066593", "32VJM6564033210766593572146")?
+    // norway_east_inside
+    assert_mgrs_case(60.0, 11.999999, 32u8, true, 667294.7653850109, 6655205.481104745, "32VPM", "32VPM6729455205", "32VPM6729476538555205481104")?
+    // norway_south_edge
+    assert_mgrs_case(56.0, 5.0, 32u8, true, 250604.6672398252, 6213301.587308251, "32VKH", "32VKH5060413301", "32VKH5060466723913301587308")?
+    // norway_north_edge
+    assert_mgrs_case(64.0, 5.0, 31u8, true, 597812.1100834876, 7098548.748858589, "31WEL", "31WEL9781298548", "31WEL9781211008398548748858")?
+    // svalbard_31
+    assert_mgrs_case(78.0, 5.0, 31u8, true, 546411.0174719901, 8659161.997324847, "31XEG", "31XEG4641159161", "31XEG4641101747159161997324")?
+    // svalbard_33
+    assert_mgrs_case(78.0, 10.0, 33u8, true, 384085.4751232605, 8663320.20140382, "33XUG", "33XUG8408563320", "33XUG8408547512363320201403")?
+    // svalbard_35
+    assert_mgrs_case(78.0, 25.0, 35u8, true, 453588.98252801, 8659161.997324847, "35XMG", "35XMG5358859161", "35XMG5358898252859161997324")?
+    // svalbard_37
+    assert_mgrs_case(78.0, 40.0, 37u8, true, 523208.73807826184, 8658567.699875534, "37XEG", "37XEG2320858567", "37XEG2320873807858567699875")?
+    // svalbard_edge_0
+    assert_mgrs_case(78.0, -0.0001, 30u8, true, 569598.0618094172, 8660152.22523715, "30XWM", "30XWM6959860152", "30XWM6959806180960152225237")?
+    // svalbard_edge_9
+    assert_mgrs_case(78.0, 9.0, 33u8, true, 360973.6036345352, 8665496.995776532, "33XUG", "33XUG6097365496", "33XUG6097360363465496995776")?
+    // svalbard_edge_21
+    assert_mgrs_case(78.0, 21.0, 35u8, true, 360973.6036345352, 8665496.995776532, "35XLG", "35XLG6097365496", "35XLG6097360363465496995776")?
+    // svalbard_edge_33
+    assert_mgrs_case(78.0, 33.0, 37u8, true, 360973.6036345352, 8665496.995776532, "37XCG", "37XCG6097365496", "37XCG6097360363465496995776")?
+    // svalbard_edge_42
+    assert_mgrs_case(78.0, 42.0, 38u8, true, 430399.62011535274, 8660152.344065603, "38XMM", "38XMM3039960152", "38XMM3039962011560152344065")?
+    // high_lat_83
+    assert_mgrs_case(83.999999, 10.0, 33u8, true, 441721.9090260772, 9330624.29149526, "33XVP", "33XVP4172130624", "33XVP4172190902630624291495")?
+    // ups_north_84
+    assert_mgrs_case(84.0, 10.0, 0u8, true, 2115776.05074478, 1343401.388263992, "ZBA", "ZBA1577643401", "ZBA1577605074443401388263")?
+    // ups_north_pole
+    assert_mgrs_case(90.0, 0.0, 0u8, true, 2000000.0, 2000000.0, "ZAH", "ZAH0000000000", "ZAH0000000000000000000000")?
+    // ups_north_pole_lon
+    assert_mgrs_case(90.0, 123.0, 0u8, true, 2000000.0, 2000000.0, "ZAH", "ZAH0000000000", "ZAH0000000000000000000000")?
+    // ups_south_pole
+    assert_mgrs_case(-90.0, 0.0, 0u8, false, 2000000.0, 2000000.0, "BAN", "BAN0000000000", "BAN0000000000000000000000")?
+    // ups_south_pole_lon
+    assert_mgrs_case(-90.0, -45.0, 0u8, false, 2000000.0, 2000000.0, "BAN", "BAN0000000000", "BAN0000000000000000000000")?
+    // ups_north_89
+    assert_mgrs_case(89.9999999, 10.0, 0u8, true, 2000000.0019279083, 1999999.9890662883, "ZAG", "ZAG0000099999", "ZAG0000000192799999989066")?
+    // ups_south_89
+    assert_mgrs_case(-89.9999999, 10.0, 0u8, false, 2000000.0019279083, 2000000.0109337117, "BAN", "BAN0000000000", "BAN0000000192700000010933")?
+    // utm_south_80
+    assert_mgrs_case(-80.0, 10.0, 32u8, false, 519384.80329597264, 1118247.5851925574, "32CNS", "32CNS1938418247", "32CNS1938480329518247585192")?
+    // ups_south_80
+    assert_mgrs_case(-80.000001, 10.0, 0u8, false, 2193261.9173438423, 3096042.7982565947, "BBY", "BBY9326196042", "BBY9326191734396042798256")?
+    // ups_south_85
+    assert_mgrs_case(-85.0, 0.0, 0u8, false, 2000000.0, 2555457.391382678, "BAT", "BAT0000055457", "BAT0000000000055457391382")?
+    // ups_south_85_east
+    assert_mgrs_case(-85.0, 90.0, 0u8, false, 2555457.391382678, 2000000.0, "BHN", "BHN5545700000", "BHN5545739138200000000000")?
+    // band_8_north
+    assert_mgrs_case(8.0, 0.0, 31u8, true, 169256.15763662691, 885503.7592971544, "31PAJ", "31PAJ6925685503", "31PAJ6925615763685503759297")?
+    // band_8_below
+    assert_mgrs_case(7.999999, 0.0, 31u8, true, 169256.15682920604, 885503.648598796, "31NAJ", "31NAJ6925685503", "31NAJ6925615682985503648598")?
+    // band_neg8
+    assert_mgrs_case(-8.0, 0.0, 31u8, false, 169256.15763662691, 9114496.240702845, "31MAM", "31MAM6925614496", "31MAM6925615763614496240702")?
+    // band_neg8_more
+    assert_mgrs_case(-8.000001, 0.0, 31u8, false, 169256.15844404785, 9114496.130004488, "31LAM", "31LAM6925614496", "31LAM6925615844414496130004")?
+    // zone1_east
+    assert_mgrs_case(10.0, -179.0, 1u8, true, 280766.8611661797, 1106077.129705657, "01PBM", "01PBM8076606077", "01PBM8076686116606077129705")?
+    // zone60_west
+    assert_mgrs_case(10.0, 179.0, 60u8, true, 719233.1388338204, 1106077.129705657, "60PYS", "60PYS1923306077", "60PYS1923313883306077129705")?
+    // slade_corner_nw
+    assert_mgrs_case(37.91308333333333, -83.65616666666666, 17u8, true, 266500.01538135146, 4199498.584996322, "17SKB", "17SKB6650099498", "17SKB6650001538199498584996")?
+    // slade_corner_se
+    assert_mgrs_case(37.80494444444444, -83.53825, 17u8, true, 276541.1234266825, 4187208.7327286573, "17SKB", "17SKB7654187208", "17SKB7654112342687208732728")?
+    // negative_zero
+    assert_mgrs_case(0.0, 0.0, 31u8, true, 166021.44308053947, 0.0, "31NAA", "31NAA6602100000", "31NAA6602144308000000000000")?
+}
+
+test "mgrs-convert oracle random points: UTM/UPS and MGRS p0, p5, p11" {
+    // random:0
+    assert_mgrs_case(18.24357247968291, 49.77102770343123, 39u8, true, 370069.4957776425, 2017570.0813807521, "39QUA", "39QUA7006917570", "39QUA7006949577717570081380")?
+    // random:1
+    assert_mgrs_case(58.555644916960375, 120.14616725311959, 51u8, true, 333964.52833159844, 6494103.443601453, "51VUE", "51VUE3396494103", "51VUE3396452833194103443601")?
+    // random:2
+    assert_mgrs_case(21.771587201357164, 63.92151517787889, 41u8, true, 595274.1428637604, 2407829.4086515284, "41QNE", "41QNE9527407829", "41QNE9527414286307829408651")?
+    // random:3
+    assert_mgrs_case(-51.536721804306275, -132.1192813033898, 8u8, false, 699778.8524773619, 4286552.939000598, "08FPH", "08FPH9977886552", "08FPH9977885247786552939000")?
+    // random:4
+    assert_mgrs_case(14.767592699339602, 138.72424241287047, 54u8, true, 255020.3844010985, 1633861.5920214024, "54PTB", "54PTB5502033861", "54PTB5502038440133861592021")?
+    // random:5
+    assert_mgrs_case(4.247833588961129, -28.382747483391114, 26u8, true, 346539.8436551681, 469659.0532043688, "26NLK", "26NLK4653969659", "26NLK4653984365569659053204")?
+    // random:6
+    assert_mgrs_case(-80.00000005328799, 1.4452323293054169e-08, 0u8, false, 2000000.0002807316, 3112951.1309952065, "BAZ", "BAZ0000012951", "BAZ0000000028012951130995")?
+    // random:7
+    assert_mgrs_case(-80.0000000564347, -84.00000007047576, 0u8, false, 893145.7319572868, 2116335.070016671, "AJP", "AJP9314516335", "AJP9314573195716335070016")?
+    // random:8
+    assert_mgrs_case(11.496628057129016, 179.999999999, 60u8, true, 827309.3039663738, 1272601.772971937, "60PZT", "60PZT2730972601", "60PZT2730930396672601772971")?
+    // random:9
+    assert_mgrs_case(80.97415472101707, 19.858605366789597, 33u8, true, 584997.0982770729, 8993880.895792028, "33XWK", "33XWK8499793880", "33XWK8499709827793880895792")?
+    // random:10
+    assert_mgrs_case(60.36591050968238, 99.64534250276847, 47u8, true, 535597.0873327663, 6692337.197544109, "47VNG", "47VNG3559792337", "47VNG3559708733292337197544")?
+    // random:11
+    assert_mgrs_case(50.58035328613619, 27.348090328320808, 35u8, true, 524644.9969768622, 5603218.108744581, "35UNS", "35UNS2464403218", "35UNS2464499697603218108744")?
+    // random:12
+    assert_mgrs_case(16.762430032077972, 157.24588075552663, 57u8, true, 313027.71100244264, 1854099.789760817, "57QUU", "57QUU1302754099", "57QUU1302771100254099789760")?
+    // random:13
+    assert_mgrs_case(85.76331791433711, -49.25227067132559, 0u8, true, 1643494.1204756103, 1692839.4987625035, "YUD", "YUD4349492839", "YUD4349412047592839498762")?
+    // random:14
+    assert_mgrs_case(30.259911198720715, 144.3881288465551, 55u8, true, 248706.95730323033, 3350473.76610078, "55RBP", "55RBP4870650473", "55RBP4870695730350473766100")?
+    // random:15
+    assert_mgrs_case(32.04314412312091, -169.65064830195323, 2u8, true, 627398.9488931803, 3546013.9235380455, "02SPA", "02SPA2739846013", "02SPA2739894889346013923538")?
+    // random:16
+    assert_mgrs_case(-79.9999999895701, 120.00000004854344, 51u8, false, 441867.7857470333, 1116915.0452628378, "51CVM", "51CVM4186716915", "51CVM4186778574716915045262")?
+    // random:17
+    assert_mgrs_case(56.00000006793024, -78.0000000227665, 17u8, true, 687071.4373598408, 6210141.334367014, "17VPC", "17VPC8707110141", "17VPC8707143735910141334367")?
+    // random:18
+    assert_mgrs_case(13.113242001291866, -180.0, 1u8, true, 174689.78538648685, 1451592.2980330822, "01PAQ", "01PAQ7468951592", "01PAQ7468978538651592298033")?
+    // random:19
+    assert_mgrs_case(58.37193521979639, 30.586883580537698, 36u8, true, 358863.3965387952, 6472651.322201107, "36VUK", "36VUK5886372651", "36VUK5886339653872651322201")?
+    // random:20
+    assert_mgrs_case(-60.84987761912413, 109.28113639676224, 49u8, false, 406602.7675602902, 3252710.123758273, "49EDN", "49EDN0660252710", "49EDN0660276756052710123758")?
+    // random:21
+    assert_mgrs_case(61.76422799003677, -173.31453480284944, 2u8, true, 377853.5174615546, 6850089.354856767, "02VLP", "02VLP7785350089", "02VLP7785351746150089354856")?
+    // random:22
+    assert_mgrs_case(59.70274991459624, 131.86789915649933, 52u8, true, 661364.4998683546, 6621795.892389641, "52VFM", "52VFM6136421795", "52VFM6136449986821795892389")?
+    // random:23
+    assert_mgrs_case(-85.51267918488243, -26.36791816904534, 0u8, false, 1778624.2899422287, 2446586.171631305, "AXS", "AXS7862446586", "AXS7862428994246586171631")?
+    // random:24
+    assert_mgrs_case(-57.326041088188184, -157.23764983086494, 4u8, false, 606114.0660894044, 3644945.863384627, "04EFB", "04EFB0611444945", "04EFB0611406608944945863384")?
+    // random:25
+    assert_mgrs_case(20.873292888052063, -63.42321757695572, 20u8, true, 455978.18572951213, 2308182.6491020666, "20QMJ", "20QMJ5597808182", "20QMJ5597818572908182649102")?
+    // random:26
+    assert_mgrs_case(-64.00000005241952, 5.999999904440918, 31u8, false, 646695.2223215858, 2899532.9450020064, "31DFJ", "31DFJ4669599532", "31DFJ4669522232199532945002")?
+    // random:27
+    assert_mgrs_case(72.00000003758434, -179.9999999843434, 1u8, true, 396566.9463729203, 7991508.546870725, "01XCV", "01XCV9656691508", "01XCV9656694637291508546870")?
+    // random:28
+    assert_mgrs_case(79.62626910795191, -180.0, 1u8, true, 439718.8976316438, 8841424.952079827, "01XDJ", "01XDJ3971841424", "01XDJ3971889763141424952079")?
+    // random:29
+    assert_mgrs_case(76.37297709824095, 12.82400558651376, 33u8, true, 442784.2017252146, 8477860.048035039, "33XVE", "33XVE4278477860", "33XVE4278420172577860048035")?
+    // random:30
+    assert_mgrs_case(74.650929284337, -124.7712386429632, 10u8, true, 447673.2855958604, 8285440.325716777, "10XDH", "10XDH4767385440", "10XDH4767328559585440325716")?
+    // random:31
+    assert_mgrs_case(-10.289687786792513, -12.952725676264208, 28u8, false, 724215.4608135469, 8861842.562926285, "28LGP", "28LGP2421561842", "28LGP2421546081361842562926")?
+    // random:32
+    assert_mgrs_case(-61.63749690185924, 77.17818003146516, 43u8, false, 615425.1046917024, 3164270.9952994073, "43EFM", "43EFM1542564270", "43EFM1542510469164270995299")?
+    // random:33
+    assert_mgrs_case(-71.61814334643586, 108.53893476824925, 49u8, false, 413400.080191411, 2051894.2348598018, "49DDA", "49DDA1340051894", "49DDA1340008019151894234859")?
+    // random:34
+    assert_mgrs_case(-74.56227466168053, -150.61319573968805, 5u8, false, 570901.3406069967, 1723807.14592407, "05CNT", "05CNT7090123807", "05CNT7090134060623807145924")?
+    // random:35
+    assert_mgrs_case(-7.949555262349918, 131.20733393190784, 52u8, false, 743334.4992918372, 9120630.390871929, "52MGS", "52MGS4333420630", "52MGS4333449929120630390871")?
+    // random:36
+    assert_mgrs_case(-63.99999997937109, -179.99999993968544, 1u8, false, 353304.7755728826, 2899532.9530539904, "01ECJ", "01ECJ5330499532", "01ECJ5330477557299532953053")?
+    // random:37
+    assert_mgrs_case(83.99999993122003, 21.000000083255905, 35u8, true, 430104.5236320784, 9331736.895573173, "35XMP", "35XMP3010431736", "35XMP3010452363231736895573")?
+    // random:38
+    assert_mgrs_case(-49.23694079652288, 179.999999999, 60u8, false, 718370.210416636, 4541872.162756557, "60FYL", "60FYL1837041872", "60FYL1837021041641872162756")?
+    // random:39
+    assert_mgrs_case(63.3971240840948, 34.65092793825349, 36u8, true, 582478.8914720975, 7030899.447500796, "36VWR", "36VWR8247830899", "36VWR8247889147230899447500")?
+    // random:40
+    assert_mgrs_case(17.393329291028294, -2.369478377344791, 30u8, true, 566974.3083782804, 1923178.092428967, "30QWE", "30QWE6697423178", "30QWE6697430837823178092428")?
+    // random:41
+    assert_mgrs_case(75.35353123452887, 49.99831297674007, 39u8, true, 471728.73431786074, 8363291.329377763, "39XVD", "39XVD7172863291", "39XVD7172873431763291329377")?
+    // random:42
+    assert_mgrs_case(76.4324753326668, 9.983278849967377, 33u8, true, 368776.08514203934, 8489031.759057328, "33XUE", "33XUE6877689031", "33XUE6877608514289031759057")?
+    // random:43
+    assert_mgrs_case(-18.1486054106403, 51.260533738380985, 39u8, false, 527557.666739226, 7993353.690203153, "39KWV", "39KWV2755793353", "39KWV2755766673993353690203")?
+    // random:44
+    assert_mgrs_case(-89.41453169755152, 62.29308684792031, 0u8, false, 2057548.2389683134, 2030222.35901732, "BAN", "BAN5754830222", "BAN5754823896830222359017")?
+    // random:45
+    assert_mgrs_case(-63.742929335300296, -157.73490281434948, 4u8, false, 562443.4217831374, 2931013.1343819173, "04EEQ", "04EEQ6244331013", "04EEQ6244342178331013134381")?
+    // random:46
+    assert_mgrs_case(71.99999992478186, 20.999999949675985, 34u8, true, 499999.9982643028, 7988932.494764156, "34WDE", "34WDE9999988932", "34WDE9999999826488932494764")?
+    // random:47
+    assert_mgrs_case(71.99999990208757, -179.9999999857166, 1u8, true, 396566.9455731451, 7991508.531776316, "01WCV", "01WCV9656691508", "01WCV9656694557391508531776")?
+    // random:48
+    assert_mgrs_case(69.42635775361899, -180.0, 1u8, true, 382385.05732411443, 7704787.728771154, "01WCT", "01WCT8238504787", "01WCT8238505732404787728771")?
+    // random:49
+    assert_mgrs_case(74.82217765937143, 42.0654975033077, 38u8, true, 414272.15720546816, 8305885.963732511, "38XMJ", "38XMJ1427205885", "38XMJ1427215720505885963732")?
+    // random:50
+    assert_mgrs_case(33.31395855367278, -66.2508534035157, 19u8, true, 755939.6646774644, 3689467.226336657, "19SGS", "19SGS5593989467", "19SGS5593966467789467226336")?
+    // random:51
+    assert_mgrs_case(28.612322190552504, -163.46122606715915, 3u8, true, 650442.1489198662, 3166003.0512350406, "03RXM", "03RXM5044266003", "03RXM5044214891966003051235")?
+    // random:52
+    assert_mgrs_case(61.123590186068384, -29.120457978292904, 26u8, true, 385773.02865925495, 6778404.72297986, "26VLN", "26VLN8577378404", "26VLN8577302865978404722979")?
+    // random:53
+    assert_mgrs_case(46.81767484356831, 62.008846249840786, 41u8, true, 424391.24790576944, 5185380.188654956, "41TMM", "41TMM2439185380", "41TMM2439124790585380188654")?
+    // random:54
+    assert_mgrs_case(30.87618992999076, -18.974688589826627, 27u8, true, 693617.0830075846, 3417637.386329437, "27RXQ", "27RXQ9361717637", "27RXQ9361708300717637386329")?
+    // random:55
+    assert_mgrs_case(33.765951663015414, 7.766474865255958, 32u8, true, 385771.76090827526, 3736889.141188643, "32SLC", "32SLC8577136889", "32SLC8577176090836889141188")?
+    // random:56
+    assert_mgrs_case(8.005851675952724e-08, 119.99999992253133, 50u8, true, 833978.5482872272, 0.008861097275, "50NRF", "50NRF3397800000", "50NRF3397854828700000008861")?
+    // random:57
+    assert_mgrs_case(84.00000006460718, 5.999999934841588, 0u8, true, 2069692.0207782371, 1336924.7075108616, "ZAA", "ZAA6969236924", "ZAA6969202077836924707510")?
+    // random:58
+    assert_mgrs_case(-30.53672199711348, 180.0, 1u8, false, 212162.54221305344, 6617908.119803995, "01JBG", "01JBG1216217908", "01JBG1216254221317908119803")?
+    // random:59
+    assert_mgrs_case(73.20926471742193, 38.266689996165596, 37u8, true, 476355.80075758457, 8123968.9814162385, "37XDB", "37XDB7635523968", "37XDB7635580075723968981416")?
+    // random:60
+    assert_mgrs_case(-44.769007769145816, 76.17339088202903, 43u8, false, 592852.0480819244, 5042039.750860481, "43GEL", "43GEL9285242039", "43GEL9285204808142039750860")?
+    // random:61
+    assert_mgrs_case(-25.586557551281274, 52.42679805160097, 39u8, false, 643296.0792081794, 7169330.337610691, "39JXM", "39JXM4329669330", "39JXM4329607920869330337610")?
+    // random:62
+    assert_mgrs_case(-62.08851974334002, 91.41592117761633, 46u8, false, 417276.9924136114, 3114947.9961238746, "46EDS", "46EDS1727614947", "46EDS1727699241314947996123")?
+    // random:63
+    assert_mgrs_case(52.420138064221675, 98.0143522634283, 47u8, true, 432970.8785151917, 5808225.771560329, "47UMU", "47UMU3297008225", "47UMU3297087851508225771560")?
+    // random:64
+    assert_mgrs_case(86.5848663537916, 130.08097418934403, 0u8, true, 2290192.0238565453, 2244199.7286521746, "ZCK", "ZCK9019244199", "ZCK9019202385644199728652")?
+    // random:65
+    assert_mgrs_case(81.65056752032604, -118.51085765008487, 11u8, true, 475509.5575906667, 9066142.54966026, "11XML", "11XML7550966142", "11XML7550955759066142549660")?
+    // random:66
+    assert_mgrs_case(-63.999999972716736, 5.999999969496165, 31u8, false, 646695.2259188924, 2899532.9537262535, "31EFJ", "31EFJ4669599532", "31EFJ4669522591899532953726")?
+    // random:67
+    assert_mgrs_case(90.0, 173.9999999493519, 0u8, true, 2000000.0, 2000000.0, "ZAH", "ZAH0000000000", "ZAH0000000000000000000000")?
+    // random:68
+    assert_mgrs_case(-67.71763905690726, 180.0, 1u8, false, 373100.1767560127, 2485540.8365585813, "01DCE", "01DCE7310085540", "01DCE7310017675685540836558")?
+    // random:69
+    assert_mgrs_case(66.04190217112122, 39.871093027822916, 37u8, true, 539470.0237065749, 7324854.788620147, "37WEP", "37WEP3947024854", "37WEP3947002370624854788620")?
+    // random:70
+    assert_mgrs_case(-68.82969870187267, 81.85233683215665, 44u8, false, 534351.1874440766, 2364388.7626975225, "44DNJ", "44DNJ3435164388", "44DNJ3435118744464388762697")?
+    // random:71
+    assert_mgrs_case(-7.630193382731335, 141.713546508487, 54u8, false, 578703.4520702924, 9156519.40862571, "54MWS", "54MWS7870356519", "54MWS7870345207056519408625")?
+    // random:72
+    assert_mgrs_case(46.99025220879673, 100.71338108751246, 47u8, true, 630283.1506114292, 5205505.533513311, "47TPN", "47TPN3028305505", "47TPN3028315061105505533513")?
+    // random:73
+    assert_mgrs_case(-40.80197907847298, -95.92411847447244, 15u8, false, 253326.78709579434, 5479109.6796349315, "15GTQ", "15GTQ5332679109", "15GTQ5332678709579109679634")?
+    // random:74
+    assert_mgrs_case(37.55664576878348, -111.77418053970611, 12u8, true, 431621.31144923996, 4156907.4025202636, "12SVG", "12SVG3162156907", "12SVG3162131144956907402520")?
+    // random:75
+    assert_mgrs_case(4.975604431348657, -50.23614853323551, 22u8, true, 584681.8685055125, 550016.6090888266, "22NEL", "22NEL8468150016", "22NEL8468186850550016609088")?
+    // random:76
+    assert_mgrs_case(64.0000000968948, 12.000000052627621, 33u8, true, 353304.7758135657, 7100467.060048639, "33WUM", "33WUM5330400467", "33WUM5330477581300467060048")?
+    // random:77
+    assert_mgrs_case(-7.999999925868651, 180.00000002622605, 1u8, false, 169256.16047069884, 9114496.248930173, "01MAM", "01MAM6925614496", "01MAM6925616047014496248930")?
+    // random:78
+    assert_mgrs_case(-76.8318583437753, 180.0, 1u8, false, 423740.2684338341, 1470045.5434768796, "01CDQ", "01CDQ2374070045", "01CDQ2374026843370045543476")?
+    // random:79
+    assert_mgrs_case(68.99552362501697, 23.877445489183824, 34u8, true, 615068.655790261, 7656561.148209599, "34WFB", "34WFB1506856561", "34WFB1506865579056561148209")?
+    // random:80
+    assert_mgrs_case(10.917115675307727, -155.0087029967578, 5u8, true, 280458.4570253913, 1207543.9647926178, "05PKN", "05PKN8045807543", "05PKN8045845702507543964792")?
+    // random:81
+    assert_mgrs_case(-82.05155012899078, -62.64671400972104, 0u8, false, 1214992.5450080908, 2406097.564035653, "AQS", "AQS1499206097", "AQS1499254500806097564035")?
+    // random:82
+    assert_mgrs_case(-27.02820361046426, -18.40220177784795, 27u8, false, 757728.9073968746, 7007784.644183831, "27JYL", "27JYL5772807784", "27JYL5772890739607784644183")?
+    // random:83
+    assert_mgrs_case(33.60555166309807, -44.35860895225662, 23u8, true, 559503.9275347083, 3718606.071408962, "23SNT", "23SNT5950318606", "23SNT5950392753418606071408")?
+    // random:84
+    assert_mgrs_case(84.3738722746991, 104.70142532254891, 0u8, true, 2604650.8527381094, 2158643.2586955735, "ZJJ", "ZJJ0465058643", "ZJJ0465085273858643258695")?
+    // random:85
+    assert_mgrs_case(-12.636708395365332, -70.33095689301598, 19u8, false, 355450.3378055836, 8602671.430125233, "19LCG", "19LCG5545002671", "19LCG5545033780502671430125")?
+    // random:86
+    assert_mgrs_case(-64.0000000303356, 179.99999994198984, 60u8, false, 646695.2242724533, 2899532.9473743644, "60DXP", "60DXP4669599532", "60DXP4669522427299532947374")?
+    // random:87
+    assert_mgrs_case(79.99999990441628, 59.99999992723128, 40u8, true, 558132.2142738557, 8883084.94522073, "40XEP", "40XEP5813283084", "40XEP5813221427383084945220")?
+    // random:88
+    assert_mgrs_case(-74.26784653710179, 180.0, 1u8, false, 409239.8846430142, 1755791.925033805, "01CDT", "01CDT0923955791", "01CDT0923988464355791925033")?
+    // random:89
+    assert_mgrs_case(78.18247967990385, 23.329046159477763, 35u8, true, 416127.1464888922, 8681365.450673271, "35XMG", "35XMG1612781365", "35XMG1612714648881365450673")?
+    // random:90
+    assert_mgrs_case(-84.72264439823931, 70.66640164799662, 0u8, false, 2553246.191630467, 2194108.3466697657, "BHP", "BHP5324694108", "BHP5324619163094108346669")?
+    // random:91
+    assert_mgrs_case(65.07951329449415, -159.10998619037616, 4u8, true, 494828.8427586262, 7217320.7291425215, "04WDT", "04WDT9482817320", "04WDT9482884275817320729142")?
+    // random:92
+    assert_mgrs_case(-50.8775958981672, -67.17662180107466, 19u8, false, 628277.6745751948, 4362203.001054144, "19FFD", "19FFD2827762203", "19FFD2827767457562203001054")?
+    // random:93
+    assert_mgrs_case(-18.048772280533, -112.28600573988493, 12u8, false, 363888.2397668099, 8003945.146999687, "12KUF", "12KUF6388803945", "12KUF6388823976603945146999")?
+    // random:94
+    assert_mgrs_case(48.88700230090012, -23.575356773590244, 27u8, true, 311214.6916945961, 5418092.084521076, "27UUQ", "27UUQ1121418092", "27UUQ1121469169418092084521")?
+    // random:95
+    assert_mgrs_case(57.771366966056206, -170.87886810130024, 2u8, true, 507205.5878160781, 6403262.639508627, "02VNK", "02VNK0720503262", "02VNK0720558781603262639508")?
+    // random:96
+    assert_mgrs_case(-72.00000003103743, -5.9999999077516755, 30u8, false, 396566.94897531444, 2008491.4539902397, "30CUF", "30CUF9656608491", "30CUF9656694897508491453990")?
+    // random:97
+    assert_mgrs_case(-56.000000081678024, -84.00000004249215, 16u8, false, 687071.4360637816, 3789858.6641571047, "16EFC", "16EFC8707189858", "16EFC8707143606389858664157")?
+    // random:98
+    assert_mgrs_case(82.83118605619725, -179.999999999, 1u8, true, 458221.4712879615, 9198699.422928747, "01XDM", "01XDM5822198699", "01XDM5822147128798699422928")?
+    // random:99
+    assert_mgrs_case(81.40447829738532, 42.90472838144918, 38u8, true, 465046.51221785217, 9038985.400877297, "38XMR", "38XMR6504638985", "38XMR6504651221738985400877")?
+    // random:100
+    assert_mgrs_case(58.47507219039798, 64.66338133996967, 41u8, true, 597009.388896847, 6482803.867700272, "41VNE", "41VNE9700982803", "41VNE9700938889682803867700")?
+    // random:101
+    assert_mgrs_case(89.22776819309433, 101.97544165917736, 0u8, true, 2083871.4328897388, 2017789.8533168673, "ZAH", "ZAH8387117789", "ZAH8387143288917789853316")?
+    // random:102
+    assert_mgrs_case(56.50517378117587, -82.2126736917309, 17u8, true, 425359.8832511933, 6262965.126463438, "17VMC", "17VMC2535962965", "17VMC2535988325162965126463")?
+    // random:103
+    assert_mgrs_case(-23.00306671532772, -70.03999145668256, 19u8, false, 393418.4021470382, 7455762.72321741, "19KCQ", "19KCQ9341855762", "19KCQ9341840214755762723217")?
+    // random:104
+    assert_mgrs_case(23.74745367654998, 49.816526233332894, 39u8, true, 379388.0388117341, 2626768.284642345, "39QUG", "39QUG7938826768", "39QUG7938803881126768284642")?
+    // random:105
+    assert_mgrs_case(-20.56814066666749, 84.55558915248656, 45u8, false, 245173.11883117884, 7723735.678729126, "45KTT", "45KTT4517323735", "45KTT4517311883123735678729")?
+    // random:106
+    assert_mgrs_case(71.99999994447168, 42.000000078434184, 38u8, true, 396566.948018655, 7991508.536388508, "38WLE", "38WLE9656691508", "38WLE9656694801891508536388")?
+    // random:107
+    assert_mgrs_case(71.99999990620492, 5.999999918848396, 31u8, true, 603433.0521002337, 7991508.53212024, "31WFV", "31WFV0343391508", "31WFV0343305210091508532120")?
+    // random:108
+    assert_mgrs_case(59.35648700067347, 180.0, 1u8, true, 329465.4353026117, 6583590.610725483, "01VCF", "01VCF2946583590", "01VCF2946543530283590610725")?
+    // random:109
+    assert_mgrs_case(75.61619193728221, 27.36447518635853, 35u8, true, 510106.73668941954, 8392390.632225206, "35XND", "35XND1010692390", "35XND1010673668992390632225")?
+    // random:110
+    assert_mgrs_case(-63.2375541405707, -44.53187478512717, 23u8, false, 523518.6973152451, 2987856.963811801, "23ENK", "23ENK2351887856", "23ENK2351869731587856963811")?
+    // random:111
+    assert_mgrs_case(33.50692508864621, -85.1127868826147, 16u8, true, 675293.0160580622, 3709081.0287678544, "16SFC", "16SFC7529309081", "16SFC7529301605809081028767")?
+    // random:112
+    assert_mgrs_case(-30.469414580986353, -178.77075985776963, 1u8, false, 330010.56534567784, 6627865.581156092, "01JCG", "01JCG3001027865", "01JCG3001056534527865581156")?
+    // random:113
+    assert_mgrs_case(-89.33997425195618, -21.20212268785707, 0u8, false, 1973497.853804197, 2068319.104618391, "AZN", "AZN7349768319", "AZN7349785380468319104618")?
+    // random:114
+    assert_mgrs_case(-6.60261794895132, -29.569936733036457, 26u8, false, 215821.0942571616, 9269446.793920713, "26MKT", "26MKT1582169446", "26MKT1582109425769446793920")?
+    // random:115
+    assert_mgrs_case(-43.52363735429296, 76.75154310187088, 43u8, false, 641548.2454243214, 5179543.298924846, "43GFM", "43GFM4154879543", "43GFM4154824542479543298924")?
+    // random:116
+    assert_mgrs_case(-55.99999993588024, -77.99999995485054, 18u8, false, 312928.56339719845, 3789858.6803828683, "18FUC", "18FUC1292889858", "18FUC1292856339789858680382")?
+    // random:117
+    assert_mgrs_case(-72.00000005833243, -77.9999999251358, 18u8, false, 396566.9485279729, 2008491.450919236, "18CUF", "18CUF9656608491", "18CUF9656694852708491450919")?
+    // random:118
+    assert_mgrs_case(15.340041178970424, 180.0, 1u8, true, 177865.46365998423, 1698169.1487839322, "01PAS", "01PAS7786598169", "01PAS7786546365998169148783")?
+    // random:119
+    assert_mgrs_case(76.6642145571702, 10.683535457267842, 33u8, true, 388953.03231772425, 8513374.89796926, "33XUF", "33XUF8895313374", "33XUF8895303231713374897969")?
+    // random:120
+    assert_mgrs_case(70.2990545502802, 144.19023474037976, 55u8, true, 394318.75376681436, 7801663.6896738205, "55WCU", "55WCU9431801663", "55WCU9431875376601663689673")?
+    // random:121
+    assert_mgrs_case(73.30834042030878, 85.34865321364697, 45u8, true, 447065.38992843276, 8135607.326354374, "45XVB", "45XVB4706535607", "45XVB4706538992835607326354")?
+    // random:122
+    assert_mgrs_case(68.71346735507169, 171.30046768170064, 59u8, true, 512173.19851720077, 7622442.743600234, "59WNS", "59WNS1217322442", "59WNS1217319851722442743600")?
+    // random:123
+    assert_mgrs_case(-33.49952314827719, 43.20904845534119, 38u8, false, 333635.2108691662, 6291898.283685494, "38HLH", "38HLH3363591898", "38HLH3363521086991898283685")?
+    // random:124
+    assert_mgrs_case(15.524914634806237, 133.09993797128772, 53u8, true, 296203.75835392176, 1717289.9337645061, "53PKT", "53PKT9620317289", "53PKT9620375835317289933764")?
+    // random:125
+    assert_mgrs_case(-43.22692201106029, 17.366527295807288, 33u8, false, 692183.8483263542, 5211266.303503309, "33GXN", "33GXN9218311266", "33GXN9218384832611266303503")?
+    // random:126
+    assert_mgrs_case(-2.2472646922215977e-08, 174.00000007173347, 60u8, false, 166021.45107370673, 9999999.997512665, "60MSE", "60MSE6602199999", "60MSE6602145107399999997512")?
+    // random:127
+    assert_mgrs_case(71.99999997317659, 119.99999998818923, 50u8, true, 603433.0541172578, 7991508.5397011535, "50WPE", "50WPE0343391508", "50WPE0343305411791508539701")?
+}
+
+priv fn assert_inv_case(zone: u8, north: bool, e: f64, n: f64, lat: f64, lon: f64) fails { GeoError } {
+    let ll: LatLon = utm_inverse(Utm { zone, north, easting: e, northing: n })?
+    assert near_parity(ll.lat, lat, 1.0e-8)
+    assert near_parity(ll.lon, lon, 1.0e-8)
+}
+
+test "mgrs-convert oracle edge cases: UTM/UPS inverse" {
+    // slade
+    assert_inv_case(17u8, true, 271500.0, 4193500.0, 37.860342945008, -83.597444784141)?
+    // equator_central
+    assert_inv_case(31u8, true, 500000.0, 0.0, 0.0, 3.0)?
+    // zone1_central
+    assert_inv_case(1u8, true, 500000.0, 0.0, 0.0, -177.0)?
+    // zone60_central
+    assert_inv_case(60u8, true, 500000.0, 8000000.0, 72.099222525113, 177.0)?
+    // machu_south
+    assert_inv_case(18u8, false, 765500.0, 8543500.0, -13.163413425367, -72.550732724681)?
+    // south_equator
+    assert_inv_case(18u8, false, 500000.0, 10000000.0, 0.0, -75.0)?
+    // rapa_nui
+    assert_inv_case(12u8, false, 669500.0, 7000500.0, -27.107548427855, -109.290111891656)?
+    // ups_north_center
+    assert_inv_case(0u8, true, 2000000.0, 2000000.0, 90.0, 0.0)?
+    // ups_north_quad
+    assert_inv_case(0u8, true, 1500000.0, 2500000.0, 83.637317561057, -135.0)?
+    // ups_south_center
+    assert_inv_case(0u8, false, 2000000.0, 2000000.0, -90.0, 0.0)?
+    // ups_south_quad
+    assert_inv_case(0u8, false, 2500000.0, 1500000.0, -83.637317561057, 135.0)?
+    // utm_west_inside
+    assert_inv_case(17u8, true, 100000.0, 4193500.0, 37.801304027424, -85.542522717584)?
+    // utm_east_inside
+    assert_inv_case(17u8, true, 900000.0, 4193500.0, 37.801304027424, -76.457477282416)?
+    // high_north_frame
+    assert_inv_case(33u8, true, 441721.909, 9330624.291, 83.99999899556, 10.000000001452)?
+}
+
+priv fn assert_conv_case(zone: u8, north: bool, e: f64, n: f64, deg: f64) fails { GeoError } {
+    let got: f64 = grid_convergence_deg(zone, north, e, n)?
+    assert near_parity(got, deg, 1.0e-8)
+}
+
+test "mgrs-convert oracle edge cases: grid convergence" {
+    // slade
+    assert_conv_case(17u8, true, 271500.0, 4193500.0, -1.595736956764)?
+    // slade_central
+    assert_conv_case(17u8, true, 500000.0, 4193500.0, 0.0)?
+    // zone17_east
+    assert_conv_case(17u8, true, 700000.0, 4193500.0, 1.396929399615)?
+    // equator_zone31
+    assert_conv_case(31u8, true, 500000.0, 0.0, 0.0)?
+    // machu_south
+    assert_conv_case(18u8, false, 765500.0, 8543500.0, -0.557056858563)?
+    // table_mountain_south
+    assert_conv_case(34u8, false, 260500.0, 6241500.0, 1.446522371391)?
+    // mount_everest
+    assert_conv_case(45u8, true, 488500.0, 3095500.0, -0.05491983134)?
+    // thingvellir
+    assert_conv_case(27u8, true, 494000.0, 7123500.0, -0.111446875385)?
+    // giants_causeway
+    assert_conv_case(29u8, true, 658500.0, 6123500.0, 2.048554657903)?
+    // kilauea
+    assert_conv_case(5u8, true, 262500.0, 2148500.0, -0.753178937039)?
+}
+
+priv fn assert_from_utm_case(zone: u8, north: bool, e: f64, n: f64, p: u8, ok: bool, want: str) {
+    let got: str = mgrs_from_utm(Utm { zone, north, easting: e, northing: n }, p) ?? "ERR"
+    if ok { assert got == want } else { assert got == "ERR" }
+}
+
+test "mgrs-convert oracle edge cases: mgrs_from_utm" {
+    // slade_p0
+    assert_from_utm_case(17u8, true, 271500.0, 4193500.0, 0u8, true, "17SKB")
+    // slade_p5
+    assert_from_utm_case(17u8, true, 271500.0, 4193500.0, 5u8, true, "17SKB7150093500")
+    // slade_p11
+    assert_from_utm_case(17u8, true, 271500.0, 4193500.0, 11u8, true, "17SKB7150000000093500000000")
+    // west_inside
+    assert_from_utm_case(17u8, true, 100000.0, 4193500.0, 5u8, true, "17SJB0000093500")
+    // east_edge
+    assert_from_utm_case(17u8, true, 900000.0, 4193500.0, 5u8, true, "17SRB9999993500")
+    // north_top_edge
+    assert_from_utm_case(17u8, true, 500000.0, 9500000.0, 5u8, true, "17XNQ0000099999")
+    // equator_north
+    assert_from_utm_case(17u8, true, 500000.0, 0.0, 5u8, true, "17NNA0000000000")
+    // equator_south_frame
+    assert_from_utm_case(17u8, false, 500000.0, 10000000.0, 5u8, true, "17MNV0000099999")
+    // south_sheet
+    assert_from_utm_case(18u8, false, 765500.0, 8543500.0, 5u8, true, "18LYL6550043500")
+    // ups_north_pole
+    assert_from_utm_case(0u8, true, 2000000.0, 2000000.0, 5u8, true, "ZAH0000000000")
+    // ups_north_low
+    assert_from_utm_case(0u8, true, 1300000.0, 1300000.0, 5u8, true, "YRA0000000000")
+    // ups_north_high
+    assert_from_utm_case(0u8, true, 2700000.0, 2700000.0, 5u8, true, "ZJP9999999999")
+    // ups_south_low
+    assert_from_utm_case(0u8, false, 800000.0, 800000.0, 5u8, true, "AJA0000000000")
+    // ups_south_high
+    assert_from_utm_case(0u8, false, 3200000.0, 3200000.0, 5u8, true, "BRZ9999999999")
+    // ups_square
+    assert_from_utm_case(0u8, true, 1500000.0, 2500000.0, 0u8, true, "YTN")
+    // bad_precision
+    assert_from_utm_case(17u8, true, 271500.0, 4193500.0, 12u8, false, "")
+    // bad_zone
+    assert_from_utm_case(61u8, true, 500000.0, 0.0, 0u8, false, "")
+    // bad_easting
+    assert_from_utm_case(17u8, true, -1.0, 4193500.0, 0u8, false, "")
+    // bad_northing
+    assert_from_utm_case(17u8, true, 500000.0, 20000000.0, 0u8, false, "")
+    // outside_west
+    assert_from_utm_case(17u8, true, 50000.0, 4193500.0, 0u8, false, "")
+    // outside_top
+    assert_from_utm_case(17u8, true, 500000.0, 9600000.0, 0u8, false, "")
+    // outside_ups
+    assert_from_utm_case(0u8, true, 2800000.0, 2800000.0, 0u8, false, "")
+}
+
+priv fn assert_parse_mgrs_case(text: str, ok: bool, canonical: str, zone: u8, north: bool,
+    e: f64, n: f64, lat: f64, lon: f64, precision: u8) {
+    let parsed: Option<Mgrs> = parse_mgrs(text)
+    if ok {
+        if parsed is .Some(m) {
+            assert m.to_text() == canonical
+            assert m.zone == zone && m.north == north && m.precision == precision
+            let u: Utm = m.to_utm()
+            assert near_parity(u.easting, e, 1.0e-5)
+            assert near_parity(u.northing, n, 1.0e-5)
+            let ll: LatLon = m.to_latlon()
+            assert near_parity(ll.lat, lat, 1.0e-8)
+            assert near_parity(ll.lon, lon, 1.0e-8)
+            if normalize_mgrs(text) is .Some(canon) { assert canon == canonical } else { assert false }
+        } else {
+            assert false
+        }
+    } else {
+        assert parsed is .None
+        assert normalize_mgrs(text) is .None
+    }
+}
+
+test "mgrs-convert oracle edge cases: parse_mgrs" {
+    // square_slade
+    assert_parse_mgrs_case("17SKB", true, "17SKB", 17u8, true, 250000.0, 4150000.0, 37.46309729457, -83.826680260363, 0u8)
+    // full_slade
+    assert_parse_mgrs_case("17SKB7150093499", true, "17SKB7150093499", 17u8, true, 271500.5, 4193499.5, 37.860338568437, -83.597438947727, 5u8)
+    // trim_case
+    assert_parse_mgrs_case(" 17skb7150093499 ", true, "17SKB7150093499", 17u8, true, 271500.5, 4193499.5, 37.860338568437, -83.597438947727, 5u8)
+    // kilauea
+    assert_parse_mgrs_case("05QKB6249948499", true, "05QKB6249948499", 5u8, true, 262499.5, 2148499.5, 19.416746388688, -155.261769699071, 5u8)
+    // one_digit_zone
+    assert_parse_mgrs_case("5QKB6249948499", true, "05QKB6249948499", 5u8, true, 262499.5, 2148499.5, 19.416746388688, -155.261769699071, 5u8)
+    // machu
+    assert_parse_mgrs_case("18LYL6549943500", true, "18LYL6549943500", 18u8, false, 765499.5, 8543500.5, -13.163408952222, -72.550737379166, 5u8)
+    // precision6
+    assert_parse_mgrs_case("31NAA660214000000", true, "31NAA660214000000", 31u8, true, 166021.45, 0.05, 4.51742e-07, 6.2098e-08, 6u8)
+    // precision5_equator
+    assert_parse_mgrs_case("31NAA6602100000", true, "31NAA6602100000", 31u8, true, 166021.5, 0.5, 4.517416e-06, 5.10815e-07, 5u8)
+    // precision11
+    assert_parse_mgrs_case("17SKB7150000001293499999998", true, "17SKB7150000001293499999998", 17u8, true, 271500.0000125, 4193499.9999985, 37.860342944998, -83.597444783999, 11u8)
+    // ups_square
+    assert_parse_mgrs_case("ZAH", true, "ZAH", 0u8, true, 2050000.0, 2050000.0, 89.363109806396, 135.0, 0u8)
+    // ups_full
+    assert_parse_mgrs_case("ZAH0000000000", true, "ZAH0000000000", 0u8, true, 2000000.5, 2000000.5, 89.999993631035, 135.0, 5u8)
+    // ups_south_square
+    assert_parse_mgrs_case("BAT", true, "BAT", 0u8, false, 2050000.0, 2550000.0, -85.028674480556, 5.194428907735, 0u8)
+    // ups_south_full
+    assert_parse_mgrs_case("BAT0000055457", true, "BAT0000055457", 0u8, false, 2000000.5, 2555457.5, -84.99999902346, 5.1575305e-05, 5u8)
+    // ups_south_other
+    assert_parse_mgrs_case("BBY9326196042", true, "BBY9326196042", 0u8, false, 2193261.5, 3096042.5, -80.000004274304, 9.999981507431, 5u8)
+    // norway
+    assert_parse_mgrs_case("32VJM6564066593", true, "32VJM6564066593", 32u8, true, 165640.5, 6666593.5, 59.999999492195, 3.000003110621, 5u8)
+    // svalbard
+    assert_parse_mgrs_case("33XVP4172130624", true, "33XVP4172130624", 33u8, true, 441721.5, 9330624.5, 84.000000543015, 9.999963535662, 5u8)
+    // south_80
+    assert_parse_mgrs_case("32CNS1938418247", true, "32CNS1938418247", 32u8, false, 519384.5, 1118247.5, -80.000000809857, 9.99998443259, 5u8)
+    // trim_tabs
+    assert_parse_mgrs_case("\t17SKB7150093499\t", true, "17SKB7150093499", 17u8, true, 271500.5, 4193499.5, 37.860338568437, -83.597438947727, 5u8)
+    // zone5_short
+    assert_parse_mgrs_case("05qkb", true, "05QKB", 5u8, true, 250000.0, 2150000.0, 19.428774127829, -155.380928099642, 0u8)
+    // zero_digits
+    assert_parse_mgrs_case("17SKB0000000000", true, "17SKB0000000000", 17u8, true, 200000.5, 4100000.5, 36.998319167258, -84.371072504499, 5u8)
+    // bad_empty
+    assert_parse_mgrs_case("", false, "", 0u8, false, 0.0, 0.0, 0.0, 0.0, 0u8)
+    // bad_spaces
+    assert_parse_mgrs_case("   ", false, "", 0u8, false, 0.0, 0.0, 0.0, 0.0, 0u8)
+    // bad_grid_zone_only
+    assert_parse_mgrs_case("18T", false, "", 0u8, false, 0.0, 0.0, 0.0, 0.0, 0u8)
+    // bad_zone_61
+    assert_parse_mgrs_case("61SKB", false, "", 0u8, false, 0.0, 0.0, 0.0, 0.0, 0u8)
+    // bad_zone_00
+    assert_parse_mgrs_case("00SKB", false, "", 0u8, false, 0.0, 0.0, 0.0, 0.0, 0u8)
+    // bad_band_I
+    assert_parse_mgrs_case("17IKB", false, "", 0u8, false, 0.0, 0.0, 0.0, 0.0, 0u8)
+    // bad_col_I
+    assert_parse_mgrs_case("17SIB", false, "", 0u8, false, 0.0, 0.0, 0.0, 0.0, 0u8)
+    // bad_odd_digits
+    assert_parse_mgrs_case("17SKB123", false, "", 0u8, false, 0.0, 0.0, 0.0, 0.0, 0u8)
+    // bad_too_many_digits
+    assert_parse_mgrs_case("17SKB123456789012345678901234", false, "", 0u8, false, 0.0, 0.0, 0.0, 0.0, 0u8)
+    // bad_internal_space
+    assert_parse_mgrs_case("17S KB7150093499", false, "", 0u8, false, 0.0, 0.0, 0.0, 0.0, 0u8)
+    // bad_non_ascii
+    assert_parse_mgrs_case("17SKBé", false, "", 0u8, false, 0.0, 0.0, 0.0, 0.0, 0u8)
+    // bad_trailing
+    assert_parse_mgrs_case("17SKB12x4", false, "", 0u8, false, 0.0, 0.0, 0.0, 0.0, 0u8)
+    // bad_zone_col
+    assert_parse_mgrs_case("17AKB7150093499", false, "", 0u8, false, 0.0, 0.0, 0.0, 0.0, 0u8)
+    // bad_band_row
+    assert_parse_mgrs_case("17SZB7150093499", false, "", 0u8, false, 0.0, 0.0, 0.0, 0.0, 0u8)
+    // bad_word
+    assert_parse_mgrs_case("INVALID", false, "", 0u8, false, 0.0, 0.0, 0.0, 0.0, 0u8)
+    // bad_odd_long
+    assert_parse_mgrs_case("17SKB71500934990", false, "", 0u8, false, 0.0, 0.0, 0.0, 0.0, 0u8)
+    // bad_odd_short
+    assert_parse_mgrs_case("17SKB715009349", false, "", 0u8, false, 0.0, 0.0, 0.0, 0.0, 0u8)
+    // bad_ups_square
+    assert_parse_mgrs_case("ZAZ", false, "", 0u8, false, 0.0, 0.0, 0.0, 0.0, 0u8)
+    // bad_ups_word
+    assert_parse_mgrs_case("ZZZ", false, "", 0u8, false, 0.0, 0.0, 0.0, 0.0, 0u8)
+    // bad_extra
+    assert_parse_mgrs_case("17SKB7150093499extra", false, "", 0u8, false, 0.0, 0.0, 0.0, 0.0, 0u8)
+}
+
+test "declination helpers: compact DMS and mils parity" {
+    assert format_dms_short(-1.5957, true) == "1°36′W"
+    assert format_dms_short(-1.5957, false) == "1°35′W"
+    assert format_dms_short(1.585238, true) == "1°35′E"
+    assert format_dms_short(1.349891, true) == "1°21′E"
+    assert format_dms_short(-0.500477, true) == "0°30′W"
+    assert format_dms_short(0.911838, true) == "0°55′E"
+    assert format_dms_short(1.446522, true) == "1°27′E"
+    assert format_dms_short(1.239014, true) == "1°14′E"
+    assert format_dms_short(-0.7529, true) == "0°45′W"
+    assert format_dms_short(-0.0443, true) == "0°03′W"
+    assert format_dms_short(0.0, true) == "0°00′E"
+    assert format_dms_short(0.0, false) == "0°00′E"
+    assert format_dms_short(59.999, true) == "60°00′E"
+    assert format_dms_short(-59.999, true) == "60°00′W"
+    assert format_dms_short(10.5000001, false) == "10°30′E"
+    assert gm_mils(-5.0) == 90i64
+    assert convergence_mils(-5.0) == 89i64
+    assert gm_mils(-13.2) == 230i64
+    assert convergence_mils(-13.2) == 235i64
+    assert gm_mils(-28.301522) == 500i64
+    assert convergence_mils(-28.301522) == 503i64
+    assert gm_mils(4.645759) == 80i64
+    assert convergence_mils(4.645759) == 83i64
+    assert gm_mils(10.007439) == 180i64
+    assert convergence_mils(10.007439) == 178i64
+    assert gm_mils(0.0) == 0i64
+    assert convergence_mils(0.0) == 0i64
+    assert gm_mils(-11.607891) == 210i64
+    assert convergence_mils(-11.607891) == 206i64
+    assert gm_mils(-10.487552) == 190i64
+    assert convergence_mils(-10.487552) == 186i64
+    assert gm_mils(8.053671) == 140i64
+    assert convergence_mils(8.053671) == 143i64
+    assert gm_mils(-7.386238) == 130i64
+    assert convergence_mils(-7.386238) == 131i64
+    assert gm_mils(13.879884) == 250i64
+    assert convergence_mils(13.879884) == 247i64
+    assert gm_mils(1.0) == 20i64
+    assert convergence_mils(1.0) == 18i64
+    assert gm_mils(0.5) == 10i64
+    assert convergence_mils(0.5) == 9i64
+    assert gm_mils(-0.5) == 10i64
+    assert convergence_mils(-0.5) == 9i64
+}
+
+priv fn assert_js_point(lat: f64, lon: f64, zone: u8, north: bool, e: f64, n: f64, dms: str) {
+    let u: Utm = utm_forward_js(lat, lon)
+    assert u.zone == zone
+    assert u.north == north
+    assert near_parity(u.easting, e, 1.0e-4)
+    assert near_parity(u.northing, n, 1.0e-4)
+    assert format_dms_pair(lon, lat) == dms
+}
+
+test "map-core.js parity: latLonToUtm and formatDMS on all fixture points" {
+    // arches_national_park:center
+    assert_js_point(38.736547377, -109.579053571, 12u8, true, 623500.0000240789, 4288500.000063583, "38°44′11.6″N  109°34′44.6″W")
+    // arches_national_park:corner0
+    assert_js_point(38.79127777777778, -109.63552777777778, 12u8, true, 618500.8201527344, 4294498.946132297, "38°47′28.6″N  109°38′07.9″W")
+    // arches_national_park:corner1
+    assert_js_point(38.78988888888889, -109.52041666666666, 12u8, true, 628500.8754344089, 4294500.296090141, "38°47′23.6″N  109°31′13.5″W")
+    // arches_national_park:corner2
+    assert_js_point(38.683166666666665, -109.63758333333334, 12u8, true, 618500.8423639368, 4282498.875571716, "38°40′59.4″N  109°38′15.3″W")
+    // arches_national_park:corner3
+    assert_js_point(38.681777777777775, -109.52266666666667, 12u8, true, 628499.0669385216, 4282499.59981814, "38°40′54.4″N  109°31′21.6″W")
+    // badlands_national_park:center
+    assert_js_point(43.734126347, -101.924272153, 14u8, true, 264500.0000121965, 4846500.000263166, "43°44′02.9″N  101°55′27.4″W")
+    // badlands_national_park:corner0
+    assert_js_point(43.78647222222222, -101.98897222222222, 14u8, true, 259499.276395525, 4852500.098608337, "43°47′11.3″N  101°59′20.3″W")
+    // badlands_national_park:corner1
+    assert_js_point(43.78966666666666, -101.86483333333332, 14u8, true, 269500.4802428397, 4852501.499079274, "43°47′22.8″N  101°51′53.4″W")
+    // badlands_national_park:corner2
+    assert_js_point(43.67858333333333, -101.98358333333333, 14u8, true, 259501.13663652795, 4840501.289670577, "43°40′42.9″N  101°59′00.9″W")
+    // badlands_national_park:corner3
+    assert_js_point(43.68175, -101.85969444444444, 14u8, true, 269500.03017054754, 4840501.006164558, "43°40′54.3″N  101°51′34.9″W")
+    // bear_mountain:center
+    assert_js_point(41.3087448, -74.0144358, 18u8, true, 582500.0012787393, 4573499.9989066785, "41°18′31.5″N  74°00′52.0″W")
+    // bear_mountain:corner0
+    assert_js_point(41.36327777777778, -74.07338888888889, 18u8, true, 577500.4019925453, 4579499.769051089, "41°21′47.8″N  74°04′24.2″W")
+    // bear_mountain:corner1
+    assert_js_point(41.36225, -73.95386111111111, 18u8, true, 587499.042664091, 4579499.4118357785, "41°21′44.1″N  73°57′13.9″W")
+    // bear_mountain:corner2
+    assert_js_point(41.25519444444444, -74.07491666666667, 18u8, true, 577500.5194328845, 4567499.2785994345, "41°15′18.7″N  74°04′29.7″W")
+    // bear_mountain:corner3
+    assert_js_point(41.25416666666667, -73.95558333333334, 18u8, true, 587499.3938745328, 4567498.495255688, "41°15′15.0″N  73°57′20.1″W")
+    // devils_tower:center
+    assert_js_point(44.590492323, -104.716534332, 13u8, true, 522500.00000532466, 4937500.000284547, "44°35′25.8″N  104°42′59.5″W")
+    // devils_tower:corner0
+    assert_js_point(44.64463888888889, -104.77933333333333, 13u8, true, 517499.0781196584, 4943499.1983258845, "44°38′40.7″N  104°46′45.6″W")
+    // devils_tower:corner1
+    assert_js_point(44.644333333333336, -104.65322222222223, 13u8, true, 527499.9558434035, 4943500.057226568, "44°38′39.6″N  104°39′11.6″W")
+    // devils_tower:corner2
+    assert_js_point(44.53661111111111, -104.77972222222222, 13u8, true, 517500.62644337537, 4931499.460489677, "44°32′11.8″N  104°46′47.0″W")
+    // devils_tower:corner3
+    assert_js_point(44.53630555555555, -104.65386111111111, 13u8, true, 527500.1841960012, 4931500.186052136, "44°32′10.7″N  104°39′13.9″W")
+    // devils_tower_sheet:center
+    assert_js_point(44.590492323, -104.716534332, 13u8, true, 522500.00000532466, 4937500.000284547, "44°35′25.8″N  104°42′59.5″W")
+    // devils_tower_sheet:corner0
+    assert_js_point(44.71677777777778, -104.85480555555554, 13u8, true, 511499.7796329179, 4951499.037104653, "44°43′00.4″N  104°51′17.3″W")
+    // devils_tower_sheet:corner1
+    assert_js_point(44.71608333333334, -104.57702777777777, 13u8, true, 533500.9097221119, 4951498.649395114, "44°42′57.9″N  104°34′37.3″W")
+    // devils_tower_sheet:corner2
+    assert_js_point(44.46472222222223, -104.85541666666666, 13u8, true, 511500.97857490205, 4923500.787052132, "44°27′53.0″N  104°51′19.5″W")
+    // devils_tower_sheet:corner3
+    assert_js_point(44.46402777777778, -104.57886111111111, 13u8, true, 533500.1789905534, 4923499.725586485, "44°27′50.5″N  104°34′43.9″W")
+    // fort_sill:center
+    assert_js_point(34.72, -98.53, 14u8, true, 543034.0317442389, 3842093.3784381356, "34°43′12.0″N  98°31′48.0″W")
+    // fort_sill:corner0
+    assert_js_point(34.77430555555556, -98.58433333333333, 14u8, true, 538034.2415617194, 3848093.5626715324, "34°46′27.5″N  98°35′03.6″W")
+    // fort_sill:corner1
+    assert_js_point(34.77388888888889, -98.47505555555556, 14u8, true, 548033.6829875391, 3848094.170403058, "34°46′26.0″N  98°28′30.2″W")
+    // fort_sill:corner2
+    assert_js_point(34.66608333333333, -98.58488888888888, 14u8, true, 538032.9306137098, 3836092.3611066984, "34°39′57.9″N  98°35′05.6″W")
+    // fort_sill:corner3
+    assert_js_point(34.66566666666667, -98.47572222222223, 14u8, true, 548035.2286408911, 3836092.7948848666, "34°39′56.4″N  98°28′32.6″W")
+    // giants_causeway:center
+    assert_js_point(55.23252615, -6.507511231, 29u8, true, 658500.0000029891, 6123500.000636855, "55°13′57.1″N  6°30′27.0″W")
+    // giants_causeway:corner0
+    assert_js_point(55.28797222222222, -6.582777777777777, 29u8, true, 653500.7557010456, 6129499.798882766, "55°17′16.7″N  6°34′58.0″W")
+    // giants_causeway:corner1
+    assert_js_point(55.284749999999995, -6.4255, 29u8, true, 663499.3187066545, 6129499.1265282845, "55°17′05.1″N  6°25′31.8″W")
+    // giants_causeway:corner2
+    assert_js_point(55.18025, -6.589305555555555, 29u8, true, 653500.7651508435, 6117501.459493898, "55°10′48.9″N  6°35′21.5″W")
+    // giants_causeway:corner3
+    assert_js_point(55.177027777777774, -6.432444444444445, 29u8, true, 663499.8243431617, 6117499.378957521, "55°10′37.3″N  6°25′56.8″W")
+    // gobekli:center
+    assert_js_point(37.221977211, 38.926733119, 37u8, true, 493500.00002023915, 4119500.0000996604, "37°13′19.1″N  38°55′36.2″E")
+    // gobekli:corner0
+    assert_js_point(37.275999999999996, 38.87027777777778, 37u8, true, 488499.67657404405, 4125498.5470215175, "37°16′33.6″N  38°52′13.0″E")
+    // gobekli:corner1
+    assert_js_point(37.27608333333333, 38.98308333333333, 37u8, true, 498500.28101423784, 4125500.0410549846, "37°16′33.9″N  38°58′59.1″E")
+    // gobekli:corner2
+    assert_js_point(37.167833333333334, 38.870472222222226, 37u8, true, 488500.5051149781, 4113498.784875169, "37°10′04.2″N  38°52′13.7″E")
+    // gobekli:corner3
+    assert_js_point(37.16791666666666, 38.983111111111114, 37u8, true, 498500.6039852697, 4113500.3100848654, "37°10′04.5″N  38°58′59.2″E")
+    // gobekli_adventure:center
+    assert_js_point(37.221977211, 38.926733119, 37u8, true, 493500.00002023915, 4119500.0000996604, "37°13′19.1″N  38°55′36.2″E")
+    // gobekli_adventure:corner0
+    assert_js_point(37.275999999999996, 38.87027777777778, 37u8, true, 488499.67657404405, 4125498.5470215175, "37°16′33.6″N  38°52′13.0″E")
+    // gobekli_adventure:corner1
+    assert_js_point(37.27608333333333, 38.98308333333333, 37u8, true, 498500.28101423784, 4125500.0410549846, "37°16′33.9″N  38°58′59.1″E")
+    // gobekli_adventure:corner2
+    assert_js_point(37.167833333333334, 38.870472222222226, 37u8, true, 488500.5051149781, 4113498.784875169, "37°10′04.2″N  38°52′13.7″E")
+    // gobekli_adventure:corner3
+    assert_js_point(37.16791666666666, 38.983111111111114, 37u8, true, 498500.6039852697, 4113500.3100848654, "37°10′04.5″N  38°58′59.2″E")
+    // grand_canyon:center
+    assert_js_point(36.001969494, -111.848807809, 12u8, true, 423500.0000294596, 3984500.0001004664, "36°00′07.1″N  111°50′55.7″W")
+    // grand_canyon:corner0
+    assert_js_point(36.055638888888886, -111.90488888888889, 12u8, true, 418500.7914621782, 3990498.453061522, "36°03′20.3″N  111°54′17.6″W")
+    // grand_canyon:corner1
+    assert_js_point(36.056444444444445, -111.79388888888889, 12u8, true, 428498.9953306965, 3990500.566561969, "36°03′23.2″N  111°47′38.0″W")
+    // grand_canyon:corner2
+    assert_js_point(35.94747222222222, -111.90366666666667, 12u8, true, 418499.6355431198, 3978499.6975668357, "35°56′50.9″N  111°54′13.2″W")
+    // grand_canyon:corner3
+    assert_js_point(35.948249999999994, -111.79280555555556, 12u8, true, 428498.9506396586, 3978499.063029462, "35°56′53.7″N  111°47′34.1″W")
+    // great_smoky_mountains:center
+    assert_js_point(35.563850924, -83.521217595, 17u8, true, 271500.0000199666, 3938500.0000910023, "35°33′49.9″N  83°31′16.4″W")
+    // great_smoky_mountains:corner0
+    assert_js_point(35.61672222222222, -83.57808333333332, 17u8, true, 266498.8011407575, 3944499.235900806, "35°37′00.2″N  83°34′41.1″W")
+    // great_smoky_mountains:corner1
+    assert_js_point(35.61902777777778, -83.46775, 17u8, true, 276500.33889372007, 3944498.542313232, "35°37′08.5″N  83°28′03.9″W")
+    // great_smoky_mountains:corner2
+    assert_js_point(35.50863888888889, -83.57461111111111, 17u8, true, 266499.7646520112, 3932499.8982050563, "35°30′31.1″N  83°34′28.6″W")
+    // great_smoky_mountains:corner3
+    assert_js_point(35.51094444444445, -83.46444444444445, 17u8, true, 276499.61377430696, 3932500.263033222, "35°30′39.4″N  83°27′52.0″W")
+    // kansas_city:center
+    assert_js_point(39.075982319, -94.647369535, 15u8, true, 357499.9999786868, 4326500.000078006, "39°04′33.5″N  94°38′50.5″W")
+    // kansas_city:corner0
+    assert_js_point(39.129194444444444, -94.70644444444444, 15u8, true, 352500.5890476811, 4332499.959844572, "39°07′45.1″N  94°42′23.2″W")
+    // kansas_city:corner1
+    assert_js_point(39.130833333333335, -94.59080555555555, 15u8, true, 362499.7674039345, 4332500.285850493, "39°07′51.0″N  94°35′26.9″W")
+    // kansas_city:corner2
+    assert_js_point(39.02111111111111, -94.70386111111111, 15u8, true, 352498.97700427973, 4320500.384859282, "39°01′16.0″N  94°42′13.9″W")
+    // kansas_city:corner3
+    assert_js_point(39.02275, -94.58838888888889, 15u8, true, 362498.9873281388, 4320501.388588472, "39°01′21.9″N  94°35′18.2″W")
+    // kc_surface_prototype:center
+    assert_js_point(39.094799986, -94.589992727, 15u8, true, 362500.0000430003, 4328500.000162838, "39°05′41.3″N  94°35′24.0″W")
+    // kc_surface_prototype:corner0
+    assert_js_point(39.12141666666667, -94.61949999999999, 15u8, true, 360000.8016870173, 4331499.063750565, "39°07′17.1″N  94°37′10.2″W")
+    // kc_surface_prototype:corner1
+    assert_js_point(39.12222222222222, -94.56169444444444, 15u8, true, 364999.6548194394, 4331500.9084767895, "39°07′20.0″N  94°33′42.1″W")
+    // kc_surface_prototype:corner2
+    assert_js_point(39.06738888888889, -94.61827777777778, 15u8, true, 359999.6392060978, 4325501.066644472, "39°04′02.6″N  94°37′05.8″W")
+    // kc_surface_prototype:corner3
+    assert_js_point(39.06816666666667, -94.56049999999999, 15u8, true, 364999.850943609, 4325499.971078484, "39°04′05.4″N  94°33′37.8″W")
+    // kilauea:center
+    assert_js_point(19.416750963, -155.261765003, 5u8, true, 262499.99996997917, 2148499.9999940125, "19°25′00.3″N  155°15′42.4″W")
+    // kilauea:corner0
+    assert_js_point(19.470333333333333, -155.31011111111113, 5u8, true, 257500.87977325797, 2154500.23391214, "19°28′13.2″N  155°18′36.4″W")
+    // kilauea:corner1
+    assert_js_point(19.471527777777776, -155.21491666666665, 5u8, true, 267499.40690382174, 2154500.8309931164, "19°28′17.5″N  155°12′53.7″W")
+    // kilauea:corner2
+    assert_js_point(19.361972222222224, -155.30858333333333, 5u8, true, 257500.52883547344, 2142499.9788044887, "19°21′43.1″N  155°18′30.9″W")
+    // kilauea:corner3
+    assert_js_point(19.363166666666668, -155.21344444444443, 5u8, true, 267499.8447075539, 2142501.35538762, "19°21′47.4″N  155°12′48.4″W")
+    // machu_picchu:center
+    assert_js_point(-13.163413425, -72.550732725, 18u8, false, 765499.9999532676, 8543500.000041412, "13°09′48.3″S  72°33′02.6″W")
+    // machu_picchu:corner0
+    assert_js_point(-13.109638888888888, -72.59736111111111, 18u8, false, 760499.5475362509, 8549500.30167916, "13°06′34.7″S  72°35′50.5″W")
+    // machu_picchu:corner1
+    assert_js_point(-13.108777777777778, -72.50519444444444, 18u8, false, 770499.0092623476, 8549498.628412416, "13°06′31.6″S  72°30′18.7″W")
+    // machu_picchu:corner2
+    assert_js_point(-13.218055555555555, -72.59630555555555, 18u8, false, 760499.345225042, 8537500.142931782, "13°13′05.0″S  72°35′46.7″W")
+    // machu_picchu:corner3
+    assert_js_point(-13.217166666666667, -72.50408333333333, 18u8, false, 770500.465835666, 8537500.697926104, "13°13′01.8″S  72°30′14.7″W")
+    // mammoth_cave:center
+    assert_js_point(37.191485524, -86.092993078, 16u8, true, 580500.0000024937, 4116500.00006404, "37°11′29.3″N  86°05′34.8″W")
+    // mammoth_cave:corner0
+    assert_js_point(37.24597222222222, -86.14872222222223, 16u8, true, 575499.4164898074, 4122498.9102403256, "37°14′45.5″N  86°08′55.4″W")
+    // mammoth_cave:corner1
+    assert_js_point(37.245111111111115, -86.03597222222223, 16u8, true, 585500.3725787889, 4122499.263692526, "37°14′42.4″N  86°02′09.5″W")
+    // mammoth_cave:corner2
+    assert_js_point(37.13783333333333, -86.14991666666667, 16u8, true, 575501.0836572795, 4110501.0115472106, "37°08′16.2″N  86°08′59.7″W")
+    // mammoth_cave:corner3
+    assert_js_point(37.13697222222222, -86.03736111111111, 16u8, true, 585499.0402649556, 4110500.9637580146, "37°08′13.1″N  86°02′14.5″W")
+    // monte_capanne:center
+    assert_js_point(42.78421587, 10.155349432, 32u8, true, 594499.999971046, 4737500.00018523, "42°47′03.2″N  10°09′19.3″E")
+    // monte_capanne:corner0
+    assert_js_point(42.83883333333333, 10.095194444444445, 32u8, true, 589500.8722790468, 4743499.416804353, "42°50′19.8″N  10°05′42.7″E")
+    // monte_capanne:corner1
+    assert_js_point(42.837611111111116, 10.217527777777779, 32u8, true, 599500.2006505441, 4743500.902530438, "42°50′15.4″N  10°13′03.1″E")
+    // monte_capanne:corner2
+    assert_js_point(42.730805555555555, 10.093277777777779, 32u8, true, 589499.7363686112, 4731501.361403039, "42°43′50.9″N  10°05′35.8″E")
+    // monte_capanne:corner3
+    assert_js_point(42.72955555555556, 10.215416666666666, 32u8, true, 599500.5882619387, 4731499.267556905, "42°43′46.4″N  10°12′55.5″E")
+    // mount_everest:center
+    assert_js_point(27.984582462, 86.883054676, 45u8, true, 488500.0000389096, 3095499.9999905764, "27°59′04.5″N  86°52′59.0″E")
+    // mount_everest:corner0
+    assert_js_point(28.038694444444445, 86.83213888888889, 45u8, true, 483501.358090736, 3101500.1253637644, "28°02′19.3″N  86°49′55.7″E")
+    // mount_everest:corner1
+    assert_js_point(28.038777777777778, 86.93386111111111, 45u8, true, 493499.38616105914, 3101499.759610658, "28°02′19.6″N  86°56′01.9″E")
+    // mount_everest:corner2
+    assert_js_point(27.93036111111111, 86.83230555555555, 45u8, true, 483501.25810399436, 3089499.462517057, "27°55′49.3″N  86°49′56.3″E")
+    // mount_everest:corner3
+    assert_js_point(27.930444444444447, 86.93394444444445, 45u8, true, 493501.0847470603, 3089499.1392059303, "27°55′49.6″N  86°56′02.2″E")
+    // mount_rainier:center
+    assert_js_point(46.852185596, -121.747288108, 10u8, true, 595500.0000241238, 5189500.000307394, "46°51′07.9″N  121°44′50.2″W")
+    // mount_rainier:corner0
+    assert_js_point(46.90686111111111, -121.81166666666667, 10u8, true, 590500.1801981523, 5195499.391243605, "46°54′24.7″N  121°48′42.0″W")
+    // mount_rainier:corner1
+    assert_js_point(46.90541666666667, -121.6803888888889, 10u8, true, 600500.5231896214, 5195498.689626932, "46°54′19.5″N  121°40′49.4″W")
+    // mount_rainier:corner2
+    assert_js_point(46.79888888888889, -121.81405555555556, 10u8, true, 590499.4685360164, 5183498.5491486415, "46°47′56.0″N  121°48′50.6″W")
+    // mount_rainier:corner3
+    assert_js_point(46.79747222222222, -121.68302777777778, 10u8, true, 600500.7388690647, 5183500.350897133, "46°47′50.9″N  121°40′58.9″W")
+    // mount_st_helens:center
+    assert_js_point(46.199206632, -122.189930355, 10u8, true, 562500.0000248132, 5116500.000327296, "46°11′57.1″N  122°11′23.7″W")
+    // mount_st_helens:corner0
+    assert_js_point(46.25363888888889, -122.254, 10u8, true, 557499.92718569, 5122499.566219182, "46°15′13.1″N  122°15′14.4″W")
+    // mount_st_helens:corner1
+    assert_js_point(46.252722222222225, -122.12427777777778, 10u8, true, 567499.705477969, 5122499.943951054, "46°15′09.8″N  122°07′27.4″W")
+    // mount_st_helens:corner2
+    assert_js_point(46.14563888888889, -122.25547222222222, 10u8, true, 557499.0035734997, 5110498.579101585, "46°08′44.3″N  122°15′19.7″W")
+    // mount_st_helens:corner3
+    assert_js_point(46.14472222222222, -122.12599999999999, 10u8, true, 567499.08361179, 5110498.576176244, "46°08′41.0″N  122°07′33.6″W")
+    // niagara_escarpment:center
+    assert_js_point(43.178227211, -79.025184647, 17u8, true, 660499.9999720163, 4782500.000212535, "43°10′41.6″N  79°01′30.7″W")
+    // niagara_escarpment:corner0
+    assert_js_point(43.23327777777778, -79.08497222222222, 17u8, true, 655500.7905017167, 4788500.798704296, "43°13′59.8″N  79°05′05.9″W")
+    // niagara_escarpment:corner1
+    assert_js_point(43.23113888888889, -78.96191666666667, 17u8, true, 665498.9842803617, 4788499.471381322, "43°13′52.1″N  78°57′42.9″W")
+    // niagara_escarpment:corner2
+    assert_js_point(43.125277777777775, -79.08836111111111, 17u8, true, 655499.5395849108, 4776500.4734051535, "43°07′31.0″N  79°05′18.1″W")
+    // niagara_escarpment:corner3
+    assert_js_point(43.12316666666667, -78.9655, 17u8, true, 665499.4675068536, 4776501.387926807, "43°07′23.4″N  78°57′55.8″W")
+    // petra:center
+    assert_js_point(30.326429539, 35.449427154, 36u8, true, 735500.0000556553, 3357499.999999353, "30°19′35.1″N  35°26′57.9″E")
+    // petra:corner0
+    assert_js_point(30.3815, 35.39877777777778, 36u8, true, 730499.6562360328, 3363501.0964048957, "30°22′53.4″N  35°23′55.6″E")
+    // petra:corner1
+    assert_js_point(30.379527777777778, 35.50277777777778, 36u8, true, 740500.9594961762, 3363498.832560892, "30°22′46.3″N  35°30′10.0″E")
+    // petra:corner2
+    assert_js_point(30.273305555555556, 35.39613888888889, 36u8, true, 730499.4491565721, 3351501.129278963, "30°16′23.9″N  35°23′46.1″E")
+    // petra:corner3
+    assert_js_point(30.27136111111111, 35.50002777777778, 36u8, true, 740500.9860035554, 3351501.0203214195, "30°16′16.9″N  35°30′00.1″E")
+    // rapa_nui:center
+    assert_js_point(-27.107548428, -109.290111892, 12u8, false, 669499.9999664344, 7000499.99996982, "27°06′27.2″S  109°17′24.4″W")
+    // rapa_nui:corner0
+    assert_js_point(-27.054000000000002, -109.34133333333332, 12u8, false, 664499.8132065336, 7006500.558316383, "27°03′14.4″S  109°20′28.8″W")
+    // rapa_nui:corner1
+    assert_js_point(-27.052777777777777, -109.24052777777779, 12u8, false, 674500.9925003059, 7006500.267487826, "27°03′10.0″S  109°14′25.9″W")
+    // rapa_nui:corner2
+    assert_js_point(-27.162305555555555, -109.33972222222222, 12u8, false, 664501.1418580646, 6994499.46511337, "27°09′44.3″S  109°20′23.0″W")
+    // rapa_nui:corner3
+    assert_js_point(-27.16108333333333, -109.23883333333333, 12u8, false, 674500.9597614838, 6994498.561108822, "27°09′39.9″S  109°14′19.8″W")
+    // slade:center
+    assert_js_point(37.860342945, -83.597444784, 17u8, true, 271499.99999500834, 4193500.000103544, "37°51′37.2″N  83°35′50.8″W")
+    // slade:corner0
+    assert_js_point(37.91308333333333, -83.65616666666668, 17u8, true, 266500.0153611053, 4199498.585101921, "37°54′47.1″N  83°39′22.2″W")
+    // slade:corner1
+    assert_js_point(37.91561111111111, -83.54252777777778, 17u8, true, 276499.1652237334, 4199500.3901148, "37°54′56.2″N  83°32′33.1″W")
+    // slade:corner2
+    assert_js_point(37.805055555555555, -83.65227777777778, 17u8, true, 266501.0978735605, 4187500.029871645, "37°48′18.2″N  83°39′08.2″W")
+    // slade:corner3
+    assert_js_point(37.80755555555555, -83.53880555555556, 17u8, true, 276500.0821117341, 4187499.832173484, "37°48′27.2″N  83°32′19.7″W")
+    // stone_mountain:center
+    assert_js_point(33.807646732, -84.142708696, 16u8, true, 764499.9999907216, 3744500.0001003104, "33°48′27.5″N  84°08′33.8″W")
+    // stone_mountain:corner0
+    assert_js_point(33.862944444444445, -84.1948888888889, 16u8, true, 759500.8262415086, 3750500.993576364, "33°51′46.6″N  84°11′41.6″W")
+    // stone_mountain:corner1
+    assert_js_point(33.860416666666666, -84.08691666666667, 16u8, true, 769500.5124767276, 3750498.6404676433, "33°51′37.5″N  84°05′12.9″W")
+    // stone_mountain:corner2
+    assert_js_point(33.75483333333333, -84.19841666666667, 16u8, true, 759500.9135305767, 3738499.8147003218, "33°45′17.4″N  84°11′54.3″W")
+    // stone_mountain:corner3
+    assert_js_point(33.75233333333333, -84.09058333333333, 16u8, true, 769500.2178450604, 3738499.4078844846, "33°45′08.4″N  84°05′26.1″W")
+    // stone_mountain_landcover_prototype:center
+    assert_js_point(33.807646732, -84.142708696, 16u8, true, 764499.9999907216, 3744500.0001003104, "33°48′27.5″N  84°08′33.8″W")
+    // stone_mountain_landcover_prototype:corner0
+    assert_js_point(33.862944444444445, -84.1948888888889, 16u8, true, 759500.8262415086, 3750500.993576364, "33°51′46.6″N  84°11′41.6″W")
+    // stone_mountain_landcover_prototype:corner1
+    assert_js_point(33.860416666666666, -84.08691666666667, 16u8, true, 769500.5124767276, 3750498.6404676433, "33°51′37.5″N  84°05′12.9″W")
+    // stone_mountain_landcover_prototype:corner2
+    assert_js_point(33.75483333333333, -84.19841666666667, 16u8, true, 759500.9135305767, 3738499.8147003218, "33°45′17.4″N  84°11′54.3″W")
+    // stone_mountain_landcover_prototype:corner3
+    assert_js_point(33.75233333333333, -84.09058333333333, 16u8, true, 769500.2178450604, 3738499.4078844846, "33°45′08.4″N  84°05′26.1″W")
+    // stone_mountain_science_prototype:center
+    assert_js_point(33.807646732, -84.142708696, 16u8, true, 764499.9999907216, 3744500.0001003104, "33°48′27.5″N  84°08′33.8″W")
+    // stone_mountain_science_prototype:corner0
+    assert_js_point(33.862944444444445, -84.1948888888889, 16u8, true, 759500.8262415086, 3750500.993576364, "33°51′46.6″N  84°11′41.6″W")
+    // stone_mountain_science_prototype:corner1
+    assert_js_point(33.860416666666666, -84.08691666666667, 16u8, true, 769500.5124767276, 3750498.6404676433, "33°51′37.5″N  84°05′12.9″W")
+    // stone_mountain_science_prototype:corner2
+    assert_js_point(33.75483333333333, -84.19841666666667, 16u8, true, 759500.9135305767, 3738499.8147003218, "33°45′17.4″N  84°11′54.3″W")
+    // stone_mountain_science_prototype:corner3
+    assert_js_point(33.75233333333333, -84.09058333333333, 16u8, true, 769500.2178450604, 3738499.4078844846, "33°45′08.4″N  84°05′26.1″W")
+    // stone_mountain_thematic_prototype:center
+    assert_js_point(33.807646732, -84.142708696, 16u8, true, 764499.9999907216, 3744500.0001003104, "33°48′27.5″N  84°08′33.8″W")
+    // stone_mountain_thematic_prototype:corner0
+    assert_js_point(33.862944444444445, -84.1948888888889, 16u8, true, 759500.8262415086, 3750500.993576364, "33°51′46.6″N  84°11′41.6″W")
+    // stone_mountain_thematic_prototype:corner1
+    assert_js_point(33.860416666666666, -84.08691666666667, 16u8, true, 769500.5124767276, 3750498.6404676433, "33°51′37.5″N  84°05′12.9″W")
+    // stone_mountain_thematic_prototype:corner2
+    assert_js_point(33.75483333333333, -84.19841666666667, 16u8, true, 759500.9135305767, 3738499.8147003218, "33°45′17.4″N  84°11′54.3″W")
+    // stone_mountain_thematic_prototype:corner3
+    assert_js_point(33.75233333333333, -84.09058333333333, 16u8, true, 769500.2178450604, 3738499.4078844846, "33°45′08.4″N  84°05′26.1″W")
+    // table_mountain:center
+    assert_js_point(-33.939744173, 18.408708237, 34u8, false, 260499.9999531234, 6241499.999895772, "33°56′23.1″S  18°24′31.3″E")
+    // table_mountain:corner0
+    assert_js_point(-33.88452777777778, 18.356333333333335, 34u8, false, 255500.18220578335, 6247501.087360166, "33°53′04.3″S  18°21′22.8″E")
+    // table_mountain:corner1
+    assert_js_point(-33.886805555555554, 18.46436111111111, 34u8, false, 265499.92097061843, 6247500.440027713, "33°53′12.5″S  18°27′51.7″E")
+    // table_mountain:corner2
+    assert_js_point(-33.99263888888889, 18.352972222222224, 34u8, false, 255498.77744875837, 6235501.196912305, "33°59′33.5″S  18°21′10.7″E")
+    // table_mountain:corner3
+    assert_js_point(-33.99494444444444, 18.46113888888889, 34u8, false, 265498.8012348382, 6235498.498535384, "33°59′41.8″S  18°27′40.1″E")
+    // thingvellir:center
+    assert_js_point(64.237628226, -21.123720684, 27u8, true, 493999.9999933624, 7123500.000927661, "64°14′15.5″N  21°07′25.4″W")
+    // thingvellir:corner0
+    assert_js_point(64.29133333333333, -21.227249999999998, 27u8, true, 489000.6024967977, 7129498.547773451, "64°17′28.8″N  21°13′38.1″W")
+    // thingvellir:corner1
+    assert_js_point(64.29152777777777, -21.020666666666667, 27u8, true, 498999.69350983936, 7129500.724661677, "64°17′29.5″N  21°01′14.4″W")
+    // thingvellir:corner2
+    assert_js_point(64.18366666666667, -21.226388888888888, 27u8, true, 488999.58726509236, 7117500.469913636, "64°11′01.2″N  21°13′35.0″W")
+    // thingvellir:corner3
+    assert_js_point(64.18383333333334, -21.02058333333333, 27u8, true, 498999.84417951846, 7117499.640637862, "64°11′01.8″N  21°01′14.1″W")
+    // uluru:center
+    assert_js_point(-25.34275612, 131.061767081, 52u8, false, 707499.9999572587, 7195499.999940201, "25°20′33.9″S  131°03′42.4″E")
+    // uluru:corner0
+    assert_js_point(-25.289305555555558, 131.01122222222222, 52u8, false, 702500.6369085845, 7201498.532111088, "25°17′21.5″S  131°00′40.4″E")
+    // uluru:corner1
+    assert_js_point(-25.287916666666668, 131.11047222222223, 52u8, false, 712498.9035718738, 7201498.737335382, "25°17′16.5″S  131°06′37.7″E")
+    // uluru:corner2
+    assert_js_point(-25.397583333333333, 131.013, 52u8, false, 702499.2205337281, 7189501.1223185435, "25°23′51.3″S  131°00′46.8″E")
+    // uluru:corner3
+    assert_js_point(-25.396194444444443, 131.1123611111111, 52u8, false, 712499.7739104329, 7189500.542789568, "25°23′46.3″S  131°06′44.5″E")
+    // white_sands:center
+    assert_js_point(32.788376063, -106.233431168, 13u8, true, 384499.9999997782, 3628500.000054197, "32°47′18.2″N  106°14′00.4″W")
+    // white_sands:corner0
+    assert_js_point(32.841944444444444, -106.28758333333333, 13u8, true, 379501.11823435104, 3634499.4713275833, "32°50′31.0″N  106°17′15.3″W")
+    // white_sands:corner1
+    assert_js_point(32.843, -106.18075, 13u8, true, 389501.0706954757, 3634499.677276098, "32°50′34.8″N  106°10′50.7″W")
+    // white_sands:corner2
+    assert_js_point(32.73372222222223, -106.28602777777778, 13u8, true, 379500.842192495, 3622499.319935276, "32°44′01.4″N  106°17′09.7″W")
+    // white_sands:corner3
+    assert_js_point(32.73477777777778, -106.17933333333333, 13u8, true, 389499.8954615823, 3622500.016665358, "32°44′05.2″N  106°10′45.6″W")
+    // yosemite:center
+    assert_js_point(37.752545003, -119.582320347, 11u8, true, 272500.00001830334, 4181500.00009726, "37°45′09.2″N  119°34′56.4″W")
+    // yosemite:corner0
+    assert_js_point(37.805305555555556, -119.64094444444446, 11u8, true, 267499.813875963, 4187499.4979829807, "37°48′19.1″N  119°38′27.4″W")
+    // yosemite:corner1
+    assert_js_point(37.807805555555554, -119.52744444444444, 11u8, true, 277501.15406429383, 4187500.4474584176, "37°48′28.1″N  119°31′38.8″W")
+    // yosemite:corner2
+    assert_js_point(37.69727777777778, -119.63711111111112, 11u8, true, 267499.28158670117, 4175501.355924545, "37°41′50.2″N  119°38′13.6″W")
+    // yosemite:corner3
+    assert_js_point(37.699749999999995, -119.52377777777778, 11u8, true, 277500.38233160065, 4175500.2951980475, "37°41′59.1″N  119°31′25.6″W")
+    // edge:equator_prime
+    assert_js_point(0.0, 0.0, 31u8, true, 166021.44317933184, 0.0, "0°00′00.0″N  0°00′00.0″E")
+    // edge:equator_west
+    assert_js_point(0.0, -0.0001, 30u8, true, 833967.4139510002, 0.0, "0°00′00.0″N  0°00′00.4″W")
+    // edge:equator_east
+    assert_js_point(0.0, 0.0001, 31u8, true, 166032.58604899986, 0.0, "0°00′00.0″N  0°00′00.4″E")
+    // edge:zone31_edge_east
+    assert_js_point(0.0, 5.999999, 31u8, true, 833978.4453919666, 0.0, "0°00′00.0″N  6°00′00.0″E")
+    // edge:zone32_edge_east
+    assert_js_point(0.0, 6.0, 32u8, true, 166021.44317933184, 0.0, "0°00′00.0″N  6°00′00.0″E")
+    // edge:antimeridian_east
+    assert_js_point(10.0, 179.999999, 60u8, true, 828928.6262531232, 1106908.85324205, "10°00′00.0″N  180°00′00.0″E")
+    // edge:antimeridian_west
+    assert_js_point(10.0, -179.999999, 1u8, true, 171071.37374687678, 1106908.85324205, "10°00′00.0″N  180°00′00.0″W")
+    // edge:lon_180
+    assert_js_point(10.0, 180.0, 1u8, true, 171071.26400910143, 1106908.8542407374, "10°00′00.0″N  180°00′00.0″E")
+    // edge:lon_neg180
+    assert_js_point(10.0, -180.0, 1u8, true, 171071.26400910143, 1106908.8542407374, "10°00′00.0″N  180°00′00.0″W")
+    // edge:zone17_west_edge
+    assert_js_point(37.86, -84.0, 17u8, true, 236078.05287225882, 4194524.681987894, "37°51′36.0″N  84°00′00.0″W")
+    // edge:zone17_west_inside
+    assert_js_point(37.86, -83.999999, 17u8, true, 236078.14086623222, 4194524.679157596, "37°51′36.0″N  84°00′00.0″W")
+    // edge:zone17_east_inside
+    assert_js_point(37.86, -78.000001, 17u8, true, 763921.8591337678, 4194524.679157596, "37°51′36.0″N  78°00′00.0″W")
+    // edge:zone17_east_edge
+    assert_js_point(37.86, -78.0, 18u8, true, 236078.05287225993, 4194524.681987894, "37°51′36.0″N  78°00′00.0″W")
+    // edge:slade
+    assert_js_point(37.860342945, -83.597444784, 17u8, true, 271499.99999500834, 4193500.000103544, "37°51′37.2″N  83°35′50.8″W")
+    // edge:kilauea
+    assert_js_point(19.416750963, -155.261765003, 5u8, true, 262499.99996997917, 2148499.9999940125, "19°25′00.3″N  155°15′42.4″W")
+    // edge:machu_picchu
+    assert_js_point(-13.163413425, -72.550732725, 18u8, false, 765499.9999532676, 8543500.000041412, "13°09′48.3″S  72°33′02.6″W")
+    // edge:table_mountain
+    assert_js_point(-33.939744173, 18.408708237, 34u8, false, 260499.9999531234, 6241499.999895772, "33°56′23.1″S  18°24′31.3″E")
+    // edge:norway_inside
+    assert_js_point(60.0, 3.0, 31u8, true, 500000.0, 6651411.191122183, "60°00′00.0″N  3°00′00.0″E")
+    // edge:norway_east_inside
+    assert_js_point(60.0, 11.999999, 32u8, true, 667294.7653829982, 6655205.481864423, "60°00′00.0″N  12°00′00.0″E")
+    // edge:norway_south_edge
+    assert_js_point(56.0, 5.0, 31u8, true, 624726.1517431712, 6207884.60359237, "56°00′00.0″N  5°00′00.0″E")
+    // edge:norway_north_edge
+    assert_js_point(64.0, 5.0, 31u8, true, 597812.1100832178, 7098548.749731926, "64°00′00.0″N  5°00′00.0″E")
+    // edge:svalbard_31
+    assert_js_point(78.0, 5.0, 31u8, true, 546411.0174719007, 8659161.998157958, "78°00′00.0″N  5°00′00.0″E")
+    // edge:svalbard_33
+    assert_js_point(78.0, 10.0, 32u8, true, 523208.73807826114, 8658567.700708646, "78°00′00.0″N  10°00′00.0″E")
+    // edge:svalbard_35
+    assert_js_point(78.0, 25.0, 35u8, true, 453588.9825280994, 8659161.998157958, "78°00′00.0″N  25°00′00.0″E")
+    // edge:svalbard_37
+    assert_js_point(78.0, 40.0, 37u8, true, 523208.73807826114, 8658567.700708646, "78°00′00.0″N  40°00′00.0″E")
+    // edge:svalbard_edge_0
+    assert_js_point(78.0, -0.0001, 30u8, true, 569598.0618078895, 8660152.226070235, "78°00′00.0″N  0°00′00.4″W")
+    // edge:svalbard_edge_9
+    assert_js_point(78.0, 9.0, 32u8, true, 500000.0, 8658369.586660586, "78°00′00.0″N  9°00′00.0″E")
+    // edge:svalbard_edge_21
+    assert_js_point(78.0, 21.0, 34u8, true, 500000.0, 8658369.586660586, "78°00′00.0″N  21°00′00.0″E")
+    // edge:svalbard_edge_33
+    assert_js_point(78.0, 33.0, 36u8, true, 500000.0, 8658369.586660586, "78°00′00.0″N  33°00′00.0″E")
+    // edge:svalbard_edge_42
+    assert_js_point(78.0, 42.0, 38u8, true, 430399.6201168815, 8660152.344898688, "78°00′00.0″N  42°00′00.0″E")
+    // edge:high_lat_83
+    assert_js_point(83.999999, 10.0, 32u8, true, 511669.52269785205, 9328195.000048712, "84°00′00.0″N  10°00′00.0″E")
+    // edge:ups_north_84
+    assert_js_point(84.0, 10.0, 32u8, true, 511669.520760185, 9328195.111669052, "84°00′00.0″N  10°00′00.0″E")
+    // edge:ups_north_pole
+    assert_js_point(90.0, 0.0, 31u8, true, 499999.99415672704, 9997964.83174045, "90°00′00.0″N  0°00′00.0″E")
+    // edge:ups_north_pole_lon
+    assert_js_point(90.0, 123.0, 51u8, true, 500000.0, 9997964.831587438, "90°00′00.0″N  123°00′00.0″E")
+    // edge:ups_south_pole
+    assert_js_point(-90.0, 0.0, 31u8, false, 499999.99415672704, 2035.168259549886, "90°00′00.0″S  0°00′00.0″E")
+    // edge:ups_south_pole_lon
+    assert_js_point(-90.0, -45.0, 23u8, false, 500000.0, 2035.1684125624597, "90°00′00.0″S  45°00′00.0″W")
+    // edge:ups_north_89
+    assert_js_point(89.9999999, 10.0, 32u8, true, 500000.001948549, 9997964.831604443, "90°00′00.0″N  10°00′00.0″E")
+    // edge:ups_south_89
+    assert_js_point(-89.9999999, 10.0, 32u8, false, 500000.001948549, 2035.1683955565095, "90°00′00.0″S  10°00′00.0″E")
+    // edge:utm_south_80
+    assert_js_point(-80.0, 10.0, 32u8, false, 519384.80329597223, 1118247.58443328, "80°00′00.0″S  10°00′00.0″E")
+    // edge:ups_south_80
+    assert_js_point(-80.000001, 10.0, 32u8, false, 519384.80137759325, 1118247.472833978, "80°00′00.0″S  10°00′00.0″E")
+    // edge:ups_south_85
+    assert_js_point(-85.0, 0.0, 31u8, false, 470821.24803020136, 559506.0952503607, "85°00′00.0″S  0°00′00.0″E")
+    // edge:ups_south_85_east
+    assert_js_point(-85.0, 90.0, 46u8, false, 470821.2480302014, 559506.0952503607, "85°00′00.0″S  90°00′00.0″E")
+    // edge:band_8_north
+    assert_js_point(8.0, 0.0, 31u8, true, 169256.15771496238, 885503.7592950815, "8°00′00.0″N  0°00′00.0″E")
+    // edge:band_8_below
+    assert_js_point(7.999999, 0.0, 31u8, true, 169256.15690754162, 885503.648596723, "8°00′00.0″N  0°00′00.0″E")
+    // edge:band_neg8
+    assert_js_point(-8.0, 0.0, 31u8, false, 169256.15771496238, 9114496.240704918, "8°00′00.0″S  0°00′00.0″E")
+    // edge:band_neg8_more
+    assert_js_point(-8.000001, 0.0, 31u8, false, 169256.15852238343, 9114496.130006561, "8°00′00.0″S  0°00′00.0″E")
+    // edge:zone1_east
+    assert_js_point(10.0, -179.0, 1u8, true, 280766.86117081344, 1106077.1297055553, "10°00′00.0″N  179°00′00.0″W")
+    // edge:zone60_west
+    assert_js_point(10.0, 179.0, 60u8, true, 719233.1388291866, 1106077.1297055553, "10°00′00.0″N  179°00′00.0″E")
+    // edge:slade_corner_nw
+    assert_js_point(37.91308333333333, -83.65616666666666, 17u8, true, 266500.0153611053, 4199498.585101921, "37°54′47.1″N  83°39′22.2″W")
+    // edge:slade_corner_se
+    assert_js_point(37.80494444444444, -83.53825, 17u8, true, 276541.12341179873, 4187208.7328325836, "37°48′17.8″N  83°32′17.7″W")
+    // edge:negative_zero
+    assert_js_point(0.0, 0.0, 31u8, true, 166021.44317933184, 0.0, "0°00′00.0″N  0°00′00.0″E")
+    // random:0
+    assert_js_point(18.24357247968291, 49.77102770343123, 39u8, true, 370069.4957776996, 2017570.0813818702, "18°14′36.9″N  49°46′15.7″E")
+    // random:1
+    assert_js_point(58.555644916960375, 120.14616725311959, 51u8, true, 333964.5283317596, 6494103.444312793, "58°33′20.3″N  120°08′46.2″E")
+    // random:2
+    assert_js_point(21.771587201357164, 63.92151517787889, 41u8, true, 595274.1428637563, 2407829.408655128, "21°46′17.7″N  63°55′17.5″E")
+    // random:3
+    assert_js_point(-51.536721804306275, -132.1192813033898, 8u8, false, 699778.8524877233, 4286552.938540567, "51°32′12.2″S  132°07′09.4″W")
+    // random:4
+    assert_js_point(14.767592699339602, 138.72424241287047, 54u8, true, 255020.38440718036, 1633861.592021312, "14°46′03.3″N  138°43′27.3″E")
+    // random:5
+    assert_js_point(4.247833588961129, -28.382747483391114, 26u8, true, 346539.8436557731, 469659.05320436455, "4°14′52.2″N  28°22′57.9″W")
+    // random:6
+    assert_js_point(-80.00000005328799, 1.4452323293054169e-08, 31u8, false, 441867.78545447846, 1116915.0373667832, "80°00′00.0″S  0°00′00.0″E")
+    // random:7
+    assert_js_point(-80.0000000564347, -84.00000007047576, 16u8, false, 558132.2134427609, 1116915.0370719954, "80°00′00.0″S  84°00′00.0″W")
+    // random:8
+    assert_js_point(11.496628057129016, 179.999999999, 60u8, true, 827309.3039074548, 1272601.7729693677, "11°29′47.9″N  180°00′00.0″E")
+    // random:9
+    assert_js_point(80.97415472101707, 19.858605366789597, 34u8, true, 480010.77118301904, 8990516.105868334, "80°58′27.0″N  19°51′31.0″E")
+    // random:10
+    assert_js_point(60.36591050968238, 99.64534250276847, 47u8, true, 535597.0873327658, 6692337.1983153345, "60°21′57.3″N  99°38′43.2″E")
+    // random:11
+    assert_js_point(50.58035328613619, 27.348090328320808, 35u8, true, 524644.9969768642, 5603218.109170945, "50°34′49.3″N  27°20′53.1″E")
+    // random:12
+    assert_js_point(16.762430032077972, 157.24588075552663, 57u8, true, 313027.71100321243, 1854099.7897613994, "16°45′44.7″N  157°14′45.2″E")
+    // random:13
+    assert_js_point(85.76331791433711, -49.25227067132559, 22u8, true, 514413.28543338156, 9525170.296824474, "85°45′47.9″N  49°15′08.2″W")
+    // random:14
+    assert_js_point(30.259911198720715, 144.3881288465551, 55u8, true, 248706.95728643105, 3350473.7661291603, "30°15′35.7″N  144°23′17.3″E")
+    // random:15
+    assert_js_point(32.04314412312091, -169.65064830195323, 2u8, true, 627398.9488933937, 3546013.9235784584, "32°02′35.3″N  169°39′02.3″W")
+    // random:16
+    assert_js_point(-79.9999999895701, 120.00000004854344, 51u8, false, 441867.7857479237, 1116915.044503579, "80°00′00.0″S  120°00′00.0″E")
+    // random:17
+    assert_js_point(56.00000006793024, -78.0000000227665, 17u8, true, 687071.4373636225, 6210141.334987999, "56°00′00.0″N  78°00′00.0″W")
+    // random:18
+    assert_js_point(13.113242001291866, -180.0, 1u8, true, 174689.78543511953, 1451592.2980304407, "13°06′47.7″N  180°00′00.0″W")
+    // random:19
+    assert_js_point(58.37193521979639, 30.586883580537698, 36u8, true, 358863.3965387476, 6472651.322905983, "58°22′19.0″N  30°35′12.8″E")
+    // random:20
+    assert_js_point(-60.84987761912413, 109.28113639676224, 49u8, false, 406602.7675603357, 3252710.12297184, "60°50′59.6″S  109°16′52.1″E")
+    // random:21
+    assert_js_point(61.76422799003677, -173.31453480284944, 2u8, true, 377853.51746211265, 6850089.355670746, "61°45′51.2″N  173°18′52.3″W")
+    // random:22
+    assert_js_point(59.70274991459624, 131.86789915649933, 52u8, true, 661364.4998671466, 6621795.893139558, "59°42′09.9″N  131°52′04.4″E")
+    // random:23
+    assert_js_point(-85.51267918488243, -26.36791816904534, 26u8, false, 505521.182181925, 503000.5892089475, "85°30′45.6″S  26°22′04.5″W")
+    // random:24
+    assert_js_point(-57.326041088188184, -157.23764983086494, 4u8, false, 606114.0660894662, 3644945.862716454, "57°19′33.7″S  157°14′15.5″W")
+    // random:25
+    assert_js_point(20.873292888052063, -63.42321757695572, 20u8, true, 455978.18572951236, 2308182.6491048, "20°52′23.9″N  63°25′23.6″W")
+    // random:26
+    assert_js_point(-64.00000005241952, 5.999999904440918, 31u8, false, 646695.2223167948, 2899532.9441286074, "64°00′00.0″S  6°00′00.0″E")
+    // random:27
+    assert_js_point(72.00000003758434, -179.9999999843434, 1u8, true, 396566.9463768911, 7991508.54782213, "72°00′00.0″N  180°00′00.0″W")
+    // random:28
+    assert_js_point(79.62626910795191, -180.0, 1u8, true, 439718.89763264277, 8841424.95285408, "79°37′34.6″N  180°00′00.0″W")
+    // random:29
+    assert_js_point(76.37297709824095, 12.82400558651376, 33u8, true, 442784.2017254409, 8477860.048915977, "76°22′22.7″N  12°49′26.4″E")
+    // random:30
+    assert_js_point(74.650929284337, -124.7712386429632, 10u8, true, 447673.28559593094, 8285440.326635713, "74°39′03.3″N  124°46′16.5″W")
+    // random:31
+    assert_js_point(-10.289687786792513, -12.952725676264208, 28u8, false, 724215.4608082819, 8861842.562926408, "10°17′22.9″S  12°57′09.8″W")
+    // random:32
+    assert_js_point(-61.63749690185924, 77.17818003146516, 43u8, false, 615425.1046913568, 3164270.99448915, "61°38′15.0″S  77°10′41.4″E")
+    // random:33
+    assert_js_point(-71.61814334643586, 108.53893476824925, 49u8, false, 413400.08019243606, 2051894.2339062588, "71°37′05.3″S  108°32′20.2″E")
+    // random:34
+    assert_js_point(-74.56227466168053, -150.61319573968805, 5u8, false, 570901.340606411, 1723807.1450035423, "74°33′44.2″S  150°36′47.5″W")
+    // random:35
+    assert_js_point(-7.949555262349918, 131.20733393190784, 52u8, false, 743334.4992816583, 9120630.390872136, "7°56′58.4″S  131°12′26.4″E")
+    // random:36
+    assert_js_point(-63.99999997937109, -179.99999993968544, 1u8, false, 353304.7755776774, 2899532.9521805914, "64°00′00.0″S  180°00′00.0″W")
+    // random:37
+    assert_js_point(83.99999993122003, 21.000000083255905, 34u8, true, 500000.0009716052, 9328093.823450832, "84°00′00.0″N  21°00′00.0″E")
+    // random:38
+    assert_js_point(-49.23694079652288, 179.999999999, 60u8, false, 718370.2104364255, 4541872.16237465, "49°14′13.0″S  180°00′00.0″E")
+    // random:39
+    assert_js_point(63.3971240840948, 34.65092793825349, 36u8, true, 582478.8914720351, 7030899.44835936, "63°23′49.6″N  34°39′03.3″E")
+    // random:40
+    assert_js_point(17.393329291028294, -2.369478377344791, 30u8, true, 566974.3083782813, 1923178.092429783, "17°23′36.0″N  2°22′10.1″W")
+    // random:41
+    assert_js_point(75.35353123452887, 49.99831297674007, 39u8, true, 471728.734317862, 8363291.330282794, "75°21′12.7″N  49°59′53.9″E")
+    // random:42
+    assert_js_point(76.4324753326668, 9.983278849967377, 32u8, true, 525748.0811571784, 8483658.017870672, "76°25′56.9″N  9°58′59.8″E")
+    // random:43
+    assert_js_point(-18.1486054106403, 51.260533738380985, 39u8, false, 527557.6667392298, 7993353.690202069, "18°08′55.0″S  51°15′37.9″E")
+    // random:44
+    assert_js_point(-89.41453169755152, 62.29308684792031, 41u8, false, 499193.53764094785, 67397.18616625667, "89°24′52.3″S  62°17′35.1″E")
+    // random:45
+    assert_js_point(-63.742929335300296, -157.73490281434948, 4u8, false, 562443.4217831285, 2931013.133514761, "63°44′34.5″S  157°44′05.7″W")
+    // random:46
+    assert_js_point(71.99999992478186, 20.999999949675985, 34u8, true, 499999.9982643016, 7988932.495715606, "72°00′00.0″N  21°00′00.0″E")
+    // random:47
+    assert_js_point(71.99999990208757, -179.9999999857166, 1u8, true, 396566.94557711633, 7991508.532727722, "72°00′00.0″N  180°00′00.0″W")
+    // random:48
+    assert_js_point(69.42635775361899, -180.0, 1u8, true, 382385.05732895184, 7704787.729724557, "69°25′34.9″N  180°00′00.0″W")
+    // random:49
+    assert_js_point(74.82217765937143, 42.0654975033077, 38u8, true, 414272.15720786067, 8305885.96464823, "74°49′19.8″N  42°03′55.8″E")
+    // random:50
+    assert_js_point(33.31395855367278, -66.2508534035157, 19u8, true, 755939.6647037986, 3689467.2263872726, "33°18′50.3″N  66°15′03.1″W")
+    // random:51
+    assert_js_point(28.612322190552504, -163.46122606715915, 3u8, true, 650442.1489202795, 3166003.0512554278, "28°36′44.4″N  163°27′40.4″W")
+    // random:52
+    assert_js_point(61.123590186068384, -29.120457978292904, 26u8, true, 385773.02865950274, 6778404.723774714, "61°07′24.9″N  29°07′13.6″W")
+    // random:53
+    assert_js_point(46.81767484356831, 62.008846249840786, 41u8, true, 424391.24790574994, 5185380.188960374, "46°49′03.6″N  62°00′31.8″E")
+    // random:54
+    assert_js_point(30.87618992999076, -18.974688589826627, 27u8, true, 693617.0830106288, 3417637.3863617904, "30°52′34.3″N  18°58′28.9″W")
+    // random:55
+    assert_js_point(33.765951663015414, 7.766474865255958, 32u8, true, 385771.7609081545, 3736889.14124357, "33°45′57.4″N  7°45′59.3″E")
+    // random:56
+    assert_js_point(8.005851675952724e-08, 119.99999992253133, 50u8, true, 833978.5481884312, 0.008861097274547704, "0°00′00.0″N  120°00′00.0″E")
+    // random:57
+    assert_js_point(84.00000006460718, 5.999999934841588, 31u8, true, 534994.6539262033, 9329005.190179441, "84°00′00.0″N  6°00′00.0″E")
+    // random:58
+    assert_js_point(-30.53672199711348, 180.0, 1u8, false, 212162.5421688665, 6617908.119774502, "30°32′12.2″S  180°00′00.0″E")
+    // random:59
+    assert_js_point(73.20926471742193, 38.266689996165596, 37u8, true, 476355.80075758544, 8123968.982356764, "73°12′33.4″N  38°16′00.1″E")
+    // random:60
+    assert_js_point(-44.769007769145816, 76.17339088202903, 43u8, false, 592852.048081986, 5042039.750612594, "44°46′08.4″S  76°10′24.2″E")
+    // random:61
+    assert_js_point(-25.586557551281274, 52.42679805160097, 39u8, false, 643296.0792083434, 7169330.337600544, "25°35′11.6″S  52°25′36.5″E")
+    // random:62
+    assert_js_point(-62.08851974334002, 91.41592117761633, 46u8, false, 417276.9924136515, 3114947.995300563, "62°05′18.7″S  91°24′57.3″E")
+    // random:63
+    assert_js_point(52.420138064221675, 98.0143522634283, 47u8, true, 432970.8785151788, 5808225.772051212, "52°25′12.5″N  98°00′51.7″E")
+    // random:64
+    assert_js_point(86.5848663537916, 130.08097418934403, 52u8, true, 507188.99932226754, 9616739.91472487, "86°35′05.5″N  130°04′51.5″E")
+    // random:65
+    assert_js_point(81.65056752032604, -118.51085765008487, 11u8, true, 475509.557590671, 9066142.550347188, "81°39′02.0″N  118°30′39.1″W")
+    // random:66
+    assert_js_point(-63.999999972716736, 5.999999969496165, 31u8, false, 646695.2259141012, 2899532.9528528545, "64°00′00.0″S  6°00′00.0″E")
+    // random:67
+    assert_js_point(90.0, 173.9999999493519, 59u8, true, 500000.00584327284, 9997964.83174045, "90°00′00.0″N  174°00′00.0″E")
+    // random:68
+    assert_js_point(-67.71763905690726, 180.0, 1u8, false, 373100.17676118354, 2485540.8356189597, "67°43′03.5″S  180°00′00.0″E")
+    // random:69
+    assert_js_point(66.04190217112122, 39.871093027822916, 37u8, true, 539470.0237065732, 7324854.7895355895, "66°02′30.8″N  39°52′15.9″E")
+    // random:70
+    assert_js_point(-68.82969870187267, 81.85233683215665, 44u8, false, 534351.1874440763, 2364388.761747593, "68°49′46.9″S  81°51′08.4″E")
+    // random:71
+    assert_js_point(-7.630193382731335, 141.713546508487, 54u8, false, 578703.45207029, 9156519.408625709, "7°37′48.7″S  141°42′48.8″E")
+    // random:72
+    assert_js_point(46.99025220879673, 100.71338108751246, 47u8, true, 630283.1506120258, 5205505.5338238785, "46°59′24.9″N  100°42′48.2″E")
+    // random:73
+    assert_js_point(-40.80197907847298, -95.92411847447244, 15u8, false, 253326.78706064174, 5479109.679478479, "40°48′07.1″S  95°55′26.8″W")
+    // random:74
+    assert_js_point(37.55664576878348, -111.77418053970611, 12u8, true, 431621.31144923385, 4156907.4026204296, "37°33′23.9″N  111°46′27.0″W")
+    // random:75
+    assert_js_point(4.975604431348657, -50.23614853323551, 22u8, true, 584681.8685054947, 550016.6090888266, "4°58′32.2″N  50°14′10.1″W")
+    // random:76
+    assert_js_point(64.0000000968948, 12.000000052627621, 33u8, true, 353304.7758183632, 7100467.06092204, "64°00′00.0″N  12°00′00.0″E")
+    // random:77
+    assert_js_point(-7.999999925868651, 180.00000002622605, 1u8, false, 169256.16054904, 9114496.248932246, "8°00′00.0″S  180°00′00.0″E")
+    // random:78
+    assert_js_point(-76.8318583437753, 180.0, 1u8, false, 423740.2684358001, 1470045.5426083058, "76°49′54.7″S  180°00′00.0″E")
+    // random:79
+    assert_js_point(68.99552362501697, 23.877445489183824, 34u8, true, 615068.6557865727, 7656561.149160625, "68°59′43.9″N  23°52′38.8″E")
+    // random:80
+    assert_js_point(10.917115675307727, -155.0087029967578, 5u8, true, 280458.4570297947, 1207543.964792521, "10°55′01.6″N  155°00′31.3″W")
+    // random:81
+    assert_js_point(-82.05155012899078, -62.64671400972104, 20u8, false, 505454.03230686986, 889399.9581305981, "82°03′05.6″S  62°38′48.2″W")
+    // random:82
+    assert_js_point(-27.02820361046426, -18.40220177784795, 27u8, false, 757728.9074094173, 7007784.64417001, "27°01′41.5″S  18°24′07.9″W")
+    // random:83
+    assert_js_point(33.60555166309807, -44.35860895225662, 23u8, true, 559503.9275347077, 3718606.0714623947, "33°36′20.0″N  44°21′31.0″W")
+    // random:84
+    assert_js_point(84.3738722746991, 104.70142532254891, 48u8, true, 496732.00186968426, 9369840.553617088, "84°22′25.9″N  104°42′05.1″E")
+    // random:85
+    assert_js_point(-12.636708395365332, -70.33095689301598, 19u8, false, 355450.3378058609, 8602671.430125147, "12°38′12.2″S  70°19′51.4″W")
+    // random:86
+    assert_js_point(-64.0000000303356, 179.99999994198984, 60u8, false, 646695.2242676559, 2899532.9465009654, "64°00′00.0″S  180°00′00.0″E")
+    // random:87
+    assert_js_point(79.99999990441628, 59.99999992723128, 40u8, true, 558132.214272965, 8883084.945979988, "80°00′00.0″N  60°00′00.0″E")
+    // random:88
+    assert_js_point(-74.26784653710179, 180.0, 1u8, false, 409239.88464604237, 1755791.9241082612, "74°16′04.2″S  180°00′00.0″E")
+    // random:89
+    assert_js_point(78.18247967990385, 23.329046159477763, 34u8, true, 553233.2871582689, 8679793.727997987, "78°10′56.9″N  23°19′44.6″E")
+    // random:90
+    assert_js_point(-84.72264439823931, 70.66640164799662, 42u8, false, 517109.70824252086, 590983.536296526, "84°43′21.5″S  70°39′59.0″E")
+    // random:91
+    assert_js_point(65.07951329449415, -159.10998619037616, 4u8, true, 494828.84275862627, 7217320.730039727, "65°04′46.2″N  159°06′36.0″W")
+    // random:92
+    assert_js_point(-50.8775958981672, -67.17662180107466, 19u8, false, 628277.6745757327, 4362203.000617529, "50°52′39.3″S  67°10′35.8″W")
+    // random:93
+    assert_js_point(-18.048772280533, -112.28600573988493, 12u8, false, 363888.23976689903, 8003945.1469986485, "18°02′55.6″S  112°17′09.6″W")
+    // random:94
+    assert_js_point(48.88700230090012, -23.575356773590244, 27u8, true, 311214.69168727414, 5418092.084891062, "48°53′13.2″N  23°34′31.3″W")
+    // random:95
+    assert_js_point(57.771366966056206, -170.87886810130024, 2u8, true, 507205.58781607944, 6403262.640192521, "57°46′16.9″N  170°52′43.9″W")
+    // random:96
+    assert_js_point(-72.00000003103743, -5.9999999077516755, 30u8, false, 396566.9489792851, 2008491.453038835, "72°00′00.0″S  6°00′00.0″W")
+    // random:97
+    assert_js_point(-56.000000081678024, -84.00000004249215, 16u8, false, 687071.4360675601, 3789858.6635361174, "56°00′00.0″S  84°00′00.0″W")
+    // random:98
+    assert_js_point(82.83118605619725, -179.999999999, 1u8, true, 458221.4712882415, 9198699.423558293, "82°49′52.3″N  180°00′00.0″W")
+    // random:99
+    assert_js_point(81.40447829738532, 42.90472838144918, 38u8, true, 465046.5122178969, 9038985.401575617, "81°24′16.1″N  42°54′17.0″E")
+    // random:100
+    assert_js_point(58.47507219039798, 64.66338133996967, 41u8, true, 597009.3888968588, 6482803.868408658, "58°28′30.3″N  64°39′48.2″E")
+    // random:101
+    assert_js_point(89.22776819309433, 101.97544165917736, 47u8, true, 504475.318393852, 9911862.073884632, "89°13′40.0″N  101°58′31.6″E")
+    // random:102
+    assert_js_point(56.50517378117587, -82.2126736917309, 17u8, true, 425359.88325118215, 6262965.127102259, "56°30′18.6″N  82°12′45.6″W")
+    // random:103
+    assert_js_point(-23.00306671532772, -70.03999145668256, 19u8, false, 393418.40214702976, 7455762.723212268, "23°00′11.0″S  70°02′24.0″W")
+    // random:104
+    assert_js_point(23.74745367654998, 49.816526233332894, 39u8, true, 379388.0388117054, 2626768.2846486554, "23°44′50.8″N  49°48′59.5″E")
+    // random:105
+    assert_js_point(-20.56814066666749, 84.55558915248656, 45u8, false, 245173.11883121717, 7723735.678727193, "20°34′05.3″S  84°33′20.1″E")
+    // random:106
+    assert_js_point(71.99999994447168, 42.000000078434184, 38u8, true, 396566.9480226235, 7991508.537339912, "72°00′00.0″N  42°00′00.0″E")
+    // random:107
+    assert_js_point(71.99999990620492, 5.999999918848396, 31u8, true, 603433.0520962639, 7991508.533071645, "72°00′00.0″N  6°00′00.0″E")
+    // random:108
+    assert_js_point(59.35648700067347, 180.0, 1u8, true, 329465.4353039031, 6583590.6114640115, "59°21′23.4″N  180°00′00.0″E")
+    // random:109
+    assert_js_point(75.61619193728221, 27.36447518635853, 35u8, true, 510106.7366894189, 8392390.633124474, "75°36′58.3″N  27°21′52.1″E")
+    // random:110
+    assert_js_point(-63.2375541405707, -44.53187478512717, 23u8, false, 523518.69731524517, 2987856.9629573105, "63°14′15.2″S  44°31′54.7″W")
+    // random:111
+    assert_js_point(33.50692508864621, -85.1127868826147, 16u8, true, 675293.0160601003, 3709081.02882037, "33°30′24.9″N  85°06′46.0″W")
+    // random:112
+    assert_js_point(-30.469414580986353, -178.77075985776963, 1u8, false, 330010.56534447207, 6627865.581126197, "30°28′09.9″S  178°46′14.7″W")
+    // random:113
+    assert_js_point(-89.33997425195618, -21.20212268785707, 27u8, false, 499740.0447321173, 75725.9793274682, "89°20′23.9″S  21°12′07.6″W")
+    // random:114
+    assert_js_point(-6.60261794895132, -29.569936733036457, 26u8, false, 215821.09428713802, 9269446.79392127, "6°36′09.4″S  29°34′11.8″W")
+    // random:115
+    assert_js_point(-43.52363735429296, 76.75154310187088, 43u8, false, 641548.245425249, 5179543.298708636, "43°31′25.1″S  76°45′05.6″E")
+    // random:116
+    assert_js_point(-55.99999993588024, -77.99999995485054, 18u8, false, 312928.5633934199, 3789858.67976188, "56°00′00.0″S  78°00′00.0″W")
+    // random:117
+    assert_js_point(-72.00000005833243, -77.9999999251358, 18u8, false, 396566.9485319432, 2008491.4499678332, "72°00′00.0″S  78°00′00.0″W")
+    // random:118
+    assert_js_point(15.340041178970424, 180.0, 1u8, true, 177865.4636937249, 1698169.1487814395, "15°20′24.1″N  180°00′00.0″E")
+    // random:119
+    assert_js_point(76.6642145571702, 10.683535457267842, 32u8, true, 543342.3240568836, 8509922.262510173, "76°39′51.2″N  10°41′00.7″E")
+    // random:120
+    assert_js_point(70.2990545502802, 144.19023474037976, 55u8, true, 394318.75376970816, 7801663.6906297235, "70°17′56.6″N  144°11′24.8″E")
+    // random:121
+    assert_js_point(73.30834042030878, 85.34865321364697, 45u8, true, 447065.3899284835, 8135607.327293716, "73°18′30.0″N  85°20′55.2″E")
+    // random:122
+    assert_js_point(68.71346735507169, 171.30046768170064, 59u8, true, 512173.19851720106, 7622442.744549314, "68°42′48.5″N  171°18′01.7″E")
+    // random:123
+    assert_js_point(-33.49952314827719, 43.20904845534119, 38u8, false, 333635.2108677295, 6291898.283633042, "33°29′58.3″S  43°12′32.6″E")
+    // random:124
+    assert_js_point(15.524914634806237, 133.09993797128772, 53u8, true, 296203.7583555894, 1717289.9337647883, "15°31′29.7″N  133°05′59.8″E")
+    // random:125
+    assert_js_point(-43.22692201106029, 17.366527295807288, 33u8, false, 692183.8483335322, 5211266.3032941725, "43°13′36.9″S  17°21′59.5″E")
+    // random:126
+    assert_js_point(-2.2472646922215977e-08, 174.00000007173347, 60u8, false, 166021.45117249707, 9999999.997512665, "0°00′00.0″S  174°00′00.0″E")
+    // random:127
+    assert_js_point(71.99999997317659, 119.99999998818923, 50u8, true, 603433.05411329, 7991508.540652557, "72°00′00.0″N  120°00′00.0″E")
+}
+
+test "map-core.js parity: formatDMS rollover cases" {
+    // value0
+    assert format_dms_pair(0.0, 0.0) == "0°00′00.0″N  0°00′00.0″E"
+    // value1
+    assert format_dms_pair(0.0, 0.0) == "0°00′00.0″N  0°00′00.0″E"
+    // value2
+    assert format_dms_pair(12.345, 12.345) == "12°20′42.0″N  12°20′42.0″E"
+    // value3
+    assert format_dms_pair(-12.345, -12.345) == "12°20′42.0″S  12°20′42.0″W"
+    // value4
+    assert format_dms_pair(59.95, 59.95) == "59°57′00.0″N  59°57′00.0″E"
+    // value5
+    assert format_dms_pair(59.949999, 59.949999) == "59°57′00.0″N  59°57′00.0″E"
+    // value6
+    assert format_dms_pair(-59.95, -59.95) == "59°57′00.0″S  59°57′00.0″W"
+    // value7
+    assert format_dms_pair(59.9999, 59.9999) == "59°59′59.6″N  59°59′59.6″E"
+    // value8
+    assert format_dms_pair(0.99999, 0.99999) == "1°00′00.0″N  1°00′00.0″E"
+    // value9
+    assert format_dms_pair(-0.0001, -0.0001) == "0°00′00.4″S  0°00′00.4″W"
+    // value10
+    assert format_dms_pair(89.99999, 89.99999) == "90°00′00.0″N  90°00′00.0″E"
+    // value11
+    assert format_dms_pair(-89.99999, -89.99999) == "90°00′00.0″S  90°00′00.0″W"
+    // value12
+    assert format_dms_pair(179.99999, 179.99999) == "180°00′00.0″N  180°00′00.0″E"
+    // value13
+    assert format_dms_pair(-179.99999, -179.99999) == "180°00′00.0″S  180°00′00.0″W"
+    // value14
+    assert format_dms_pair(45.5, 45.5) == "45°30′00.0″N  45°30′00.0″E"
+    // value15
+    assert format_dms_pair(-45.5, -45.5) == "45°30′00.0″S  45°30′00.0″W"
+    // value16
+    assert format_dms_pair(1.0083333333, 1.0083333333) == "1°00′30.0″N  1°00′30.0″E"
+    // value17
+    assert format_dms_pair(-1.9999999, -1.9999999) == "2°00′00.0″S  2°00′00.0″W"
+    // value18
+    assert format_dms_pair(37.860342945, 37.860342945) == "37°51′37.2″N  37°51′37.2″E"
+    // value19
+    assert format_dms_pair(-83.597444784, -83.597444784) == "83°35′50.8″S  83°35′50.8″W"
+    // value20
+    assert format_dms_pair(0.3333333333333333, 0.3333333333333333) == "0°20′00.0″N  0°20′00.0″E"
+    // value21
+    assert format_dms_pair(-0.6666666666666666, -0.6666666666666666) == "0°40′00.0″S  0°40′00.0″W"
+    // slade
+    assert format_dms_pair(-83.597444784, 37.860342945) == "37°51′37.2″N  83°35′50.8″W"
+    // fort_sill_corner
+    assert format_dms_pair(-98.5843333333, 34.7743055556) == "34°46′27.5″N  98°35′03.6″W"
+    // cross_hemi
+    assert format_dms_pair(179.99999, -89.99999) == "90°00′00.0″S  180°00′00.0″E"
+}
+
+priv fn assert_segment(a_lat: f64, a_lon: f64, b_lat: f64, b_lon: f64,
+    want_dist: f64, want_bearing: f64, check_bearing: bool) {
+    let d: f64 = haversine_m(a_lat, a_lon, b_lat, b_lon)
+    assert near_parity(d, want_dist, 1.0e-4 + 1.0e-12 * std.f64.abs(want_dist))
+    if check_bearing {
+        let b: f64 = initial_bearing_deg(a_lat, a_lon, b_lat, b_lon)
+        assert near_parity(b, want_bearing, 1.0e-7)
+    }
+}
+
+test "map-core.js parity: haversine distance and initial bearing" {
+    // arches_national_park:center-nw
+    assert_segment(38.736547377, -109.579053571, 38.79127777777778, -109.63552777777778, 7810.991390729596, 321.19835150497136, true)
+    // badlands_national_park:center-nw
+    assert_segment(43.734126347, -101.924272153, 43.78647222222222, -101.98897222222222, 7802.444936769272, 318.26720768106196, true)
+    // bear_mountain:center-nw
+    assert_segment(41.3087448, -74.0144358, 41.36327777777778, -74.07338888888889, 7809.999596489675, 320.9529357162952, true)
+    // devils_tower:center-nw
+    assert_segment(44.590492323, -104.716534332, 44.64463888888889, -104.77933333333333, 7807.470279508665, 320.48048049994793, true)
+    // devils_tower_sheet:center-nw
+    assert_segment(44.590492323, -104.716534332, 44.71677777777778, -104.85480555555554, 17799.21678030534, 322.1340982086501, true)
+    // fort_sill:center-nw
+    assert_segment(34.72, -98.53, 34.77430555555556, -98.58433333333333, 7817.110201799435, 320.5920087983743, true)
+    // giants_causeway:center-nw
+    assert_segment(55.23252615, -6.507511231, 55.28797222222222, -6.582777777777777, 7794.665199112825, 322.30697215518336, true)
+    // gobekli:center-nw
+    assert_segment(37.221977211, 38.926733119, 37.275999999999996, 38.87027777777778, 7813.77099322157, 320.2615102787129, true)
+    // gobekli_adventure:center-nw
+    assert_segment(37.221977211, 38.926733119, 37.275999999999996, 38.87027777777778, 7813.77099322157, 320.2615102787129, true)
+    // grand_canyon:center-nw
+    assert_segment(36.001969494, -111.848807809, 36.055638888888886, -111.90488888888889, 7813.293064293871, 319.8166056826417, true)
+    // great_smoky_mountains:center-nw
+    assert_segment(35.563850924, -83.521217595, 35.61672222222222, -83.57808333333332, 7810.459915941895, 318.84240517819876, true)
+    // kansas_city:center-nw
+    assert_segment(39.075982319, -94.647369535, 39.129194444444444, -94.70644444444444, 7809.922958136135, 319.2731451969186, true)
+    // kc_surface_prototype:center-nw
+    assert_segment(39.094799986, -94.589992727, 39.12141666666667, -94.61949999999999, 3904.0271952022404, 319.3063086342807, true)
+    // kilauea:center-nw
+    assert_segment(19.416750963, -155.261765003, 19.470333333333333, -155.31011111111113, 7822.809403680216, 319.61625800774004, true)
+    // machu_picchu:center-nw
+    assert_segment(-13.163413425, -72.550732725, -13.109638888888888, -72.59736111111111, 7826.114377775472, 319.816352619046, true)
+    // mammoth_cave:center-nw
+    assert_segment(37.191485524, -86.092993078, 37.24597222222222, -86.14872222222223, 7814.006604923641, 320.8543518329858, true)
+    // monte_capanne:center-nw
+    assert_segment(42.78421587, 10.155349432, 42.83883333333333, 10.095194444444445, 7807.811667066927, 321.0832545974425, true)
+    // mount_everest:center-nw
+    assert_segment(27.984582462, 86.883054676, 28.038694444444445, 86.83213888888889, 7822.247176390719, 320.2953584294044, true)
+    // mount_rainier:center-nw
+    assert_segment(46.852185596, -121.747288108, 46.90686111111111, -121.81166666666667, 7804.159379202647, 321.1950304231771, true)
+    // mount_st_helens:center-nw
+    assert_segment(46.199206632, -122.189930355, 46.25363888888889, -122.254, 7805.4591232052335, 320.86729612869806, true)
+    // niagara_escarpment:center-nw
+    assert_segment(43.178227211, -79.025184647, 43.23327777777778, -79.08497222222222, 7807.2149554976295, 321.6546029208659, true)
+    // petra:center-nw
+    assert_segment(30.326429539, 35.449427154, 30.3815, 35.39877777777778, 7817.734661497758, 321.5757209555798, true)
+    // rapa_nui:center-nw
+    assert_segment(-27.107548428, -109.290111892, -27.054000000000002, -109.34133333333332, 7821.152218133443, 319.56816094627686, true)
+    // slade:center-nw
+    assert_segment(37.860342945, -83.597444784, 37.91308333333333, -83.65616666666668, 7806.967503179145, 318.7110971039614, true)
+    // stone_mountain:center-nw
+    assert_segment(33.807646732, -84.142708696, 33.862944444444445, -84.1948888888889, 7812.556945541778, 321.92473098456514, true)
+    // stone_mountain_landcover_prototype:center-nw
+    assert_segment(33.807646732, -84.142708696, 33.862944444444445, -84.1948888888889, 7812.556945541778, 321.92473098456514, true)
+    // stone_mountain_science_prototype:center-nw
+    assert_segment(33.807646732, -84.142708696, 33.862944444444445, -84.1948888888889, 7812.556945541778, 321.92473098456514, true)
+    // stone_mountain_thematic_prototype:center-nw
+    assert_segment(33.807646732, -84.142708696, 33.862944444444445, -84.1948888888889, 7812.556945541778, 321.92473098456514, true)
+    // table_mountain:center-nw
+    assert_segment(-33.939744173, 18.408708237, -33.88452777777778, 18.356333333333335, 7813.86625686104, 321.77602733517057, true)
+    // thingvellir:center-nw
+    assert_segment(64.237628226, -21.123720684, 64.29133333333333, -21.227249999999998, 7787.721733449397, 320.11535919357596, true)
+    // uluru:center-nw
+    assert_segment(-25.34275612, 131.061767081, -25.289305555555558, 131.01122222222222, 7818.999533484007, 319.4646642579001, true)
+    // white_sands:center-nw
+    assert_segment(32.788376063, -106.233431168, 32.841944444444444, -106.28758333333333, 7815.992598880494, 319.66403703908276, true)
+    // yosemite:center-nw
+    assert_segment(37.752545003, -119.582320347, 37.805305555555556, -119.64094444444446, 7807.9526755126735, 318.7277250806392, true)
+    // edge:equator_1deg
+    assert_segment(0.0, 0.0, 0.0, 1.0, 111195.0802335329, 90.0, true)
+    // edge:equator_west
+    assert_segment(0.0, 0.0, 0.0, -1.0, 111195.0802335329, 270.0, true)
+    // edge:meridian_1deg
+    assert_segment(0.0, 0.0, 1.0, 0.0, 111195.0802335329, 0.0, true)
+    // edge:same_point
+    assert_segment(37.86, -83.59, 37.86, -83.59, 0.0, 0.0, true)
+    // edge:antimeridian_short
+    assert_segment(0.0, 179.9, 0.0, -179.9, 22239.016046706758, 90.0, true)
+    // edge:antipodal_equator
+    assert_segment(0.0, 0.0, 0.0, 180.0, 20015114.442035925, 90.0, false)
+    // edge:antipodal_diagonal
+    assert_segment(45.0, 0.0, -45.0, 180.0, 20015114.442035925, 90.0, false)
+    // edge:north_pole
+    assert_segment(89.0, 0.0, 90.0, 0.0, 111195.0802335329, 0.0, true)
+    // edge:south_pole
+    assert_segment(-89.0, 0.0, -90.0, 0.0, 111195.0802335329, 180.0, true)
+    // edge:high_lat
+    assert_segment(80.0, 10.0, 80.0, 20.0, 192850.61120781733, 85.07558484878632, true)
+    // edge:slade_short
+    assert_segment(37.860342945, -83.597444784, 37.861342945, -83.597444784, 111.19508023327376, 0.0, true)
+}
+
+test "map-core.js parity: spherical polygon area" {
+    // arches_national_park:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 38.79127777777778, lon: -109.63552777777778 },
+        LatLon { lat: 38.78988888888889, lon: -109.52041666666666 },
+        LatLon { lat: 38.681777777777775, lon: -109.52266666666667 },
+        LatLon { lat: 38.683166666666665, lon: -109.63758333333334 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 119952232.75409578, 1.0e-3 + 1.0e-12 * std.f64.abs(119952232.75409578))
+    // badlands_national_park:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 43.78647222222222, lon: -101.98897222222222 },
+        LatLon { lat: 43.78966666666666, lon: -101.86483333333332 },
+        LatLon { lat: 43.68175, lon: -101.85969444444444 },
+        LatLon { lat: 43.67858333333333, lon: -101.98358333333333 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 119698396.9627507, 1.0e-3 + 1.0e-12 * std.f64.abs(119698396.9627507))
+    // bear_mountain:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 41.36327777777778, lon: -74.07338888888889 },
+        LatLon { lat: 41.36225, lon: -73.95386111111111 },
+        LatLon { lat: 41.25416666666667, lon: -73.95558333333334 },
+        LatLon { lat: 41.25519444444444, lon: -74.07491666666667 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 119904646.9420415, 1.0e-3 + 1.0e-12 * std.f64.abs(119904646.9420415))
+    // devils_tower:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 44.64463888888889, lon: -104.77933333333333 },
+        LatLon { lat: 44.644333333333336, lon: -104.65322222222223 },
+        LatLon { lat: 44.53630555555555, lon: -104.65386111111111 },
+        LatLon { lat: 44.53661111111111, lon: -104.77972222222222 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 119839859.36698005, 1.0e-3 + 1.0e-12 * std.f64.abs(119839859.36698005))
+    // devils_tower_sheet:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 44.71677777777778, lon: -104.85480555555554 },
+        LatLon { lat: 44.71608333333334, lon: -104.57702777777777 },
+        LatLon { lat: 44.46402777777778, lon: -104.57886111111111 },
+        LatLon { lat: 44.46472222222223, lon: -104.85541666666666 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 615149888.5229759, 1.0e-3 + 1.0e-12 * std.f64.abs(615149888.5229759))
+    // fort_sill:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 34.77430555555556, lon: -98.58433333333333 },
+        LatLon { lat: 34.77388888888889, lon: -98.47505555555556 },
+        LatLon { lat: 34.66566666666667, lon: -98.47572222222223 },
+        LatLon { lat: 34.66608333333333, lon: -98.58488888888888 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 120129831.48846051, 1.0e-3 + 1.0e-12 * std.f64.abs(120129831.48846051))
+    // giants_causeway:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 55.28797222222222, lon: -6.582777777777777 },
+        LatLon { lat: 55.284749999999995, lon: -6.4255 },
+        LatLon { lat: 55.177027777777774, lon: -6.432444444444445 },
+        LatLon { lat: 55.18025, lon: -6.589305555555555 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 119450616.93778576, 1.0e-3 + 1.0e-12 * std.f64.abs(119450616.93778576))
+    // gobekli:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 37.275999999999996, lon: 38.87027777777778 },
+        LatLon { lat: 37.27608333333333, lon: 38.98308333333333 },
+        LatLon { lat: 37.16791666666666, lon: 38.983111111111114 },
+        LatLon { lat: 37.167833333333334, lon: 38.870472222222226 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 120046666.63552563, 1.0e-3 + 1.0e-12 * std.f64.abs(120046666.63552563))
+    // gobekli_adventure:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 37.275999999999996, lon: 38.87027777777778 },
+        LatLon { lat: 37.27608333333333, lon: 38.98308333333333 },
+        LatLon { lat: 37.16791666666666, lon: 38.983111111111114 },
+        LatLon { lat: 37.167833333333334, lon: 38.870472222222226 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 120046666.63552563, 1.0e-3 + 1.0e-12 * std.f64.abs(120046666.63552563))
+    // grand_canyon:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 36.055638888888886, lon: -111.90488888888889 },
+        LatLon { lat: 36.056444444444445, lon: -111.79388888888889 },
+        LatLon { lat: 35.948249999999994, lon: -111.79280555555556 },
+        LatLon { lat: 35.94747222222222, lon: -111.90366666666667 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 120047024.19830304, 1.0e-3 + 1.0e-12 * std.f64.abs(120047024.19830304))
+    // great_smoky_mountains:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 35.61672222222222, lon: -83.57808333333332 },
+        LatLon { lat: 35.61902777777778, lon: -83.46775 },
+        LatLon { lat: 35.51094444444445, lon: -83.46444444444445 },
+        LatLon { lat: 35.50863888888889, lon: -83.57461111111111 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 119931585.92959183, 1.0e-3 + 1.0e-12 * std.f64.abs(119931585.92959183))
+    // kansas_city:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 39.129194444444444, lon: -94.70644444444444 },
+        LatLon { lat: 39.130833333333335, lon: -94.59080555555555 },
+        LatLon { lat: 39.02275, lon: -94.58838888888889 },
+        LatLon { lat: 39.02111111111111, lon: -94.70386111111111 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 119921962.62768649, 1.0e-3 + 1.0e-12 * std.f64.abs(119921962.62768649))
+    // kc_surface_prototype:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 39.12141666666667, lon: -94.61949999999999 },
+        LatLon { lat: 39.12222222222222, lon: -94.56169444444444 },
+        LatLon { lat: 39.06816666666667, lon: -94.56049999999999 },
+        LatLon { lat: 39.06738888888889, lon: -94.61827777777778 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 29979046.219677895, 1.0e-3 + 1.0e-12 * std.f64.abs(29979046.219677895))
+    // kilauea:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 19.470333333333333, lon: -155.31011111111113 },
+        LatLon { lat: 19.471527777777776, lon: -155.21491666666665 },
+        LatLon { lat: 19.363166666666668, lon: -155.21344444444443 },
+        LatLon { lat: 19.361972222222224, lon: -155.30858333333333 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 120274712.81244302, 1.0e-3 + 1.0e-12 * std.f64.abs(120274712.81244302))
+    // machu_picchu:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: -13.109638888888888, lon: -72.59736111111111 },
+        LatLon { lat: -13.108777777777778, lon: -72.50519444444444 },
+        LatLon { lat: -13.217166666666667, lon: -72.50408333333333 },
+        LatLon { lat: -13.218055555555555, lon: -72.59630555555555 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 120335438.53320394, 1.0e-3 + 1.0e-12 * std.f64.abs(120335438.53320394))
+    // mammoth_cave:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 37.24597222222222, lon: -86.14872222222223 },
+        LatLon { lat: 37.245111111111115, lon: -86.03597222222223 },
+        LatLon { lat: 37.13697222222222, lon: -86.03736111111111 },
+        LatLon { lat: 37.13783333333333, lon: -86.14991666666667 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 120001227.45694977, 1.0e-3 + 1.0e-12 * std.f64.abs(120001227.45694977))
+    // monte_capanne:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 42.83883333333333, lon: 10.095194444444445 },
+        LatLon { lat: 42.837611111111116, lon: 10.217527777777779 },
+        LatLon { lat: 42.72955555555556, lon: 10.215416666666666 },
+        LatLon { lat: 42.730805555555555, lon: 10.093277777777779 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 119864559.3948914, 1.0e-3 + 1.0e-12 * std.f64.abs(119864559.3948914))
+    // mount_everest:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 28.038694444444445, lon: 86.83213888888889 },
+        LatLon { lat: 28.038777777777778, lon: 86.93386111111111 },
+        LatLon { lat: 27.930444444444447, lon: 86.93394444444445 },
+        LatLon { lat: 27.93036111111111, lon: 86.83230555555555 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 120273127.45318496, 1.0e-3 + 1.0e-12 * std.f64.abs(120273127.45318496))
+    // mount_rainier:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 46.90686111111111, lon: -121.81166666666667 },
+        LatLon { lat: 46.90541666666667, lon: -121.6803888888889 },
+        LatLon { lat: 46.79747222222222, lon: -121.68302777777778 },
+        LatLon { lat: 46.79888888888889, lon: -121.81405555555556 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 119755914.29225576, 1.0e-3 + 1.0e-12 * std.f64.abs(119755914.29225576))
+    // mount_st_helens:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 46.25363888888889, lon: -122.254 },
+        LatLon { lat: 46.252722222222225, lon: -122.12427777777778 },
+        LatLon { lat: 46.14472222222222, lon: -122.12599999999999 },
+        LatLon { lat: 46.14563888888889, lon: -122.25547222222222 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 119794912.2779213, 1.0e-3 + 1.0e-12 * std.f64.abs(119794912.2779213))
+    // niagara_escarpment:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 43.23327777777778, lon: -79.08497222222222 },
+        LatLon { lat: 43.23113888888889, lon: -78.96191666666667 },
+        LatLon { lat: 43.12316666666667, lon: -78.9655 },
+        LatLon { lat: 43.125277777777775, lon: -79.08836111111111 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 119785162.02275127, 1.0e-3 + 1.0e-12 * std.f64.abs(119785162.02275127))
+    // petra:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 30.3815, lon: 35.39877777777778 },
+        LatLon { lat: 30.379527777777778, lon: 35.50277777777778 },
+        LatLon { lat: 30.27136111111111, lon: 35.50002777777778 },
+        LatLon { lat: 30.273305555555556, lon: 35.39613888888889 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 120065440.90223062, 1.0e-3 + 1.0e-12 * std.f64.abs(120065440.90223062))
+    // rapa_nui:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: -27.054000000000002, lon: -109.34133333333332 },
+        LatLon { lat: -27.052777777777777, lon: -109.24052777777779 },
+        LatLon { lat: -27.16108333333333, lon: -109.23883333333333 },
+        LatLon { lat: -27.162305555555555, lon: -109.33972222222222 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 120234928.36362359, 1.0e-3 + 1.0e-12 * std.f64.abs(120234928.36362359))
+    // slade:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 37.91308333333333, lon: -83.65616666666668 },
+        LatLon { lat: 37.91561111111111, lon: -83.54252777777778 },
+        LatLon { lat: 37.80755555555555, lon: -83.53880555555556 },
+        LatLon { lat: 37.805055555555555, lon: -83.65227777777778 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 119857848.478251, 1.0e-3 + 1.0e-12 * std.f64.abs(119857848.478251))
+    // stone_mountain:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 33.862944444444445, lon: -84.1948888888889 },
+        LatLon { lat: 33.860416666666666, lon: -84.08691666666667 },
+        LatLon { lat: 33.75233333333333, lon: -84.09058333333333 },
+        LatLon { lat: 33.75483333333333, lon: -84.19841666666667 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 119924795.80687763, 1.0e-3 + 1.0e-12 * std.f64.abs(119924795.80687763))
+    // stone_mountain_landcover_prototype:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 33.862944444444445, lon: -84.1948888888889 },
+        LatLon { lat: 33.860416666666666, lon: -84.08691666666667 },
+        LatLon { lat: 33.75233333333333, lon: -84.09058333333333 },
+        LatLon { lat: 33.75483333333333, lon: -84.19841666666667 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 119924795.80687763, 1.0e-3 + 1.0e-12 * std.f64.abs(119924795.80687763))
+    // stone_mountain_science_prototype:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 33.862944444444445, lon: -84.1948888888889 },
+        LatLon { lat: 33.860416666666666, lon: -84.08691666666667 },
+        LatLon { lat: 33.75233333333333, lon: -84.09058333333333 },
+        LatLon { lat: 33.75483333333333, lon: -84.19841666666667 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 119924795.80687763, 1.0e-3 + 1.0e-12 * std.f64.abs(119924795.80687763))
+    // stone_mountain_thematic_prototype:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 33.862944444444445, lon: -84.1948888888889 },
+        LatLon { lat: 33.860416666666666, lon: -84.08691666666667 },
+        LatLon { lat: 33.75233333333333, lon: -84.09058333333333 },
+        LatLon { lat: 33.75483333333333, lon: -84.19841666666667 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 119924795.80687763, 1.0e-3 + 1.0e-12 * std.f64.abs(119924795.80687763))
+    // table_mountain:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: -33.88452777777778, lon: 18.356333333333335 },
+        LatLon { lat: -33.886805555555554, lon: 18.46436111111111 },
+        LatLon { lat: -33.99494444444444, lon: 18.46113888888889 },
+        LatLon { lat: -33.99263888888889, lon: 18.352972222222224 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 119970355.23693863, 1.0e-3 + 1.0e-12 * std.f64.abs(119970355.23693863))
+    // thingvellir:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 64.29133333333333, lon: -21.227249999999998 },
+        LatLon { lat: 64.29152777777777, lon: -21.020666666666667 },
+        LatLon { lat: 64.18383333333334, lon: -21.02058333333333 },
+        LatLon { lat: 64.18366666666667, lon: -21.226388888888888 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 119321036.55423672, 1.0e-3 + 1.0e-12 * std.f64.abs(119321036.55423672))
+    // uluru:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: -25.289305555555558, lon: 131.01122222222222 },
+        LatLon { lat: -25.287916666666668, lon: 131.11047222222223 },
+        LatLon { lat: -25.396194444444443, lon: 131.1123611111111 },
+        LatLon { lat: -25.397583333333333, lon: 131.013 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 120182589.70532492, 1.0e-3 + 1.0e-12 * std.f64.abs(120182589.70532492))
+    // white_sands:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 32.841944444444444, lon: -106.28758333333333 },
+        LatLon { lat: 32.843, lon: -106.18075 },
+        LatLon { lat: 32.73477777777778, lon: -106.17933333333333 },
+        LatLon { lat: 32.73372222222223, lon: -106.28602777777778 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 120115718.69840844, 1.0e-3 + 1.0e-12 * std.f64.abs(120115718.69840844))
+    // yosemite:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 37.805305555555556, lon: -119.64094444444446 },
+        LatLon { lat: 37.807805555555554, lon: -119.52744444444444 },
+        LatLon { lat: 37.699749999999995, lon: -119.52377777777778 },
+        LatLon { lat: 37.69727777777778, lon: -119.63711111111112 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 119883844.95206924, 1.0e-3 + 1.0e-12 * std.f64.abs(119883844.95206924))
+    // edge:unit_equator
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 0.0, lon: 0.0 },
+        LatLon { lat: 0.0, lon: 1.0 },
+        LatLon { lat: 1.0, lon: 1.0 },
+        LatLon { lat: 1.0, lon: 0.0 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 12363718145.179935, 1.0e-3 + 1.0e-12 * std.f64.abs(12363718145.179935))
+    // edge:unit_equator_cw
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 0.0, lon: 0.0 },
+        LatLon { lat: 1.0, lon: 0.0 },
+        LatLon { lat: 1.0, lon: 1.0 },
+        LatLon { lat: 0.0, lon: 1.0 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 12363718145.179935, 1.0e-3 + 1.0e-12 * std.f64.abs(12363718145.179935))
+    // edge:triangle
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 0.0, lon: 0.0 },
+        LatLon { lat: 0.0, lon: 1.0 },
+        LatLon { lat: 1.0, lon: 0.0 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 6181859072.589968, 1.0e-3 + 1.0e-12 * std.f64.abs(6181859072.589968))
+    // edge:two_points
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 0.0, lon: 0.0 },
+        LatLon { lat: 0.0, lon: 1.0 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 0.0, 1.0e-3 + 1.0e-12 * std.f64.abs(0.0))
+    // edge:one_point
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 0.0, lon: 0.0 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 0.0, 1.0e-3 + 1.0e-12 * std.f64.abs(0.0))
+    // edge:duplicate_points
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 5.0, lon: 5.0 },
+        LatLon { lat: 5.0, lon: 5.0 },
+        LatLon { lat: 5.0, lon: 5.0 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 0.0, 1.0e-3 + 1.0e-12 * std.f64.abs(0.0))
+    // edge:antimeridian_square
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 0.0, lon: 179.9 },
+        LatLon { lat: 0.0, lon: -179.9 },
+        LatLon { lat: 1.0, lon: -179.9 },
+        LatLon { lat: 1.0, lon: 179.9 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 4448465788635.745, 1.0e-3 + 1.0e-12 * std.f64.abs(4448465788635.745))
+    // edge:high_lat_square
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 80.0, lon: 10.0 },
+        LatLon { lat: 80.0, lon: 20.0 },
+        LatLon { lat: 81.0, lon: 20.0 },
+        LatLon { lat: 81.0, lon: 10.0 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 20406797822.311344, 1.0e-3 + 1.0e-12 * std.f64.abs(20406797822.311344))
+}
+

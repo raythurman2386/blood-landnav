@@ -1,0 +1,19 @@
+/// `landnav-kit`: command-line host for the pure-Blood LandNav field kernel
+/// (landnav-geo, landnav-raster, landnav-terrain, landnav-viewshed).
+///
+/// Only this host package owns filesystem/stdio capabilities; the core packages stay
+/// `caps: []` and FFI-free.
+Package {
+    name: "landnav_kit"
+    version: "0.1.0"
+    src: "."
+    entry: "landnav_kit.main"
+    caps: [.Fs, .Stdio, .Env]
+    deps: [
+        Dep { name: "landnav-geo", source: .Path { path: "../.." } }
+        Dep { name: "landnav-raster", source: .Path { path: "../landnav-raster" } }
+        Dep { name: "landnav-terrain", source: .Path { path: "../landnav-terrain" } }
+        Dep { name: "landnav-viewshed", source: .Path { path: "../landnav-viewshed" } }
+    ]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

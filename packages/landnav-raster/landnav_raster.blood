@@ -1,0 +1,146 @@
+/// Minimal raster data model and GeoTIFF reader/writer for the LandNav field kit.
+///
+/// Pure Blood (`caps: []`): hosts own file and network I/O; bytes go in and out. Values are
+/// row-major from the top-left pixel. `parse_geotiff` supports classic single-band TIFF/GeoTIFF
+/// with strips or tiles, uncompressed or Adobe Deflate (compression 8), predictor 1 (and 2 for
+/// integer samples), little- or big-endian headers, and the common GeoKeys / GDAL nodata tags.
+namespace landnav_raster
+
+/// Storage type of one sample in a [[RasterData]] buffer.
+@derive(Copy, Eq, Show)
+pub enum DataType { U8, U16, I16, U32, I32, F32, F64 }
+
+/// Row-major sample buffer, typed by TIFF `BitsPerSample` and `SampleFormat`.
+@derive(Eq, Show)
+pub enum RasterData {
+    U8(Vec<u8>)
+    U16(Vec<u16>)
+    I16(Vec<i16>)
+    U32(Vec<u32>)
+    I32(Vec<i32>)
+    F32(Vec<f32>)
+    F64(Vec<f64>)
+}
+
+/// Affine pixel-to-world transform, in the GDAL/GeoTIFF convention:
+/// `x = x0 + dx * col + rx * row`, `y = y0 + ry * col + dy * row`.
+/// A north-up GeoTIFF has `rx == 0`, `ry == 0`, positive `dx` and negative `dy`.
+@derive(Copy, Eq, Show)
+pub struct GeoTransform {
+    pub x0: f64
+    pub dx: f64
+    pub rx: f64
+    pub y0: f64
+    pub ry: f64
+    pub dy: f64
+}
+
+/// One single-band raster: dimensions, typed samples, optional nodata value, optional EPSG code
+/// and its pixel-to-world transform.
+@derive(Eq, Show)
+pub struct Raster {
+    pub cols: u64
+    pub rows: u64
+    pub data: RasterData
+    pub nodata: Option<f64>
+    pub epsg: Option<u32>
+    pub transform: GeoTransform
+}
+
+/// Failure modes of [[parse_geotiff]]; every malformed input maps to one of these.
+@derive(Copy, Eq, Show)
+pub enum RasterError {
+    NotTiff
+    Truncated
+    BadTag
+    UnsupportedBigTiff
+    UnsupportedCompression(u16)
+    UnsupportedPredictor(u16)
+    UnsupportedSampleFormat(u16)
+    UnsupportedBits(u16)
+    UnsupportedSamples(u16)
+    BadGeometry
+    BadData
+    Decompress
+}
+
+/// Human-readable explanation for a [[RasterError]].
+pub fn RasterError.message(e: RasterError) -> str {
+    match e {
+        RasterError.NotTiff => "not a TIFF file",
+        RasterError.Truncated => "truncated TIFF data",
+        RasterError.BadTag => "malformed TIFF tag",
+        RasterError.UnsupportedBigTiff => "BigTIFF is not supported",
+        RasterError.UnsupportedCompression(c) => if c == 8u16 { "unsupported TIFF compression" } else { "unsupported TIFF compression (only 1=none and 8=Deflate are supported)" },
+        RasterError.UnsupportedPredictor(p) => if p == 3u16 { "unsupported TIFF predictor (only 1=none and 2=horizontal differencing are supported)" } else { "unsupported TIFF predictor" },
+        RasterError.UnsupportedSampleFormat(s) => if s == 4u16 { "unsupported TIFF sample format (only 1=unsigned, 2=signed and 3=float are supported)" } else { "unsupported TIFF sample format" },
+        RasterError.UnsupportedBits(b) => if b == 64u16 { "unsupported TIFF bits per sample (64-bit samples are only supported for float)" } else { "unsupported TIFF bits per sample (8, 16, 32 and 64-bit float are supported)" },
+        RasterError.UnsupportedSamples(n) => if n > 1u16 { "unsupported TIFF samples per pixel (only single-band rasters are supported)" } else { "unsupported TIFF sample layout" },
+        RasterError.BadGeometry => "invalid TIFF raster geometry or tile/strip layout",
+        RasterError.BadData => "invalid or inconsistent TIFF raster data",
+        RasterError.Decompress => "failed to decompress TIFF strip or tile",
+    }
+}
+
+/// Storage type of the samples in `r`.
+pub fn Raster.data_type(r: Raster) -> DataType {
+    match r.data {
+        RasterData.U8(_) => DataType.U8,
+        RasterData.U16(_) => DataType.U16,
+        RasterData.I16(_) => DataType.I16,
+        RasterData.U32(_) => DataType.U32,
+        RasterData.I32(_) => DataType.I32,
+        RasterData.F32(_) => DataType.F32,
+        RasterData.F64(_) => DataType.F64,
+    }
+}
+
+/// All samples as `f64`, row-major from the top-left. The result has the same element order and
+/// count as the underlying typed buffer.
+pub fn Raster.values_f64(r: Raster) -> Vec<f64> {
+    let out: Vec<f64> = []
+    match r.data {
+        RasterData.U8(v) => {
+            for x in v { out.push(x.to_f64()) }
+        },
+        RasterData.U16(v) => {
+            for x in v { out.push(x.to_f64()) }
+        },
+        RasterData.I16(v) => {
+            for x in v { out.push(x.to_f64()) }
+        },
+        RasterData.U32(v) => {
+            for x in v { out.push(x.to_f64()) }
+        },
+        RasterData.I32(v) => {
+            for x in v { out.push(x.to_f64()) }
+        },
+        RasterData.F32(v) => {
+            for x in v { out.push(x.to_f64()) }
+        },
+        RasterData.F64(v) => {
+            for x in v { out.push(x) }
+        },
+    }
+    out
+}
+
+/// Read sample `(x, y)` from the top-left at row `y`, column `x`.
+///
+/// Out-of-range coordinates, or a ragged buffer whose length does not reach the sample, return
+/// the raster's `nodata` value when one is set, otherwise NaN; this function never traps.
+pub fn Raster.sample(r: Raster, x: u64, y: u64) -> f64 {
+    let fallback: f64 = if r.nodata is .Some(n) { n } else { std.f64.from_bits(0x7ff8_0000_0000_0000u64) }
+    if r.cols == 0u64 || r.rows == 0u64 || x >= r.cols || y >= r.rows { return fallback }
+    if y > (std.u64.MAX - x) / r.cols { return fallback }
+    let idx = y * r.cols + x
+    match r.data {
+        RasterData.U8(v) => if v.get_cloned(idx) is .Some(val) { val.to_f64() } else { fallback },
+        RasterData.U16(v) => if v.get_cloned(idx) is .Some(val) { val.to_f64() } else { fallback },
+        RasterData.I16(v) => if v.get_cloned(idx) is .Some(val) { val.to_f64() } else { fallback },
+        RasterData.U32(v) => if v.get_cloned(idx) is .Some(val) { val.to_f64() } else { fallback },
+        RasterData.I32(v) => if v.get_cloned(idx) is .Some(val) { val.to_f64() } else { fallback },
+        RasterData.F32(v) => if v.get_cloned(idx) is .Some(val) { val.to_f64() } else { fallback },
+        RasterData.F64(v) => if v.get_cloned(idx) is .Some(val) { val } else { fallback },
+    }
+}

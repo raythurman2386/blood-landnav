@@ -1,0 +1,2177 @@
+{
+  "schema": "blood-landnav-terrio-parity/v1",
+  "terrio_version": "terrio 0.15.0",
+  "terrio_command": "terrio",
+  "generator": "generate_fixtures.py",
+  "dump_format": "{cols, rows, data_type, nodata, geo_transform, epsg, values}",
+  "notes": [
+    "values are flat row-major band-1 samples",
+    "Float32 JSON values use 9 significant digits (exact binary32 round-trip)",
+    "Float64 JSON values use 17 significant digits",
+    "exact = Byte outputs must match exactly; float32 = |e-a| <= abs + rel*max(|e|,|a|)"
+  ],
+  "tolerances": {
+    "exact": {
+      "kind": "exact",
+      "abs": 0.0,
+      "rel": 0.0
+    },
+    "float32": {
+      "kind": "float32",
+      "abs": 0.001,
+      "rel": 1e-05
+    },
+    "metadata_geo_transform_abs": 1e-09
+  },
+  "inputs": [
+    {
+      "name": "rapa_nui_64x64_int16",
+      "path": "inputs/rapa_nui_64x64_int16.tif",
+      "info": "expected/rapa_nui_64x64_int16.info.json",
+      "cols": 64,
+      "rows": 64,
+      "data_type": "Int16",
+      "epsg": 4326,
+      "nodata": null,
+      "sha256": "2fe42c8ffffe0df2a9da674ccc245190f4b79816a7f39f376e91d53ad95991c9",
+      "bytes": 4926,
+      "source": {
+        "kind": "real-landnav-crop",
+        "source": "/mnt/development/landnav-maps/data/rapa_nui/dem_wgs84.tif",
+        "crop": {
+          "x": 256,
+          "y": 192,
+          "width": 64,
+          "height": 64
+        }
+      },
+      "landnav_source": "rapa_nui"
+    },
+    {
+      "name": "stone_mountain_64x64_float32",
+      "path": "inputs/stone_mountain_64x64_float32.tif",
+      "info": "expected/stone_mountain_64x64_float32.info.json",
+      "cols": 64,
+      "rows": 64,
+      "data_type": "Float32",
+      "epsg": 4326,
+      "nodata": -999999,
+      "sha256": "4c24a7ec5ab4ffbb13070e774bc19b71ed01666c064595b3ed1173fb74817965",
+      "bytes": 14115,
+      "source": {
+        "kind": "real-landnav-crop",
+        "source": "/mnt/development/landnav-maps/data/stone_mountain/dem_wgs84.tif",
+        "crop": {
+          "x": 704,
+          "y": 704,
+          "width": 64,
+          "height": 64
+        }
+      },
+      "landnav_source": "stone_mountain"
+    },
+    {
+      "name": "synthetic_nodata_32x32_int16",
+      "path": "inputs/synthetic_nodata_32x32_int16.tif",
+      "info": "expected/synthetic_nodata_32x32_int16.info.json",
+      "cols": 32,
+      "rows": 32,
+      "data_type": "Int16",
+      "epsg": 4326,
+      "nodata": -32768,
+      "sha256": "11ef7466bcdf605263e77f1a1430dd143dd450925337f8ef372742c1534b4243",
+      "bytes": 1877,
+      "source": {
+        "kind": "synthetic",
+        "description": "32x32 Int16 geographic DEM, 0.0005 deg pixels, EPSG:4326, nodata -32768; sinusoidal hills, a flat 5x5 plateau, a 6x4 nodata hole and one nodata pixel."
+      }
+    },
+    {
+      "name": "synthetic_ridge_valley_48x48_float32",
+      "path": "inputs/synthetic_ridge_valley_48x48_float32.tif",
+      "info": "expected/synthetic_ridge_valley_48x48_float32.info.json",
+      "cols": 48,
+      "rows": 48,
+      "data_type": "Float32",
+      "epsg": 4326,
+      "nodata": -999999,
+      "sha256": "23ff51bf6985bcb1d880aa21bbfb516a1aeb43b09c49f800c66a1006e205b896",
+      "bytes": 8065,
+      "source": {
+        "kind": "synthetic",
+        "description": "48x48 Float32 geographic ridge/valley DEM, 0.0005 deg pixels, EPSG:4326, nodata -999999; fractional elevations, a 4x4 flat plateau, and a 2x2 nodata corner block."
+      }
+    },
+    {
+      "name": "utm_obstacle_32x32_int16",
+      "path": "inputs/utm_obstacle_32x32_int16.tif",
+      "info": "expected/utm_obstacle_32x32_int16.info.json",
+      "cols": 32,
+      "rows": 32,
+      "data_type": "Int16",
+      "epsg": 32617,
+      "nodata": null,
+      "sha256": "0cf6d48782db80f99f3f6289989340330445a62e21168fe54551be65043c46b3",
+      "bytes": 623,
+      "source": {
+        "kind": "synthetic",
+        "description": "32x32 Int16 projected DEM, EPSG:32617 (WGS 84 / UTM zone 17N), 10 m north-up pixels, origin (500000, 4000320); base 100 m, 30 m N-S wall at cols 12-13 with a 1 m pass at row 16, 25 m hill near (22,10). For viewshed.",
+        "observer": {
+          "ox": 500045.0,
+          "oy": 4000155.0,
+          "pixel": [
+            4,
+            16
+          ]
+        }
+      },
+      "observer": {
+        "ox": 500045.0,
+        "oy": 4000155.0,
+        "pixel": [
+          4,
+          16
+        ]
+      }
+    },
+    {
+      "name": "utm_flat_16x16_int16",
+      "path": "inputs/utm_flat_16x16_int16.tif",
+      "info": "expected/utm_flat_16x16_int16.info.json",
+      "cols": 16,
+      "rows": 16,
+      "data_type": "Int16",
+      "epsg": 32617,
+      "nodata": null,
+      "sha256": "64a3242daff8760fc4d554e3715aadc44a4457a3e0dc079be2b2c821d9b42425",
+      "bytes": 348,
+      "source": {
+        "kind": "synthetic",
+        "description": "16x16 Int16 projected flat DEM at 100 m, EPSG:32617, 10 m pixels, origin (500000, 4000160). For flat aspect/slope/hillshade and viewshed.",
+        "observer": {
+          "ox": 500075.0,
+          "oy": 4000085.0,
+          "pixel": [
+            7,
+            7
+          ]
+        }
+      },
+      "observer": {
+        "ox": 500075.0,
+        "oy": 4000085.0,
+        "pixel": [
+          7,
+          7
+        ]
+      }
+    },
+    {
+      "name": "utm_valley_32x32_int16",
+      "path": "inputs/utm_valley_32x32_int16.tif",
+      "info": "expected/utm_valley_32x32_int16.info.json",
+      "cols": 32,
+      "rows": 32,
+      "data_type": "Int16",
+      "epsg": 32617,
+      "nodata": null,
+      "sha256": "bd165cb9446b54cae8d6d90e95566ebfff75b47d4fa11e3cac197ceebde4457a",
+      "bytes": 1309,
+      "source": {
+        "kind": "synthetic",
+        "description": "32x32 Int16 projected smooth valley DEM, EPSG:32617, 10 m pixels, origin (500000, 4000320); U-shaped valley along row 16, 100-210 m. For viewshed.",
+        "observer": {
+          "ox": 500085.0,
+          "oy": 4000155.0,
+          "pixel": [
+            8,
+            16
+          ]
+        }
+      },
+      "observer": {
+        "ox": 500085.0,
+        "oy": 4000155.0,
+        "pixel": [
+          8,
+          16
+        ]
+      }
+    }
+  ],
+  "cases": [
+    {
+      "id": "rapa_nui_64x64_int16__hillshade",
+      "input": "inputs/rapa_nui_64x64_int16.tif",
+      "subcommand": [
+        "dem",
+        "hillshade"
+      ],
+      "args": [],
+      "expected_data_type": "Byte",
+      "description": "gdaldem hillshade defaults: az 315, alt 45, z 1, Horn, GDAL 3.12 arithmetic",
+      "tolerance": {
+        "kind": "exact",
+        "abs": 0.0,
+        "rel": 0.0
+      },
+      "output": "expected/rapa_nui_64x64_int16__hillshade.tif",
+      "expected_json": "expected/rapa_nui_64x64_int16__hillshade.json",
+      "expected_tiff": "expected/rapa_nui_64x64_int16__hillshade.tif",
+      "cols": 64,
+      "rows": 64,
+      "expected_nodata": 0,
+      "expected_geo_transform": [
+        -109.27402777777777,
+        0.0002777777777777778,
+        0.0,
+        -27.100138888888893,
+        0.0,
+        -0.0002777777777777778
+      ],
+      "expected_epsg": 4326,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "hillshade",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "87e372c177537378fb56bf87373e069d89df0f7000c1771e51f352d891396075",
+      "expected_json_sha256": "223c01979d76cbec6809aa3a17d45bfb6315aee6e396b213873ad6e21f675ac0",
+      "expected_tiff_bytes": 4394
+    },
+    {
+      "id": "rapa_nui_64x64_int16__slope",
+      "input": "inputs/rapa_nui_64x64_int16.tif",
+      "subcommand": [
+        "dem",
+        "slope"
+      ],
+      "args": [],
+      "expected_data_type": "Float32",
+      "description": "gdaldem slope in degrees, Horn, GDAL 3.12 arithmetic",
+      "tolerance": {
+        "kind": "float32",
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "output": "expected/rapa_nui_64x64_int16__slope.tif",
+      "expected_json": "expected/rapa_nui_64x64_int16__slope.json",
+      "expected_tiff": "expected/rapa_nui_64x64_int16__slope.tif",
+      "cols": 64,
+      "rows": 64,
+      "expected_nodata": -9999,
+      "expected_geo_transform": [
+        -109.27402777777777,
+        0.0002777777777777778,
+        0.0,
+        -27.100138888888893,
+        0.0,
+        -0.0002777777777777778
+      ],
+      "expected_epsg": 4326,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "slope",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "cfd08e4ddce5f9340d6f1e89f863638ec18c9c85b1ca4810d7f2d8dfeb4a4d58",
+      "expected_json_sha256": "4b9e9151c167320d93b35653b531887ec2c8c1abc0af10d39473671d9c1cb03b",
+      "expected_tiff_bytes": 16688
+    },
+    {
+      "id": "rapa_nui_64x64_int16__aspect",
+      "input": "inputs/rapa_nui_64x64_int16.tif",
+      "subcommand": [
+        "dem",
+        "aspect"
+      ],
+      "args": [],
+      "expected_data_type": "Float32",
+      "description": "gdaldem aspect azimuth (0=N clockwise), Horn, flat -> nodata -9999",
+      "tolerance": {
+        "kind": "float32",
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "output": "expected/rapa_nui_64x64_int16__aspect.tif",
+      "expected_json": "expected/rapa_nui_64x64_int16__aspect.json",
+      "expected_tiff": "expected/rapa_nui_64x64_int16__aspect.tif",
+      "cols": 64,
+      "rows": 64,
+      "expected_nodata": -9999,
+      "expected_geo_transform": [
+        -109.27402777777777,
+        0.0002777777777777778,
+        0.0,
+        -27.100138888888893,
+        0.0,
+        -0.0002777777777777778
+      ],
+      "expected_epsg": 4326,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "aspect",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "794dd9abdd909c9842db1999e875998c34f81964b6feeda773e5f50de6636b9d",
+      "expected_json_sha256": "045b73f743788269f3d7d908a489d38a8fcaafacfda68171c1771d0d8858b3c7",
+      "expected_tiff_bytes": 16688
+    },
+    {
+      "id": "rapa_nui_64x64_int16__tri",
+      "input": "inputs/rapa_nui_64x64_int16.tif",
+      "subcommand": [
+        "dem",
+        "TRI"
+      ],
+      "args": [],
+      "expected_data_type": "Float32",
+      "description": "gdaldem TRI Riley (sqrt of sum of squared differences)",
+      "tolerance": {
+        "kind": "float32",
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "output": "expected/rapa_nui_64x64_int16__tri.tif",
+      "expected_json": "expected/rapa_nui_64x64_int16__tri.json",
+      "expected_tiff": "expected/rapa_nui_64x64_int16__tri.tif",
+      "cols": 64,
+      "rows": 64,
+      "expected_nodata": -9999,
+      "expected_geo_transform": [
+        -109.27402777777777,
+        0.0002777777777777778,
+        0.0,
+        -27.100138888888893,
+        0.0,
+        -0.0002777777777777778
+      ],
+      "expected_epsg": 4326,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "TRI",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "1e4233e46e0282749b00bdd7a5e00e9ce964fb38607023d39e85352efcd19c1f",
+      "expected_json_sha256": "ff29cf231fc929b46b5fdeed6a44e2451f01cec90f3e4557127732fa5a2a879e",
+      "expected_tiff_bytes": 16688
+    },
+    {
+      "id": "rapa_nui_64x64_int16__tpi",
+      "input": "inputs/rapa_nui_64x64_int16.tif",
+      "subcommand": [
+        "dem",
+        "TPI"
+      ],
+      "args": [],
+      "expected_data_type": "Float32",
+      "description": "gdaldem TPI (center minus mean of 8 neighbours)",
+      "tolerance": {
+        "kind": "float32",
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "output": "expected/rapa_nui_64x64_int16__tpi.tif",
+      "expected_json": "expected/rapa_nui_64x64_int16__tpi.json",
+      "expected_tiff": "expected/rapa_nui_64x64_int16__tpi.tif",
+      "cols": 64,
+      "rows": 64,
+      "expected_nodata": -9999,
+      "expected_geo_transform": [
+        -109.27402777777777,
+        0.0002777777777777778,
+        0.0,
+        -27.100138888888893,
+        0.0,
+        -0.0002777777777777778
+      ],
+      "expected_epsg": 4326,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "TPI",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "30e6abe24971d6780ee2429522bd9e8c8054943a9bbd18fbb16a2cf19f341a16",
+      "expected_json_sha256": "506b9d453fc572a52149822d4afff17a5577b8c51a8f49023e27930494aa5301",
+      "expected_tiff_bytes": 16688
+    },
+    {
+      "id": "rapa_nui_64x64_int16__roughness",
+      "input": "inputs/rapa_nui_64x64_int16.tif",
+      "subcommand": [
+        "dem",
+        "roughness"
+      ],
+      "args": [],
+      "expected_data_type": "Float32",
+      "description": "gdaldem roughness (max minus min of 3x3 window)",
+      "tolerance": {
+        "kind": "float32",
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "output": "expected/rapa_nui_64x64_int16__roughness.tif",
+      "expected_json": "expected/rapa_nui_64x64_int16__roughness.json",
+      "expected_tiff": "expected/rapa_nui_64x64_int16__roughness.tif",
+      "cols": 64,
+      "rows": 64,
+      "expected_nodata": -9999,
+      "expected_geo_transform": [
+        -109.27402777777777,
+        0.0002777777777777778,
+        0.0,
+        -27.100138888888893,
+        0.0,
+        -0.0002777777777777778
+      ],
+      "expected_epsg": 4326,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "roughness",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "ce9c5cd5187b7b0b9f11ba1d7b5f7bf158443b263d66ac211222ded81b25a4f2",
+      "expected_json_sha256": "748cef22a5b555165ef799e4e3873e4fcc310a79e906313decedbc3e9d34b742",
+      "expected_tiff_bytes": 16688
+    },
+    {
+      "id": "stone_mountain_64x64_float32__hillshade",
+      "input": "inputs/stone_mountain_64x64_float32.tif",
+      "subcommand": [
+        "dem",
+        "hillshade"
+      ],
+      "args": [],
+      "expected_data_type": "Byte",
+      "description": "gdaldem hillshade defaults: az 315, alt 45, z 1, Horn, GDAL 3.12 arithmetic",
+      "tolerance": {
+        "kind": "exact",
+        "abs": 0.0,
+        "rel": 0.0
+      },
+      "output": "expected/stone_mountain_64x64_float32__hillshade.tif",
+      "expected_json": "expected/stone_mountain_64x64_float32__hillshade.json",
+      "expected_tiff": "expected/stone_mountain_64x64_float32__hillshade.tif",
+      "cols": 64,
+      "rows": 64,
+      "expected_nodata": 0,
+      "expected_geo_transform": [
+        -84.14888888861041,
+        9.259259269220327e-05,
+        0.0,
+        33.8098148148492,
+        0.0,
+        -9.259259269220327e-05
+      ],
+      "expected_epsg": 4326,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "hillshade",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "67af05378228db465462244155f223e4472d25332812d78b8fcd3f8fb4f83155",
+      "expected_json_sha256": "a744f41fff250084436847ba9bc3943fe61b72ce6719a2472e561b86a52d3940",
+      "expected_tiff_bytes": 4394
+    },
+    {
+      "id": "stone_mountain_64x64_float32__slope",
+      "input": "inputs/stone_mountain_64x64_float32.tif",
+      "subcommand": [
+        "dem",
+        "slope"
+      ],
+      "args": [],
+      "expected_data_type": "Float32",
+      "description": "gdaldem slope in degrees, Horn, GDAL 3.12 arithmetic",
+      "tolerance": {
+        "kind": "float32",
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "output": "expected/stone_mountain_64x64_float32__slope.tif",
+      "expected_json": "expected/stone_mountain_64x64_float32__slope.json",
+      "expected_tiff": "expected/stone_mountain_64x64_float32__slope.tif",
+      "cols": 64,
+      "rows": 64,
+      "expected_nodata": -9999,
+      "expected_geo_transform": [
+        -84.14888888861041,
+        9.259259269220327e-05,
+        0.0,
+        33.8098148148492,
+        0.0,
+        -9.259259269220327e-05
+      ],
+      "expected_epsg": 4326,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "slope",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "cbc5cd7c9b118eabb87f0d240a2d3ad8ca93f373a2dda96ae9d77dacf41f4077",
+      "expected_json_sha256": "d596b66031a0136d25c0ae938a514cc48536ac4f81e1ddf77861bad2255ab107",
+      "expected_tiff_bytes": 16688
+    },
+    {
+      "id": "stone_mountain_64x64_float32__aspect",
+      "input": "inputs/stone_mountain_64x64_float32.tif",
+      "subcommand": [
+        "dem",
+        "aspect"
+      ],
+      "args": [],
+      "expected_data_type": "Float32",
+      "description": "gdaldem aspect azimuth (0=N clockwise), Horn, flat -> nodata -9999",
+      "tolerance": {
+        "kind": "float32",
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "output": "expected/stone_mountain_64x64_float32__aspect.tif",
+      "expected_json": "expected/stone_mountain_64x64_float32__aspect.json",
+      "expected_tiff": "expected/stone_mountain_64x64_float32__aspect.tif",
+      "cols": 64,
+      "rows": 64,
+      "expected_nodata": -9999,
+      "expected_geo_transform": [
+        -84.14888888861041,
+        9.259259269220327e-05,
+        0.0,
+        33.8098148148492,
+        0.0,
+        -9.259259269220327e-05
+      ],
+      "expected_epsg": 4326,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "aspect",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "5302ce2282553d3bad39785d71021b5dea4abd1486a575afb576fa6735946829",
+      "expected_json_sha256": "188cfbb982e147c1cb43dc74546d60ed62050af3fb66c6d496ffe0d9d9b2b54b",
+      "expected_tiff_bytes": 16688
+    },
+    {
+      "id": "stone_mountain_64x64_float32__tri",
+      "input": "inputs/stone_mountain_64x64_float32.tif",
+      "subcommand": [
+        "dem",
+        "TRI"
+      ],
+      "args": [],
+      "expected_data_type": "Float32",
+      "description": "gdaldem TRI Riley (sqrt of sum of squared differences)",
+      "tolerance": {
+        "kind": "float32",
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "output": "expected/stone_mountain_64x64_float32__tri.tif",
+      "expected_json": "expected/stone_mountain_64x64_float32__tri.json",
+      "expected_tiff": "expected/stone_mountain_64x64_float32__tri.tif",
+      "cols": 64,
+      "rows": 64,
+      "expected_nodata": -9999,
+      "expected_geo_transform": [
+        -84.14888888861041,
+        9.259259269220327e-05,
+        0.0,
+        33.8098148148492,
+        0.0,
+        -9.259259269220327e-05
+      ],
+      "expected_epsg": 4326,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "TRI",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "005d2eda94a78d79d716464ac6f76f46ae102c2b622075c3b9412d3a200bd3a9",
+      "expected_json_sha256": "6b70854fb78eec76c7e9f903ff3e27e8f2ceebbcee669b5d7baeeb38bf49fc29",
+      "expected_tiff_bytes": 16688
+    },
+    {
+      "id": "stone_mountain_64x64_float32__tpi",
+      "input": "inputs/stone_mountain_64x64_float32.tif",
+      "subcommand": [
+        "dem",
+        "TPI"
+      ],
+      "args": [],
+      "expected_data_type": "Float32",
+      "description": "gdaldem TPI (center minus mean of 8 neighbours)",
+      "tolerance": {
+        "kind": "float32",
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "output": "expected/stone_mountain_64x64_float32__tpi.tif",
+      "expected_json": "expected/stone_mountain_64x64_float32__tpi.json",
+      "expected_tiff": "expected/stone_mountain_64x64_float32__tpi.tif",
+      "cols": 64,
+      "rows": 64,
+      "expected_nodata": -9999,
+      "expected_geo_transform": [
+        -84.14888888861041,
+        9.259259269220327e-05,
+        0.0,
+        33.8098148148492,
+        0.0,
+        -9.259259269220327e-05
+      ],
+      "expected_epsg": 4326,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "TPI",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "3d652c3848ffa8941509da1b24eee05574893b60897823982ab8f89a546d9cbd",
+      "expected_json_sha256": "3ff4c91876bdb12908945b2ab1338bb2d5a05613efaeb14275478a900d9abe5d",
+      "expected_tiff_bytes": 16688
+    },
+    {
+      "id": "stone_mountain_64x64_float32__roughness",
+      "input": "inputs/stone_mountain_64x64_float32.tif",
+      "subcommand": [
+        "dem",
+        "roughness"
+      ],
+      "args": [],
+      "expected_data_type": "Float32",
+      "description": "gdaldem roughness (max minus min of 3x3 window)",
+      "tolerance": {
+        "kind": "float32",
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "output": "expected/stone_mountain_64x64_float32__roughness.tif",
+      "expected_json": "expected/stone_mountain_64x64_float32__roughness.json",
+      "expected_tiff": "expected/stone_mountain_64x64_float32__roughness.tif",
+      "cols": 64,
+      "rows": 64,
+      "expected_nodata": -9999,
+      "expected_geo_transform": [
+        -84.14888888861041,
+        9.259259269220327e-05,
+        0.0,
+        33.8098148148492,
+        0.0,
+        -9.259259269220327e-05
+      ],
+      "expected_epsg": 4326,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "roughness",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "1950bee10c59a04cedd61ac72048408c5655190798f3039877424b87fd8a81cd",
+      "expected_json_sha256": "0d3b139fa2248c1761beab2a2818d022054be3ae7ced5b4c6864d06f2f544b37",
+      "expected_tiff_bytes": 16688
+    },
+    {
+      "id": "synthetic_nodata_32x32_int16__hillshade",
+      "input": "inputs/synthetic_nodata_32x32_int16.tif",
+      "subcommand": [
+        "dem",
+        "hillshade"
+      ],
+      "args": [],
+      "expected_data_type": "Byte",
+      "description": "gdaldem hillshade defaults: az 315, alt 45, z 1, Horn, GDAL 3.12 arithmetic",
+      "tolerance": {
+        "kind": "exact",
+        "abs": 0.0,
+        "rel": 0.0
+      },
+      "output": "expected/synthetic_nodata_32x32_int16__hillshade.tif",
+      "expected_json": "expected/synthetic_nodata_32x32_int16__hillshade.json",
+      "expected_tiff": "expected/synthetic_nodata_32x32_int16__hillshade.tif",
+      "cols": 32,
+      "rows": 32,
+      "expected_nodata": 0,
+      "expected_geo_transform": [
+        -110.0,
+        0.0005,
+        0.0,
+        38.0,
+        0.0,
+        -0.0005
+      ],
+      "expected_epsg": 4326,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "hillshade",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "51158e5c603d152b675f099ba0bb28db639383332897a10a10d961962c58adcc",
+      "expected_json_sha256": "0164fc34b197fe543ada04ee6d0f44c877ce5d4dba9f4efef79c2b3076aa57cf",
+      "expected_tiff_bytes": 1322
+    },
+    {
+      "id": "synthetic_nodata_32x32_int16__slope",
+      "input": "inputs/synthetic_nodata_32x32_int16.tif",
+      "subcommand": [
+        "dem",
+        "slope"
+      ],
+      "args": [],
+      "expected_data_type": "Float32",
+      "description": "gdaldem slope in degrees, Horn, GDAL 3.12 arithmetic",
+      "tolerance": {
+        "kind": "float32",
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "output": "expected/synthetic_nodata_32x32_int16__slope.tif",
+      "expected_json": "expected/synthetic_nodata_32x32_int16__slope.json",
+      "expected_tiff": "expected/synthetic_nodata_32x32_int16__slope.tif",
+      "cols": 32,
+      "rows": 32,
+      "expected_nodata": -9999,
+      "expected_geo_transform": [
+        -110.0,
+        0.0005,
+        0.0,
+        38.0,
+        0.0,
+        -0.0005
+      ],
+      "expected_epsg": 4326,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "slope",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "1e3663a4def98e18858bd80e0827861e2e041cc1520c35923d6daf500d73e4f5",
+      "expected_json_sha256": "55166cdae750d3f752206f226efdcee5001052e81caed859f2aa6380c7966f1d",
+      "expected_tiff_bytes": 4400
+    },
+    {
+      "id": "synthetic_nodata_32x32_int16__aspect",
+      "input": "inputs/synthetic_nodata_32x32_int16.tif",
+      "subcommand": [
+        "dem",
+        "aspect"
+      ],
+      "args": [],
+      "expected_data_type": "Float32",
+      "description": "gdaldem aspect azimuth (0=N clockwise), Horn, flat -> nodata -9999",
+      "tolerance": {
+        "kind": "float32",
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "output": "expected/synthetic_nodata_32x32_int16__aspect.tif",
+      "expected_json": "expected/synthetic_nodata_32x32_int16__aspect.json",
+      "expected_tiff": "expected/synthetic_nodata_32x32_int16__aspect.tif",
+      "cols": 32,
+      "rows": 32,
+      "expected_nodata": -9999,
+      "expected_geo_transform": [
+        -110.0,
+        0.0005,
+        0.0,
+        38.0,
+        0.0,
+        -0.0005
+      ],
+      "expected_epsg": 4326,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "aspect",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "39572525a18d8fce20bdc6bddca9ff2272ac45e44e8ce7987cb7ed519e3b99e5",
+      "expected_json_sha256": "e43fb17eb21250d2ac466555abc7216b167d2fc24809a45787a0127a869f51fb",
+      "expected_tiff_bytes": 4400
+    },
+    {
+      "id": "synthetic_nodata_32x32_int16__tri",
+      "input": "inputs/synthetic_nodata_32x32_int16.tif",
+      "subcommand": [
+        "dem",
+        "TRI"
+      ],
+      "args": [],
+      "expected_data_type": "Float32",
+      "description": "gdaldem TRI Riley (sqrt of sum of squared differences)",
+      "tolerance": {
+        "kind": "float32",
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "output": "expected/synthetic_nodata_32x32_int16__tri.tif",
+      "expected_json": "expected/synthetic_nodata_32x32_int16__tri.json",
+      "expected_tiff": "expected/synthetic_nodata_32x32_int16__tri.tif",
+      "cols": 32,
+      "rows": 32,
+      "expected_nodata": -9999,
+      "expected_geo_transform": [
+        -110.0,
+        0.0005,
+        0.0,
+        38.0,
+        0.0,
+        -0.0005
+      ],
+      "expected_epsg": 4326,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "TRI",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "c06ac1234b6243ff03c0299b7f34644cbd92b48574e88f26b6629304bd2ca480",
+      "expected_json_sha256": "8a3932ba77f63588d31172b6c832db5ed612af047d49348db0fef4b58954fbee",
+      "expected_tiff_bytes": 4400
+    },
+    {
+      "id": "synthetic_nodata_32x32_int16__tpi",
+      "input": "inputs/synthetic_nodata_32x32_int16.tif",
+      "subcommand": [
+        "dem",
+        "TPI"
+      ],
+      "args": [],
+      "expected_data_type": "Float32",
+      "description": "gdaldem TPI (center minus mean of 8 neighbours)",
+      "tolerance": {
+        "kind": "float32",
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "output": "expected/synthetic_nodata_32x32_int16__tpi.tif",
+      "expected_json": "expected/synthetic_nodata_32x32_int16__tpi.json",
+      "expected_tiff": "expected/synthetic_nodata_32x32_int16__tpi.tif",
+      "cols": 32,
+      "rows": 32,
+      "expected_nodata": -9999,
+      "expected_geo_transform": [
+        -110.0,
+        0.0005,
+        0.0,
+        38.0,
+        0.0,
+        -0.0005
+      ],
+      "expected_epsg": 4326,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "TPI",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "740b58f83c5f3fb029bcff4f0b64ead92ad0bb41e9395686911bbbeb966c5f2c",
+      "expected_json_sha256": "7d4077d468e6fa8d19efe682069b1d1d9feb9ddfad23451664277a9ce495d4d8",
+      "expected_tiff_bytes": 4400
+    },
+    {
+      "id": "synthetic_nodata_32x32_int16__roughness",
+      "input": "inputs/synthetic_nodata_32x32_int16.tif",
+      "subcommand": [
+        "dem",
+        "roughness"
+      ],
+      "args": [],
+      "expected_data_type": "Float32",
+      "description": "gdaldem roughness (max minus min of 3x3 window)",
+      "tolerance": {
+        "kind": "float32",
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "output": "expected/synthetic_nodata_32x32_int16__roughness.tif",
+      "expected_json": "expected/synthetic_nodata_32x32_int16__roughness.json",
+      "expected_tiff": "expected/synthetic_nodata_32x32_int16__roughness.tif",
+      "cols": 32,
+      "rows": 32,
+      "expected_nodata": -9999,
+      "expected_geo_transform": [
+        -110.0,
+        0.0005,
+        0.0,
+        38.0,
+        0.0,
+        -0.0005
+      ],
+      "expected_epsg": 4326,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "roughness",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "30cfe92fc69610664cb644fbe46d3cf97fa2cadfd4a27677b29f20fb497927e4",
+      "expected_json_sha256": "376521eb641de5bffbc2416a306ab5b0eb30b9eacbfd69a4d3191dc0c4330964",
+      "expected_tiff_bytes": 4400
+    },
+    {
+      "id": "synthetic_ridge_valley_48x48_float32__hillshade",
+      "input": "inputs/synthetic_ridge_valley_48x48_float32.tif",
+      "subcommand": [
+        "dem",
+        "hillshade"
+      ],
+      "args": [],
+      "expected_data_type": "Byte",
+      "description": "gdaldem hillshade defaults: az 315, alt 45, z 1, Horn, GDAL 3.12 arithmetic",
+      "tolerance": {
+        "kind": "exact",
+        "abs": 0.0,
+        "rel": 0.0
+      },
+      "output": "expected/synthetic_ridge_valley_48x48_float32__hillshade.tif",
+      "expected_json": "expected/synthetic_ridge_valley_48x48_float32__hillshade.json",
+      "expected_tiff": "expected/synthetic_ridge_valley_48x48_float32__hillshade.tif",
+      "cols": 48,
+      "rows": 48,
+      "expected_nodata": 0,
+      "expected_geo_transform": [
+        -105.5,
+        0.0005,
+        0.0,
+        40.0,
+        0.0,
+        -0.0005
+      ],
+      "expected_epsg": 4326,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "hillshade",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "91db0c8133ca0052b1880615ea4e9d66b5e9a200a7cc2f4ed608b5969019d348",
+      "expected_json_sha256": "a0db96d8c2e6705d8ff0d09daa9ca16a2ff70e83592705f3a5851698dc8d1c0e",
+      "expected_tiff_bytes": 2602
+    },
+    {
+      "id": "synthetic_ridge_valley_48x48_float32__slope",
+      "input": "inputs/synthetic_ridge_valley_48x48_float32.tif",
+      "subcommand": [
+        "dem",
+        "slope"
+      ],
+      "args": [],
+      "expected_data_type": "Float32",
+      "description": "gdaldem slope in degrees, Horn, GDAL 3.12 arithmetic",
+      "tolerance": {
+        "kind": "float32",
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "output": "expected/synthetic_ridge_valley_48x48_float32__slope.tif",
+      "expected_json": "expected/synthetic_ridge_valley_48x48_float32__slope.json",
+      "expected_tiff": "expected/synthetic_ridge_valley_48x48_float32__slope.tif",
+      "cols": 48,
+      "rows": 48,
+      "expected_nodata": -9999,
+      "expected_geo_transform": [
+        -105.5,
+        0.0005,
+        0.0,
+        40.0,
+        0.0,
+        -0.0005
+      ],
+      "expected_epsg": 4326,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "slope",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "bf9ce4471a152532f436799493b945484e1ffa76f7ba659947ac816d6af7b5be",
+      "expected_json_sha256": "09fd07ddb4f095a9d7e373f17359958b3c2d03e2b5b9908330c38ebcef0997e7",
+      "expected_tiff_bytes": 9520
+    },
+    {
+      "id": "synthetic_ridge_valley_48x48_float32__aspect",
+      "input": "inputs/synthetic_ridge_valley_48x48_float32.tif",
+      "subcommand": [
+        "dem",
+        "aspect"
+      ],
+      "args": [],
+      "expected_data_type": "Float32",
+      "description": "gdaldem aspect azimuth (0=N clockwise), Horn, flat -> nodata -9999",
+      "tolerance": {
+        "kind": "float32",
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "output": "expected/synthetic_ridge_valley_48x48_float32__aspect.tif",
+      "expected_json": "expected/synthetic_ridge_valley_48x48_float32__aspect.json",
+      "expected_tiff": "expected/synthetic_ridge_valley_48x48_float32__aspect.tif",
+      "cols": 48,
+      "rows": 48,
+      "expected_nodata": -9999,
+      "expected_geo_transform": [
+        -105.5,
+        0.0005,
+        0.0,
+        40.0,
+        0.0,
+        -0.0005
+      ],
+      "expected_epsg": 4326,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "aspect",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "dd17571c2dc47c1e6cd3c4eeddea8fe3c138fe8ad7df584f54b0d424329a5d7d",
+      "expected_json_sha256": "9215682773f8033b7fc96f140ac8998da1adcb044513927da578f5a47a5c7bdc",
+      "expected_tiff_bytes": 9520
+    },
+    {
+      "id": "synthetic_ridge_valley_48x48_float32__tri",
+      "input": "inputs/synthetic_ridge_valley_48x48_float32.tif",
+      "subcommand": [
+        "dem",
+        "TRI"
+      ],
+      "args": [],
+      "expected_data_type": "Float32",
+      "description": "gdaldem TRI Riley (sqrt of sum of squared differences)",
+      "tolerance": {
+        "kind": "float32",
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "output": "expected/synthetic_ridge_valley_48x48_float32__tri.tif",
+      "expected_json": "expected/synthetic_ridge_valley_48x48_float32__tri.json",
+      "expected_tiff": "expected/synthetic_ridge_valley_48x48_float32__tri.tif",
+      "cols": 48,
+      "rows": 48,
+      "expected_nodata": -9999,
+      "expected_geo_transform": [
+        -105.5,
+        0.0005,
+        0.0,
+        40.0,
+        0.0,
+        -0.0005
+      ],
+      "expected_epsg": 4326,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "TRI",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "b0ed5d16205df861522534c78e9b29011940364cd8388d52a2fb2cc7ed97ab06",
+      "expected_json_sha256": "cd13a691cbc1ffb0150c8556c270a9ed6ccba42033e8ffba4836e9465c5c3346",
+      "expected_tiff_bytes": 9520
+    },
+    {
+      "id": "synthetic_ridge_valley_48x48_float32__tpi",
+      "input": "inputs/synthetic_ridge_valley_48x48_float32.tif",
+      "subcommand": [
+        "dem",
+        "TPI"
+      ],
+      "args": [],
+      "expected_data_type": "Float32",
+      "description": "gdaldem TPI (center minus mean of 8 neighbours)",
+      "tolerance": {
+        "kind": "float32",
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "output": "expected/synthetic_ridge_valley_48x48_float32__tpi.tif",
+      "expected_json": "expected/synthetic_ridge_valley_48x48_float32__tpi.json",
+      "expected_tiff": "expected/synthetic_ridge_valley_48x48_float32__tpi.tif",
+      "cols": 48,
+      "rows": 48,
+      "expected_nodata": -9999,
+      "expected_geo_transform": [
+        -105.5,
+        0.0005,
+        0.0,
+        40.0,
+        0.0,
+        -0.0005
+      ],
+      "expected_epsg": 4326,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "TPI",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "2f0ff88899a96d9eed837572b7020670abe8d8761e60f3135f2ac46bc21324ad",
+      "expected_json_sha256": "6c08be5b630fda640a65b9619f770ff9fe68a2abf0b0e82565cba1130c9a32d5",
+      "expected_tiff_bytes": 9520
+    },
+    {
+      "id": "synthetic_ridge_valley_48x48_float32__roughness",
+      "input": "inputs/synthetic_ridge_valley_48x48_float32.tif",
+      "subcommand": [
+        "dem",
+        "roughness"
+      ],
+      "args": [],
+      "expected_data_type": "Float32",
+      "description": "gdaldem roughness (max minus min of 3x3 window)",
+      "tolerance": {
+        "kind": "float32",
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "output": "expected/synthetic_ridge_valley_48x48_float32__roughness.tif",
+      "expected_json": "expected/synthetic_ridge_valley_48x48_float32__roughness.json",
+      "expected_tiff": "expected/synthetic_ridge_valley_48x48_float32__roughness.tif",
+      "cols": 48,
+      "rows": 48,
+      "expected_nodata": -9999,
+      "expected_geo_transform": [
+        -105.5,
+        0.0005,
+        0.0,
+        40.0,
+        0.0,
+        -0.0005
+      ],
+      "expected_epsg": 4326,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "roughness",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "50b63d0074713ac618c7bcd2d42bebea34a701e5d937699048884e24e149e248",
+      "expected_json_sha256": "3a78f28fd9271b1a0a9f1da978a00e1c81fe6b449aa248e2fd3408c50ecf3e67",
+      "expected_tiff_bytes": 9520
+    },
+    {
+      "id": "synthetic_nodata_32x32_int16__hillshade_compute_edges",
+      "input": "inputs/synthetic_nodata_32x32_int16.tif",
+      "subcommand": [
+        "dem",
+        "hillshade"
+      ],
+      "args": [
+        "--compute-edges"
+      ],
+      "expected_data_type": "Byte",
+      "description": "hillshade defaults with --compute-edges (edges and nodata neighbourhoods computed)",
+      "tolerance": {
+        "kind": "exact",
+        "abs": 0.0,
+        "rel": 0.0
+      },
+      "output": "expected/synthetic_nodata_32x32_int16__hillshade_compute_edges.tif",
+      "expected_json": "expected/synthetic_nodata_32x32_int16__hillshade_compute_edges.json",
+      "expected_tiff": "expected/synthetic_nodata_32x32_int16__hillshade_compute_edges.tif",
+      "cols": 32,
+      "rows": 32,
+      "expected_nodata": 0,
+      "expected_geo_transform": [
+        -110.0,
+        0.0005,
+        0.0,
+        38.0,
+        0.0,
+        -0.0005
+      ],
+      "expected_epsg": 4326,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "hillshade",
+        "--compute-edges",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "ee5f7e4a912d14caa09af0c7a5f9e96bda9b5e2041985b88f50dcaa4e30db669",
+      "expected_json_sha256": "ac2f30cf46deeb3d13baffa2ce5531d3fe8bc5b317345350dc5cfea645d6007f",
+      "expected_tiff_bytes": 1322
+    },
+    {
+      "id": "synthetic_nodata_32x32_int16__slope_compute_edges",
+      "input": "inputs/synthetic_nodata_32x32_int16.tif",
+      "subcommand": [
+        "dem",
+        "slope"
+      ],
+      "args": [
+        "--compute-edges"
+      ],
+      "expected_data_type": "Float32",
+      "description": "slope degrees with --compute-edges",
+      "tolerance": {
+        "kind": "float32",
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "output": "expected/synthetic_nodata_32x32_int16__slope_compute_edges.tif",
+      "expected_json": "expected/synthetic_nodata_32x32_int16__slope_compute_edges.json",
+      "expected_tiff": "expected/synthetic_nodata_32x32_int16__slope_compute_edges.tif",
+      "cols": 32,
+      "rows": 32,
+      "expected_nodata": -9999,
+      "expected_geo_transform": [
+        -110.0,
+        0.0005,
+        0.0,
+        38.0,
+        0.0,
+        -0.0005
+      ],
+      "expected_epsg": 4326,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "slope",
+        "--compute-edges",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "885ee09ba723da54af8c51a4d18715091bd841b2e60eb8700fd3816104fd660d",
+      "expected_json_sha256": "f25f03efec0e680f222966fd91924550cc30460f9f1880ce5c2deb8fc09c3793",
+      "expected_tiff_bytes": 4400
+    },
+    {
+      "id": "synthetic_ridge_valley_48x48_float32__hillshade_az270_alt30",
+      "input": "inputs/synthetic_ridge_valley_48x48_float32.tif",
+      "subcommand": [
+        "dem",
+        "hillshade"
+      ],
+      "args": [
+        "--az",
+        "270",
+        "--alt",
+        "30"
+      ],
+      "expected_data_type": "Byte",
+      "description": "hillshade with explicit --az 270 --alt 30",
+      "tolerance": {
+        "kind": "exact",
+        "abs": 0.0,
+        "rel": 0.0
+      },
+      "output": "expected/synthetic_ridge_valley_48x48_float32__hillshade_az270_alt30.tif",
+      "expected_json": "expected/synthetic_ridge_valley_48x48_float32__hillshade_az270_alt30.json",
+      "expected_tiff": "expected/synthetic_ridge_valley_48x48_float32__hillshade_az270_alt30.tif",
+      "cols": 48,
+      "rows": 48,
+      "expected_nodata": 0,
+      "expected_geo_transform": [
+        -105.5,
+        0.0005,
+        0.0,
+        40.0,
+        0.0,
+        -0.0005
+      ],
+      "expected_epsg": 4326,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "hillshade",
+        "--az",
+        "270",
+        "--alt",
+        "30",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "7e7a796d215505129f01f67eee0917094c89f9c586ac3ee3e3ad834a49e0ebb5",
+      "expected_json_sha256": "19935154dbeeaa2856e19d70cb13f24ac796936e30940a0699dadfe774dac224",
+      "expected_tiff_bytes": 2602
+    },
+    {
+      "id": "synthetic_ridge_valley_48x48_float32__slope_percent",
+      "input": "inputs/synthetic_ridge_valley_48x48_float32.tif",
+      "subcommand": [
+        "dem",
+        "slope"
+      ],
+      "args": [
+        "-p"
+      ],
+      "expected_data_type": "Float32",
+      "description": "slope as percent rather than degrees (-p)",
+      "tolerance": {
+        "kind": "float32",
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "output": "expected/synthetic_ridge_valley_48x48_float32__slope_percent.tif",
+      "expected_json": "expected/synthetic_ridge_valley_48x48_float32__slope_percent.json",
+      "expected_tiff": "expected/synthetic_ridge_valley_48x48_float32__slope_percent.tif",
+      "cols": 48,
+      "rows": 48,
+      "expected_nodata": -9999,
+      "expected_geo_transform": [
+        -105.5,
+        0.0005,
+        0.0,
+        40.0,
+        0.0,
+        -0.0005
+      ],
+      "expected_epsg": 4326,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "slope",
+        "-p",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "0c9e245fe9d555b8523bdf111e49eeac1dc14b16f364e672dcc02ba20466d169",
+      "expected_json_sha256": "16bc94bd90c49348dac23d84b534dff18c056655bac46fd179b9c48d684d3c18",
+      "expected_tiff_bytes": 9520
+    },
+    {
+      "id": "synthetic_ridge_valley_48x48_float32__aspect_zero_for_flat",
+      "input": "inputs/synthetic_ridge_valley_48x48_float32.tif",
+      "subcommand": [
+        "dem",
+        "aspect"
+      ],
+      "args": [
+        "--zero-for-flat"
+      ],
+      "expected_data_type": "Float32",
+      "description": "aspect with --zero-for-flat: flat cells 0, no nodata value",
+      "tolerance": {
+        "kind": "float32",
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "output": "expected/synthetic_ridge_valley_48x48_float32__aspect_zero_for_flat.tif",
+      "expected_json": "expected/synthetic_ridge_valley_48x48_float32__aspect_zero_for_flat.json",
+      "expected_tiff": "expected/synthetic_ridge_valley_48x48_float32__aspect_zero_for_flat.tif",
+      "cols": 48,
+      "rows": 48,
+      "expected_nodata": null,
+      "expected_geo_transform": [
+        -105.5,
+        0.0005,
+        0.0,
+        40.0,
+        0.0,
+        -0.0005
+      ],
+      "expected_epsg": 4326,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "aspect",
+        "--zero-for-flat",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "93951e37343ab94091e76ad55a961e45b0e27b0c4120024141a9f2d18574190b",
+      "expected_json_sha256": "cb7ba10cf346720d69ca538165710449b1153f1df31b588886be64a351b31073",
+      "expected_tiff_bytes": 9502
+    },
+    {
+      "id": "synthetic_ridge_valley_48x48_float32__aspect_trigonometric",
+      "input": "inputs/synthetic_ridge_valley_48x48_float32.tif",
+      "subcommand": [
+        "dem",
+        "aspect"
+      ],
+      "args": [
+        "--trigonometric"
+      ],
+      "expected_data_type": "Float32",
+      "description": "aspect as trigonometric angle (counterclockwise from east)",
+      "tolerance": {
+        "kind": "float32",
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "output": "expected/synthetic_ridge_valley_48x48_float32__aspect_trigonometric.tif",
+      "expected_json": "expected/synthetic_ridge_valley_48x48_float32__aspect_trigonometric.json",
+      "expected_tiff": "expected/synthetic_ridge_valley_48x48_float32__aspect_trigonometric.tif",
+      "cols": 48,
+      "rows": 48,
+      "expected_nodata": -9999,
+      "expected_geo_transform": [
+        -105.5,
+        0.0005,
+        0.0,
+        40.0,
+        0.0,
+        -0.0005
+      ],
+      "expected_epsg": 4326,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "aspect",
+        "--trigonometric",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "b757af5c24b81c03b339d4bdacee451e6c6aec01521aced0bbdd245f134109d9",
+      "expected_json_sha256": "fe0a329800121389cdb12e26b0d0e8f02970e113569d5fd90727ce66ee158526",
+      "expected_tiff_bytes": 9520
+    },
+    {
+      "id": "synthetic_ridge_valley_48x48_float32__tri_wilson",
+      "input": "inputs/synthetic_ridge_valley_48x48_float32.tif",
+      "subcommand": [
+        "dem",
+        "TRI"
+      ],
+      "args": [
+        "--alg",
+        "Wilson"
+      ],
+      "expected_data_type": "Float32",
+      "description": "TRI Wilson algorithm (mean absolute difference)",
+      "tolerance": {
+        "kind": "float32",
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "output": "expected/synthetic_ridge_valley_48x48_float32__tri_wilson.tif",
+      "expected_json": "expected/synthetic_ridge_valley_48x48_float32__tri_wilson.json",
+      "expected_tiff": "expected/synthetic_ridge_valley_48x48_float32__tri_wilson.tif",
+      "cols": 48,
+      "rows": 48,
+      "expected_nodata": -9999,
+      "expected_geo_transform": [
+        -105.5,
+        0.0005,
+        0.0,
+        40.0,
+        0.0,
+        -0.0005
+      ],
+      "expected_epsg": 4326,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "TRI",
+        "--alg",
+        "Wilson",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "93a0de3ae9c9ee9edf78628b18704f9914b44a6876c7785c0bed9851cda8a868",
+      "expected_json_sha256": "a586d7b92116e1939efd91dbdd29f6725fa0696fcb3aa22659c8b2ff81152e57",
+      "expected_tiff_bytes": 9520
+    },
+    {
+      "id": "utm_flat_16x16_int16__aspect",
+      "input": "inputs/utm_flat_16x16_int16.tif",
+      "subcommand": [
+        "dem",
+        "aspect"
+      ],
+      "args": [],
+      "expected_data_type": "Float32",
+      "description": "aspect of a flat raster without --zero-for-flat: all nodata -9999",
+      "tolerance": {
+        "kind": "float32",
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "output": "expected/utm_flat_16x16_int16__aspect.tif",
+      "expected_json": "expected/utm_flat_16x16_int16__aspect.json",
+      "expected_tiff": "expected/utm_flat_16x16_int16__aspect.tif",
+      "cols": 16,
+      "rows": 16,
+      "expected_nodata": -9999,
+      "expected_geo_transform": [
+        500000.0,
+        10.0,
+        0.0,
+        4000160.0,
+        0.0,
+        -10.0
+      ],
+      "expected_epsg": 32617,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "aspect",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "001b1a23d3025918427d0ad8b95b60c419a3144409c8e18d7df380d0e256bacc",
+      "expected_json_sha256": "29a7233c3349881e19fdc0d012d6ec0e2047e9729398caf5f42658de381feaf0",
+      "expected_tiff_bytes": 1328
+    },
+    {
+      "id": "utm_flat_16x16_int16__aspect_zero_for_flat",
+      "input": "inputs/utm_flat_16x16_int16.tif",
+      "subcommand": [
+        "dem",
+        "aspect"
+      ],
+      "args": [
+        "--zero-for-flat"
+      ],
+      "expected_data_type": "Float32",
+      "description": "aspect of a flat raster with --zero-for-flat: all 0, nodata null",
+      "tolerance": {
+        "kind": "float32",
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "output": "expected/utm_flat_16x16_int16__aspect_zero_for_flat.tif",
+      "expected_json": "expected/utm_flat_16x16_int16__aspect_zero_for_flat.json",
+      "expected_tiff": "expected/utm_flat_16x16_int16__aspect_zero_for_flat.tif",
+      "cols": 16,
+      "rows": 16,
+      "expected_nodata": null,
+      "expected_geo_transform": [
+        500000.0,
+        10.0,
+        0.0,
+        4000160.0,
+        0.0,
+        -10.0
+      ],
+      "expected_epsg": 32617,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "aspect",
+        "--zero-for-flat",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "8fd92b605bcf080e954015183853376795c1d81db2861f09eb3189148869acae",
+      "expected_json_sha256": "062dbe701678f75706b93b1fda231c56ad53a018d47e33e73646c4ac70b5ec07",
+      "expected_tiff_bytes": 1310
+    },
+    {
+      "id": "utm_flat_16x16_int16__slope",
+      "input": "inputs/utm_flat_16x16_int16.tif",
+      "subcommand": [
+        "dem",
+        "slope"
+      ],
+      "args": [],
+      "expected_data_type": "Float32",
+      "description": "slope of a flat raster: all 0",
+      "tolerance": {
+        "kind": "float32",
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "output": "expected/utm_flat_16x16_int16__slope.tif",
+      "expected_json": "expected/utm_flat_16x16_int16__slope.json",
+      "expected_tiff": "expected/utm_flat_16x16_int16__slope.tif",
+      "cols": 16,
+      "rows": 16,
+      "expected_nodata": -9999,
+      "expected_geo_transform": [
+        500000.0,
+        10.0,
+        0.0,
+        4000160.0,
+        0.0,
+        -10.0
+      ],
+      "expected_epsg": 32617,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "slope",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "f340488b40e0db6e3fd1e3bdf9fe7f24225c09e1637a8b640ff0b54480c3da4d",
+      "expected_json_sha256": "59088b4caf5deb491780093c49a3cf20cbad0ad89d289e1eb541160a283f66cd",
+      "expected_tiff_bytes": 1328
+    },
+    {
+      "id": "utm_flat_16x16_int16__hillshade",
+      "input": "inputs/utm_flat_16x16_int16.tif",
+      "subcommand": [
+        "dem",
+        "hillshade"
+      ],
+      "args": [],
+      "expected_data_type": "Byte",
+      "description": "hillshade of a flat raster",
+      "tolerance": {
+        "kind": "exact",
+        "abs": 0.0,
+        "rel": 0.0
+      },
+      "output": "expected/utm_flat_16x16_int16__hillshade.tif",
+      "expected_json": "expected/utm_flat_16x16_int16__hillshade.json",
+      "expected_tiff": "expected/utm_flat_16x16_int16__hillshade.tif",
+      "cols": 16,
+      "rows": 16,
+      "expected_nodata": 0,
+      "expected_geo_transform": [
+        500000.0,
+        10.0,
+        0.0,
+        4000160.0,
+        0.0,
+        -10.0
+      ],
+      "expected_epsg": 32617,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "hillshade",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "c059beb8712ab15413f73067d968804e55866e9afee7374ab7f789e0801208db",
+      "expected_json_sha256": "3855f1d96c97be0ad4cd47497de8222e264d99817188d85735095c91e2feb948",
+      "expected_tiff_bytes": 554
+    },
+    {
+      "id": "utm_flat_16x16_int16__viewshed_normal",
+      "input": "inputs/utm_flat_16x16_int16.tif",
+      "subcommand": [
+        "viewshed"
+      ],
+      "args": [
+        "--ox",
+        "500075",
+        "--oy",
+        "4000085",
+        "--oz",
+        "2",
+        "--tz",
+        "0",
+        "--md",
+        "0",
+        "--om",
+        "NORMAL"
+      ],
+      "expected_data_type": "Byte",
+      "description": "NORMAL viewshed of a flat DEM: all 255 visible",
+      "tolerance": {
+        "kind": "exact",
+        "abs": 0.0,
+        "rel": 0.0
+      },
+      "output": "expected/utm_flat_16x16_int16__viewshed_normal.tif",
+      "expected_json": "expected/utm_flat_16x16_int16__viewshed_normal.json",
+      "expected_tiff": "expected/utm_flat_16x16_int16__viewshed_normal.tif",
+      "cols": 16,
+      "rows": 16,
+      "expected_nodata": null,
+      "expected_geo_transform": [
+        500000.0,
+        10.0,
+        0.0,
+        4000160.0,
+        0.0,
+        -10.0
+      ],
+      "expected_epsg": 32617,
+      "terrio_command": [
+        "terrio",
+        "viewshed",
+        "--ox",
+        "500075",
+        "--oy",
+        "4000085",
+        "--oz",
+        "2",
+        "--tz",
+        "0",
+        "--md",
+        "0",
+        "--om",
+        "NORMAL",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "6facc36ac39c1a8130f55c121e7dea62dae38df22ebea880d7bb0e0278f7084d",
+      "expected_json_sha256": "f9b6873f771f4880d5e6f85fd080441a41b774db56ab71a340ec13f1479cb66b",
+      "expected_tiff_bytes": 542
+    },
+    {
+      "id": "utm_obstacle_32x32_int16__hillshade",
+      "input": "inputs/utm_obstacle_32x32_int16.tif",
+      "subcommand": [
+        "dem",
+        "hillshade"
+      ],
+      "args": [],
+      "expected_data_type": "Byte",
+      "description": "hillshade of projected DEM using metre CRS scale (xscale=yscale=1)",
+      "tolerance": {
+        "kind": "exact",
+        "abs": 0.0,
+        "rel": 0.0
+      },
+      "output": "expected/utm_obstacle_32x32_int16__hillshade.tif",
+      "expected_json": "expected/utm_obstacle_32x32_int16__hillshade.json",
+      "expected_tiff": "expected/utm_obstacle_32x32_int16__hillshade.tif",
+      "cols": 32,
+      "rows": 32,
+      "expected_nodata": 0,
+      "expected_geo_transform": [
+        500000.0,
+        10.0,
+        0.0,
+        4000320.0,
+        0.0,
+        -10.0
+      ],
+      "expected_epsg": 32617,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "hillshade",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "df8b2fba46656797556ec5cf00b6408293b4dce7426098055859de4298427b93",
+      "expected_json_sha256": "33bd6d7b3ed3cc89b982cd3fbdaf32897e8e0116ccef905c17cf3e1b2af64a23",
+      "expected_tiff_bytes": 1322
+    },
+    {
+      "id": "utm_obstacle_32x32_int16__slope",
+      "input": "inputs/utm_obstacle_32x32_int16.tif",
+      "subcommand": [
+        "dem",
+        "slope"
+      ],
+      "args": [],
+      "expected_data_type": "Float32",
+      "description": "slope of projected DEM using metre CRS scale",
+      "tolerance": {
+        "kind": "float32",
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "output": "expected/utm_obstacle_32x32_int16__slope.tif",
+      "expected_json": "expected/utm_obstacle_32x32_int16__slope.json",
+      "expected_tiff": "expected/utm_obstacle_32x32_int16__slope.tif",
+      "cols": 32,
+      "rows": 32,
+      "expected_nodata": -9999,
+      "expected_geo_transform": [
+        500000.0,
+        10.0,
+        0.0,
+        4000320.0,
+        0.0,
+        -10.0
+      ],
+      "expected_epsg": 32617,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "slope",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "eb9b2b65afb87d4f14191d95c54fed065bf31fec8081a807c47da16b4a724d95",
+      "expected_json_sha256": "b9ad14135cc7b1eb467a11f9dd369a58951195e35bc82f86598785aeecab5bdf",
+      "expected_tiff_bytes": 4400
+    },
+    {
+      "id": "utm_obstacle_32x32_int16__aspect",
+      "input": "inputs/utm_obstacle_32x32_int16.tif",
+      "subcommand": [
+        "dem",
+        "aspect"
+      ],
+      "args": [],
+      "expected_data_type": "Float32",
+      "description": "aspect of projected DEM",
+      "tolerance": {
+        "kind": "float32",
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "output": "expected/utm_obstacle_32x32_int16__aspect.tif",
+      "expected_json": "expected/utm_obstacle_32x32_int16__aspect.json",
+      "expected_tiff": "expected/utm_obstacle_32x32_int16__aspect.tif",
+      "cols": 32,
+      "rows": 32,
+      "expected_nodata": -9999,
+      "expected_geo_transform": [
+        500000.0,
+        10.0,
+        0.0,
+        4000320.0,
+        0.0,
+        -10.0
+      ],
+      "expected_epsg": 32617,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "aspect",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "8f6013dcda6dfbdc155340c4dd1fcc02e19b3e51ac1eb8bf36c357272330d234",
+      "expected_json_sha256": "b3d8a9d59bf872044403809a03393d7bb36b5e492101e1ac4692494a1d24a880",
+      "expected_tiff_bytes": 4400
+    },
+    {
+      "id": "utm_obstacle_32x32_int16__viewshed_normal",
+      "input": "inputs/utm_obstacle_32x32_int16.tif",
+      "subcommand": [
+        "viewshed"
+      ],
+      "args": [
+        "--ox",
+        "500045",
+        "--oy",
+        "4000155",
+        "--oz",
+        "2",
+        "--tz",
+        "0",
+        "--md",
+        "0",
+        "--om",
+        "NORMAL"
+      ],
+      "expected_data_type": "Byte",
+      "description": "NORMAL viewshed, observer 2 m above DEM at pixel (4,16), wall shadow + pass",
+      "tolerance": {
+        "kind": "exact",
+        "abs": 0.0,
+        "rel": 0.0
+      },
+      "output": "expected/utm_obstacle_32x32_int16__viewshed_normal.tif",
+      "expected_json": "expected/utm_obstacle_32x32_int16__viewshed_normal.json",
+      "expected_tiff": "expected/utm_obstacle_32x32_int16__viewshed_normal.tif",
+      "cols": 32,
+      "rows": 32,
+      "expected_nodata": null,
+      "expected_geo_transform": [
+        500000.0,
+        10.0,
+        0.0,
+        4000320.0,
+        0.0,
+        -10.0
+      ],
+      "expected_epsg": 32617,
+      "terrio_command": [
+        "terrio",
+        "viewshed",
+        "--ox",
+        "500045",
+        "--oy",
+        "4000155",
+        "--oz",
+        "2",
+        "--tz",
+        "0",
+        "--md",
+        "0",
+        "--om",
+        "NORMAL",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "caf6cfbddbbe2e3dcebb9cc7b72ef45858bda8302200088ae0b37735bb1b2f16",
+      "expected_json_sha256": "9fbe5eb058e813cb79e0cacdba5081ed66f3edd0a747cf5d1ef79106484a2049",
+      "expected_tiff_bytes": 1310
+    },
+    {
+      "id": "utm_obstacle_32x32_int16__viewshed_normal_md120",
+      "input": "inputs/utm_obstacle_32x32_int16.tif",
+      "subcommand": [
+        "viewshed"
+      ],
+      "args": [
+        "--ox",
+        "500045",
+        "--oy",
+        "4000155",
+        "--oz",
+        "2",
+        "--tz",
+        "0",
+        "--md",
+        "120",
+        "--om",
+        "NORMAL",
+        "--ov",
+        "0"
+      ],
+      "expected_data_type": "Byte",
+      "description": "NORMAL viewshed cropped to --md 120 (17x25 window) with --ov 0 outside",
+      "tolerance": {
+        "kind": "exact",
+        "abs": 0.0,
+        "rel": 0.0
+      },
+      "output": "expected/utm_obstacle_32x32_int16__viewshed_normal_md120.tif",
+      "expected_json": "expected/utm_obstacle_32x32_int16__viewshed_normal_md120.json",
+      "expected_tiff": "expected/utm_obstacle_32x32_int16__viewshed_normal_md120.tif",
+      "cols": 17,
+      "rows": 25,
+      "expected_nodata": null,
+      "expected_geo_transform": [
+        500000.0,
+        10.0,
+        0.0,
+        4000280.0,
+        0.0,
+        -10.0
+      ],
+      "expected_epsg": 32617,
+      "terrio_command": [
+        "terrio",
+        "viewshed",
+        "--ox",
+        "500045",
+        "--oy",
+        "4000155",
+        "--oz",
+        "2",
+        "--tz",
+        "0",
+        "--md",
+        "120",
+        "--om",
+        "NORMAL",
+        "--ov",
+        "0",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "236cfab14dfa555249b0b146e2863c72f0a5aedd68f34b7371275b996d6dd2f1",
+      "expected_json_sha256": "54ea63de232eb751d49e8bef71a100c53489bfeb1ecd606f32afef869ef45f10",
+      "expected_tiff_bytes": 711
+    },
+    {
+      "id": "utm_valley_32x32_int16__hillshade",
+      "input": "inputs/utm_valley_32x32_int16.tif",
+      "subcommand": [
+        "dem",
+        "hillshade"
+      ],
+      "args": [],
+      "expected_data_type": "Byte",
+      "description": "hillshade of projected valley DEM",
+      "tolerance": {
+        "kind": "exact",
+        "abs": 0.0,
+        "rel": 0.0
+      },
+      "output": "expected/utm_valley_32x32_int16__hillshade.tif",
+      "expected_json": "expected/utm_valley_32x32_int16__hillshade.json",
+      "expected_tiff": "expected/utm_valley_32x32_int16__hillshade.tif",
+      "cols": 32,
+      "rows": 32,
+      "expected_nodata": 0,
+      "expected_geo_transform": [
+        500000.0,
+        10.0,
+        0.0,
+        4000320.0,
+        0.0,
+        -10.0
+      ],
+      "expected_epsg": 32617,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "hillshade",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "76a059f795434e085fb0719fea60d72c0907a1232c0c8232871a22ed78432509",
+      "expected_json_sha256": "e1279b381c136000b478b1771481b53f0f130c43a9203acc9f2196e440f96f7c",
+      "expected_tiff_bytes": 1322
+    },
+    {
+      "id": "utm_valley_32x32_int16__slope",
+      "input": "inputs/utm_valley_32x32_int16.tif",
+      "subcommand": [
+        "dem",
+        "slope"
+      ],
+      "args": [],
+      "expected_data_type": "Float32",
+      "description": "slope of projected valley DEM",
+      "tolerance": {
+        "kind": "float32",
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "output": "expected/utm_valley_32x32_int16__slope.tif",
+      "expected_json": "expected/utm_valley_32x32_int16__slope.json",
+      "expected_tiff": "expected/utm_valley_32x32_int16__slope.tif",
+      "cols": 32,
+      "rows": 32,
+      "expected_nodata": -9999,
+      "expected_geo_transform": [
+        500000.0,
+        10.0,
+        0.0,
+        4000320.0,
+        0.0,
+        -10.0
+      ],
+      "expected_epsg": 32617,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "slope",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "2e2c58dd32c7d6651a9b6a7a374ce162d7da77dd9355a1c163e96e1c0fd9d09d",
+      "expected_json_sha256": "9d7731a55b218ad3e3233a46a8a9c5745b6025b7af0f5c96f870c3a197eb762a",
+      "expected_tiff_bytes": 4400
+    },
+    {
+      "id": "utm_valley_32x32_int16__aspect",
+      "input": "inputs/utm_valley_32x32_int16.tif",
+      "subcommand": [
+        "dem",
+        "aspect"
+      ],
+      "args": [],
+      "expected_data_type": "Float32",
+      "description": "aspect of projected valley DEM",
+      "tolerance": {
+        "kind": "float32",
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "output": "expected/utm_valley_32x32_int16__aspect.tif",
+      "expected_json": "expected/utm_valley_32x32_int16__aspect.json",
+      "expected_tiff": "expected/utm_valley_32x32_int16__aspect.tif",
+      "cols": 32,
+      "rows": 32,
+      "expected_nodata": -9999,
+      "expected_geo_transform": [
+        500000.0,
+        10.0,
+        0.0,
+        4000320.0,
+        0.0,
+        -10.0
+      ],
+      "expected_epsg": 32617,
+      "terrio_command": [
+        "terrio",
+        "dem",
+        "aspect",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "3573a49433f2028c08954ddcdb8b4e39e4f74a75b07f57de5acfeda017a4efa4",
+      "expected_json_sha256": "a2977e951435d1660f32e2cab9b853b11b54317b1a6c18529a235cf667b97953",
+      "expected_tiff_bytes": 4400
+    },
+    {
+      "id": "utm_valley_32x32_int16__viewshed_normal",
+      "input": "inputs/utm_valley_32x32_int16.tif",
+      "subcommand": [
+        "viewshed"
+      ],
+      "args": [
+        "--ox",
+        "500085",
+        "--oy",
+        "4000155",
+        "--oz",
+        "2",
+        "--tz",
+        "0",
+        "--md",
+        "0",
+        "--om",
+        "NORMAL"
+      ],
+      "expected_data_type": "Byte",
+      "description": "NORMAL viewshed from valley floor at pixel (8,16)",
+      "tolerance": {
+        "kind": "exact",
+        "abs": 0.0,
+        "rel": 0.0
+      },
+      "output": "expected/utm_valley_32x32_int16__viewshed_normal.tif",
+      "expected_json": "expected/utm_valley_32x32_int16__viewshed_normal.json",
+      "expected_tiff": "expected/utm_valley_32x32_int16__viewshed_normal.tif",
+      "cols": 32,
+      "rows": 32,
+      "expected_nodata": null,
+      "expected_geo_transform": [
+        500000.0,
+        10.0,
+        0.0,
+        4000320.0,
+        0.0,
+        -10.0
+      ],
+      "expected_epsg": 32617,
+      "terrio_command": [
+        "terrio",
+        "viewshed",
+        "--ox",
+        "500085",
+        "--oy",
+        "4000155",
+        "--oz",
+        "2",
+        "--tz",
+        "0",
+        "--md",
+        "0",
+        "--om",
+        "NORMAL",
+        "INPUT",
+        "OUTPUT"
+      ],
+      "expected_tiff_sha256": "1f7d1fb9e5e18af3ab139b27716997d001eaccf66cdda72cb59003464162608f",
+      "expected_json_sha256": "c5720ac446230dc8a52fc476cc8be89076f693e21ff78f427579595f86c92bda",
+      "expected_tiff_bytes": 1310
+    }
+  ]
+}

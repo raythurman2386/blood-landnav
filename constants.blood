@@ -1,0 +1,55 @@
+/// WGS 84, Earth-radius and land-navigation constants, plus small numeric helpers.
+namespace landnav_geo
+
+/// WGS 84 semi-major axis in metres.
+pub const WGS84_A: f64 = 6_378_137.0
+/// WGS 84 flattening.
+pub const WGS84_F: f64 = 1.0 / 298.257_223_563
+/// Mean Earth radius used by `landnav-maps/web/js/map-core.js` for haversine and area.
+pub const EARTH_RADIUS_M: f64 = 6_371_008.8
+/// Degrees-to-mils factor printed on the sheets: 1 degree = 17.7777778 mils (6400/360).
+pub const MILS_PER_DEGREE: f64 = 17.777_777_8
+/// Highest MGRS digit-pair precision supported (1 micrometre cells).
+pub const MGRS_PRECISION_MAX: u8 = 11
+
+/// Degrees to radians.
+pub const DEG_TO_RAD: f64 = 3.141_592_653_589_793 / 180.0
+/// Radians to degrees.
+pub const RAD_TO_DEG: f64 = 180.0 / 3.141_592_653_589_793
+
+/// `sinh` without a libm call (matches the standard library's pure f64 math).
+priv fn sinh_f64(x: f64) -> f64 {
+    std.f64.sinh(x)
+}
+
+/// `asinh(x)` built from `ln`: `ln(x + sqrt(x^2 + 1))` with sign symmetry.
+priv fn asinh_f64(x: f64) -> f64 {
+    if !std.f64.is_finite(x) { return x }
+    let ax: f64 = std.f64.abs(x)
+    let r: f64 = std.f64.ln(ax + std.f64.sqrt(ax * ax + 1.0))
+    if x < 0.0 { -r } else { r }
+}
+
+/// `atanh(x)` built from `ln`: `0.5 * ln((1 + x) / (1 - x))`.
+priv fn atanh_f64(x: f64) -> f64 {
+    0.5 * std.f64.ln((1.0 + x) / (1.0 - x))
+}
+
+/// Unsigned 64-bit integer division rounding toward -infinity.
+priv fn div_euclid_i64(a: i64, b: i64) -> i64 {
+    let q: i64 = a / b
+    let r: i64 = a % b
+    if r < 0i64 { q - 1i64 } else { q }
+}
+
+/// Unsigned-style remainder in [0, b) for positive `b`.
+priv fn rem_euclid_i64(a: i64, b: i64) -> i64 {
+    let r: i64 = a % b
+    if r < 0i64 { r + b } else { r }
+}
+
+/// Rounds `|x|` to one decimal place, half away from zero (the audit's `round1`).
+pub fn round_tenth_abs(x: f64) -> f64 {
+    if !std.f64.is_finite(x) { return x }
+    std.f64.round(std.f64.abs(x) * 10.0) / 10.0
+}

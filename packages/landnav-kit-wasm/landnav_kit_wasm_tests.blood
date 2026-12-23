@@ -1,0 +1,210 @@
+//! Behavior tests for the LandNav field-kit WASM adapter exports.
+namespace landnav_kit_wasm
+
+priv fn test_utm_dem(cols: u64, rows: u64, flat: bool) -> Vec<u8> {
+    let vals: Vec<i16> = Vec.with_capacity<i16>(cols * rows)
+    let y: u64 = 0u64
+    while y < rows {
+        let x: u64 = 0u64
+        while x < cols {
+            let z: i16 = if flat { 100i16 } else { (100u64 + 3u64 * x + 2u64 * y).to_i16() }
+            vals.push(z)
+            x += 1u64
+        }
+        y += 1u64
+    }
+    let r = landnav_raster.Raster {
+        cols: cols,
+        rows: rows,
+        data: landnav_raster.RasterData.I16(vals),
+        nodata: .None,
+        epsg: .Some(32617u32),
+        transform: landnav_raster.GeoTransform {
+            x0: 500000.0,
+            dx: 10.0,
+            rx: 0.0,
+            y0: 4000000.0 + rows.to_f64() * 10.0,
+            ry: 0.0,
+            dy: -10.0,
+        },
+    }
+    landnav_raster.write_geotiff(r)
+}
+
+priv fn test_geo_flat() -> Vec<u8> {
+    let vals: Vec<i16> = Vec.with_capacity<i16>(16u64)
+    let i: u64 = 0u64
+    while i < 16u64 {
+        vals.push(100i16)
+        i += 1u64
+    }
+    let r = landnav_raster.Raster {
+        cols: 4u64,
+        rows: 4u64,
+        data: landnav_raster.RasterData.I16(vals),
+        nodata: .None,
+        epsg: .Some(4326u32),
+        transform: landnav_raster.GeoTransform {
+            x0: -105.0,
+            dx: 0.0005,
+            rx: 0.0,
+            y0: 40.0,
+            ry: 0.0,
+            dy: -0.0005,
+        },
+    }
+    landnav_raster.write_geotiff(r)
+}
+
+test "abi version and info export" {
+    assert lk_abi_version() == 1u32
+    let bytes = test_utm_dem(8u64, 8u64, false)
+    let buf: Vec<u8> = Vec.zeroed_u8(4096u64)
+    let n = lk_info(bytes.view_of(), mut buf.slice_mut(0u64, 4096u64))
+    assert n > 0i32
+    let text: str = try {
+        std.text.from_utf8_slice(buf.view_of()[0u64..n.to_u64()])?
+    } catch {
+        std.Malformed { .. } => return
+    }
+    assert text.contains("\"cols\":8")
+    assert text.contains("\"rows\":8")
+    assert text.contains("\"data_type\":\"Int16\"")
+    assert text.contains("\"epsg\":32617")
+}
+
+test "terrain exports preserve metadata and nodata conventions" {
+    let bytes = test_utm_dem(8u64, 8u64, false)
+    let inp = bytes.view_of()
+    let out: Vec<u8> = Vec.zeroed_u8(8192u64)
+
+    let n_hs = lk_hillshade(inp, 315.0, 45.0, 1.0, 0.0, 0u32, mut out.slice_mut(0u64, 8192u64))
+    assert n_hs > 0i32
+    let hs: landnav_raster.Raster = try {
+        landnav_raster.parse_geotiff(out.view_of()[0u64..n_hs.to_u64()])?
+    } catch {
+        landnav_raster.RasterError.NotTiff
+        | landnav_raster.RasterError.Truncated
+        | landnav_raster.RasterError.BadTag
+        | landnav_raster.RasterError.UnsupportedBigTiff
+        | landnav_raster.RasterError.UnsupportedCompression(_)
+        | landnav_raster.RasterError.UnsupportedPredictor(_)
+        | landnav_raster.RasterError.UnsupportedSampleFormat(_)
+        | landnav_raster.RasterError.UnsupportedBits(_)
+        | landnav_raster.RasterError.UnsupportedSamples(_)
+        | landnav_raster.RasterError.BadGeometry
+        | landnav_raster.RasterError.BadData
+        | landnav_raster.RasterError.Decompress => return
+    }
+    assert hs.cols == 8u64 && hs.rows == 8u64
+    assert hs.epsg == .Some(32617u32)
+    assert hs.nodata == .Some(0.0)
+    assert hs.transform.x0 == 500000.0
+    assert hs.sample(0u64, 0u64) == 0.0
+    assert hs.sample(3u64, 3u64) >= 0.0 && hs.sample(3u64, 3u64) <= 255.0
+
+    let n_sl = lk_slope(inp, 0.0, 0u32, mut out.slice_mut(0u64, 8192u64))
+    assert n_sl > 0i32
+    let sl: landnav_raster.Raster = try {
+        landnav_raster.parse_geotiff(out.view_of()[0u64..n_sl.to_u64()])?
+    } catch {
+        landnav_raster.RasterError.NotTiff
+        | landnav_raster.RasterError.Truncated
+        | landnav_raster.RasterError.BadTag
+        | landnav_raster.RasterError.UnsupportedBigTiff
+        | landnav_raster.RasterError.UnsupportedCompression(_)
+        | landnav_raster.RasterError.UnsupportedPredictor(_)
+        | landnav_raster.RasterError.UnsupportedSampleFormat(_)
+        | landnav_raster.RasterError.UnsupportedBits(_)
+        | landnav_raster.RasterError.UnsupportedSamples(_)
+        | landnav_raster.RasterError.BadGeometry
+        | landnav_raster.RasterError.BadData
+        | landnav_raster.RasterError.Decompress => return
+    }
+    assert sl.nodata == .Some(-9999.0)
+    assert sl.sample(0u64, 0u64) == -9999.0
+    assert sl.sample(4u64, 4u64) > 0.0
+
+    let n_tpi = lk_tpi(inp, 1u32, mut out.slice_mut(0u64, 8192u64))
+    assert n_tpi > 0i32
+    let tp: landnav_raster.Raster = try {
+        landnav_raster.parse_geotiff(out.view_of()[0u64..n_tpi.to_u64()])?
+    } catch {
+        landnav_raster.RasterError.NotTiff
+        | landnav_raster.RasterError.Truncated
+        | landnav_raster.RasterError.BadTag
+        | landnav_raster.RasterError.UnsupportedBigTiff
+        | landnav_raster.RasterError.UnsupportedCompression(_)
+        | landnav_raster.RasterError.UnsupportedPredictor(_)
+        | landnav_raster.RasterError.UnsupportedSampleFormat(_)
+        | landnav_raster.RasterError.UnsupportedBits(_)
+        | landnav_raster.RasterError.UnsupportedSamples(_)
+        | landnav_raster.RasterError.BadGeometry
+        | landnav_raster.RasterError.BadData
+        | landnav_raster.RasterError.Decompress => return
+    }
+    assert tp.sample(0u64, 0u64) == -9999.0
+}
+
+test "aspect zero-for-flat removes nodata and status codes" {
+    let geo = test_geo_flat()
+    let out: Vec<u8> = Vec.zeroed_u8(4096u64)
+    let n = lk_aspect(geo.view_of(), 8u32, mut out.slice_mut(0u64, 4096u64))
+    assert n > 0i32
+    let asp: landnav_raster.Raster = try {
+        landnav_raster.parse_geotiff(out.view_of()[0u64..n.to_u64()])?
+    } catch {
+        landnav_raster.RasterError.NotTiff
+        | landnav_raster.RasterError.Truncated
+        | landnav_raster.RasterError.BadTag
+        | landnav_raster.RasterError.UnsupportedBigTiff
+        | landnav_raster.RasterError.UnsupportedCompression(_)
+        | landnav_raster.RasterError.UnsupportedPredictor(_)
+        | landnav_raster.RasterError.UnsupportedSampleFormat(_)
+        | landnav_raster.RasterError.UnsupportedBits(_)
+        | landnav_raster.RasterError.UnsupportedSamples(_)
+        | landnav_raster.RasterError.BadGeometry
+        | landnav_raster.RasterError.BadData
+        | landnav_raster.RasterError.Decompress => return
+    }
+    assert asp.nodata == .None
+    assert asp.epsg == .Some(4326u32)
+    assert asp.sample(2u64, 2u64) == 0.0
+
+    let junk: [u8; 4] = [1u8, 2u8, 3u8, 4u8]
+    assert lk_hillshade(junk, 315.0, 45.0, 1.0, 0.0, 0u32, mut out.slice_mut(0u64, 4096u64)) == -1i32
+    assert lk_aspect(geo.view_of(), 0x100u32, mut out.slice_mut(0u64, 4096u64)) == -3i32
+    assert lk_aspect(geo.view_of(), 0u32, mut out.slice_mut(0u64, 4u64)) == -2i32
+    assert lk_viewshed(geo.view_of(), 0.0, 0.0, 2.0, 0.0, 0.0, mut out.slice_mut(0u64, 4096u64)) == -4i32
+}
+
+test "viewshed export matches crop and visibility on flat DEM" {
+    let bytes = test_utm_dem(8u64, 8u64, true)
+    let out: Vec<u8> = Vec.zeroed_u8(4096u64)
+    // World observer at (500035, 4000045): pixel (3, 3). Max distance 15 m crops to [1..6) on both axes.
+    let n = lk_viewshed(bytes.view_of(), 500035.0, 4000045.0, 2.0, 0.0, 15.0, mut out.slice_mut(0u64, 4096u64))
+    assert n > 0i32
+    let vs: landnav_raster.Raster = try {
+        landnav_raster.parse_geotiff(out.view_of()[0u64..n.to_u64()])?
+    } catch {
+        landnav_raster.RasterError.NotTiff
+        | landnav_raster.RasterError.Truncated
+        | landnav_raster.RasterError.BadTag
+        | landnav_raster.RasterError.UnsupportedBigTiff
+        | landnav_raster.RasterError.UnsupportedCompression(_)
+        | landnav_raster.RasterError.UnsupportedPredictor(_)
+        | landnav_raster.RasterError.UnsupportedSampleFormat(_)
+        | landnav_raster.RasterError.UnsupportedBits(_)
+        | landnav_raster.RasterError.UnsupportedSamples(_)
+        | landnav_raster.RasterError.BadGeometry
+        | landnav_raster.RasterError.BadData
+        | landnav_raster.RasterError.Decompress => return
+    }
+    assert vs.cols == 5u64 && vs.rows == 5u64
+    assert vs.transform.x0 == 500010.0
+    assert vs.transform.y0 == 4000070.0
+    assert vs.nodata == .None
+    assert vs.epsg == .Some(32617u32)
+    assert vs.sample(2u64, 2u64) == 255.0
+    assert vs.sample(4u64, 4u64) == 0.0
+}

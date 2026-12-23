@@ -1,0 +1,68 @@
+/// Haversine distance, initial bearing and spherical polygon area matching
+/// `landnav-maps/web/js/map-core.js` (mean radius 6,371,008.8 m, Chamberlain-Duquette).
+namespace landnav_geo
+
+/// Great-circle distance in metres between two WGS 84 points (degrees, lat first).
+/// Matches `map-core.js haversineMeters`.
+pub fn haversine_m(a_lat: f64, a_lon: f64, b_lat: f64, b_lon: f64) -> f64 {
+    let pi: f64 = 3.141_592_653_589_793
+    let lat1: f64 = a_lat * pi / 180.0
+    let lat2: f64 = b_lat * pi / 180.0
+    let d_lat: f64 = (b_lat - a_lat) * pi / 180.0
+    let d_lon: f64 = (b_lon - a_lon) * pi / 180.0
+    let s_lat: f64 = std.f64.sin(d_lat / 2.0)
+    let s_lon: f64 = std.f64.sin(d_lon / 2.0)
+    let h: f64 = s_lat * s_lat + std.f64.cos(lat1) * std.f64.cos(lat2) * s_lon * s_lon
+    let clamped: f64 = if h > 1.0 { 1.0 } else { h }
+    2.0 * EARTH_RADIUS_M * std.f64.asin(std.f64.sqrt(clamped))
+}
+
+/// Initial great-circle bearing in degrees [0, 360) from point A to point B.
+/// Matches `map-core.js bearingDegrees` (inputs are lat, lon in degrees).
+pub fn initial_bearing_deg(a_lat: f64, a_lon: f64, b_lat: f64, b_lon: f64) -> f64 {
+    let pi: f64 = 3.141_592_653_589_793
+    let lat1: f64 = a_lat * pi / 180.0
+    let lat2: f64 = b_lat * pi / 180.0
+    let d_lon: f64 = (b_lon - a_lon) * pi / 180.0
+    let y: f64 = std.f64.sin(d_lon) * std.f64.cos(lat2)
+    let x: f64 = std.f64.cos(lat1) * std.f64.sin(lat2)
+        - std.f64.sin(lat1) * std.f64.cos(lat2) * std.f64.cos(d_lon)
+    (std.f64.atan2(y, x) * 180.0 / pi + 360.0) % 360.0
+}
+
+/// Spherical polygon area in square metres (Chamberlain-Duquette), points as
+/// `LatLon { lat, lon }` in degrees. Fewer than 3 points returns 0. Matches
+/// `map-core.js polygonAreaMeters2` (including its naive antimeridian behavior).
+pub fn polygon_area_m2(points: Vec<LatLon>) -> f64 {
+    let n: u64 = points.len()
+    if n < 3u64 { return 0.0 }
+    let pi: f64 = 3.141_592_653_589_793
+    let sum: f64 = 0.0
+    let i: u64 = 0u64
+    while i < n {
+        let p1: LatLon = points[i]
+        let p2: LatLon = points[(i + 1u64) % n]
+        let lon1: f64 = p1.lon * pi / 180.0
+        let lon2: f64 = p2.lon * pi / 180.0
+        let lat1: f64 = p1.lat * pi / 180.0
+        let lat2: f64 = p2.lat * pi / 180.0
+        sum = sum + (lon2 - lon1) * (2.0 + std.f64.sin(lat1) + std.f64.sin(lat2))
+        i += 1u64
+    }
+    std.f64.abs(sum) * EARTH_RADIUS_M * EARTH_RADIUS_M / 2.0
+}
+
+/// Sum of haversine distances along an ordered polyline (metres).
+pub fn path_length_m(points: Vec<LatLon>) -> f64 {
+    let n: u64 = points.len()
+    if n < 2u64 { return 0.0 }
+    let total: f64 = 0.0
+    let i: u64 = 1u64
+    while i < n {
+        let a: LatLon = points[i - 1u64]
+        let b: LatLon = points[i]
+        total = total + haversine_m(a.lat, a.lon, b.lat, b.lon)
+        i += 1u64
+    }
+    total
+}

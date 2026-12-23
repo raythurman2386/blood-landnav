@@ -1,0 +1,676 @@
+/// C-ABI / WebAssembly exports for the pure-Blood LandNav field kernel.
+///
+/// Every export takes TIFF bytes as a `[u8]` slice and writes the resulting GeoTIFF into a
+/// caller-owned `mut [u8]` buffer, returning the byte count or a negative status code:
+///
+///   -1  invalid input TIFF / raster (parse failure)
+///   -2  output buffer too small (caller should grow it and retry)
+///   -3  invalid mode, flag, parameter or option
+///   -4  unsupported CRS or raster geometry for the requested operation
+///   -5  computation failed (e.g. non-finite elevations in a viewshed)
+///
+/// `lk_terrain` input is a single-band classic GeoTIFF. `mode` selects the product:
+///   0 hillshade (Byte, nodata 0)
+///   1 slope (Float32, nodata -9999; `FLAG_SLOPE_PERCENT` selects percent)
+///   2 aspect (Float32, nodata -9999; `FLAG_ASPECT_ZERO_FOR_FLAT` removes nodata)
+///   3 TRI (Float32, nodata -9999)
+///   4 TPI (Float32, nodata -9999; `radius` defaults to 1 when 0 is passed)
+///   5 roughness (Float32, nodata -9999)
+///
+/// `flags` bits:
+///   bit 0 (1)  compute edges (hillshade, slope, aspect, TRI)
+///   bit 1 (2)  slope percent
+///   bit 2 (4)  aspect trigonometric (counterclockwise from east)
+///   bit 3 (8)  aspect zero-for-flat
+///   bit 4 (16) gradient algorithm ZevenbergenThorne (hillshade, slope, aspect)
+///   bit 5 (32) TRI algorithm Wilson (default Riley)
+///   bit 6 (64) hillshade combined with slope
+///
+/// `scale` is the horizontal unit multiplier applied to both axes. Pass 0.0 to derive it from
+/// the CRS exactly as terrio/GDAL does (geographic EPSG 4000..4999 uses the WGS 84 ellipsoid
+/// and the raster's centre latitude; projected rasters use 1.0).
+///
+/// `lk_viewshed` is the GDAL/terrio NORMAL single-observer viewshed. Observer `(ox, oy)` are
+/// world coordinates in the raster CRS; `oz`/`tz` are heights above the DEM; `md` is the
+/// maximum distance (0 = unlimited). Output is Byte (255 visible, 0 hidden, no nodata). When
+/// `md > 0` the output is cropped to terrio's maximum-distance rectangle and its geotransform
+/// is shifted accordingly. Geographic or unknown CRS and rotated/south-up transforms are
+/// refused with -4.
+namespace landnav_kit_wasm
+
+const FLAG_EDGES: u32 = 1u32
+const FLAG_SLOPE_PERCENT: u32 = 2u32
+const FLAG_ASPECT_TRIG: u32 = 4u32
+const FLAG_ASPECT_ZERO_FLAT: u32 = 8u32
+const FLAG_ALG_ZT: u32 = 16u32
+const FLAG_TRI_WILSON: u32 = 32u32
+const FLAG_HILLSHADE_COMBINED: u32 = 64u32
+const FLAG_MASK: u32 = 127u32
+const FLAG_FORBIDDEN: u32 = 0xffff_ff80u32
+
+const STATUS_BAD_INPUT: i32 = -1i32
+const STATUS_TOO_SMALL: i32 = -2i32
+const STATUS_BAD_OPTIONS: i32 = -3i32
+const STATUS_UNSUPPORTED: i32 = -4i32
+const STATUS_FAILED: i32 = -5i32
+
+// Terrio 0.15.0 reads the angular unit from the EPSG:4326 WKT literal as this f64 and the
+// ellipsoid semi-major axis from the WGS 84 WKT (6378137.0).
+const GEO_DEG_TO_RAD_WKT: f64 = 0.0174532925199433
+const WGS84_A: f64 = 6378137.0
+const OUT_FLOAT_NODATA: f64 = -9999.0
+
+priv fn write_bytes(data: [u8], mut out: [u8]) -> i32 {
+    if data.len() > 2_000_000_000u64 { return STATUS_FAILED }
+    if data.len() > out.len() { return STATUS_TOO_SMALL }
+    let i: u64 = 0u64
+    while i < data.len() {
+        out[i] = data[i]
+        i += 1u64
+    }
+    data.len().to_i32()
+}
+
+priv fn write_str(s: str, mut out: [u8]) -> i32 {
+    if s.len() > 2_000_000_000u64 { return STATUS_FAILED }
+    if s.len() > out.len() { return STATUS_TOO_SMALL }
+    let i: u64 = 0u64
+    while i < s.len() {
+        out[i] = s.byte(i)
+        i += 1u64
+    }
+    s.len().to_i32()
+}
+
+priv fn parse_input(bytes: [u8]) -> Option<landnav_raster.Raster> {
+    let r: Result<landnav_raster.Raster, landnav_raster.RasterError> = try {
+        .Ok(landnav_raster.parse_geotiff(bytes)?)
+    } catch {
+        landnav_raster.RasterError.NotTiff
+        | landnav_raster.RasterError.Truncated
+        | landnav_raster.RasterError.BadTag
+        | landnav_raster.RasterError.UnsupportedBigTiff
+        | landnav_raster.RasterError.UnsupportedCompression(_)
+        | landnav_raster.RasterError.UnsupportedPredictor(_)
+        | landnav_raster.RasterError.UnsupportedSampleFormat(_)
+        | landnav_raster.RasterError.UnsupportedBits(_)
+        | landnav_raster.RasterError.UnsupportedSamples(_)
+        | landnav_raster.RasterError.BadGeometry
+        | landnav_raster.RasterError.BadData
+        | landnav_raster.RasterError.Decompress => .Err(landnav_raster.RasterError.BadData),
+    }
+    match r {
+        .Ok(v) => .Some(v),
+        .Err(_) => .None,
+    }
+}
+
+priv fn is_geographic(epsg: Option<u32>) -> bool {
+    match epsg {
+        .Some(code) => code >= 4000u32 && code <= 4999u32,
+        .None => false,
+    }
+}
+
+priv fn is_projected(epsg: Option<u32>) -> bool {
+    match epsg {
+        .Some(code) => code != 0u32 && !(code >= 4000u32 && code <= 4999u32),
+        .None => false,
+    }
+}
+
+/// Horizontal scales as terrio derives them when no explicit `-s` is given: geographic rasters
+/// convert degrees to metres on the WGS 84 ellipsoid at the centre latitude; projected rasters
+/// stay in their CRS units (metres for EPSG:32617 etc).
+priv fn auto_scales(t: landnav_raster.GeoTransform, rows: u64, epsg: Option<u32>) -> (f64, f64) {
+    if is_geographic(epsg) {
+        let yscale = GEO_DEG_TO_RAD_WKT * WGS84_A
+        let mean_lat = (t.y0 + rows.to_f64() * t.dy / 2.0) * GEO_DEG_TO_RAD_WKT
+        (yscale * std.f64.cos(mean_lat), yscale)
+    } else {
+        (1.0, 1.0)
+    }
+}
+
+/// Elevations with numeric nodata and non-finite samples replaced by NaN, and `nodata = .None`.
+/// Terrain operations then propagate invalid windows as NaN regardless of the input sentinel;
+/// the adapter writes the product's own nodata convention afterwards.
+priv fn clean_values(r: landnav_raster.Raster) -> Vec<f64> {
+    let src = landnav_raster.Raster.values_f64(r)
+    let out: Vec<f64> = Vec.with_capacity<f64>(src.len())
+    let nd = r.nodata
+    let i: u64 = 0u64
+    while i < src.len() {
+        let v = src[i]
+        let is_nd: bool = match nd {
+            .Some(n) => v == n,
+            .None => false,
+        }
+        if is_nd || !std.f64.is_finite(v) {
+            out.push(std.f64.NAN)
+        } else {
+            out.push(v)
+        }
+        i += 1u64
+    }
+    out
+}
+
+priv fn clamp_u8(v: f64) -> u8 {
+    if !std.f64.is_finite(v) || v <= 0.0 { 0u8 }
+    else if v >= 255.0 { 255u8 }
+    else { v.to_u8() }
+}
+
+priv fn clamp_u64_f(v: f64, hi: u64) -> u64 {
+    if !std.f64.is_finite(v) || v <= 0.0 { 0u64 }
+    else if v >= hi.to_f64() { hi }
+    else { v.to_u64() }
+}
+
+priv fn write_hillshade_out(
+    res: landnav_terrain.DemGrid,
+    epsg: Option<u32>,
+    t: landnav_raster.GeoTransform,
+    mut out: [u8],
+) -> i32 {
+    let vals: Vec<u8> = Vec.with_capacity<u8>(res.values.len())
+    let i: u64 = 0u64
+    while i < res.values.len() {
+        vals.push(clamp_u8(res.values[i]))
+        i += 1u64
+    }
+    let r = landnav_raster.Raster {
+        cols: res.cols,
+        rows: res.rows,
+        data: landnav_raster.RasterData.U8(vals),
+        nodata: .Some(0.0),
+        epsg: epsg,
+        transform: t,
+    }
+    let bytes = landnav_raster.write_geotiff(r)
+    write_bytes(bytes.view_of(), mut out)
+}
+
+priv fn write_float_out(
+    res: landnav_terrain.DemGrid,
+    epsg: Option<u32>,
+    t: landnav_raster.GeoTransform,
+    zero_flat_aspect: bool,
+    mut out: [u8],
+) -> i32 {
+    let vals: Vec<f32> = Vec.with_capacity<f32>(res.values.len())
+    let i: u64 = 0u64
+    while i < res.values.len() {
+        let v = res.values[i]
+        let out_v: f32 = if !std.f64.is_finite(v) {
+            if zero_flat_aspect { 0.0f32 } else { OUT_FLOAT_NODATA.to_f32() }
+        } else {
+            v.to_f32()
+        }
+        vals.push(out_v)
+        i += 1u64
+    }
+    let nd: Option<f64> = if zero_flat_aspect { .None } else { .Some(OUT_FLOAT_NODATA) }
+    let r = landnav_raster.Raster {
+        cols: res.cols,
+        rows: res.rows,
+        data: landnav_raster.RasterData.F32(vals),
+        nodata: nd,
+        epsg: epsg,
+        transform: t,
+    }
+    let bytes = landnav_raster.write_geotiff(r)
+    write_bytes(bytes.view_of(), mut out)
+}
+
+priv fn terrain_run(
+    input: [u8],
+    mode: u32,
+    flags: u32,
+    az: f64,
+    alt: f64,
+    z_factor: f64,
+    scale: f64,
+    radius: u32,
+    mut out: [u8],
+) -> i32 {
+    if mode > 5u32 { return STATUS_BAD_OPTIONS }
+    if (flags & FLAG_FORBIDDEN) != 0u32 { return STATUS_BAD_OPTIONS }
+    if !std.f64.is_finite(scale) || scale < 0.0 { return STATUS_BAD_OPTIONS }
+    let rad: u32 = if mode == 4u32 && radius == 0u32 { 1u32 } else { radius }
+
+    let r = match parse_input(input) {
+        .Some(v) => v,
+        .None => return STATUS_BAD_INPUT,
+    };
+    let t = r.transform
+    if mode == 0u32 || mode == 1u32 || mode == 2u32 {
+        if t.rx != 0.0 || t.ry != 0.0 { return STATUS_UNSUPPORTED }
+    }
+    if !std.f64.is_finite(t.dx) || !std.f64.is_finite(t.dy)
+        || !(t.dx > 0.0) || !(t.dy < 0.0)
+        || !std.f64.is_finite(t.x0) || !std.f64.is_finite(t.y0)
+    {
+        return STATUS_UNSUPPORTED
+    }
+
+    let xs: f64 = 1.0
+    let ys: f64 = 1.0
+    let scale_opt: f64 = 1.0
+    if scale == 0.0 {
+        let (ax, ay) = auto_scales(t, r.rows, r.epsg)
+        xs = ax
+        ys = ay
+    } else {
+        scale_opt = scale
+    }
+
+    let g = landnav_terrain.DemGrid {
+        cols: r.cols,
+        rows: r.rows,
+        cell_x: t.dx * xs,
+        cell_y: (0.0 - t.dy) * ys,
+        values: clean_values(r),
+        nodata: .None,
+    }
+    let alg: landnav_terrain.GradientAlg = if (flags & FLAG_ALG_ZT) != 0u32 {
+        .ZevenbergenThorne
+    } else {
+        .Horn
+    }
+    let edges: bool = (flags & FLAG_EDGES) != 0u32
+
+    match mode {
+        0u32 => {
+            let o = landnav_terrain.HillshadeOptions {
+                azimuth: az,
+                altitude: alt,
+                z_factor: z_factor,
+                scale: scale_opt,
+                alg: alg,
+                compute_edges: edges,
+                combined: (flags & FLAG_HILLSHADE_COMBINED) != 0u32,
+            }
+            let res: landnav_terrain.DemGrid = try {
+                landnav_terrain.hillshade(g, o)?
+            } catch {
+                landnav_terrain.TerrainError.BadOptions => return STATUS_BAD_OPTIONS,
+                landnav_terrain.TerrainError.BadGrid
+                | landnav_terrain.TerrainError.EmptyGrid
+                | landnav_terrain.TerrainError.TooSmall
+                | landnav_terrain.TerrainError.NonFinite
+                | landnav_terrain.TerrainError.NoValidCells => return STATUS_FAILED,
+            }
+            write_hillshade_out(res, r.epsg, t, mut out)
+        }
+        1u32 => {
+            let o = landnav_terrain.SlopeOptions {
+                scale: scale_opt,
+                alg: alg,
+                compute_edges: edges,
+                percent: (flags & FLAG_SLOPE_PERCENT) != 0u32,
+            }
+            let res: landnav_terrain.DemGrid = try {
+                landnav_terrain.slope(g, o)?
+            } catch {
+                landnav_terrain.TerrainError.BadOptions => return STATUS_BAD_OPTIONS,
+                landnav_terrain.TerrainError.BadGrid
+                | landnav_terrain.TerrainError.EmptyGrid
+                | landnav_terrain.TerrainError.TooSmall
+                | landnav_terrain.TerrainError.NonFinite
+                | landnav_terrain.TerrainError.NoValidCells => return STATUS_FAILED,
+            }
+            write_float_out(res, r.epsg, t, false, mut out)
+        }
+        2u32 => {
+            let zero_flat = (flags & FLAG_ASPECT_ZERO_FLAT) != 0u32
+            let o = landnav_terrain.AspectOptions {
+                alg: alg,
+                compute_edges: edges,
+                trigonometric: (flags & FLAG_ASPECT_TRIG) != 0u32,
+                zero_for_flat: zero_flat,
+            }
+            let res: landnav_terrain.DemGrid = try {
+                landnav_terrain.aspect_f32(g, o)?
+            } catch {
+                landnav_terrain.TerrainError.BadOptions => return STATUS_BAD_OPTIONS,
+                landnav_terrain.TerrainError.BadGrid
+                | landnav_terrain.TerrainError.EmptyGrid
+                | landnav_terrain.TerrainError.TooSmall
+                | landnav_terrain.TerrainError.NonFinite
+                | landnav_terrain.TerrainError.NoValidCells => return STATUS_FAILED,
+            }
+            write_float_out(res, r.epsg, t, zero_flat, mut out)
+        }
+        3u32 => {
+            let tri_alg: landnav_terrain.TriAlg = if (flags & FLAG_TRI_WILSON) != 0u32 {
+                .Wilson
+            } else {
+                .Riley
+            }
+            let o = landnav_terrain.TriOptions {
+                alg: tri_alg,
+                compute_edges: edges,
+            }
+            let res: landnav_terrain.DemGrid = try {
+                landnav_terrain.tri(g, o)?
+            } catch {
+                landnav_terrain.TerrainError.BadOptions => return STATUS_BAD_OPTIONS,
+                landnav_terrain.TerrainError.BadGrid
+                | landnav_terrain.TerrainError.EmptyGrid
+                | landnav_terrain.TerrainError.TooSmall
+                | landnav_terrain.TerrainError.NonFinite
+                | landnav_terrain.TerrainError.NoValidCells => return STATUS_FAILED,
+            }
+            write_float_out(res, r.epsg, t, false, mut out)
+        }
+        4u32 => {
+            let res: landnav_terrain.DemGrid = try {
+                landnav_terrain.tpi(g, rad.to_u64())?
+            } catch {
+                landnav_terrain.TerrainError.BadOptions => return STATUS_BAD_OPTIONS,
+                landnav_terrain.TerrainError.BadGrid
+                | landnav_terrain.TerrainError.EmptyGrid
+                | landnav_terrain.TerrainError.TooSmall
+                | landnav_terrain.TerrainError.NonFinite
+                | landnav_terrain.TerrainError.NoValidCells => return STATUS_FAILED,
+            }
+            write_float_out(res, r.epsg, t, false, mut out)
+        }
+        _ => {
+            let res: landnav_terrain.DemGrid = try {
+                landnav_terrain.roughness(g)?
+            } catch {
+                landnav_terrain.TerrainError.BadOptions => return STATUS_BAD_OPTIONS,
+                landnav_terrain.TerrainError.BadGrid
+                | landnav_terrain.TerrainError.EmptyGrid
+                | landnav_terrain.TerrainError.TooSmall
+                | landnav_terrain.TerrainError.NonFinite
+                | landnav_terrain.TerrainError.NoValidCells => return STATUS_FAILED,
+            }
+            write_float_out(res, r.epsg, t, false, mut out)
+        }
+    }
+}
+
+priv fn viewshed_run(
+    input: [u8],
+    ox: f64,
+    oy: f64,
+    oz: f64,
+    tz: f64,
+    md: f64,
+    mut out: [u8],
+) -> i32 {
+    if !std.f64.is_finite(ox) || !std.f64.is_finite(oy)
+        || !std.f64.is_finite(oz) || !std.f64.is_finite(tz)
+        || !std.f64.is_finite(md) || md < 0.0
+    {
+        return STATUS_BAD_OPTIONS
+    }
+    let r = match parse_input(input) {
+        .Some(v) => v,
+        .None => return STATUS_BAD_INPUT,
+    };
+    if !is_projected(r.epsg) { return STATUS_UNSUPPORTED }
+    let t = r.transform
+    if t.rx != 0.0 || t.ry != 0.0
+        || !std.f64.is_finite(t.dx) || !std.f64.is_finite(t.dy)
+        || !(t.dx > 0.0) || !(t.dy < 0.0)
+        || !std.f64.is_finite(t.x0) || !std.f64.is_finite(t.y0)
+    {
+        return STATUS_UNSUPPORTED
+    }
+
+    let cell_x = t.dx
+    let cell_y = 0.0 - t.dy
+    let px = (ox - t.x0) / cell_x
+    let py = (oy - t.y0) / t.dy
+    if !std.f64.is_finite(px) || !std.f64.is_finite(py)
+        || std.f64.abs(px) > 2147483647.0 || std.f64.abs(py) > 2147483647.0
+    {
+        return STATUS_BAD_OPTIONS
+    }
+    let ox_i = px.to_i64()
+    let oy_i = py.to_i64()
+    let oxf = ox_i.to_f64()
+    let oyf = oy_i.to_f64()
+    let cols = r.cols
+    let rows = r.rows
+    let x0: u64 = 0u64
+    let x1: u64 = cols
+    let y0: u64 = 0u64
+    let y1: u64 = rows
+    if md > 0.0 {
+        let rx = md / cell_x
+        let ry = md / cell_y
+        let x0_f = std.f64.floor(oxf - rx + 1e-8)
+        let x1_f = std.f64.ceil(oxf + rx - 1e-8) + 1.0
+        let y0_f = std.f64.floor(oyf - ry + 1e-8)
+        let y1_f = std.f64.ceil(oyf + ry - 1e-8) + 1.0
+        x0 = clamp_u64_f(x0_f, cols)
+        x1 = clamp_u64_f(x1_f, cols)
+        y0 = clamp_u64_f(y0_f, rows)
+        y1 = clamp_u64_f(y1_f, rows)
+    }
+    if x1 <= x0 || y1 <= y0 { return STATUS_BAD_OPTIONS }
+
+    let nw = x1 - x0
+    let nh = y1 - y0
+    let full = landnav_raster.Raster.values_f64(r)
+    let crop: Vec<f64> = Vec.with_capacity<f64>(nw * nh)
+    let yy: u64 = y0
+    while yy < y1 {
+        let xx: u64 = x0
+        while xx < x1 {
+            crop.push(full[yy * cols + xx])
+            xx += 1u64
+        }
+        yy += 1u64
+    }
+    let new_x0 = t.x0 + x0.to_f64() * t.dx
+    let new_y0 = t.y0 + y0.to_f64() * t.dy
+    let g = landnav_viewshed.DemGrid {
+        cols: nw,
+        rows: nh,
+        cell_x: cell_x,
+        cell_y: cell_y,
+        values: crop,
+        nodata: .None,
+    }
+    let o = landnav_viewshed.ViewshedOptions {
+        observer_x: ox - new_x0,
+        observer_y: oy - new_y0,
+        observer_height: oz,
+        target_height: tz,
+        max_distance: md,
+        curvature_coefficient: .None,
+        out_of_range: 0u8,
+    }
+    let res: landnav_viewshed.DemGrid = try {
+        landnav_viewshed.viewshed(g, o)?
+    } catch {
+        landnav_viewshed.TerrainError.BadOptions => return STATUS_BAD_OPTIONS,
+        landnav_viewshed.TerrainError.BadGrid
+        | landnav_viewshed.TerrainError.EmptyGrid
+        | landnav_viewshed.TerrainError.TooSmall
+        | landnav_viewshed.TerrainError.NonFinite
+        | landnav_viewshed.TerrainError.NoValidCells => return STATUS_FAILED,
+    }
+    let vals: Vec<u8> = Vec.with_capacity<u8>(res.values.len())
+    let i: u64 = 0u64
+    while i < res.values.len() {
+        vals.push(clamp_u8(res.values[i]))
+        i += 1u64
+    }
+    let out_t = landnav_raster.GeoTransform {
+        x0: new_x0,
+        dx: t.dx,
+        rx: 0.0,
+        y0: new_y0,
+        ry: 0.0,
+        dy: t.dy,
+    }
+    let out_r = landnav_raster.Raster {
+        cols: nw,
+        rows: nh,
+        data: landnav_raster.RasterData.U8(vals),
+        nodata: .None,
+        epsg: r.epsg,
+        transform: out_t,
+    }
+    let bytes = landnav_raster.write_geotiff(out_r)
+    write_bytes(bytes.view_of(), mut out)
+}
+
+priv fn data_type_name(r: landnav_raster.Raster) -> str {
+    match r.data {
+        landnav_raster.RasterData.U8(_) => "Byte",
+        landnav_raster.RasterData.U16(_) => "UInt16",
+        landnav_raster.RasterData.I16(_) => "Int16",
+        landnav_raster.RasterData.U32(_) => "UInt32",
+        landnav_raster.RasterData.I32(_) => "Int32",
+        landnav_raster.RasterData.F32(_) => "Float32",
+        landnav_raster.RasterData.F64(_) => "Float64",
+    }
+}
+
+priv fn push_json_f64(mut s: str, v: f64) {
+    if std.f64.is_finite(v) {
+        s.push(std.text.show(v))
+    } else {
+        s.push("null")
+    }
+}
+
+priv fn push_json_epsg(mut s: str, epsg: Option<u32>) {
+    match epsg {
+        .Some(code) => s.push(std.text.show(code)),
+        .None => s.push("null"),
+    }
+}
+
+priv fn push_json_nodata(mut s: str, nd: Option<f64>) {
+    match nd {
+        .Some(v) => push_json_f64(mut s, v),
+        .None => s.push("null"),
+    }
+}
+
+priv fn build_info_json(r: landnav_raster.Raster) -> str {
+    let s: str = "{\"cols\":"
+    s.push(std.text.show(r.cols))
+    s.push(",\"rows\":")
+    s.push(std.text.show(r.rows))
+    s.push(",\"data_type\":\"")
+    s.push(data_type_name(r))
+    s.push("\",\"nodata\":")
+    push_json_nodata(mut s, r.nodata)
+    s.push(",\"epsg\":")
+    push_json_epsg(mut s, r.epsg)
+    s.push(",\"geo_transform\":[")
+    let t = r.transform
+    push_json_f64(mut s, t.x0)
+    s.push(",")
+    push_json_f64(mut s, t.dx)
+    s.push(",")
+    push_json_f64(mut s, t.rx)
+    s.push(",")
+    push_json_f64(mut s, t.y0)
+    s.push(",")
+    push_json_f64(mut s, t.ry)
+    s.push(",")
+    push_json_f64(mut s, t.dy)
+    s.push("]}")
+    s
+}
+
+@export("lk_abi_version")
+pub fn lk_abi_version() -> u32 { 1u32 }
+
+/// Generic terrain export. See the namespace documentation for modes and flags.
+@export("lk_terrain")
+pub fn lk_terrain(
+    input: [u8],
+    mode: u32,
+    flags: u32,
+    az: f64,
+    alt: f64,
+    z_factor: f64,
+    scale: f64,
+    radius: u32,
+    mut out: [u8],
+) -> i32 {
+    terrain_run(input, mode, flags, az, alt, z_factor, scale, radius, mut out)
+}
+
+/// Hillshade wrapper: `flags` uses bits 0 (edges), 4 (ZevenbergenThorne), 6 (combined).
+@export("lk_hillshade")
+pub fn lk_hillshade(
+    input: [u8],
+    az: f64,
+    alt: f64,
+    z_factor: f64,
+    scale: f64,
+    flags: u32,
+    mut out: [u8],
+) -> i32 {
+    terrain_run(input, 0u32, flags, az, alt, z_factor, scale, 1u32, mut out)
+}
+
+/// Slope wrapper: `flags` uses bits 0 (edges), 1 (percent), 4 (ZevenbergenThorne).
+@export("lk_slope")
+pub fn lk_slope(input: [u8], scale: f64, flags: u32, mut out: [u8]) -> i32 {
+    terrain_run(input, 1u32, flags, 315.0, 45.0, 1.0, scale, 1u32, mut out)
+}
+
+/// Aspect wrapper: `flags` uses bits 0 (edges), 2 (trigonometric), 3 (zero for flat),
+/// 4 (ZevenbergenThorne).
+@export("lk_aspect")
+pub fn lk_aspect(input: [u8], flags: u32, mut out: [u8]) -> i32 {
+    terrain_run(input, 2u32, flags, 315.0, 45.0, 1.0, 0.0, 1u32, mut out)
+}
+
+/// TRI wrapper: `flags` uses bits 0 (edges), 5 (Wilson algorithm).
+@export("lk_tri")
+pub fn lk_tri(input: [u8], flags: u32, mut out: [u8]) -> i32 {
+    terrain_run(input, 3u32, flags, 315.0, 45.0, 1.0, 0.0, 1u32, mut out)
+}
+
+/// TPI wrapper. `radius` is the half-window width in cells (0 uses 1).
+@export("lk_tpi")
+pub fn lk_tpi(input: [u8], radius: u32, mut out: [u8]) -> i32 {
+    terrain_run(input, 4u32, 0u32, 315.0, 45.0, 1.0, 0.0, radius, mut out)
+}
+
+/// Roughness wrapper.
+@export("lk_roughness")
+pub fn lk_roughness(input: [u8], mut out: [u8]) -> i32 {
+    terrain_run(input, 5u32, 0u32, 315.0, 45.0, 1.0, 0.0, 1u32, mut out)
+}
+
+/// NORMAL single-observer viewshed, with terrio's `max_distance` output crop.
+@export("lk_viewshed")
+pub fn lk_viewshed(
+    input: [u8],
+    ox: f64,
+    oy: f64,
+    oz: f64,
+    tz: f64,
+    md: f64,
+    mut out: [u8],
+) -> i32 {
+    viewshed_run(input, ox, oy, oz, tz, md, mut out)
+}
+
+/// Raster metadata as a compact JSON object (no pixel values).
+@export("lk_info")
+pub fn lk_info(input: [u8], mut out: [u8]) -> i32 {
+    let r = match parse_input(input) {
+        .Some(v) => v,
+        .None => return STATUS_BAD_INPUT,
+    };
+    let json = build_info_json(r)
+    write_str(json, mut out)
+}

@@ -1,0 +1,74 @@
+/// Shared DEM grid and error types for `landnav-terrain`.
+namespace landnav_terrain
+
+/// Why a terrain operation was refused.
+@derive(Copy, Eq, Show)
+pub enum TerrainError {
+    BadGrid
+    EmptyGrid
+    TooSmall
+    NonFinite
+    BadOptions
+    NoValidCells
+}
+
+/// One-band row-major elevation grid with cell spacing in metres (or explicit scale).
+/// `values[y * cols + x]` is the cell at column `x`, row `y`; rows run north-to-south
+/// like a north-up raster. `nodata` is the sentinel value to ignore when present, or
+/// `.None` when absent (non-finite samples are treated as nodata too).
+@derive(Eq, Show)
+pub struct DemGrid {
+    pub cols: u64
+    pub rows: u64
+    pub cell_x: f64
+    pub cell_y: f64
+    pub values: Vec<f64>
+    pub nodata: Option<f64>
+}
+
+/// True when `v` is a usable elevation sample (finite and not the nodata sentinel).
+pub fn is_valid(v: f64, nodata: Option<f64>) -> bool {
+    if !std.f64.is_finite(v) { return false }
+    if nodata is .Some(n) {
+        return v != n
+    }
+    true
+}
+
+/// True when the grid has at least 3x3 cells and a matching values length.
+pub fn check_grid(g: DemGrid) -> bool {
+    if g.cols < 3u64 || g.rows < 3u64 { return false }
+    if g.cols * g.rows != g.values.len() { return false }
+    if !(g.cell_x > 0.0) || !(g.cell_y > 0.0) { return false }
+    if !std.f64.is_finite(g.cell_x) || !std.f64.is_finite(g.cell_y) { return false }
+    true
+}
+
+/// Construct a validated grid, refusing malformed dimensions or buffers.
+pub fn grid(cols: u64, rows: u64, cell_x: f64, cell_y: f64, values: Vec<f64>, nodata: Option<f64>) -> DemGrid fails { TerrainError } {
+    let g = DemGrid { cols, rows, cell_x, cell_y, values: values.clone(), nodata }
+    if !check_grid(g) { fail TerrainError.BadGrid }
+    g
+}
+
+/// Cell index for column `x`, row `y` (caller must keep it in bounds).
+pub fn index(g: DemGrid, x: u64, y: u64) -> u64 {
+    y * g.cols + x
+}
+
+/// Elevation at column `x`, row `y`.
+pub fn at(g: DemGrid, x: u64, y: u64) -> f64 {
+    g.values[index(g, x, y)]
+}
+
+/// Human-readable error text.
+pub fn TerrainError.message(e: TerrainError) -> str {
+    match e {
+        .BadGrid => "invalid grid dimensions, spacing or value count",
+        .EmptyGrid => "empty grid",
+        .TooSmall => "grid must be at least 3x3",
+        .NonFinite => "grid contains no usable samples",
+        .BadOptions => "invalid terrain options",
+        .NoValidCells => "grid has no valid cells",
+    }
+}

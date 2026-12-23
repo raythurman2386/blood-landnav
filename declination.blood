@@ -1,0 +1,95 @@
+/// Grid convergence, G-M angle, mils and declination text helpers matching `landnav-maps`.
+namespace landnav_geo
+
+/// Grid convergence in degrees, east-positive (true north relative to grid north),
+/// using the same method as `landnav-maps/src/geo.rs`: inverse-project the UTM point,
+/// step 0.05 degrees north along the meridian, forward-project in the same zone/frame,
+/// and take the negative bearing of that step.
+pub fn grid_convergence_deg(zone: u8, north: bool, easting: f64, northing: f64) -> f64 fails { GeoError } {
+    if zone < 1u8 || zone > 60u8 { fail GeoError.BadZone }
+    let ll: LatLon = utm_inverse(Utm { zone, north, easting, northing })?
+    let lat2: f64 = ll.lat + 0.05
+    if lat2 > 90.0 { fail GeoError.BadLatitude }
+    let p: (f64, f64) = utm_project_zone(lat2, ll.lon, zone, north)
+    -std.f64.atan2(p.0 - easting, p.1 - northing) * RAD_TO_DEG
+}
+
+/// Convenience wrapper for `grid_convergence_deg` taking a UTM coordinate.
+pub fn grid_convergence(u: Utm) -> f64 fails { GeoError } {
+    if u.zone == 0u8 { fail GeoError.BadZone }
+    grid_convergence_deg(u.zone, u.north, u.easting, u.northing)?
+}
+
+/// G-M angle in degrees: declination minus grid convergence (`gm = decl - conv`).
+pub fn gm_angle_deg(decl_deg: f64, conv_deg: f64) -> f64 {
+    decl_deg - conv_deg
+}
+
+/// Direction letter for a signed angle: negative -> "W", zero/positive -> "E".
+pub fn gm_direction(deg: f64) -> str {
+    if deg < 0.0 { "W" } else { "E" }
+}
+
+/// G-M angle in mils, rounded to the nearest 10 mils (the diagram convention).
+/// Input is the signed G-M angle in degrees; output is non-negative.
+pub fn gm_mils(gm_deg: f64) -> i64 {
+    if !std.f64.is_finite(gm_deg) { return 0i64 }
+    let v: f64 = std.f64.abs(gm_deg) * MILS_PER_DEGREE / 10.0
+    if v > 1.0e15 { return 0i64 }
+    std.f64.round_ties_even(v).to_i64() * 10i64
+}
+
+/// Grid convergence in mils, rounded to the nearest 1 mil (non-negative).
+pub fn convergence_mils(conv_deg: f64) -> i64 {
+    if !std.f64.is_finite(conv_deg) { return 0i64 }
+    let v: f64 = std.f64.abs(conv_deg) * MILS_PER_DEGREE
+    if v > 1.0e15 { return 0i64 }
+    std.f64.round_ties_even(v).to_i64()
+}
+
+/// Formats a signed angle as `"{abs:.1}° {E|W}"`, e.g. `"5.0° W"`.
+pub fn format_gm_angle(deg: f64) -> str {
+    if std.f64.is_nan(deg) { return "NaN" }
+    if std.f64.is_infinite(deg) { if deg < 0.0 { return "-inf" } else { return "inf" } }
+    let out: str = ""
+    out.push_f64_ties_even(std.f64.abs(deg), 1u8)
+    out.push("° ")
+    out.push(gm_direction(deg))
+    out
+}
+
+/// Formats the collar G-M text exactly like the sheet configs:
+/// `"G-M ANGLE 5.0° W  •  MAGNETIC NORTH 6.6° W OF TRUE"`.
+pub fn format_gm_text(gm_deg: f64, decl_deg: f64) -> str {
+    let out: str = "G-M ANGLE "
+    out.push_f64_ties_even(std.f64.abs(gm_deg), 1u8)
+    out.push("° ")
+    out.push(gm_direction(gm_deg))
+    out.push("  •  MAGNETIC NORTH ")
+    out.push_f64_ties_even(std.f64.abs(decl_deg), 1u8)
+    out.push("° ")
+    out.push(gm_direction(decl_deg))
+    out.push(" OF TRUE")
+    out
+}
+
+/// Formats the G-M mils label used on the declination diagram, e.g. `"90 MILS"`.
+pub fn format_gm_mils(gm_deg: f64) -> str {
+    let out: str = ""
+    std.text.push_i64(mut out, gm_mils(gm_deg))
+    out.push(" MILS")
+    out
+}
+
+/// Formats the convergence mils label used on the declination diagram, e.g. `"28 MIL"`.
+pub fn format_convergence_mils(conv_deg: f64) -> str {
+    let out: str = ""
+    std.text.push_i64(mut out, convergence_mils(conv_deg))
+    out.push(" MIL")
+    out
+}
+
+/// Convergence label in degrees/minutes, matching `declination.rs`'s `dms(conv, true)`.
+pub fn format_convergence_dms(conv_deg: f64) -> str {
+    format_dms_short(conv_deg, true)
+}

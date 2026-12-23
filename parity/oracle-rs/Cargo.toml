@@ -1,0 +1,8 @@
+[package]
+name = "landnav-geo-oracle"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+mgrs-convert = "0.1.0"

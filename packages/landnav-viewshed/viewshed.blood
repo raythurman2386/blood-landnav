@@ -1,0 +1,460 @@
+/// Single-observer and cumulative viewsheds using GDAL's Wang (2000) edge
+/// recurrence, ported from terrio 0.15.0 (`src/ops/viewshed.rs`) and GDAL
+/// 3.13.3 (`alg/viewshed/viewshed_executor.cpp` and `cumulative.cpp`).
+///
+/// The grid is a north-up projected DEM in metres. Its top-left outer corner is
+/// the coordinate origin `(0, 0)`, columns run east (`cell_x > 0`) and rows run
+/// south (`cell_y > 0`), matching a GeoTIFF geotransform `[0, cell_x, 0, 0, 0,
+/// -cell_y]` after subtracting the DEM's upper-left corner. Observer
+/// coordinates are local projected units: `observer_x` is easting relative to
+/// the west edge and `observer_y` is northing relative to the north edge (so
+/// the first row's center has negative y). To use a georeferenced DEM with
+/// upper-left corner `(e0, n0)`, pass `(easting - e0, northing - n0)`. Observer
+/// coordinates are snapped to the containing pixel by truncating `observer_x /
+/// cell_x` and `-observer_y / cell_y` toward zero, as in GDAL.
+///
+/// Numeric `DemGrid.nodata` values are treated as ordinary elevations, as in
+/// GDAL/terrio (which also treat numeric nodata as elevation and can produce
+/// misleading occlusion). Non-finite elevations are refused.
+///
+/// The returned grid always has the input dimensions, spacing and `nodata`
+/// field. In `Normal` mode values are `0.0` (invisible), `255.0` (visible), or
+/// `out_of_range` outside `max_distance` (default `0`, which also denotes
+/// unlimited distance). `viewshed_mode` also exposes `Dem`/`Ground` minimum
+/// visible elevation/height; `viewshed_cumulative` returns scaled byte
+/// visibility `0.0..=255.0`. All use `out_of_range` outside the radius. Unlike
+/// terrio's cropped GeoTIFF, the returned grid is never cropped to the radius
+/// box.
+namespace landnav_viewshed
+
+/// How a viewshed result is classified.
+@derive(Copy, Eq, Show)
+pub enum ViewshedMode {
+    /// Byte visibility: 255 visible, 0 invisible.
+    Normal
+    /// Minimum visible elevation above the vertical datum (Float64).
+    Dem
+    /// Minimum visible height above the DEM surface (Float64).
+    Ground
+    /// Summed visibility from regularly spaced observers, scaled 0..255.
+    Cumulative
+}
+
+/// Parses `NORMAL`, `DEM`, `GROUND` or `ACCUM` case-insensitively.
+pub fn ViewshedMode.parse(text: str) -> Option<ViewshedMode> {
+    if std.text.eq_ignore_ascii_case(text, "NORMAL") {
+        return .Some(ViewshedMode.Normal)
+    }
+    if std.text.eq_ignore_ascii_case(text, "DEM") {
+        return .Some(ViewshedMode.Dem)
+    }
+    if std.text.eq_ignore_ascii_case(text, "GROUND") {
+        return .Some(ViewshedMode.Ground)
+    }
+    if std.text.eq_ignore_ascii_case(text, "ACCUM") {
+        return .Some(ViewshedMode.Cumulative)
+    }
+    .None
+}
+
+/// Options for [`viewshed`]. Heights and distances use the same units as the
+/// DEM (`cell_x`/`cell_y` are metres per cell for projected metre DEMs).
+@derive(Copy, Eq, Show)
+pub struct ViewshedOptions {
+    /// Observer easting relative to the grid's west edge.
+    pub observer_x: f64 = 0.0
+    /// Observer northing relative to the grid's north edge (south is negative).
+    pub observer_y: f64 = 0.0
+    /// Observer height above the DEM surface (default 2).
+    pub observer_height: f64 = 2.0
+    /// Target height above the DEM surface, used by NORMAL (default 0).
+    pub target_height: f64 = 0.0
+    /// Maximum distance in projected units; zero means unlimited.
+    pub max_distance: f64 = 0.0
+    /// One minus the atmospheric refraction coefficient. Zero disables
+    /// curvature; one uses no refraction; `.None` uses GDAL's default 0.85714.
+    pub curvature_coefficient: Option<f64> = .None
+    /// Value written outside `max_distance` (default 0).
+    pub out_of_range: u8 = 0
+}
+
+/// Default viewshed options: observer at rel. (0, 0), height 2, target 0,
+/// unlimited distance, GDAL default curvature, out-of-range 0, NORMAL mode.
+pub fn ViewshedOptions.default() -> ViewshedOptions {
+    ViewshedOptions {
+        observer_x: 0.0,
+        observer_y: 0.0,
+        observer_height: 2.0,
+        target_height: 0.0,
+        max_distance: 0.0,
+        curvature_coefficient: .None,
+        out_of_range: 0u8,
+    }
+}
+
+/// Refuse malformed or non-finite grids without overflowing dimension products.
+priv fn validate_grid(g: DemGrid) -> () fails { TerrainError } {
+    if g.cols == 0u64 || g.rows == 0u64 || g.values.len() == 0u64 {
+        fail .EmptyGrid
+    }
+    if g.cols < 3u64 || g.rows < 3u64 { fail .TooSmall }
+    // Compare the product via division so hostile dimensions cannot trap in `*`.
+    if g.values.len() % g.cols != 0u64 || g.values.len() / g.cols != g.rows {
+        fail .BadGrid
+    }
+    if !(g.cell_x > 0.0) || !(g.cell_y > 0.0) { fail .BadGrid }
+    if !std.f64.is_finite(g.cell_x) || !std.f64.is_finite(g.cell_y) {
+        fail .BadGrid
+    }
+    let i: u64 = 0u64
+    while i < g.values.len() {
+        if !std.f64.is_finite(g.values[i]) { fail .NonFinite }
+        i += 1u64
+    }
+}
+
+/// Refuse non-finite option values and terrio's invalid combinations.
+priv fn validate_options(o: ViewshedOptions) -> () fails { TerrainError } {
+    if !std.f64.is_finite(o.observer_x)
+        || !std.f64.is_finite(o.observer_y)
+        || !std.f64.is_finite(o.observer_height)
+        || !std.f64.is_finite(o.target_height)
+        || !std.f64.is_finite(o.max_distance)
+    {
+        fail .BadOptions
+    }
+    if o.max_distance < 0.0 { fail .BadOptions }
+    if o.curvature_coefficient is .Some(c) {
+        if !std.f64.is_finite(c) { fail .BadOptions }
+    }
+}
+
+/// Truncate toward zero and clamp to a safe unsigned index.
+priv fn clamp_pixel(f: f64, hi: u64) -> u64 {
+    if f <= 0.0 { return 0u64 }
+    if f >= hi.to_f64() { return hi - 1u64 }
+    f.to_u64()
+}
+
+/// Single-observer recurrence for NORMAL, DEM or GROUND over the full grid.
+/// The options have already been validated by the caller.
+priv fn execute_one(
+    cols: u64,
+    rows: u64,
+    cell_x: f64,
+    cell_y: f64,
+    elevations: Vec<f64>,
+    o: ViewshedOptions,
+    mode: ViewshedMode,
+) -> Vec<f64> fails { TerrainError } {
+    let px = o.observer_x / cell_x
+    let py = (0.0 - o.observer_y) / cell_y
+    if !std.f64.is_finite(px)
+        || !std.f64.is_finite(py)
+        || std.f64.abs(px) > 2147483647.0
+        || std.f64.abs(py) > 2147483647.0
+    {
+        fail .BadOptions
+    }
+    // Rust `as isize` and Blood `to_i64` both truncate toward zero, matching GDAL.
+    let ox: i64 = px.to_i64()
+    let oy: i64 = py.to_i64()
+
+    // Match terrio/GDAL's rejected maximum-distance rectangle when it misses
+    // the DEM. The output itself stays full-extent, with out_of_range values.
+    if o.max_distance > 0.0 {
+        let rx = o.max_distance / cell_x
+        let ry = o.max_distance / cell_y
+        let ox_f = ox.to_f64()
+        let oy_f = oy.to_f64()
+        let cols_f = cols.to_f64()
+        let rows_f = rows.to_f64()
+        let x0_f = std.f64.min(
+            std.f64.max(std.f64.floor(ox_f - rx + 1e-8), 0.0),
+            cols_f,
+        )
+        let x1_raw = std.f64.ceil(ox_f + rx - 1e-8) + 1.0
+        let x1_f = std.f64.min(std.f64.max(x1_raw, 0.0), cols_f)
+        let y0_f = std.f64.min(
+            std.f64.max(std.f64.floor(oy_f - ry + 1e-8), 0.0),
+            rows_f,
+        )
+        let y1_raw = std.f64.ceil(oy_f + ry - 1e-8) + 1.0
+        let y1_f = std.f64.min(std.f64.max(y1_raw, 0.0), rows_f)
+        let x0 = x0_f.to_u64()
+        let x1 = x1_f.to_u64()
+        let y0 = y0_f.to_u64()
+        let y1 = y1_f.to_u64()
+        if x1 <= x0 || y1 <= y0 { fail .BadOptions }
+    }
+
+    let cols_i = cols.to_i64()
+    let rows_i = rows.to_i64()
+    let inside_x = ox >= 0 && ox < cols_i
+    let inside_y = oy >= 0 && oy < rows_i
+    let start_x = clamp_pixel(px, cols)
+    let start_y = clamp_pixel(py, rows)
+    let start_p = start_y * cols + start_x
+
+    // GDAL samples the nearest row when Y is outside but X is inside; when X is
+    // outside, observer height is absolute and intervening space is unobstructed.
+    let observer_shift = o.observer_height + if inside_x { elevations[start_p] } else { 0.0 }
+    let earth_a = 6378137.0
+    let coeff = if o.curvature_coefficient is .Some(c) { c } else { 0.85714 }
+    let radius_sq = o.max_distance * o.max_distance
+
+    let n = cols * rows
+    let z: Vec<f64> = elevations.clone()
+    let out: Vec<f64> = []
+    let k: u64 = 0u64
+    while k < n {
+        out.push(0.0)
+        k += 1u64
+    }
+
+    // Pre-pass: record DEM elevations for DEM mode, then subtract observer and
+    // curvature from z inside the radius. Out-of-range cells are not adjusted.
+    let y: u64 = 0u64
+    while y < rows {
+        let dy = (y.to_i64() - oy).to_f64() * cell_y
+        let dy2 = dy * dy
+        let x: u64 = 0u64
+        while x < cols {
+            let p = y * cols + x
+            if mode == ViewshedMode.Dem { out[p] = z[p] }
+            let dx = (x.to_i64() - ox).to_f64() * cell_x
+            let r2 = dx * dx + dy2
+            if o.max_distance == 0.0 || r2 <= radius_sq {
+                z[p] -= (coeff / (2.0 * earth_a)) * r2 + observer_shift
+            }
+            x += 1u64
+        }
+        y += 1u64
+    }
+
+    // Sweep the observer row first, then outward to the top and bottom. Rows
+    // and columns always run away from the observer so predecessors are ready.
+    let rstep: u64 = 0u64
+    while rstep < rows {
+        let ry: u64 = if rstep == 0u64 {
+            start_y
+        } else if rstep <= start_y {
+            start_y - rstep
+        } else {
+            rstep
+        };
+        let cstep: u64 = 0u64
+        while cstep < cols {
+            let rx: u64 = if cstep == 0u64 {
+                start_x
+            } else if cstep <= start_x {
+                start_x - cstep
+            } else {
+                cstep
+            };
+            let p = ry * cols + rx
+            let dx_i = rx.to_i64() - ox
+            let dy_i = ry.to_i64() - oy
+            let dx = dx_i.to_f64() * cell_x
+            let dy = dy_i.to_f64() * cell_y
+            let r2 = dx * dx + dy * dy
+            if o.max_distance > 0.0 && r2 > radius_sq {
+                out[p] = o.out_of_range.to_u64().to_f64()
+            } else {
+                let current = z[p]
+                let boundary =
+                    (ry == start_y && !inside_y) || (rx == start_x && !inside_x)
+                let i: i64 = if dx_i < 0 { -dx_i } else { dx_i }
+                let j: i64 = if dy_i < 0 { -dy_i } else { dy_i }
+                let ij_max = if i > j { i } else { j }
+                let horizon = if boundary || ij_max <= 1 {
+                    current
+                } else {
+                    let prev_x: u64 = if rx.to_i64() > ox && rx > 0u64 {
+                        rx - 1u64
+                    } else if rx + 1u64 < cols {
+                        rx + 1u64
+                    } else {
+                        rx
+                    }
+                    let prev_y: u64 = if ry.to_i64() > oy && ry > 0u64 {
+                        ry - 1u64
+                    } else if ry + 1u64 < rows {
+                        ry + 1u64
+                    } else {
+                        ry
+                    };
+                    let i_f = i.to_f64()
+                    let j_f = j.to_f64()
+                    if j == 0 {
+                        z[ry * cols + prev_x] * i_f / (i_f - 1.0)
+                    } else if i == 0 {
+                        z[prev_y * cols + rx] * j_f / (j_f - 1.0)
+                    } else {
+                        let diagonal = z[prev_y * cols + prev_x]
+                        if i == j {
+                            diagonal * i_f / (i_f - 1.0)
+                        } else if i > j {
+                            (diagonal * j_f + z[ry * cols + prev_x] * (i_f - j_f))
+                                / (i_f - 1.0)
+                        } else {
+                            (diagonal * i_f + z[prev_y * cols + rx] * (j_f - i_f))
+                                / (j_f - 1.0)
+                        }
+                    }
+                }
+                if mode == ViewshedMode.Normal {
+                    let forced =
+                        boundary || (ry.to_i64() == oy && i <= 1i64)
+                    if !forced && current + o.target_height < horizon {
+                        out[p] = 0.0
+                    } else {
+                        out[p] = 255.0
+                    }
+                } else {
+                    let gap = horizon - current
+                    out[p] = out[p] + if gap > 0.0 { gap } else { 0.0 }
+                }
+                z[p] = if current > horizon { current } else { horizon }
+            }
+            cstep += 1u64
+        }
+        rstep += 1u64
+    }
+    out
+}
+
+/// Cumulative visibility from regularly spaced observers, scaled to 0..255.
+/// Options have already been validated; `max_distance` is zero and `spacing` is
+/// positive.
+priv fn cumulative_run(
+    g: DemGrid,
+    o: ViewshedOptions,
+    spacing: u64,
+) -> DemGrid fails { TerrainError } {
+    let cols = g.cols
+    let rows = g.rows
+    let xcount = (cols - 1u64) / spacing + 1u64
+    let ycount = (rows - 1u64) / spacing + 1u64
+    let max_u32 = 4294967295u64
+    if xcount > max_u32 || ycount > max_u32 / xcount {
+        fail .BadOptions
+    }
+    let n = cols * rows
+    let sums: Vec<u32> = []
+    let k: u64 = 0u64
+    while k < n {
+        sums.push(0u32)
+        k += 1u64
+    }
+    let single = o
+    single.out_of_range = 0u8
+    single.curvature_coefficient = .Some(0.0)
+    single.max_distance = 0.0
+
+    let x: u64 = 0u64
+    while x < cols {
+        let y: u64 = 0u64
+        while y < rows {
+            single.observer_x = (x.to_f64() + 0.5) * g.cell_x
+            single.observer_y = (0.0 - (y.to_f64() + 0.5)) * g.cell_y
+            let visible = execute_one(
+                g.cols,
+                g.rows,
+                g.cell_x,
+                g.cell_y,
+                g.values,
+                single,
+                ViewshedMode.Normal,
+            )?
+            let idx: u64 = 0u64
+            while idx < n {
+                if visible[idx] != 0.0 { sums[idx] += 1u32 }
+                idx += 1u64
+            }
+            let rem = rows - 1u64 - y
+            if spacing > rem { y = rows } else { y += spacing }
+        }
+        let rem = cols - 1u64 - x
+        if spacing > rem { x = cols } else { x += spacing }
+    }
+
+    let max_sum: u32 = 0u32
+    let idx: u64 = 0u64
+    while idx < n {
+        if sums[idx] > max_sum { max_sum = sums[idx] }
+        idx += 1u64
+    }
+    let factor = if max_sum == 0u32 {
+        0.0
+    } else {
+        255.0 / max_sum.to_f64()
+    }
+    let values: Vec<f64> = []
+    idx = 0u64
+    while idx < n {
+        values.push(std.f64.floor(factor * sums[idx].to_f64()))
+        idx += 1u64
+    }
+    DemGrid {
+        cols,
+        rows,
+        cell_x: g.cell_x,
+        cell_y: g.cell_y,
+        values,
+        nodata: g.nodata,
+    }
+}
+
+/// Computes a single-observer NORMAL viewshed in O(pixels) time. See the
+/// namespace documentation for coordinate, distance, nodata and output
+/// semantics.
+pub fn viewshed(g: DemGrid, o: ViewshedOptions) -> DemGrid fails { TerrainError } {
+    viewshed_mode(g, o, ViewshedMode.Normal)?
+}
+
+/// Single-observer viewshed in NORMAL, DEM or GROUND mode. CUMULATIVE requires
+/// [`viewshed_cumulative`] and its observer spacing.
+pub fn viewshed_mode(
+    g: DemGrid,
+    o: ViewshedOptions,
+    mode: ViewshedMode,
+) -> DemGrid fails { TerrainError } {
+    validate_grid(g)?
+    validate_options(o)?
+    if mode == ViewshedMode.Cumulative { fail .BadOptions }
+    let values = execute_one(
+        g.cols,
+        g.rows,
+        g.cell_x,
+        g.cell_y,
+        g.values,
+        o,
+        mode,
+    )?
+    DemGrid {
+        cols: g.cols,
+        rows: g.rows,
+        cell_x: g.cell_x,
+        cell_y: g.cell_y,
+        values,
+        nodata: g.nodata,
+    }
+}
+
+/// Cumulative visibility from observers at `(x + 0.5, y + 0.5)` pixels with
+/// both coordinates stepping by `observer_spacing` (starting at 0), scaled by
+/// `floor((255 / maximum_sum) * sum)` as in GDAL/terrio. Observer coordinates
+/// in `o` are ignored; `max_distance` must be zero and `observer_spacing` must
+/// be positive. Curvature is disabled, matching GDAL 3.13.3 cumulative mode.
+pub fn viewshed_cumulative(
+    g: DemGrid,
+    o: ViewshedOptions,
+    observer_spacing: u64,
+) -> DemGrid fails { TerrainError } {
+    validate_grid(g)?
+    validate_options(o)?
+    if observer_spacing == 0u64 { fail .BadOptions }
+    if o.max_distance != 0.0 { fail .BadOptions }
+    cumulative_run(g, o, observer_spacing)?
+}

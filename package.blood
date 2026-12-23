@@ -1,0 +1,15 @@
+/// `landnav-geo`: pure-Blood geodetic and land-navigation math for `landnav-maps`.
+///
+/// WGS 84 latitude/longitude <-> UTM/UPS, MGRS 100 km squares and formatted references,
+/// DMS parse/format with rollover, grid convergence, G-M angle and mils, haversine
+/// distance, initial bearing and spherical polygon area (Chamberlain-Duquette).
+///
+/// Pure Blood (`caps: []`), no FFI, no runtime dependencies. The `wasm/` subpackage is a
+/// separate thin C-ABI/WebAssembly adapter; host and JS layers own all I/O.
+Package {
+    name: "landnav-geo"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

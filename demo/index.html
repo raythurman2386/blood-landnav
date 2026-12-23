@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LandNav Field Kit — offline DEM analysis</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>LandNav Field Kit</h1>
+      <p class="subtitle">Pure-Blood terrain &amp; viewshed kernel, compiled to freestanding WebAssembly</p>
+    </div>
+    <div class="badges">
+      <span id="wasm-badge" class="badge badge-wait">WASM loading…</span>
+      <span id="abi-badge" class="badge">ABI —</span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="panel panel-load" aria-labelledby="load-title">
+      <h2 id="load-title"><span class="step">1</span> Load a DEM</h2>
+      <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Drop a GeoTIFF here or browse for one">
+        <p><strong>Drop a GeoTIFF</strong> here</p>
+        <p class="muted">or</p>
+        <label class="button secondary file-button">
+          Browse .tif
+          <input id="file-input" type="file" accept=".tif,.tiff,image/tiff">
+        </label>
+      </div>
+      <div class="samples">
+        <p class="label">Bundled offline samples</p>
+        <button class="button sample" data-sample="samples/stone_mountain_64x64_float32.tif">
+          Stone Mountain <span>EPSG:4326 · Float32</span>
+        </button>
+        <button class="button sample" data-sample="samples/utm_obstacle_32x32_int16.tif">
+          UTM obstacle <span>EPSG:32617 · Int16</span>
+        </button>
+      </div>
+      <dl id="meta" class="meta" aria-live="polite"></dl>
+    </section>
+
+    <section class="panel panel-tools" aria-labelledby="tools-title">
+      <h2 id="tools-title"><span class="step">2</span> Analyze</h2>
+      <div id="tool-grid" class="tool-grid" role="group" aria-label="Analysis tools">
+        <button class="tool" data-tool="hillshade" title="Shaded relief (Byte)">Hillshade</button>
+        <button class="tool" data-tool="slope" title="Slope in degrees or percent (Float32)">Slope</button>
+        <button class="tool" data-tool="aspect" title="Aspect azimuth clockwise from north (Float32)">Aspect</button>
+        <button class="tool" data-tool="tri" title="Terrain Ruggedness Index (Float32)">TRI</button>
+        <button class="tool" data-tool="tpi" title="Topographic Position Index (Float32)">TPI</button>
+        <button class="tool" data-tool="roughness" title="Largest elevation difference in 3×3 window (Float32)">Roughness</button>
+        <button class="tool" data-tool="viewshed" title="NORMAL single-observer viewshed (Byte)">Viewshed</button>
+      </div>
+      <p id="viewshed-note" class="note" hidden></p>
+
+      <div id="options" class="options">
+        <div class="option-group" data-for="hillshade">
+          <label>Azimuth° <input id="hs-az" type="number" value="315" step="5"></label>
+          <label>Altitude° <input id="hs-alt" type="number" value="45" step="5"></label>
+          <label>Z factor <input id="hs-z" type="number" value="1" step="0.1" min="0.01"></label>
+          <label class="check"><input id="hs-edges" type="checkbox"> Compute edges</label>
+        </div>
+        <div class="option-group" data-for="slope" hidden>
+          <label class="check"><input id="sl-percent" type="checkbox"> Percent slope</label>
+          <label class="check"><input id="sl-edges" type="checkbox"> Compute edges</label>
+        </div>
+        <div class="option-group" data-for="aspect" hidden>
+          <label class="check"><input id="as-zero" type="checkbox"> Zero for flat</label>
+          <label class="check"><input id="as-edges" type="checkbox"> Compute edges</label>
+        </div>
+        <div class="option-group" data-for="tri" hidden>
+          <label class="check"><input id="tri-wilson" type="checkbox"> Wilson algorithm</label>
+          <label class="check"><input id="tri-edges" type="checkbox"> Compute edges</label>
+        </div>
+        <div class="option-group" data-for="tpi" hidden>
+          <label>Window radius <input id="tpi-radius" type="number" value="1" min="1" max="20" step="1"></label>
+        </div>
+        <div class="option-group" data-for="roughness" hidden>
+          <p class="muted">Roughness uses the fixed 3×3 window and the input nodata rules.</p>
+        </div>
+        <div class="option-group" data-for="viewshed" hidden>
+          <label>Observer X <input id="vs-ox" type="number" step="any"></label>
+          <label>Observer Y <input id="vs-oy" type="number" step="any"></label>
+          <label>Observer Z (m) <input id="vs-oz" type="number" value="2" step="any"></label>
+          <label>Target Z (m) <input id="vs-tz" type="number" value="0" step="any"></label>
+          <label>Max distance <input id="vs-md" type="number" value="0" step="any" min="0"></label>
+          <button id="vs-defaults" class="button secondary small" type="button">Reset observer defaults</button>
+        </div>
+      </div>
+      <div class="run-row">
+        <button id="run" class="button primary" disabled>Run analysis</button>
+        <span id="run-hint" class="muted">Select a tool and load a DEM.</span>
+      </div>
+    </section>
+
+    <section class="panel panel-result" aria-labelledby="result-title">
+      <h2 id="result-title"><span class="step">3</span> Result</h2>
+      <div class="canvas-wrap">
+        <canvas id="view" width="600" height="600" aria-label="Rendered analysis result"></canvas>
+        <div id="canvas-empty" class="canvas-empty">Load a DEM and run an analysis to see the raster.</div>
+      </div>
+      <div id="legend" class="legend" hidden></div>
+      <dl id="result-meta" class="meta result-meta"></dl>
+      <div class="download-row">
+        <button id="download" class="button secondary" disabled>Download GeoTIFF</button>
+      </div>
+    </section>
+  </main>
+
+  <div id="message" class="message" role="alert" hidden></div>
+  <footer class="footer">
+    <span>Runs entirely in this page. No network requests beyond local files served from this folder.</span>
+    <span id="footer-status"></span>
+  </footer>
+
+  <script src="landnav_kit.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

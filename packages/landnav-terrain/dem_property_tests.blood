@@ -1,0 +1,231 @@
+//! Property tests for `landnav-terrain` DEM operations (verify/tape shrinking).
+namespace landnav_terrain
+
+priv fn near_p(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+priv fn fail_grid() -> DemGrid {
+    DemGrid { cols: 0u64, rows: 0u64, cell_x: 1.0, cell_y: 1.0, values: Vec.new<f64>(), nodata: .None }
+}
+
+priv fn flat_values(n: u64, z: f64) -> Vec<f64> {
+    let out: Vec<f64> = Vec.with_capacity<f64>(n)
+    let i: u64 = 0
+    while i < n {
+        out.push(z)
+        i += 1
+    }
+    out
+}
+
+/// Shape/metadata preserved and every output cell finite or a nodata sentinel (NaN when the
+/// grid has no nodata value and a cell is uncomputed/sanitized).
+priv fn output_ok(g: DemGrid, out: DemGrid) -> bool {
+    if out.cols != g.cols || out.rows != g.rows { return false }
+    if out.cell_x != g.cell_x || out.cell_y != g.cell_y { return false }
+    if out.values.len() != g.values.len() { return false }
+    if out.nodata != g.nodata { return false }
+    if g.nodata is .Some(nd) {
+        if std.f64.is_finite(nd) {
+            let i: u64 = 0
+            while i < out.values.len() {
+                if !std.f64.is_finite(out.values[i]) { return false }
+                i += 1
+            }
+        }
+    } else {
+        let i: u64 = 0
+        while i < out.values.len() {
+            let v = out.values[i]
+            if !std.f64.is_finite(v) && !std.f64.is_nan(v) { return false }
+            i += 1
+        }
+    }
+    true
+}
+
+test "arbitrary finite grids never trap and preserve shape" {
+    verify.property(
+        name: "dem_arbitrary_finite_grids",
+        seed: 0x6465_6d00_0001u64,
+        trials: 120u64,
+        shrink_replays: 64u64,
+    ) { mut t =>
+        let cols = t.uint_span(0u64, 6u64) + 3u64
+        let rows = t.uint_span(0u64, 6u64) + 3u64
+        let cx = 0.25 + t.uint_span(0u64, 200u64).to_f64() / 8.0
+        let cy = 0.25 + t.uint_span(0u64, 200u64).to_f64() / 8.0
+        let use_nd = t.bool()
+        let nd: Option<f64> = if use_nd { .Some(-9999.0) } else { .None }
+        let vals: Vec<f64> = Vec.with_capacity<f64>(cols * rows)
+        let i: u64 = 0
+        while i < cols * rows {
+            let raw = std.f64.from_bits(t.draw<u64>() & 0x7fef_ffff_ffff_ffffu64)
+            let finite = if std.f64.is_finite(raw) { raw } else { 0.0 }
+            if use_nd && i % 17u64 == 5u64 {
+                vals.push(-9999.0)
+            } else {
+                vals.push(finite)
+            }
+            i += 1
+        }
+        let g = DemGrid { cols, rows, cell_x: cx, cell_y: cy, values: vals, nodata: nd }
+        let edges = t.bool()
+
+        let alg: GradientAlg = if t.bool() { .Horn } else { .ZevenbergenThorne }
+        let s_scale = 0.125 + t.uint_span(0u64, 64u64).to_f64() / 4.0
+        let s_opt = SlopeOptions {
+            scale: s_scale,
+            alg,
+            compute_edges: edges,
+            percent: t.bool(),
+        }
+        let s = slope(g, s_opt) ?? fail_grid()
+        if !output_ok(g, s) { return false }
+
+        let az = t.uint_span(0u64, 3600u64).to_f64() / 10.0
+        let alt = 1.0 + t.uint_span(0u64, 880u64).to_f64() / 10.0
+        let zf = 0.25 + t.uint_span(0u64, 80u64).to_f64() / 8.0
+        let h_opt = HillshadeOptions {
+            azimuth: az,
+            altitude: alt,
+            z_factor: zf,
+            scale: s_scale,
+            alg,
+            compute_edges: edges,
+            combined: t.bool(),
+        }
+        let h = hillshade(g, h_opt) ?? fail_grid()
+        if !output_ok(g, h) { return false }
+        let k: u64 = 0
+        while k < h.values.len() {
+            let v = h.values[k]
+            if is_valid(v, h.nodata) && (v < 0.0 || v > 255.0) { return false }
+            k += 1
+        }
+
+        let a_opt = AspectOptions {
+            alg,
+            compute_edges: edges,
+            trigonometric: t.bool(),
+            zero_for_flat: t.bool(),
+        }
+        let a = aspect(g, a_opt) ?? fail_grid()
+        if !output_ok(g, a) { return false }
+        let af = aspect_f32(g, a_opt) ?? fail_grid()
+        if !output_ok(g, af) { return false }
+
+        let tri_alg: TriAlg = if t.bool() { .Riley } else { .Wilson }
+        let tr_opt = TriOptions { alg: tri_alg, compute_edges: edges }
+        let tr = tri(g, tr_opt) ?? fail_grid()
+        if !output_ok(g, tr) { return false }
+
+        let radius = t.uint_span(0u64, 4u64) + 1u64
+        let tp = tpi(g, radius) ?? fail_grid()
+        if !output_ok(g, tp) { return false }
+
+        let ro = roughness(g) ?? fail_grid()
+        if !output_ok(g, ro) { return false }
+        true
+    }
+}
+
+test "flat DEM constant outputs" {
+    verify.property(
+        name: "dem_flat_constants",
+        seed: 0x6465_6d00_0002u64,
+        trials: 120u64,
+        shrink_replays: 64u64,
+    ) { mut t =>
+        let cols = t.uint_span(0u64, 5u64) + 3u64
+        let rows = t.uint_span(0u64, 5u64) + 3u64
+        let cx = 0.5 + t.uint_span(0u64, 80u64).to_f64() / 8.0
+        let cy = 0.5 + t.uint_span(0u64, 80u64).to_f64() / 8.0
+        let z = (t.uint_span(0u64, 20_000u64).to_f64() - 10_000.0) / 4.0
+        let vals = flat_values(cols * rows, z)
+        let g = DemGrid { cols, rows, cell_x: cx, cell_y: cy, values: vals, nodata: .Some(-9999.0) }
+
+        let s = slope(g, SlopeOptions { compute_edges: true, ..SlopeOptions.default() }) ?? fail_grid()
+        if !output_ok(g, s) { return false }
+        let i: u64 = 0
+        while i < s.values.len() {
+            if !near_p(s.values[i], 0.0, 1e-12) { return false }
+            i += 1
+        }
+
+        let sp = slope(g, SlopeOptions { percent: true, alg: .Horn, scale: 1.0, compute_edges: true }) ?? fail_grid()
+        if !output_ok(g, sp) { return false }
+        let j: u64 = 0
+        while j < sp.values.len() {
+            if !near_p(sp.values[j], 0.0, 1e-12) { return false }
+            j += 1
+        }
+
+        let a = aspect(g, AspectOptions { compute_edges: true, zero_for_flat: true, ..AspectOptions.default() }) ?? fail_grid()
+        if !output_ok(g, a) { return false }
+        let k: u64 = 0
+        while k < a.values.len() {
+            if !near_p(a.values[k], 0.0, 1e-12) { return false }
+            k += 1
+        }
+        let af = aspect_f32(g, AspectOptions { compute_edges: true, zero_for_flat: true, ..AspectOptions.default() }) ?? fail_grid()
+        if !output_ok(g, af) { return false }
+        let ka: u64 = 0
+        while ka < af.values.len() {
+            if !near_p(af.values[ka], 0.0, 1e-12) { return false }
+            ka += 1
+        }
+
+        let h = hillshade(g, HillshadeOptions { compute_edges: true, ..HillshadeOptions.default() }) ?? fail_grid()
+        if !output_ok(g, h) { return false }
+        let m: u64 = 0
+        while m < h.values.len() {
+            if h.values[m] != 181.0 { return false }
+            m += 1
+        }
+        let hc = hillshade(g, HillshadeOptions { compute_edges: true, combined: true, ..HillshadeOptions.default() }) ?? fail_grid()
+        if !output_ok(g, hc) { return false }
+        let n: u64 = 0
+        while n < hc.values.len() {
+            if hc.values[n] != 255.0 { return false }
+            n += 1
+        }
+
+        let tr_alg: TriAlg = if t.bool() { .Riley } else { .Wilson }
+        let tr = tri(g, TriOptions { alg: tr_alg, compute_edges: true }) ?? fail_grid()
+        if !output_ok(g, tr) { return false }
+        let q: u64 = 0
+        while q < tr.values.len() {
+            if !near_p(tr.values[q], 0.0, 1e-12) { return false }
+            q += 1
+        }
+
+        let radius = t.uint_span(0u64, 3u64) + 1u64
+        let tp = tpi(g, radius) ?? fail_grid()
+        if !output_ok(g, tp) { return false }
+        let y: u64 = radius
+        while y + radius < rows {
+            let x: u64 = radius
+            while x + radius < cols {
+                let v = tp.values[y * cols + x]
+                if !near_p(v, 0.0, 1e-12) { return false }
+                x += 1
+            }
+            y += 1
+        }
+
+        let ro = roughness(g) ?? fail_grid()
+        if !output_ok(g, ro) { return false }
+        let ry: u64 = 1
+        while ry + 1 < rows {
+            let rx: u64 = 1
+            while rx + 1 < cols {
+                if !near_p(ro.values[ry * cols + rx], 0.0, 1e-12) { return false }
+                rx += 1
+            }
+            ry += 1
+        }
+        true
+    }
+}

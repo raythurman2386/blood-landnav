@@ -1,0 +1,328 @@
+/// Pure JSON renderers for metadata dumps and `geo` helper commands.
+namespace landnav_kit
+
+/// Terrio/GDAL data-type name used by `dump` and `info`.
+pub fn data_type_name(dt: landnav_raster.DataType) -> str {
+    match dt {
+        .U8 => "Byte",
+        .U16 => "UInt16",
+        .I16 => "Int16",
+        .U32 => "UInt32",
+        .I32 => "Int32",
+        .F32 => "Float32",
+        .F64 => "Float64",
+    }
+}
+
+priv fn push_plain_number(mut out: str, v: f64) {
+    if !std.f64.is_finite(v) {
+        out.push("null")
+    } else if v == std.f64.floor(v) && std.f64.abs(v) < 1e15 {
+        out.push_i64(v.to_i64())
+    } else {
+        out.push_f64_shortest(v)
+    }
+}
+
+priv fn push_transform(mut out: str, t: landnav_raster.GeoTransform) {
+    out.push("\"geo_transform\":[")
+    out.push_f64_shortest(t.x0)
+    out.push(",")
+    out.push_f64_shortest(t.dx)
+    out.push(",")
+    out.push_f64_shortest(t.rx)
+    out.push(",")
+    out.push_f64_shortest(t.y0)
+    out.push(",")
+    out.push_f64_shortest(t.ry)
+    out.push(",")
+    out.push_f64_shortest(t.dy)
+    out.push("]")
+}
+
+priv fn push_nodata(mut out: str, nd: Option<f64>) {
+    out.push("\"nodata\":")
+    match nd {
+        .None => out.push("null"),
+        .Some(v) => push_plain_number(mut out, v),
+    }
+}
+
+priv fn push_epsg(mut out: str, epsg: Option<u32>) {
+    out.push("\"epsg\":")
+    match epsg {
+        .None => out.push("null"),
+        .Some(code) => out.push_u64(code.to_u64()),
+    }
+}
+
+priv fn trim_mantissa(s: str) -> str {
+    let dot = std.text.find(s, ".") ?? s.len()
+    if dot == s.len() { return s.clone() }
+    let end = s.len()
+    let cut = end
+    while cut > dot + 2u64 && s.byte(cut - 1u64) == '0' { cut -= 1u64 }
+    s[0..cut].clone()
+}
+
+priv fn push_sig_fixed(mut out: str, x: f64, digits: u64) {
+    if x == 0.0 {
+        if (x.to_bits() & 0x8000_0000_0000_0000u64) != 0u64 {
+            out.push("-0.0")
+        } else {
+            out.push("0.0")
+        }
+        return
+    }
+    let ax = std.f64.abs(x)
+    let raw_exp = std.f64.floor(std.f64.log10(ax)).to_i64()
+    if raw_exp < -4i64 || raw_exp >= digits.to_i64() {
+        let sci = std.text.fmt_f64_sci(x, digits - 1u64)
+        let epos = std.text.find(sci, "e") ?? sci.len()
+        let mant_owned = sci[0..epos].clone()
+        out.push(trim_mantissa(mant_owned))
+        out.push(sci[epos..sci.len()])
+        return
+    }
+    let dec_i = digits.to_i64() - 1i64 - raw_exp
+    if dec_i <= 0i64 {
+        let s = std.text.fmt_f64_fixed_ties_even(x, 0u64)
+        out.push(s)
+        out.push(".0")
+        return
+    }
+    let dec: u64 = if dec_i > 18i64 { 18u64 } else { dec_i.to_u64() }
+    let fixed = std.text.fmt_f64_fixed_ties_even(x, dec)
+    out.push(trim_mantissa(fixed))
+}
+
+/// Render a Float32/Float64 value the way `dump_tiff.py` does: 9 significant digits for
+/// Float32 and 17 for Float64, with integral values keeping `.0`.
+priv fn push_float_value(mut out: str, x: f64, digits: u64) {
+    if !std.f64.is_finite(x) {
+        out.push("null")
+    } else {
+        push_sig_fixed(mut out, x, digits)
+    }
+}
+
+priv fn push_values(mut out: str, r: landnav_raster.Raster) {
+    out.push("\"values\":[")
+    let first = true
+    match r.data {
+        landnav_raster.RasterData.U8(v) => {
+            for x in v {
+                if !first { out.push(",") }
+                first = false
+                out.push_u64(x.to_u64())
+            }
+        },
+        landnav_raster.RasterData.U16(v) => {
+            for x in v {
+                if !first { out.push(",") }
+                first = false
+                out.push_u64(x.to_u64())
+            }
+        },
+        landnav_raster.RasterData.I16(v) => {
+            for x in v {
+                if !first { out.push(",") }
+                first = false
+                out.push_i64(x.to_i64())
+            }
+        },
+        landnav_raster.RasterData.U32(v) => {
+            for x in v {
+                if !first { out.push(",") }
+                first = false
+                out.push_u64(x.to_u64())
+            }
+        },
+        landnav_raster.RasterData.I32(v) => {
+            for x in v {
+                if !first { out.push(",") }
+                first = false
+                out.push_i64(x.to_i64())
+            }
+        },
+        landnav_raster.RasterData.F32(v) => {
+            for x in v {
+                if !first { out.push(",") }
+                first = false
+                push_float_value(mut out, x.to_f64(), 9u64)
+            }
+        },
+        landnav_raster.RasterData.F64(v) => {
+            for x in v {
+                if !first { out.push(",") }
+                first = false
+                push_float_value(mut out, x, 17u64)
+            }
+        },
+    }
+    out.push("]")
+}
+
+/// Render the `dump` parity object: `{cols,rows,data_type,nodata,geo_transform,epsg,values}`.
+/// With `include_values == false` the `values` key is omitted (`info`).
+pub fn dump_json(r: landnav_raster.Raster, include_values: bool) -> str {
+    let out = std.text.with_capacity(256u64)
+    out.push("{\"cols\":")
+    out.push_u64(r.cols)
+    out.push(",\"rows\":")
+    out.push_u64(r.rows)
+    out.push(",\"data_type\":\"")
+    out.push(data_type_name(landnav_raster.Raster.data_type(r)))
+    out.push("\",")
+    push_nodata(mut out, r.nodata)
+    out.push(",")
+    push_transform(mut out, r.transform)
+    out.push(",")
+    push_epsg(mut out, r.epsg)
+    if include_values {
+        out.push(",")
+        push_values(mut out, r)
+    }
+    out.push("}")
+    out
+}
+
+pub fn info_json(r: landnav_raster.Raster) -> str {
+    dump_json(r, false)
+}
+
+@derive(std.Json)
+pub struct GeoUtmJson {
+    pub zone: u8
+    pub north: bool
+    pub easting: f64
+    pub northing: f64
+    pub mgrs: str
+}
+
+@derive(std.Json)
+pub struct GeoMgrsJson {
+    pub mgrs: str
+    pub precision: u8
+}
+
+@derive(std.Json)
+pub struct GeoDmsJson {
+    pub lat: str
+    pub lon: str
+    pub pair: str
+}
+
+@derive(Copy, std.Json)
+pub struct GeoMeasureJson {
+    pub distance_m: f64
+    pub bearing_deg: f64
+}
+
+@derive(std.Json)
+pub struct GeoConvergenceJson {
+    pub deg: f64
+    pub dms: str
+    pub mils: i64
+}
+
+@derive(std.Json)
+pub struct GeoGmJson {
+    pub gm_deg: f64
+    pub direction: str
+    pub text: str
+    pub mils: i64
+}
+
+@derive(Copy, std.Json)
+pub struct GeoParseLatLonJson {
+    pub lat: f64
+    pub lon: f64
+}
+
+priv fn geo_failure(e: landnav_geo.GeoError) -> KitError {
+    KitError { message: "geo error: ${e}" }
+}
+
+/// `geo utm <lat> <lon>` JSON: `{zone,north,easting,northing,mgrs}`.
+pub fn geo_utm_json(lat: f64, lon: f64) -> str fails { KitError } {
+    let u = try {
+        landnav_geo.utm_forward(lat, lon)?
+    } catch {
+        e => fail geo_failure(e),
+    }
+    let mgrs = try {
+        landnav_geo.mgrs_at(lat, lon, 5u8)?
+    } catch {
+        e => fail geo_failure(e),
+    }
+    std.json.encode(GeoUtmJson {
+        zone: u.zone,
+        north: u.north,
+        easting: u.easting,
+        northing: u.northing,
+        mgrs,
+    })
+}
+
+/// `geo mgrs <lat> <lon> [precision]` JSON.
+pub fn geo_mgrs_json(lat: f64, lon: f64, precision: u8) -> str fails { KitError } {
+    let mgrs = try {
+        landnav_geo.mgrs_at(lat, lon, precision)?
+    } catch {
+        e => fail geo_failure(e),
+    }
+    std.json.encode(GeoMgrsJson { mgrs, precision })
+}
+
+/// `geo dms <lon> <lat>` JSON with the individual labels and the formatted pair.
+pub fn geo_dms_json(lon: f64, lat: f64) -> str {
+    std.json.encode(GeoDmsJson {
+        lat: landnav_geo.format_dms_lat(lat),
+        lon: landnav_geo.format_dms_lon(lon),
+        pair: landnav_geo.format_dms_pair(lon, lat),
+    })
+}
+
+/// `geo measure <lat1> <lon1> <lat2> <lon2>` JSON.
+pub fn geo_measure_json(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> str {
+    std.json.encode(GeoMeasureJson {
+        distance_m: landnav_geo.haversine_m(lat1, lon1, lat2, lon2),
+        bearing_deg: landnav_geo.initial_bearing_deg(lat1, lon1, lat2, lon2),
+    })
+}
+
+
+/// `geo convergence <zone> <N|S> <easting> <northing>` JSON.
+pub fn geo_convergence_json(zone: u8, north: bool, easting: f64, northing: f64) -> str fails { KitError } {
+    let deg = try {
+        landnav_geo.grid_convergence_deg(zone, north, easting, northing)?
+    } catch {
+        e => fail geo_failure(e),
+    }
+    std.json.encode(GeoConvergenceJson {
+        deg,
+        dms: landnav_geo.format_convergence_dms(deg),
+        mils: landnav_geo.convergence_mils(deg),
+    })
+}
+
+/// `geo gm <decl_deg> <conv_deg>` JSON: G-M angle, direction, collar text and mils.
+pub fn geo_gm_json(decl_deg: f64, conv_deg: f64) -> str {
+    let gm = landnav_geo.gm_angle_deg(decl_deg, conv_deg)
+    std.json.encode(GeoGmJson {
+        gm_deg: gm,
+        direction: landnav_geo.gm_direction(gm),
+        text: landnav_geo.format_gm_text(gm, decl_deg),
+        mils: landnav_geo.gm_mils(gm),
+    })
+}
+
+/// `geo parse-latlon "<lat DMS>  <lon DMS>"` JSON.
+pub fn geo_parse_latlon_json(text: str) -> str fails { KitError } {
+    let parsed = landnav_geo.parse_latlon_dms(text)
+    if parsed is .Some(ll) {
+        return std.json.encode(GeoParseLatLonJson { lat: ll.lat, lon: ll.lon })
+    }
+    fail KitError { message: "could not parse latitude/longitude DMS labels from '$text'" }
+}

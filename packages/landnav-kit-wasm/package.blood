@@ -1,0 +1,15 @@
+/// `landnav-kit-wasm`: thin C-ABI/WebAssembly adapter over the pure-Blood LandNav field
+/// kernel packages. Only this package declares FFI exports; core packages stay `caps: []`.
+Package {
+    name: "landnav-kit-wasm"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    deps: [
+        Dep { name: "landnav-geo", source: .Path { path: "../.." } }
+        Dep { name: "landnav-raster", source: .Path { path: "../landnav-raster" } }
+        Dep { name: "landnav-terrain", source: .Path { path: "../landnav-terrain" } }
+        Dep { name: "landnav-viewshed", source: .Path { path: "../landnav-viewshed" } }
+    ]
+    ffi: Ffi { symbols: ["lk_*"] }
+}

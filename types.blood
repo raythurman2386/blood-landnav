@@ -1,0 +1,80 @@
+/// Core value types and validation errors shared by the `landnav-geo` modules.
+namespace landnav_geo
+
+/// Why a geodetic conversion was refused.
+@derive(Copy, Eq, Show)
+pub enum GeoError {
+    BadLatitude
+    BadLongitude
+    BadZone
+    BadPrecision
+    BadEasting
+    BadNorthing
+    OutsideMgrsExtent
+    BadMgrs
+    NonFinite
+}
+
+/// A WGS 84 geographic coordinate in decimal degrees.
+@derive(Copy, Eq, Show)
+pub struct LatLon {
+    pub lat: f64
+    pub lon: f64
+}
+
+/// A UTM or UPS grid coordinate in metres.
+///
+/// `zone` is 1..=60 for UTM and 0 for a UPS polar cap (`north` selects the cap).
+/// `north` is the northern hemisphere (for UTM it selects the false-northing frame).
+/// `easting` and `northing` are in the coordinate's frame (southern UTM includes the
+/// 10,000,000 m false northing).
+@derive(Copy, Eq, Show)
+pub struct Utm {
+    pub zone: u8
+    pub north: bool
+    pub easting: f64
+    pub northing: f64
+}
+
+/// Which hemisphere letters a DMS value uses.
+@derive(Copy, Eq, Show)
+pub enum Axis {
+    Lat
+    Lon
+}
+
+/// True for a finite latitude in [-90, 90].
+pub fn valid_lat(lat: f64) -> bool {
+    std.f64.is_finite(lat) && lat >= -90.0 && lat <= 90.0
+}
+
+/// True for a finite longitude; any finite longitude is accepted and normalized.
+pub fn valid_lon(lon: f64) -> bool {
+    std.f64.is_finite(lon)
+}
+
+/// The hemisphere letter for a UTM/UPS coordinate ("N" or "S").
+pub fn Utm.hemisphere(u: Utm) -> str {
+    if u.north { "N" } else { "S" }
+}
+
+/// The grid-zone label, e.g. "17N" for UTM or "Y" / "A" for a UPS cap.
+pub fn Utm.zone_label(u: Utm) -> str {
+    if u.zone == 0u8 {
+        // UPS polar-zone letter depends on hemisphere and easting half.
+        if u.north {
+            if u.easting >= 2000000.0 { "Z" } else { "Y" }
+        } else if u.easting >= 2000000.0 {
+            "B"
+        } else {
+            "A"
+        }
+    } else {
+        let out: str = ""
+        let z: u64 = u.zone.to_u64()
+        if z < 10u64 { out.push("0") }
+        std.text.push_u64(mut out, z)
+        out.push(if u.north { "N" } else { "S" })
+        out
+    }
+}

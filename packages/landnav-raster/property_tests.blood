@@ -1,0 +1,193 @@
+namespace landnav_raster
+
+priv fn prop_try_parse(bytes: [u8]) -> Result<Raster, RasterError> {
+    try {
+        .Ok(parse_geotiff(bytes)?)
+    } catch {
+        e => .Err(e),
+    }
+}
+
+priv fn prop_data_len(r: Raster) -> u64 {
+    match r.data {
+        RasterData.U8(v) => v.len(),
+        RasterData.U16(v) => v.len(),
+        RasterData.I16(v) => v.len(),
+        RasterData.U32(v) => v.len(),
+        RasterData.I32(v) => v.len(),
+        RasterData.F32(v) => v.len(),
+        RasterData.F64(v) => v.len(),
+    }
+}
+
+priv fn prop_invariants(ok: bool, r: Raster) -> bool {
+    if !ok { return false }
+    if r.cols == 0u64 || r.rows == 0u64 { return false }
+    if r.cols > 512_000_000u64 || r.rows > 512_000_000u64 { return false }
+    if r.cols * r.rows > 512_000_000u64 { return false }
+    prop_data_len(r) == r.cols * r.rows
+}
+
+priv fn prop_safe_parse(bytes: [u8]) -> bool {
+    match prop_try_parse(bytes) {
+        .Ok(r) => prop_invariants(true, r),
+        .Err(_) => true,
+    }
+}
+
+priv fn prop_parses_to(r: Raster, bytes: Vec<u8>) -> bool {
+    match prop_try_parse(bytes.view_of()) {
+        .Ok(p) => p == r,
+        .Err(_) => false,
+    }
+}
+
+priv fn prop_northup() -> GeoTransform {
+    GeoTransform { x0: -10.5, dx: 0.25, rx: 0.0, y0: 20.25, ry: 0.0, dy: -0.25 }
+}
+
+priv fn prop_rotated() -> GeoTransform {
+    GeoTransform { x0: 100.0, dx: 2.0, rx: 0.5, y0: 200.0, ry: -0.25, dy: -2.0 }
+}
+
+priv fn prop_valid_tiff() -> Vec<u8> {
+    let r = Raster {
+        cols: 3u64,
+        rows: 2u64,
+        data: RasterData.I16([10i16, -20, 30, 40, 50, -9999]),
+        nodata: .Some(-9999.0),
+        epsg: .Some(32610u32),
+        transform: prop_northup(),
+    }
+    write_geotiff_deflate(r)
+}
+
+priv fn prop_random_raster(mut t: std.Tape) -> Raster {
+    let cols = t.pick(5u64) + 1u64
+    let rows = t.pick(4u64) + 1u64
+    let n = cols * rows
+    let kind = t.pick(7u64)
+    let data: RasterData = if kind == 0u64 {
+        let v: Vec<u8> = []
+        let i = 0u64
+        while i < n {
+            v.push((t.draw<u64>() & 255u64).to_u8())
+            i += 1u64
+        }
+        RasterData.U8(v)
+    } else if kind == 1u64 {
+        let v: Vec<u16> = []
+        let i = 0u64
+        while i < n {
+            v.push((t.draw<u64>() & 65_535u64).to_u16())
+            i += 1u64
+        }
+        RasterData.U16(v)
+    } else if kind == 2u64 {
+        let v: Vec<i16> = []
+        let i = 0u64
+        while i < n {
+            v.push((t.draw<u64>() & 65_535u64).to_u16().to_i16())
+            i += 1u64
+        }
+        RasterData.I16(v)
+    } else if kind == 3u64 {
+        let v: Vec<u32> = []
+        let i = 0u64
+        while i < n {
+            v.push((t.draw<u64>() & 0xffff_ffffu64).to_u32())
+            i += 1u64
+        }
+        RasterData.U32(v)
+    } else if kind == 4u64 {
+        let v: Vec<i32> = []
+        let i = 0u64
+        while i < n {
+            v.push((t.draw<u64>() & 0xffff_ffffu64).to_u32().to_i32())
+            i += 1u64
+        }
+        RasterData.I32(v)
+    } else if kind == 5u64 {
+        let v: Vec<f32> = []
+        let i = 0u64
+        while i < n {
+            let x = ((t.draw<u64>() % 2001u64).to_i64() - 1000i64).to_f64() / 8.0
+            v.push(x.to_f32())
+            i += 1u64
+        }
+        RasterData.F32(v)
+    } else {
+        let v: Vec<f64> = []
+        let i = 0u64
+        while i < n {
+            let x = ((t.draw<u64>() % 2001u64).to_i64() - 1000i64).to_f64() / 8.0
+            v.push(x)
+            i += 1u64
+        }
+        RasterData.F64(v)
+    }
+    let nodata: Option<f64> = if t.pick(2u64) == 0u64 { .Some(-9999.0) } else { .None }
+    let epsg: Option<u32> = if t.pick(3u64) == 0u64 {
+        .None
+    } else if t.pick(2u64) == 0u64 {
+        .Some(4326u32)
+    } else {
+        .Some(32610u32)
+    }
+    let transform = if t.pick(2u64) == 0u64 { prop_northup() } else { prop_rotated() }
+    Raster { cols, rows, data, nodata, epsg, transform }
+}
+
+test "arbitrary bytes never trap" {
+    verify.property(
+        name: "landnav_arbitrary_bytes",
+        seed: 0x6c61_6e64_6e61_7601u64,
+        trials: 120u64,
+        shrink_replays: 64u64,
+    ) { mut t =>
+        let len = t.pick(96u64)
+        let bytes = Vec.with_capacity_u8(len)
+        let i = 0u64
+        while i < len {
+            bytes.push_byte((t.draw<u64>() & 255u64).to_u8())
+            i += 1u64
+        }
+        prop_safe_parse(bytes.view_of())
+    }
+}
+
+test "mutated and truncated GeoTIFF never trap" {
+    verify.property(
+        name: "landnav_mutated_tiff",
+        seed: 0x6c61_6e64_6e61_7602u64,
+        trials: 120u64,
+        shrink_replays: 64u64,
+    ) { mut t =>
+        let bytes = prop_valid_tiff()
+        let count = t.pick(5u64) + 1u64
+        let i = 0u64
+        while i < count {
+            let at = t.pick(bytes.len())
+            bytes[at] = (t.draw<u64>() & 255u64).to_u8()
+            i += 1u64
+        }
+        let mutated_ok = prop_safe_parse(bytes.view_of())
+        let cut = t.pick(bytes.len() + 1u64)
+        let piece = bytes.slice(0u64, cut)
+        mutated_ok && prop_safe_parse(piece.view_of())
+    }
+}
+
+test "random rasters round-trip through plain and deflate writers" {
+    verify.property(
+        name: "landnav_roundtrip",
+        seed: 0x6c61_6e64_6e61_7603u64,
+        trials: 80u64,
+        shrink_replays: 64u64,
+    ) { mut t =>
+        let r = prop_random_raster(mut t)
+        let plain = write_geotiff(r)
+        let deflated = write_geotiff_deflate(r)
+        prop_parses_to(r, plain) && prop_parses_to(r, deflated)
+    }
+}

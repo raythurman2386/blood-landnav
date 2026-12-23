@@ -1,0 +1,440 @@
+/// Pure raster <-> kernel transformations for `landnav-kit`: CRS horizontal scale derivation,
+/// terrain product conversion to terrio-compatible GeoTIFF rasters, viewshed cropping and
+/// viewshed output conversion.
+namespace landnav_kit
+
+/// Horizontal metres per CRS unit for the east and north axes.
+@derive(Copy, Eq, Show)
+pub struct ScalePair {
+    pub x: f64
+    pub y: f64
+}
+
+/// Geographic EPSG codes live in 4000..4999 (excluding the geocentric 4978 code).
+pub fn is_geographic_epsg(epsg: u32) -> bool {
+    epsg >= 4000u32 && epsg <= 4999u32 && epsg != 4978u32
+}
+
+const WGS84_A: f64 = 6378137.0
+const DEGREE_UNIT_RAD: f64 = 0.0174532925199433
+
+/// Mirror terrio/GDAL >= 3.11 horizontal scale derivation.
+///
+/// An explicit `--scale` (or `--xscale`/`--yscale`) wins. Otherwise a geographic raster uses the
+/// ellipsoid semi-major axis times the degree unit, with the east scale reduced by the cosine of
+/// the raster's centre latitude; a projected raster uses 1.
+pub fn derive_scales(
+    epsg: Option<u32>,
+    rows: u64,
+    y0: f64,
+    dy: f64,
+    scale: Option<f64>,
+    xscale: Option<f64>,
+    yscale: Option<f64>,
+) -> ScalePair {
+    if scale is .Some(s) {
+        return ScalePair { x: s, y: s }
+    }
+    if xscale is .Some(xs) && yscale is .Some(ys) {
+        return ScalePair { x: xs, y: ys }
+    }
+    if epsg is .Some(code) && is_geographic_epsg(code) {
+        let yunit = DEGREE_UNIT_RAD * WGS84_A
+        let mean_lat = (y0 + rows.to_f64() * dy / 2.0) * DEGREE_UNIT_RAD
+        let xunit = yunit * std.f64.cos(mean_lat)
+        return ScalePair { x: xunit, y: yunit }
+    }
+    ScalePair { x: 1.0, y: 1.0 }
+}
+
+priv fn terrain_error(e: landnav_terrain.TerrainError) -> KitError {
+    KitError { message: landnav_terrain.TerrainError.message(e) }
+}
+
+priv fn viewshed_error(e: landnav_viewshed.TerrainError) -> KitError {
+    KitError { message: landnav_viewshed.TerrainError.message(e) }
+}
+
+priv fn gradient_alg(alg: Option<AlgOption>) -> landnav_terrain.GradientAlg {
+    match alg {
+        .Some(.ZevenbergenThorne) => .ZevenbergenThorne,
+        .Some(.Horn) | .None | .Some(.Riley) | .Some(.Wilson) => .Horn,
+    }
+}
+
+priv fn tri_alg(alg: Option<AlgOption>) -> landnav_terrain.TriAlg {
+    match alg {
+        .Some(.Wilson) => .Wilson,
+        .Some(.Riley) | .None | .Some(.Horn) | .Some(.ZevenbergenThorne) => .Riley,
+    }
+}
+
+/// Build a terrain DEM grid from a raster, converting cell spacing to horizontal units.
+pub fn raster_to_terrain_grid(
+    r: landnav_raster.Raster,
+    scales: ScalePair,
+) -> landnav_terrain.DemGrid fails { KitError } {
+    let t = r.transform
+    if t.rx != 0.0 || t.ry != 0.0 {
+        fail KitError { message: "terrain requires a north-up raster (rotated transforms are not supported)" }
+    }
+    if !(t.dx > 0.0) || !(t.dy < 0.0) {
+        fail KitError { message: "terrain requires positive east and negative north pixel steps" }
+    }
+    let cell_x = t.dx * scales.x
+    let cell_y = (0.0 - t.dy) * scales.y
+    let values = landnav_raster.Raster.values_f64(r)
+    try {
+        landnav_terrain.grid(r.cols, r.rows, cell_x, cell_y, values, r.nodata)?
+    } catch {
+        e => fail terrain_error(e),
+    }
+}
+
+/// True when an output value from the core terrain kernel is not a computed cell.
+pub fn terrain_cell_invalid(v: f64, nodata: Option<f64>) -> bool {
+    if !std.f64.is_finite(v) { return true }
+    if nodata is .Some(nd) { return v == nd }
+    false
+}
+
+/// Convert the core terrain grid into the terrio-compatible output raster: Byte with nodata 0 for
+/// hillshade, Float32 with nodata -9999 for the other metrics, or Float32 with no nodata for
+/// `aspect --zero-for-flat` (where uncomputed cells are written as 0).
+pub fn terrain_output_raster(
+    out: landnav_terrain.DemGrid,
+    mode: DemMode,
+    zero_for_flat: bool,
+    epsg: Option<u32>,
+    transform: landnav_raster.GeoTransform,
+) -> landnav_raster.Raster {
+    if mode is .Hillshade {
+        let bytes: Vec<u8> = Vec.with_capacity<u8>(out.cols * out.rows)
+        for v in out.values {
+            if terrain_cell_invalid(v, out.nodata) {
+                bytes.push(0u8)
+            } else {
+                let clamped = std.f64.clamp(std.f64.floor(v + 0.5), 0.0, 255.0)
+                bytes.push(clamped.to_u8())
+            }
+        }
+        return landnav_raster.Raster {
+            cols: out.cols,
+            rows: out.rows,
+            data: landnav_raster.RasterData.U8(bytes),
+            nodata: .Some(0.0),
+            epsg,
+            transform,
+        }
+    }
+    let floats: Vec<f32> = Vec.with_capacity<f32>(out.cols * out.rows)
+    let zero_flat = mode is .Aspect && zero_for_flat
+    for v in out.values {
+        let mapped: f64 = if zero_flat {
+            if terrain_cell_invalid(v, out.nodata) { 0.0 } else { v }
+        } else if terrain_cell_invalid(v, out.nodata) {
+            -9999.0
+        } else {
+            v
+        }
+        floats.push(mapped.to_f32())
+    }
+    landnav_raster.Raster {
+        cols: out.cols,
+        rows: out.rows,
+        data: landnav_raster.RasterData.F32(floats),
+        nodata: if zero_flat { .None } else { .Some(-9999.0) },
+        epsg,
+        transform,
+    }
+}
+
+/// Run the requested terrain product and build its output raster.
+pub fn run_dem(spec: DemSpec, r: landnav_raster.Raster) -> landnav_raster.Raster fails { KitError } {
+    let t = r.transform
+    let scales = derive_scales(r.epsg, r.rows, t.y0, t.dy, spec.scale, spec.xscale, spec.yscale)
+    let g = raster_to_terrain_grid(r, scales)?
+    let out = match spec.mode {
+        .Hillshade => {
+            let o = landnav_terrain.HillshadeOptions {
+                azimuth: spec.azimuth,
+                altitude: spec.altitude,
+                z_factor: spec.z_factor,
+                scale: 1.0,
+                alg: gradient_alg(spec.alg),
+                compute_edges: spec.compute_edges,
+                combined: spec.combined,
+            }
+            try {
+                landnav_terrain.hillshade(g, o)?
+            } catch {
+                e => fail terrain_error(e),
+            }
+        },
+        .Slope => {
+            let o = landnav_terrain.SlopeOptions {
+                scale: 1.0,
+                alg: gradient_alg(spec.alg),
+                compute_edges: spec.compute_edges,
+                percent: spec.percent,
+            }
+            try {
+                landnav_terrain.slope(g, o)?
+            } catch {
+                e => fail terrain_error(e),
+            }
+        },
+        .Aspect => {
+            let o = landnav_terrain.AspectOptions {
+                alg: gradient_alg(spec.alg),
+                compute_edges: spec.compute_edges,
+                trigonometric: spec.trigonometric,
+                zero_for_flat: spec.zero_for_flat,
+            }
+            try {
+                landnav_terrain.aspect_f32(g, o)?
+            } catch {
+                e => fail terrain_error(e),
+            }
+        },
+        .Tri => {
+            let o = landnav_terrain.TriOptions {
+                alg: tri_alg(spec.alg),
+                compute_edges: spec.compute_edges,
+            }
+            try {
+                landnav_terrain.tri(g, o)?
+            } catch {
+                e => fail terrain_error(e),
+            }
+        },
+        .Tpi => try {
+            landnav_terrain.tpi(g, spec.radius)?
+        } catch {
+            e => fail terrain_error(e),
+        },
+        .Roughness => try {
+            landnav_terrain.roughness(g)?
+        } catch {
+            e => fail terrain_error(e),
+        },
+    }
+    terrain_output_raster(out, spec.mode, spec.zero_for_flat, r.epsg, r.transform)
+}
+
+/// Pixel indices of the observer, truncated toward zero like GDAL.
+pub fn observer_pixels(
+    world_x: f64,
+    world_y: f64,
+    x0: f64,
+    y0: f64,
+    dx: f64,
+    dy: f64,
+) -> (i64, i64) fails { KitError } {
+    let px = (world_x - x0) / dx
+    let py = (world_y - y0) / dy
+    if !std.f64.is_finite(px)
+        || !std.f64.is_finite(py)
+        || std.f64.abs(px) > 2147483647.0
+        || std.f64.abs(py) > 2147483647.0
+    {
+        fail KitError { message: "viewshed observer pixel coordinates are out of range" }
+    }
+    (px.to_i64(), py.to_i64())
+}
+
+/// Output window `[x0, x1) x [y0, y1)` after terrio's `--md` radius crop.
+@derive(Copy, Eq, Show)
+pub struct CropRect {
+    pub x0: u64
+    pub y0: u64
+    pub x1: u64
+    pub y1: u64
+}
+
+/// Terrio's maximum-distance crop rectangle: the radius box around the snapped observer pixel,
+/// clipped to the raster and expanded by one cell at the far edge. Zero distance keeps all cells.
+pub fn viewshed_crop(
+    cols: u64,
+    rows: u64,
+    ox: i64,
+    oy: i64,
+    max_distance: f64,
+    dx: f64,
+    dy: f64,
+) -> CropRect fails { KitError } {
+    if !std.f64.is_finite(max_distance) || max_distance < 0.0 {
+        fail KitError { message: "viewshed maximum distance must be finite and nonnegative" }
+    }
+    if max_distance == 0.0 {
+        return CropRect { x0: 0u64, y0: 0u64, x1: cols, y1: rows }
+    }
+    if !(dx > 0.0) || !(dy < 0.0) {
+        fail KitError { message: "viewshed requires positive east and negative north pixel steps" }
+    }
+    let rx = max_distance / dx
+    let ry = max_distance / (0.0 - dy)
+    let ox_f = ox.to_f64()
+    let oy_f = oy.to_f64()
+    let cf = cols.to_f64()
+    let rf = rows.to_f64()
+    let x0_f = std.f64.min(std.f64.max(std.f64.floor(ox_f - rx + 1e-8), 0.0), cf)
+    let x1_f = std.f64.min(std.f64.max(std.f64.ceil(ox_f + rx - 1e-8) + 1.0, 0.0), cf)
+    let y0_f = std.f64.min(std.f64.max(std.f64.floor(oy_f - ry + 1e-8), 0.0), rf)
+    let y1_f = std.f64.min(std.f64.max(std.f64.ceil(oy_f + ry - 1e-8) + 1.0, 0.0), rf)
+    let x0 = x0_f.to_u64()
+    let x1 = x1_f.to_u64()
+    let y0 = y0_f.to_u64()
+    let y1 = y1_f.to_u64()
+    if x1 <= x0 || y1 <= y0 {
+        fail KitError { message: "viewshed maximum distance does not intersect the DEM" }
+    }
+    CropRect { x0, y0, x1, y1 }
+}
+
+priv fn viewshed_om(om: OmOption) -> landnav_viewshed.ViewshedMode {
+    match om {
+        .Normal => .Normal,
+        .Dem => .Dem,
+        .Ground => .Ground,
+        .Accum => .Cumulative,
+    }
+}
+
+priv fn raster_from_normal(out: landnav_viewshed.DemGrid, epsg: Option<u32>, transform: landnav_raster.GeoTransform) -> landnav_raster.Raster {
+    let bytes: Vec<u8> = Vec.with_capacity<u8>(out.cols * out.rows)
+    for v in out.values {
+        let clamped = std.f64.clamp(std.f64.floor(v + 0.5), 0.0, 255.0)
+        bytes.push(clamped.to_u8())
+    }
+    landnav_raster.Raster {
+        cols: out.cols,
+        rows: out.rows,
+        data: landnav_raster.RasterData.U8(bytes),
+        nodata: .None,
+        epsg,
+        transform,
+    }
+}
+
+priv fn raster_from_f64(out: landnav_viewshed.DemGrid, epsg: Option<u32>, transform: landnav_raster.GeoTransform) -> landnav_raster.Raster {
+    let values: Vec<f64> = Vec.with_capacity<f64>(out.cols * out.rows)
+    for v in out.values { values.push(v) }
+    landnav_raster.Raster {
+        cols: out.cols,
+        rows: out.rows,
+        data: landnav_raster.RasterData.F64(values),
+        nodata: .None,
+        epsg,
+        transform,
+    }
+}
+
+/// Run a single-observer or cumulative viewshed and crop it as terrio does.
+pub fn run_viewshed(spec: ViewshedSpec, r: landnav_raster.Raster) -> landnav_raster.Raster fails { KitError } {
+    if spec.md < 0.0 || !std.f64.is_finite(spec.md) {
+        fail KitError { message: "viewshed maximum distance must be finite and nonnegative" }
+    }
+    if spec.om is .Accum && spec.md != 0.0 {
+        fail KitError { message: "maximum distance cannot be used in cumulative mode" }
+    }
+    if !(spec.om is .Accum) {
+        if r.epsg is .None || is_geographic_epsg(r.epsg ?? 0u32) {
+            fail KitError { message: "viewshed requires a projected DEM" }
+        }
+    }
+    let t = r.transform
+    if t.rx != 0.0 || t.ry != 0.0 || !(t.dx > 0.0) || !(t.dy < 0.0) {
+        fail KitError { message: "viewshed requires a north-up geotransform" }
+    }
+    if !std.f64.is_finite(t.x0) || !std.f64.is_finite(t.y0)
+        || !std.f64.is_finite(t.dx) || !std.f64.is_finite(t.dy)
+    {
+        fail KitError { message: "viewshed requires a finite north-up geotransform" }
+    }
+    let source_values = landnav_raster.Raster.values_f64(r)
+    if spec.om is .Accum {
+        let g = landnav_viewshed.DemGrid {
+            cols: r.cols,
+            rows: r.rows,
+            cell_x: t.dx,
+            cell_y: 0.0 - t.dy,
+            values: source_values,
+            nodata: r.nodata,
+        }
+        let o = landnav_viewshed.ViewshedOptions {
+            observer_x: spec.ox - t.x0,
+            observer_y: spec.oy - t.y0,
+            observer_height: spec.oz,
+            target_height: spec.tz,
+            max_distance: spec.md,
+            curvature_coefficient: spec.cc,
+            out_of_range: spec.out_of_range,
+        }
+        let out = try {
+            landnav_viewshed.viewshed_cumulative(g, o, spec.observer_spacing)?
+        } catch {
+            e => fail viewshed_error(e),
+        }
+        return raster_from_normal(out, r.epsg, t)
+    }
+    let (ox_px, oy_px) = observer_pixels(spec.ox, spec.oy, t.x0, t.y0, t.dx, t.dy)?
+    let crop = viewshed_crop(r.cols, r.rows, ox_px, oy_px, spec.md, t.dx, t.dy)?
+    let nw = crop.x1 - crop.x0
+    let nh = crop.y1 - crop.y0
+    let cropped: Vec<f64> = Vec.with_capacity<f64>(nw * nh)
+    let yy = crop.y0
+    while yy < crop.y1 {
+        let xx = crop.x0
+        while xx < crop.x1 {
+            cropped.push(source_values[yy * r.cols + xx])
+            xx += 1u64
+        }
+        yy += 1u64
+    }
+    let new_x0 = t.x0 + crop.x0.to_f64() * t.dx + crop.y0.to_f64() * t.rx
+    let new_y0 = t.y0 + crop.x0.to_f64() * t.ry + crop.y0.to_f64() * t.dy
+    let new_transform = landnav_raster.GeoTransform {
+        x0: new_x0,
+        dx: t.dx,
+        rx: t.rx,
+        y0: new_y0,
+        ry: t.ry,
+        dy: t.dy,
+    }
+    let cell_y = 0.0 - t.dy
+    // The core recurrence truncates the continuous observer position toward zero. Pass a
+    // position whose truncation is exactly terrio's cropped pixel index, including negative
+    // indices just outside the left/top edge where trunc(a) and trunc(a - x0) can differ.
+    let target_ix = ox_px - crop.x0.to_i64()
+    let target_iy = oy_px - crop.y0.to_i64()
+    let px = if target_ix >= 0i64 { target_ix.to_f64() + 0.5 } else { target_ix.to_f64() - 0.5 }
+    let py = if target_iy >= 0i64 { target_iy.to_f64() + 0.5 } else { target_iy.to_f64() - 0.5 }
+    let g = landnav_viewshed.DemGrid {
+        cols: nw,
+        rows: nh,
+        cell_x: t.dx,
+        cell_y,
+        values: cropped,
+        nodata: r.nodata,
+    }
+    let o = landnav_viewshed.ViewshedOptions {
+        observer_x: px * t.dx,
+        observer_y: (0.0 - py) * cell_y,
+        observer_height: spec.oz,
+        target_height: spec.tz,
+        max_distance: spec.md,
+        curvature_coefficient: spec.cc,
+        out_of_range: spec.out_of_range,
+    }
+    let mode = viewshed_om(spec.om)
+    let out = try {
+        landnav_viewshed.viewshed_mode(g, o, mode)?
+    } catch {
+        e => fail viewshed_error(e),
+    }
+    match spec.om {
+        .Normal | .Accum => raster_from_normal(out, r.epsg, new_transform),
+        .Dem | .Ground => raster_from_f64(out, r.epsg, new_transform),
+    }
+}

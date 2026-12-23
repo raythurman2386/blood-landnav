@@ -1,0 +1,312 @@
+/// Degrees-minutes-seconds parsing, formatting and rollover.
+namespace landnav_geo
+
+priv fn is_space_byte(b: u8) -> bool {
+    b == 32u8 || (b >= 9u8 && b <= 13u8)
+}
+
+priv fn skip_ws(s: str, at: u64) -> u64 {
+    let i: u64 = at
+    while i < s.len() && is_space_byte(s.byte(i)) { i += 1u64 }
+    i
+}
+
+priv fn upper_ascii(b: u8) -> u8 {
+    if b >= 97u8 && b <= 122u8 { b - 32u8 } else { b }
+}
+
+priv fn parse_uint(s: str, at: u64) -> Option<(u64, u64)> {
+    let i: u64 = at
+    let value: u64 = 0u64
+    let count: u64 = 0u64
+    while i < s.len() {
+        let b: u8 = s.byte(i)
+        if b < 48u8 || b > 57u8 { break }
+        if value <= 1_000_000_000_000_000u64 {
+            value = value * 10u64 + (b - 48u8).to_u64()
+        }
+        count += 1u64
+        i += 1u64
+    }
+    if count == 0u64 { return .None }
+    .Some((value, i))
+}
+
+priv fn parse_decimal(s: str, at: u64) -> Option<(f64, u64)> {
+    let i: u64 = at
+    let value: f64 = 0.0
+    let any: bool = false
+    while i < s.len() {
+        let b: u8 = s.byte(i)
+        if b < 48u8 || b > 57u8 { break }
+        value = value * 10.0 + (b - 48u8).to_f64()
+        any = true
+        i += 1u64
+    }
+    if i < s.len() && s.byte(i) == 46u8 {
+        i += 1u64
+        let scale: f64 = 0.1
+        while i < s.len() {
+            let b: u8 = s.byte(i)
+            if b < 48u8 || b > 57u8 { break }
+            value = value + (b - 48u8).to_f64() * scale
+            scale = scale * 0.1
+            any = true
+            i += 1u64
+        }
+    }
+    if !any { return .None }
+    .Some((value, i))
+}
+
+/// Matches the degree symbol U+00B0 (or ASCII d/D) at `at`.
+priv fn deg_marker(s: str, at: u64) -> Option<u64> {
+    if at + 2u64 <= s.len() && s.byte(at) == 0xc2u8 && s.byte(at + 1u64) == 0xb0u8 {
+        return .Some(at + 2u64)
+    }
+    if at < s.len() && (s.byte(at) == 100u8 || s.byte(at) == 68u8) {
+        return .Some(at + 1u64)
+    }
+    .None
+}
+
+/// Matches the prime symbol U+2032 (or ASCII apostrophe) at `at`.
+priv fn min_marker(s: str, at: u64) -> Option<u64> {
+    if at + 3u64 <= s.len() && s.byte(at) == 0xe2u8 && s.byte(at + 1u64) == 0x80u8 && s.byte(at + 2u64) == 0xb2u8 {
+        return .Some(at + 3u64)
+    }
+    if at < s.len() && s.byte(at) == 39u8 {
+        return .Some(at + 1u64)
+    }
+    .None
+}
+
+/// Matches the double-prime symbol U+2033 (or ASCII quote) at `at`.
+priv fn sec_marker(s: str, at: u64) -> Option<u64> {
+    if at + 3u64 <= s.len() && s.byte(at) == 0xe2u8 && s.byte(at + 1u64) == 0x80u8 && s.byte(at + 2u64) == 0xb3u8 {
+        return .Some(at + 3u64)
+    }
+    if at < s.len() && s.byte(at) == 34u8 {
+        return .Some(at + 1u64)
+    }
+    .None
+}
+
+/// Parses `D°M′S″H` starting at `at` (leading spaces allowed), returning
+/// `(positive_magnitude_degrees, hemisphere_ascii, next_offset)`.
+priv fn parse_dms_token(s: str, at: u64) -> Option<(f64, u8, u64)> {
+    let p: u64 = skip_ws(s, at)
+    let d: (u64, u64) = parse_uint(s, p)?
+    p = skip_ws(s, d.1)
+    p = deg_marker(s, p)?
+    p = skip_ws(s, p)
+    let m: (u64, u64) = parse_uint(s, p)?
+    p = skip_ws(s, m.1)
+    p = min_marker(s, p)?
+    p = skip_ws(s, p)
+    let sec: (f64, u64) = parse_decimal(s, p)?
+    p = skip_ws(s, sec.1)
+    p = sec_marker(s, p)?
+    p = skip_ws(s, p)
+    if p >= s.len() { return .None }
+    let hemi: u8 = upper_ascii(s.byte(p))
+    if !(hemi == 78u8 || hemi == 83u8 || hemi == 69u8 || hemi == 87u8) { return .None }
+    let value: f64 = d.0.to_f64() + m.0.to_f64() / 60.0 + sec.0 / 3600.0
+    .Some((value, hemi, p + 1u64))
+}
+
+/// Parses one DMS angle to signed decimal degrees.
+///
+/// Accepts `37°54′47.1″ N`, compact forms (no spaces, ASCII `'`/`"`), optional
+/// leading `+`/`-`, and lower-case hemisphere letters. `S`/`W` negate; a leading
+/// `-` flips the hemisphere sign.
+pub fn parse_dms(text: str) -> Option<f64> {
+    let s: str = text.trim()
+    if s.len() == 0u64 { return .None }
+    let p: u64 = 0u64
+    let neg: bool = false
+    if p < s.len() && (s.byte(p) == 43u8 || s.byte(p) == 45u8) {
+        if s.byte(p) == 45u8 { neg = true }
+        p = skip_ws(s, p + 1u64)
+    }
+    let tok: (f64, u8, u64) = parse_dms_token(s, p)?
+    let tail: u64 = skip_ws(s, tok.2)
+    if tail != s.len() { return .None }
+    let hemi: u8 = tok.1
+    if hemi == 83u8 || hemi == 87u8 { neg = !neg }
+    .Some(if neg { -tok.0 } else { tok.0 })
+}
+
+/// Parses a signed decimal degree string, optionally suffixed with N/S/E/W.
+pub fn parse_degrees(text: str) -> Option<f64> {
+    let s: str = text.trim()
+    if s.len() == 0u64 { return .None }
+    let p: u64 = 0u64
+    let neg: bool = false
+    if p < s.len() && (s.byte(p) == 43u8 || s.byte(p) == 45u8) {
+        if s.byte(p) == 45u8 { neg = true }
+        p += 1u64
+    }
+    let v: (f64, u64) = parse_decimal(s, p)?
+    let p2: u64 = skip_ws(s, v.1)
+    if p2 < s.len() {
+        let h: u8 = upper_ascii(s.byte(p2))
+        if h == 78u8 || h == 83u8 || h == 69u8 || h == 87u8 {
+            if h == 83u8 || h == 87u8 { neg = !neg }
+            p2 = skip_ws(s, p2 + 1u64)
+        }
+    }
+    if p2 != s.len() { return .None }
+    .Some(if neg { -v.0 } else { v.0 })
+}
+
+/// Parses a lat/lon pair from text containing two DMS labels (any order), matching
+/// `landnav geo`'s corner-label parser: N/S sets latitude, E/W sets longitude, last wins.
+pub fn parse_latlon_dms(text: str) -> Option<LatLon> {
+    let lat: Option<f64> = .None
+    let lon: Option<f64> = .None
+    let i: u64 = 0u64
+    while i < text.len() {
+        let b: u8 = text.byte(i)
+        if b >= 48u8 && b <= 57u8 {
+            let tok: Option<(f64, u8, u64)> = parse_dms_token(text, i)
+            if tok is .Some(t) {
+                let v: f64 = t.0
+                let hemi: u8 = t.1
+                if hemi == 78u8 {
+                    lat = .Some(v)
+                } else if hemi == 83u8 {
+                    lat = .Some(-v)
+                } else if hemi == 69u8 {
+                    lon = .Some(v)
+                } else if hemi == 87u8 {
+                    lon = .Some(-v)
+                }
+                if t.2 > i { i = t.2 } else { i += 1u64 }
+            } else {
+                i += 1u64
+            }
+        } else {
+            i += 1u64
+        }
+    }
+    if lat is .Some(la) {
+        if lon is .Some(lo) {
+            return .Some(LatLon { lat: la, lon: lo })
+        }
+    }
+    .None
+}
+
+/// Formats a finite angle as `D°MM′SS.s…″H` with rollover at 60 seconds/60 minutes.
+/// Non-finite inputs return `"NaN"`, `"inf"` or `"-inf"` and never trap.
+pub fn format_dms(value: f64, axis: Axis, seconds_decimals: u8) -> str {
+    if std.f64.is_nan(value) { return "NaN" }
+    if std.f64.is_infinite(value) { if value < 0.0 { return "-inf" } else { return "inf" } }
+    let neg: bool = value < 0.0
+    let positive: u8 = match axis { .Lat => 78u8, .Lon => 69u8 }
+    let negative: u8 = match axis { .Lat => 83u8, .Lon => 87u8 }
+    let abs_v: f64 = std.f64.abs(value)
+    let out: str = ""
+    if abs_v >= 1.0e15 {
+        if neg { out.push("-") }
+        out.push_f64(abs_v, 2)
+        out.push("°")
+        out.push_byte(if neg { negative } else { positive })
+        return out
+    }
+    let dec: u8 = if seconds_decimals > 12u8 { 12u8 } else { seconds_decimals }
+    let deg_f: f64 = std.f64.floor(abs_v)
+    let min_float: f64 = (abs_v - deg_f) * 60.0
+    let min_f: f64 = std.f64.floor(min_float)
+    let sec: f64 = (min_float - min_f) * 60.0
+    let deg: i64 = deg_f.to_i64()
+    let minute: i64 = min_f.to_i64()
+    // Format the exact binary seconds value once (round half away from zero, matching JS
+    // Number.toFixed for positive seconds). A rounded 60.0... triggers the rollover; doing
+    // the rollover from the formatted digits avoids any double rounding.
+    let sec_str: str = std.text.fmt_f64_fixed(sec, dec.to_u64())
+    let rolled: bool = sec_str == "60" || sec_str.starts_with("60.")
+    if rolled {
+        minute = minute + 1i64
+    }
+    if minute >= 60i64 {
+        minute = minute - 60i64
+        deg = deg + 1i64
+    }
+    std.text.push_u64(mut out, deg.to_u64())
+    out.push("°")
+    if minute < 10i64 { out.push_byte(48u8) }
+    std.text.push_u64(mut out, minute.to_u64())
+    out.push("′")
+    let sec_out: str = if rolled {
+        std.text.fmt_f64_fixed(0.0, dec.to_u64())
+    } else {
+        sec_str
+    }
+    let width: u64 = 2u64 + (if dec > 0u8 { 1u64 + dec.to_u64() } else { 0u64 })
+    let pad: u64 = if sec_out.len() < width { width - sec_out.len() } else { 0u64 }
+    let z: u64 = 0u64
+    while z < pad {
+        out.push_byte(48u8)
+        z += 1u64
+    }
+    out.push(sec_out)
+    out.push("″")
+    out.push_byte(if neg { negative } else { positive })
+    out
+}
+
+/// Formats latitude with one decimal second (JS `formatDMS` half).
+pub fn format_dms_lat(lat: f64) -> str {
+    format_dms(lat, .Lat, 1u8)
+}
+
+/// Formats longitude with one decimal second (JS `formatDMS` half).
+pub fn format_dms_lon(lon: f64) -> str {
+    format_dms(lon, .Lon, 1u8)
+}
+
+/// Formats a coordinate exactly like `map-core.js formatDMS(lon, lat)`:
+/// `"37°51′37.2″N  83°35′50.8″W"`.
+pub fn format_dms_pair(lon: f64, lat: f64) -> str {
+    let out: str = format_dms_lat(lat)
+    out.push("  ")
+    let lon_part: str = format_dms_lon(lon)
+    out.push(lon_part)
+    out
+}
+
+/// Formats E/W degrees/minutes without seconds (the declination diagram's `dms(value, precise)`).
+/// `precise` rounds minutes ties-to-even; otherwise minutes truncate. A 60-minute
+/// result rolls into the next degree. Non-finite values return `"NaN"`/`"inf"`/`"-inf"`.
+pub fn format_dms_short(value: f64, precise: bool) -> str {
+    if std.f64.is_nan(value) { return "NaN" }
+    if std.f64.is_infinite(value) { if value < 0.0 { return "-inf" } else { return "inf" } }
+    let neg: bool = value < 0.0
+    let abs_v: f64 = std.f64.abs(value)
+    let out: str = ""
+    if abs_v >= 1.0e15 {
+        if neg { out.push("-") }
+        out.push_f64(abs_v, 2)
+        out.push("°")
+        out.push(if neg { "W" } else { "E" })
+        return out
+    }
+    let deg0: i64 = abs_v.to_i64()
+    let minutes: f64 = (abs_v - deg0.to_f64()) * 60.0
+    let minute_f: f64 = if precise { std.f64.round_ties_even(minutes) } else { std.f64.trunc(minutes) }
+    let deg: i64 = deg0
+    let minute: i64 = minute_f.to_i64()
+    if minute == 60i64 {
+        deg = deg + 1i64
+        minute = 0i64
+    }
+    std.text.push_u64(mut out, deg.to_u64())
+    out.push("°")
+    if minute < 10i64 { out.push_byte(48u8) }
+    std.text.push_u64(mut out, minute.to_u64())
+    out.push("′")
+    out.push(if neg { "W" } else { "E" })
+    out
+}

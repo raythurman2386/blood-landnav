@@ -1,0 +1,252 @@
+//! Behavior tests for `landnav-geo`.
+namespace landnav_geo
+
+priv fn near(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+test "slade center matches the landnav audit" {
+    let lat: f64 = 37.860342945
+    let lon: f64 = -83.597444784
+    let u: Utm = utm_forward(lat, lon)?
+    assert u.zone == 17u8
+    assert u.north
+    assert near(u.easting, 271500.0, 0.01)
+    assert near(u.northing, 4193500.0, 0.01)
+    assert mgrs_square(lat, lon)? == "17SKB"
+    let conv: f64 = grid_convergence(u)?
+    assert near(conv, -1.5957, 0.0005)
+    let decl: f64 = -6.6
+    let gm: f64 = gm_angle_deg(decl, conv)
+    assert near(gm, -5.0043, 0.001)
+    assert gm_direction(gm) == "W"
+    assert gm_mils(gm) == 90i64
+    assert convergence_mils(conv) == 28i64
+    assert format_gm_text(-5.0, -6.6) == "G-M ANGLE 5.0° W  •  MAGNETIC NORTH 6.6° W OF TRUE"
+    assert format_dms_pair(lon, lat) == "37°51′37.2″N  83°35′50.8″W"
+}
+
+test "kilauea and southern hemisphere squares are zero padded" {
+    assert mgrs_square(19.416750963, -155.261765003)? == "05QKB"
+    assert normalize_mgrs_square("5Q KB") == "5QKB"
+    assert normalize_mgrs_square("05QKB") == "5QKB"
+    assert mgrs_square(-13.163413425, -72.550732725)? == "18LYL"
+    assert mgrs_square(-33.939744173, 18.408708237)? == "34HBH"
+}
+
+test "utm inverse round trips" {
+    let u: Utm = utm_forward(37.860342945, -83.597444784)?
+    let ll: LatLon = utm_inverse(u)?
+    assert near(ll.lat, 37.860342945, 1e-9)
+    assert near(ll.lon, -83.597444784, 1e-9)
+    let s: Utm = utm_forward(-13.163413425, -72.550732725)?
+    let sl: LatLon = utm_inverse(s)?
+    assert near(sl.lat, -13.163413425, 1e-9)
+    assert near(sl.lon, -72.550732725, 1e-9)
+}
+
+test "standard zone exceptions and UPS" {
+    assert standard_zone(60.0, 3.0) == 32u8
+    assert standard_zone(78.0, 5.0) == 31u8
+    assert standard_zone(78.0, 10.0) == 33u8
+    assert standard_zone(78.0, 25.0) == 35u8
+    assert standard_zone(78.0, 40.0) == 37u8
+    assert standard_zone(85.0, 0.0) == 0u8
+    assert standard_zone(-85.0, 0.0) == 0u8
+    assert mgrs_square(90.0, 0.0)? == "ZAH"
+    let n: Utm = utm_forward(90.0, 0.0)?
+    assert n.zone == 0u8 && near(n.easting, 2000000.0, 1e-6) && near(n.northing, 2000000.0, 1e-6)
+}
+
+test "dms parse format and rollover" {
+    assert (parse_dms("37°54′47.1″ N") ?? 0.0) == (parse_dms("37°54′47.1″N") ?? 0.0)
+    assert near((parse_dms("37°54′47.1″ N") ?? 0.0), 37.9130833333, 1e-9)
+    assert near((parse_dms("33°51′46.6″ S") ?? 0.0), -33.8629444444, 1e-9)
+    assert near((parse_dms("98°35′03.6″ W") ?? 0.0), -98.5843333333, 1e-9)
+    assert near((parse_dms("37°54'47.1\"N") ?? 0.0), 37.9130833333, 1e-9)
+    let ll: LatLon = (parse_latlon_dms("37°54′47.1″ N  83°39′22.2″ W") ?? LatLon { lat: 0.0, lon: 0.0 })
+    assert near(ll.lat, 37.9130833333, 1e-9)
+    assert near(ll.lon, -83.6561666667, 1e-9)
+    assert format_dms(59.999999, .Lon, 2u8).ends_with("60.00″E") == false
+    assert format_dms(0.9999999, .Lon, 1u8) == "1°00′00.0″E"
+    assert format_dms_short(-1.5957, true) == "1°36′W"
+    assert format_dms_short(-1.5957, false) == "1°35′W"
+}
+
+test "measure conventions match map-core values" {
+    assert near(haversine_m(0.0, 0.0, 0.0, 1.0), 111195.0802335329, 1e-6)
+    assert near(initial_bearing_deg(0.0, 0.0, 0.0, 1.0), 90.0, 1e-9)
+    let poly: Vec<LatLon> = [
+        LatLon { lat: 0.0, lon: 0.0 },
+        LatLon { lat: 0.0, lon: 1.0 },
+        LatLon { lat: 1.0, lon: 1.0 },
+        LatLon { lat: 1.0, lon: 0.0 },
+    ]
+    assert near(polygon_area_m2(poly), 12363718145.179935, 1e-3)
+}
+
+test "invalid inputs fail explicitly instead of producing numbers" {
+    let bad_utm: Utm = utm_forward(91.0, 0.0) ?? Utm { zone: 99u8, north: false, easting: 0.0, northing: 0.0 }
+    assert bad_utm.zone == 99u8
+    let nan_lat: Utm = utm_forward(std.f64.NAN, 0.0) ?? Utm { zone: 99u8, north: false, easting: 0.0, northing: 0.0 }
+    assert nan_lat.zone == 99u8
+    let inf_lon: Utm = utm_forward(0.0, std.f64.INFINITY) ?? Utm { zone: 99u8, north: false, easting: 0.0, northing: 0.0 }
+    assert inf_lon.zone == 99u8
+    let bad_prec: str = mgrs_at(0.0, 0.0, 12u8) ?? "ERR"
+    assert bad_prec == "ERR"
+    let bad_zone: LatLon = utm_inverse(Utm { zone: 61u8, north: true, easting: 500000.0, northing: 0.0 })
+        ?? LatLon { lat: 999.0, lon: 999.0 }
+    assert bad_zone.lat == 999.0
+    let bad_e: LatLon = utm_inverse(Utm { zone: 17u8, north: true, easting: -1.0, northing: 4193500.0 })
+        ?? LatLon { lat: 999.0, lon: 999.0 }
+    assert bad_e.lat == 999.0
+    let bad_conv: f64 = grid_convergence_deg(0u8, true, 500000.0, 0.0) ?? 999.0
+    assert bad_conv == 999.0
+    assert parse_dms("not a coordinate") is .None
+    assert parse_degrees("") is .None
+    assert parse_latlon_dms("37°54′47.1″ N") is .None
+}
+
+test "longitude normalization, antimeridian and zone-rule differences" {
+    assert normalize_lon(180.0) == -180.0
+    assert normalize_lon(-180.0) == -180.0
+    assert normalize_lon(540.0) == -180.0
+    assert normalize_lon(-540.0) == -180.0
+    assert standard_zone(10.0, 180.0) == 1u8
+    assert standard_zone(10.0, -180.0) == 1u8
+    assert mgrs_square(10.0, 180.0)? == mgrs_square(10.0, -180.0)?
+    // Canonical UTM applies Norway/Svalbard rules; the legacy map-core.js projection does not.
+    assert utm_forward(60.0, 3.0)?.zone == 32u8
+    assert utm_forward_js(60.0, 3.0).zone == 31u8
+    assert utm_forward(78.0, 10.0)?.zone == 33u8
+    assert utm_forward_js(78.0, 10.0).zone == 32u8
+    // Legacy JS projection clamps latitude at +/-89.999999 and stays a UTM zone.
+    let high_a: Utm = utm_forward_js(89.9999999, 0.0)
+    let high_b: Utm = utm_forward_js(89.999999, 0.0)
+    assert high_a.zone == high_b.zone
+    assert high_a.easting == high_b.easting && high_a.northing == high_b.northing
+    assert utm_forward_js(100.0, 0.0).easting == high_b.easting
+    assert utm_forward_js(100.0, 0.0).northing == high_b.northing
+    assert utm_forward(89.9999999, 0.0)?.zone == 0u8
+}
+
+test "DMS rollover at 59.999 seconds and 60 minutes" {
+    assert format_dms(59.99999999, .Lon, 3u8) == "60°00′00.000″E"
+    assert format_dms(-89.99999999, .Lat, 1u8) == "90°00′00.0″S"
+    assert format_dms(0.99999999, .Lat, 1u8) == "1°00′00.0″N"
+    assert format_dms_short(59.999, true) == "60°00′E"
+    assert format_dms_short(-59.999, true) == "60°00′W"
+    assert near(parse_dms("59°59′60″N") ?? 0.0, 60.0, 1e-12)
+    assert near(parse_dms("0°60′00″E") ?? 0.0, 1.0, 1e-12)
+    assert format_dms(std.f64.NAN, .Lat, 1u8) == "NaN"
+    assert format_dms_short(std.f64.INFINITY, true) == "inf"
+    // A rounded-up value must never leave a 60 in either field.
+    assert format_dms_short(0.999999, true) == "1°00′E"
+}
+
+test "mils rounding and direction helpers at boundaries" {
+    assert gm_mils(0.5) == 10i64
+    assert gm_mils(-0.5) == 10i64
+    assert gm_mils(1.0) == 20i64
+    assert gm_mils(5.0) == 90i64
+    assert gm_mils(0.0) == 0i64
+    assert convergence_mils(0.5) == 9i64
+    assert convergence_mils(1.0) == 18i64
+    assert gm_direction(0.0) == "E"
+    assert gm_direction(-0.0001) == "W"
+    assert format_gm_angle(-5.04) == "5.0° W"
+    assert format_gm_mils(-5.0) == "90 MILS"
+    assert format_convergence_mils(-1.6) == "28 MIL"
+}
+
+test "degenerate and antipodal measure vectors" {
+    let half_circumference: f64 = 3.141_592_653_589_793 * EARTH_RADIUS_M
+    assert haversine_m(0.0, 0.0, 0.0, 0.0) == 0.0
+    assert near(haversine_m(0.0, 0.0, 0.0, 180.0), half_circumference, 1e-6)
+    assert near(haversine_m(0.0, 0.0, 0.0, 180.0), haversine_m(0.0, 180.0, 0.0, 0.0), 1e-6)
+    assert near(haversine_m(90.0, 0.0, -90.0, 0.0), half_circumference, 1e-6)
+    let a: Vec<LatLon> = [
+        LatLon { lat: 0.0, lon: 0.0 },
+        LatLon { lat: 0.0, lon: 1.0 },
+    ]
+    assert polygon_area_m2(a) == 0.0
+    let dup: Vec<LatLon> = [
+        LatLon { lat: 5.0, lon: 5.0 },
+        LatLon { lat: 5.0, lon: 5.0 },
+        LatLon { lat: 5.0, lon: 5.0 },
+        LatLon { lat: 5.0, lon: 5.0 },
+    ]
+    assert polygon_area_m2(dup) == 0.0
+    let box: Vec<LatLon> = [
+        LatLon { lat: 0.0, lon: 0.0 },
+        LatLon { lat: 0.0, lon: 1.0 },
+        LatLon { lat: 1.0, lon: 1.0 },
+        LatLon { lat: 1.0, lon: 0.0 },
+    ]
+    let p01: f64 = haversine_m(0.0, 0.0, 0.0, 1.0)
+    let p12: f64 = haversine_m(0.0, 1.0, 1.0, 1.0)
+    let p23: f64 = haversine_m(1.0, 1.0, 1.0, 0.0)
+    // path_length_m is an open polyline: four points have three segments (no closing edge).
+    assert near(path_length_m(box), p01 + p12 + p23, 1e-4)
+}
+
+test "MGRS parse, canonical form and cell centers match mgrs-convert" {
+    let m: Mgrs = parse_mgrs("17SKB7150093499") ?? Mgrs {
+        zone: 0u8, north: false, band: 0u8, col: 0i64, row: 0i64,
+        e_digits: 0i64, n_digits: 0i64, precision: 0u8,
+    }
+    assert m.zone == 17u8 && m.north && m.band == 83u8
+    assert m.col == 2i64 && m.row == 41i64 && m.precision == 5u8
+    assert m.e_digits == 71500i64 && m.n_digits == 93499i64
+    assert m.to_text() == "17SKB7150093499"
+    let u: Utm = m.to_utm()
+    assert u.zone == 17u8 && u.north
+    assert near(u.easting, 271500.5, 1e-9)
+    assert near(u.northing, 4193499.5, 1e-9)
+    let ll: LatLon = m.to_latlon()
+    assert near(ll.lat, 37.860338568437, 1e-9)
+    assert near(ll.lon, -83.597438947727, 1e-9)
+    assert mgrs_from_utm(Utm { zone: 17u8, north: true, easting: 271500.0, northing: 4193500.0 }, 5u8)?
+        == "17SKB7150093500"
+    assert mgrs_from_utm(Utm { zone: 17u8, north: true, easting: 271500.0, northing: 4193500.0 }, 0u8)?
+        == "17SKB"
+    let bad_extent: str = mgrs_from_utm(Utm { zone: 17u8, north: true, easting: 50000.0, northing: 4193500.0 }, 0u8)
+        ?? "ERR"
+    assert bad_extent == "ERR"
+    let p0: Mgrs = parse_mgrs("17SKB") ?? m
+    assert p0.precision == 0u8
+    assert near(p0.to_utm().easting, 250000.0, 1e-9)
+    assert near(p0.to_utm().northing, 4150000.0, 1e-9)
+    let ups: Mgrs = parse_mgrs("ZAH0000000000") ?? m
+    assert ups.zone == 0u8 && ups.north
+    assert ups.to_text() == "ZAH0000000000"
+    assert near(ups.to_utm().easting, 2000000.5, 1e-9)
+    assert near(ups.to_utm().northing, 2000000.5, 1e-9)
+    assert normalize_mgrs(" 17skb7150093499 ") is .Some("17SKB7150093499")
+    assert normalize_mgrs("05qkb6249948499") is .Some("05QKB6249948499")
+    assert normalize_mgrs("17SKB7150093499") is .Some("17SKB7150093499")
+    assert parse_mgrs("17SKB715009349") is .None
+    assert parse_mgrs("17SKB71500934990") is .None
+    assert parse_mgrs("17S KB7150093499") is .None
+    assert parse_mgrs("61SKB") is .None
+    assert parse_mgrs("") is .None
+    let bad: Utm = mgrs_to_utm("not-mgrs") ?? Utm { zone: 99u8, north: false, easting: 0.0, northing: 0.0 }
+    assert bad.zone == 99u8
+    assert mgrs_to_utm("17SKB7150093499")?.zone == 17u8
+    assert near(mgrs_to_latlon("17SKB7150093499")?.lat, 37.860338568437, 1e-9)
+    assert format_gm_text(0.25, -0.25) == "G-M ANGLE 0.2° E  •  MAGNETIC NORTH 0.2° W OF TRUE"
+    assert format_gm_angle(0.25) == "0.2° E"
+    assert format_gm_angle(0.75) == "0.8° E"
+}
+
+test "one-decimal degrees use ties-to-even like Rust and Python formatting" {
+    assert format_gm_angle(0.25) == "0.2° E"
+    assert format_gm_angle(0.75) == "0.8° E"
+    assert format_gm_angle(1.25) == "1.2° E"
+    assert format_gm_angle(1.15) == "1.1° E"
+    assert format_gm_angle(2.35) == "2.4° E"
+    assert format_gm_angle(-5.85) == "5.8° W"
+    assert format_gm_angle(26.855) == "26.9° E"
+    assert format_gm_angle(9.258) == "9.3° E"
+    assert format_gm_text(-5.85, 5.85) == "G-M ANGLE 5.8° W  •  MAGNETIC NORTH 5.8° E OF TRUE"
+}

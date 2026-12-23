@@ -1,0 +1,5561 @@
+{
+  "source": "web/js/map-core.js",
+  "results": {
+    "points": [
+      {
+        "name": "arches_national_park:center",
+        "lat": 38.736547377,
+        "lon": -109.579053571,
+        "utm": {
+          "zone": 12,
+          "hemisphere": "N",
+          "easting": 623500.0000240789,
+          "northing": 4288500.000063583
+        },
+        "dms": "38°44′11.6″N  109°34′44.6″W"
+      },
+      {
+        "name": "arches_national_park:corner0",
+        "lat": 38.79127777777778,
+        "lon": -109.63552777777778,
+        "utm": {
+          "zone": 12,
+          "hemisphere": "N",
+          "easting": 618500.8201527344,
+          "northing": 4294498.946132297
+        },
+        "dms": "38°47′28.6″N  109°38′07.9″W"
+      },
+      {
+        "name": "arches_national_park:corner1",
+        "lat": 38.78988888888889,
+        "lon": -109.52041666666666,
+        "utm": {
+          "zone": 12,
+          "hemisphere": "N",
+          "easting": 628500.8754344089,
+          "northing": 4294500.296090141
+        },
+        "dms": "38°47′23.6″N  109°31′13.5″W"
+      },
+      {
+        "name": "arches_national_park:corner2",
+        "lat": 38.683166666666665,
+        "lon": -109.63758333333334,
+        "utm": {
+          "zone": 12,
+          "hemisphere": "N",
+          "easting": 618500.8423639368,
+          "northing": 4282498.875571716
+        },
+        "dms": "38°40′59.4″N  109°38′15.3″W"
+      },
+      {
+        "name": "arches_national_park:corner3",
+        "lat": 38.681777777777775,
+        "lon": -109.52266666666667,
+        "utm": {
+          "zone": 12,
+          "hemisphere": "N",
+          "easting": 628499.0669385216,
+          "northing": 4282499.59981814
+        },
+        "dms": "38°40′54.4″N  109°31′21.6″W"
+      },
+      {
+        "name": "badlands_national_park:center",
+        "lat": 43.734126347,
+        "lon": -101.924272153,
+        "utm": {
+          "zone": 14,
+          "hemisphere": "N",
+          "easting": 264500.0000121965,
+          "northing": 4846500.000263166
+        },
+        "dms": "43°44′02.9″N  101°55′27.4″W"
+      },
+      {
+        "name": "badlands_national_park:corner0",
+        "lat": 43.78647222222222,
+        "lon": -101.98897222222222,
+        "utm": {
+          "zone": 14,
+          "hemisphere": "N",
+          "easting": 259499.276395525,
+          "northing": 4852500.098608337
+        },
+        "dms": "43°47′11.3″N  101°59′20.3″W"
+      },
+      {
+        "name": "badlands_national_park:corner1",
+        "lat": 43.78966666666666,
+        "lon": -101.86483333333332,
+        "utm": {
+          "zone": 14,
+          "hemisphere": "N",
+          "easting": 269500.4802428397,
+          "northing": 4852501.499079274
+        },
+        "dms": "43°47′22.8″N  101°51′53.4″W"
+      },
+      {
+        "name": "badlands_national_park:corner2",
+        "lat": 43.67858333333333,
+        "lon": -101.98358333333333,
+        "utm": {
+          "zone": 14,
+          "hemisphere": "N",
+          "easting": 259501.13663652795,
+          "northing": 4840501.289670577
+        },
+        "dms": "43°40′42.9″N  101°59′00.9″W"
+      },
+      {
+        "name": "badlands_national_park:corner3",
+        "lat": 43.68175,
+        "lon": -101.85969444444444,
+        "utm": {
+          "zone": 14,
+          "hemisphere": "N",
+          "easting": 269500.03017054754,
+          "northing": 4840501.006164558
+        },
+        "dms": "43°40′54.3″N  101°51′34.9″W"
+      },
+      {
+        "name": "bear_mountain:center",
+        "lat": 41.3087448,
+        "lon": -74.0144358,
+        "utm": {
+          "zone": 18,
+          "hemisphere": "N",
+          "easting": 582500.0012787393,
+          "northing": 4573499.9989066785
+        },
+        "dms": "41°18′31.5″N  74°00′52.0″W"
+      },
+      {
+        "name": "bear_mountain:corner0",
+        "lat": 41.36327777777778,
+        "lon": -74.07338888888889,
+        "utm": {
+          "zone": 18,
+          "hemisphere": "N",
+          "easting": 577500.4019925453,
+          "northing": 4579499.769051089
+        },
+        "dms": "41°21′47.8″N  74°04′24.2″W"
+      },
+      {
+        "name": "bear_mountain:corner1",
+        "lat": 41.36225,
+        "lon": -73.95386111111111,
+        "utm": {
+          "zone": 18,
+          "hemisphere": "N",
+          "easting": 587499.042664091,
+          "northing": 4579499.4118357785
+        },
+        "dms": "41°21′44.1″N  73°57′13.9″W"
+      },
+      {
+        "name": "bear_mountain:corner2",
+        "lat": 41.25519444444444,
+        "lon": -74.07491666666667,
+        "utm": {
+          "zone": 18,
+          "hemisphere": "N",
+          "easting": 577500.5194328845,
+          "northing": 4567499.2785994345
+        },
+        "dms": "41°15′18.7″N  74°04′29.7″W"
+      },
+      {
+        "name": "bear_mountain:corner3",
+        "lat": 41.25416666666667,
+        "lon": -73.95558333333334,
+        "utm": {
+          "zone": 18,
+          "hemisphere": "N",
+          "easting": 587499.3938745328,
+          "northing": 4567498.495255688
+        },
+        "dms": "41°15′15.0″N  73°57′20.1″W"
+      },
+      {
+        "name": "devils_tower:center",
+        "lat": 44.590492323,
+        "lon": -104.716534332,
+        "utm": {
+          "zone": 13,
+          "hemisphere": "N",
+          "easting": 522500.00000532466,
+          "northing": 4937500.000284547
+        },
+        "dms": "44°35′25.8″N  104°42′59.5″W"
+      },
+      {
+        "name": "devils_tower:corner0",
+        "lat": 44.64463888888889,
+        "lon": -104.77933333333333,
+        "utm": {
+          "zone": 13,
+          "hemisphere": "N",
+          "easting": 517499.0781196584,
+          "northing": 4943499.1983258845
+        },
+        "dms": "44°38′40.7″N  104°46′45.6″W"
+      },
+      {
+        "name": "devils_tower:corner1",
+        "lat": 44.644333333333336,
+        "lon": -104.65322222222223,
+        "utm": {
+          "zone": 13,
+          "hemisphere": "N",
+          "easting": 527499.9558434035,
+          "northing": 4943500.057226568
+        },
+        "dms": "44°38′39.6″N  104°39′11.6″W"
+      },
+      {
+        "name": "devils_tower:corner2",
+        "lat": 44.53661111111111,
+        "lon": -104.77972222222222,
+        "utm": {
+          "zone": 13,
+          "hemisphere": "N",
+          "easting": 517500.62644337537,
+          "northing": 4931499.460489677
+        },
+        "dms": "44°32′11.8″N  104°46′47.0″W"
+      },
+      {
+        "name": "devils_tower:corner3",
+        "lat": 44.53630555555555,
+        "lon": -104.65386111111111,
+        "utm": {
+          "zone": 13,
+          "hemisphere": "N",
+          "easting": 527500.1841960012,
+          "northing": 4931500.186052136
+        },
+        "dms": "44°32′10.7″N  104°39′13.9″W"
+      },
+      {
+        "name": "devils_tower_sheet:center",
+        "lat": 44.590492323,
+        "lon": -104.716534332,
+        "utm": {
+          "zone": 13,
+          "hemisphere": "N",
+          "easting": 522500.00000532466,
+          "northing": 4937500.000284547
+        },
+        "dms": "44°35′25.8″N  104°42′59.5″W"
+      },
+      {
+        "name": "devils_tower_sheet:corner0",
+        "lat": 44.71677777777778,
+        "lon": -104.85480555555554,
+        "utm": {
+          "zone": 13,
+          "hemisphere": "N",
+          "easting": 511499.7796329179,
+          "northing": 4951499.037104653
+        },
+        "dms": "44°43′00.4″N  104°51′17.3″W"
+      },
+      {
+        "name": "devils_tower_sheet:corner1",
+        "lat": 44.71608333333334,
+        "lon": -104.57702777777777,
+        "utm": {
+          "zone": 13,
+          "hemisphere": "N",
+          "easting": 533500.9097221119,
+          "northing": 4951498.649395114
+        },
+        "dms": "44°42′57.9″N  104°34′37.3″W"
+      },
+      {
+        "name": "devils_tower_sheet:corner2",
+        "lat": 44.46472222222223,
+        "lon": -104.85541666666666,
+        "utm": {
+          "zone": 13,
+          "hemisphere": "N",
+          "easting": 511500.97857490205,
+          "northing": 4923500.787052132
+        },
+        "dms": "44°27′53.0″N  104°51′19.5″W"
+      },
+      {
+        "name": "devils_tower_sheet:corner3",
+        "lat": 44.46402777777778,
+        "lon": -104.57886111111111,
+        "utm": {
+          "zone": 13,
+          "hemisphere": "N",
+          "easting": 533500.1789905534,
+          "northing": 4923499.725586485
+        },
+        "dms": "44°27′50.5″N  104°34′43.9″W"
+      },
+      {
+        "name": "fort_sill:center",
+        "lat": 34.72,
+        "lon": -98.53,
+        "utm": {
+          "zone": 14,
+          "hemisphere": "N",
+          "easting": 543034.0317442389,
+          "northing": 3842093.3784381356
+        },
+        "dms": "34°43′12.0″N  98°31′48.0″W"
+      },
+      {
+        "name": "fort_sill:corner0",
+        "lat": 34.77430555555556,
+        "lon": -98.58433333333333,
+        "utm": {
+          "zone": 14,
+          "hemisphere": "N",
+          "easting": 538034.2415617194,
+          "northing": 3848093.5626715324
+        },
+        "dms": "34°46′27.5″N  98°35′03.6″W"
+      },
+      {
+        "name": "fort_sill:corner1",
+        "lat": 34.77388888888889,
+        "lon": -98.47505555555556,
+        "utm": {
+          "zone": 14,
+          "hemisphere": "N",
+          "easting": 548033.6829875391,
+          "northing": 3848094.170403058
+        },
+        "dms": "34°46′26.0″N  98°28′30.2″W"
+      },
+      {
+        "name": "fort_sill:corner2",
+        "lat": 34.66608333333333,
+        "lon": -98.58488888888888,
+        "utm": {
+          "zone": 14,
+          "hemisphere": "N",
+          "easting": 538032.9306137098,
+          "northing": 3836092.3611066984
+        },
+        "dms": "34°39′57.9″N  98°35′05.6″W"
+      },
+      {
+        "name": "fort_sill:corner3",
+        "lat": 34.66566666666667,
+        "lon": -98.47572222222223,
+        "utm": {
+          "zone": 14,
+          "hemisphere": "N",
+          "easting": 548035.2286408911,
+          "northing": 3836092.7948848666
+        },
+        "dms": "34°39′56.4″N  98°28′32.6″W"
+      },
+      {
+        "name": "giants_causeway:center",
+        "lat": 55.23252615,
+        "lon": -6.507511231,
+        "utm": {
+          "zone": 29,
+          "hemisphere": "N",
+          "easting": 658500.0000029891,
+          "northing": 6123500.000636855
+        },
+        "dms": "55°13′57.1″N  6°30′27.0″W"
+      },
+      {
+        "name": "giants_causeway:corner0",
+        "lat": 55.28797222222222,
+        "lon": -6.582777777777777,
+        "utm": {
+          "zone": 29,
+          "hemisphere": "N",
+          "easting": 653500.7557010456,
+          "northing": 6129499.798882766
+        },
+        "dms": "55°17′16.7″N  6°34′58.0″W"
+      },
+      {
+        "name": "giants_causeway:corner1",
+        "lat": 55.284749999999995,
+        "lon": -6.4255,
+        "utm": {
+          "zone": 29,
+          "hemisphere": "N",
+          "easting": 663499.3187066545,
+          "northing": 6129499.1265282845
+        },
+        "dms": "55°17′05.1″N  6°25′31.8″W"
+      },
+      {
+        "name": "giants_causeway:corner2",
+        "lat": 55.18025,
+        "lon": -6.589305555555555,
+        "utm": {
+          "zone": 29,
+          "hemisphere": "N",
+          "easting": 653500.7651508435,
+          "northing": 6117501.459493898
+        },
+        "dms": "55°10′48.9″N  6°35′21.5″W"
+      },
+      {
+        "name": "giants_causeway:corner3",
+        "lat": 55.177027777777774,
+        "lon": -6.432444444444445,
+        "utm": {
+          "zone": 29,
+          "hemisphere": "N",
+          "easting": 663499.8243431617,
+          "northing": 6117499.378957521
+        },
+        "dms": "55°10′37.3″N  6°25′56.8″W"
+      },
+      {
+        "name": "gobekli:center",
+        "lat": 37.221977211,
+        "lon": 38.926733119,
+        "utm": {
+          "zone": 37,
+          "hemisphere": "N",
+          "easting": 493500.00002023915,
+          "northing": 4119500.0000996604
+        },
+        "dms": "37°13′19.1″N  38°55′36.2″E"
+      },
+      {
+        "name": "gobekli:corner0",
+        "lat": 37.275999999999996,
+        "lon": 38.87027777777778,
+        "utm": {
+          "zone": 37,
+          "hemisphere": "N",
+          "easting": 488499.67657404405,
+          "northing": 4125498.5470215175
+        },
+        "dms": "37°16′33.6″N  38°52′13.0″E"
+      },
+      {
+        "name": "gobekli:corner1",
+        "lat": 37.27608333333333,
+        "lon": 38.98308333333333,
+        "utm": {
+          "zone": 37,
+          "hemisphere": "N",
+          "easting": 498500.28101423784,
+          "northing": 4125500.0410549846
+        },
+        "dms": "37°16′33.9″N  38°58′59.1″E"
+      },
+      {
+        "name": "gobekli:corner2",
+        "lat": 37.167833333333334,
+        "lon": 38.870472222222226,
+        "utm": {
+          "zone": 37,
+          "hemisphere": "N",
+          "easting": 488500.5051149781,
+          "northing": 4113498.784875169
+        },
+        "dms": "37°10′04.2″N  38°52′13.7″E"
+      },
+      {
+        "name": "gobekli:corner3",
+        "lat": 37.16791666666666,
+        "lon": 38.983111111111114,
+        "utm": {
+          "zone": 37,
+          "hemisphere": "N",
+          "easting": 498500.6039852697,
+          "northing": 4113500.3100848654
+        },
+        "dms": "37°10′04.5″N  38°58′59.2″E"
+      },
+      {
+        "name": "gobekli_adventure:center",
+        "lat": 37.221977211,
+        "lon": 38.926733119,
+        "utm": {
+          "zone": 37,
+          "hemisphere": "N",
+          "easting": 493500.00002023915,
+          "northing": 4119500.0000996604
+        },
+        "dms": "37°13′19.1″N  38°55′36.2″E"
+      },
+      {
+        "name": "gobekli_adventure:corner0",
+        "lat": 37.275999999999996,
+        "lon": 38.87027777777778,
+        "utm": {
+          "zone": 37,
+          "hemisphere": "N",
+          "easting": 488499.67657404405,
+          "northing": 4125498.5470215175
+        },
+        "dms": "37°16′33.6″N  38°52′13.0″E"
+      },
+      {
+        "name": "gobekli_adventure:corner1",
+        "lat": 37.27608333333333,
+        "lon": 38.98308333333333,
+        "utm": {
+          "zone": 37,
+          "hemisphere": "N",
+          "easting": 498500.28101423784,
+          "northing": 4125500.0410549846
+        },
+        "dms": "37°16′33.9″N  38°58′59.1″E"
+      },
+      {
+        "name": "gobekli_adventure:corner2",
+        "lat": 37.167833333333334,
+        "lon": 38.870472222222226,
+        "utm": {
+          "zone": 37,
+          "hemisphere": "N",
+          "easting": 488500.5051149781,
+          "northing": 4113498.784875169
+        },
+        "dms": "37°10′04.2″N  38°52′13.7″E"
+      },
+      {
+        "name": "gobekli_adventure:corner3",
+        "lat": 37.16791666666666,
+        "lon": 38.983111111111114,
+        "utm": {
+          "zone": 37,
+          "hemisphere": "N",
+          "easting": 498500.6039852697,
+          "northing": 4113500.3100848654
+        },
+        "dms": "37°10′04.5″N  38°58′59.2″E"
+      },
+      {
+        "name": "grand_canyon:center",
+        "lat": 36.001969494,
+        "lon": -111.848807809,
+        "utm": {
+          "zone": 12,
+          "hemisphere": "N",
+          "easting": 423500.0000294596,
+          "northing": 3984500.0001004664
+        },
+        "dms": "36°00′07.1″N  111°50′55.7″W"
+      },
+      {
+        "name": "grand_canyon:corner0",
+        "lat": 36.055638888888886,
+        "lon": -111.90488888888889,
+        "utm": {
+          "zone": 12,
+          "hemisphere": "N",
+          "easting": 418500.7914621782,
+          "northing": 3990498.453061522
+        },
+        "dms": "36°03′20.3″N  111°54′17.6″W"
+      },
+      {
+        "name": "grand_canyon:corner1",
+        "lat": 36.056444444444445,
+        "lon": -111.79388888888889,
+        "utm": {
+          "zone": 12,
+          "hemisphere": "N",
+          "easting": 428498.9953306965,
+          "northing": 3990500.566561969
+        },
+        "dms": "36°03′23.2″N  111°47′38.0″W"
+      },
+      {
+        "name": "grand_canyon:corner2",
+        "lat": 35.94747222222222,
+        "lon": -111.90366666666667,
+        "utm": {
+          "zone": 12,
+          "hemisphere": "N",
+          "easting": 418499.6355431198,
+          "northing": 3978499.6975668357
+        },
+        "dms": "35°56′50.9″N  111°54′13.2″W"
+      },
+      {
+        "name": "grand_canyon:corner3",
+        "lat": 35.948249999999994,
+        "lon": -111.79280555555556,
+        "utm": {
+          "zone": 12,
+          "hemisphere": "N",
+          "easting": 428498.9506396586,
+          "northing": 3978499.063029462
+        },
+        "dms": "35°56′53.7″N  111°47′34.1″W"
+      },
+      {
+        "name": "great_smoky_mountains:center",
+        "lat": 35.563850924,
+        "lon": -83.521217595,
+        "utm": {
+          "zone": 17,
+          "hemisphere": "N",
+          "easting": 271500.0000199666,
+          "northing": 3938500.0000910023
+        },
+        "dms": "35°33′49.9″N  83°31′16.4″W"
+      },
+      {
+        "name": "great_smoky_mountains:corner0",
+        "lat": 35.61672222222222,
+        "lon": -83.57808333333332,
+        "utm": {
+          "zone": 17,
+          "hemisphere": "N",
+          "easting": 266498.8011407575,
+          "northing": 3944499.235900806
+        },
+        "dms": "35°37′00.2″N  83°34′41.1″W"
+      },
+      {
+        "name": "great_smoky_mountains:corner1",
+        "lat": 35.61902777777778,
+        "lon": -83.46775,
+        "utm": {
+          "zone": 17,
+          "hemisphere": "N",
+          "easting": 276500.33889372007,
+          "northing": 3944498.542313232
+        },
+        "dms": "35°37′08.5″N  83°28′03.9″W"
+      },
+      {
+        "name": "great_smoky_mountains:corner2",
+        "lat": 35.50863888888889,
+        "lon": -83.57461111111111,
+        "utm": {
+          "zone": 17,
+          "hemisphere": "N",
+          "easting": 266499.7646520112,
+          "northing": 3932499.8982050563
+        },
+        "dms": "35°30′31.1″N  83°34′28.6″W"
+      },
+      {
+        "name": "great_smoky_mountains:corner3",
+        "lat": 35.51094444444445,
+        "lon": -83.46444444444445,
+        "utm": {
+          "zone": 17,
+          "hemisphere": "N",
+          "easting": 276499.61377430696,
+          "northing": 3932500.263033222
+        },
+        "dms": "35°30′39.4″N  83°27′52.0″W"
+      },
+      {
+        "name": "kansas_city:center",
+        "lat": 39.075982319,
+        "lon": -94.647369535,
+        "utm": {
+          "zone": 15,
+          "hemisphere": "N",
+          "easting": 357499.9999786868,
+          "northing": 4326500.000078006
+        },
+        "dms": "39°04′33.5″N  94°38′50.5″W"
+      },
+      {
+        "name": "kansas_city:corner0",
+        "lat": 39.129194444444444,
+        "lon": -94.70644444444444,
+        "utm": {
+          "zone": 15,
+          "hemisphere": "N",
+          "easting": 352500.5890476811,
+          "northing": 4332499.959844572
+        },
+        "dms": "39°07′45.1″N  94°42′23.2″W"
+      },
+      {
+        "name": "kansas_city:corner1",
+        "lat": 39.130833333333335,
+        "lon": -94.59080555555555,
+        "utm": {
+          "zone": 15,
+          "hemisphere": "N",
+          "easting": 362499.7674039345,
+          "northing": 4332500.285850493
+        },
+        "dms": "39°07′51.0″N  94°35′26.9″W"
+      },
+      {
+        "name": "kansas_city:corner2",
+        "lat": 39.02111111111111,
+        "lon": -94.70386111111111,
+        "utm": {
+          "zone": 15,
+          "hemisphere": "N",
+          "easting": 352498.97700427973,
+          "northing": 4320500.384859282
+        },
+        "dms": "39°01′16.0″N  94°42′13.9″W"
+      },
+      {
+        "name": "kansas_city:corner3",
+        "lat": 39.02275,
+        "lon": -94.58838888888889,
+        "utm": {
+          "zone": 15,
+          "hemisphere": "N",
+          "easting": 362498.9873281388,
+          "northing": 4320501.388588472
+        },
+        "dms": "39°01′21.9″N  94°35′18.2″W"
+      },
+      {
+        "name": "kc_surface_prototype:center",
+        "lat": 39.094799986,
+        "lon": -94.589992727,
+        "utm": {
+          "zone": 15,
+          "hemisphere": "N",
+          "easting": 362500.0000430003,
+          "northing": 4328500.000162838
+        },
+        "dms": "39°05′41.3″N  94°35′24.0″W"
+      },
+      {
+        "name": "kc_surface_prototype:corner0",
+        "lat": 39.12141666666667,
+        "lon": -94.61949999999999,
+        "utm": {
+          "zone": 15,
+          "hemisphere": "N",
+          "easting": 360000.8016870173,
+          "northing": 4331499.063750565
+        },
+        "dms": "39°07′17.1″N  94°37′10.2″W"
+      },
+      {
+        "name": "kc_surface_prototype:corner1",
+        "lat": 39.12222222222222,
+        "lon": -94.56169444444444,
+        "utm": {
+          "zone": 15,
+          "hemisphere": "N",
+          "easting": 364999.6548194394,
+          "northing": 4331500.9084767895
+        },
+        "dms": "39°07′20.0″N  94°33′42.1″W"
+      },
+      {
+        "name": "kc_surface_prototype:corner2",
+        "lat": 39.06738888888889,
+        "lon": -94.61827777777778,
+        "utm": {
+          "zone": 15,
+          "hemisphere": "N",
+          "easting": 359999.6392060978,
+          "northing": 4325501.066644472
+        },
+        "dms": "39°04′02.6″N  94°37′05.8″W"
+      },
+      {
+        "name": "kc_surface_prototype:corner3",
+        "lat": 39.06816666666667,
+        "lon": -94.56049999999999,
+        "utm": {
+          "zone": 15,
+          "hemisphere": "N",
+          "easting": 364999.850943609,
+          "northing": 4325499.971078484
+        },
+        "dms": "39°04′05.4″N  94°33′37.8″W"
+      },
+      {
+        "name": "kilauea:center",
+        "lat": 19.416750963,
+        "lon": -155.261765003,
+        "utm": {
+          "zone": 5,
+          "hemisphere": "N",
+          "easting": 262499.99996997917,
+          "northing": 2148499.9999940125
+        },
+        "dms": "19°25′00.3″N  155°15′42.4″W"
+      },
+      {
+        "name": "kilauea:corner0",
+        "lat": 19.470333333333333,
+        "lon": -155.31011111111113,
+        "utm": {
+          "zone": 5,
+          "hemisphere": "N",
+          "easting": 257500.87977325797,
+          "northing": 2154500.23391214
+        },
+        "dms": "19°28′13.2″N  155°18′36.4″W"
+      },
+      {
+        "name": "kilauea:corner1",
+        "lat": 19.471527777777776,
+        "lon": -155.21491666666665,
+        "utm": {
+          "zone": 5,
+          "hemisphere": "N",
+          "easting": 267499.40690382174,
+          "northing": 2154500.8309931164
+        },
+        "dms": "19°28′17.5″N  155°12′53.7″W"
+      },
+      {
+        "name": "kilauea:corner2",
+        "lat": 19.361972222222224,
+        "lon": -155.30858333333333,
+        "utm": {
+          "zone": 5,
+          "hemisphere": "N",
+          "easting": 257500.52883547344,
+          "northing": 2142499.9788044887
+        },
+        "dms": "19°21′43.1″N  155°18′30.9″W"
+      },
+      {
+        "name": "kilauea:corner3",
+        "lat": 19.363166666666668,
+        "lon": -155.21344444444443,
+        "utm": {
+          "zone": 5,
+          "hemisphere": "N",
+          "easting": 267499.8447075539,
+          "northing": 2142501.35538762
+        },
+        "dms": "19°21′47.4″N  155°12′48.4″W"
+      },
+      {
+        "name": "machu_picchu:center",
+        "lat": -13.163413425,
+        "lon": -72.550732725,
+        "utm": {
+          "zone": 18,
+          "hemisphere": "S",
+          "easting": 765499.9999532676,
+          "northing": 8543500.000041412
+        },
+        "dms": "13°09′48.3″S  72°33′02.6″W"
+      },
+      {
+        "name": "machu_picchu:corner0",
+        "lat": -13.109638888888888,
+        "lon": -72.59736111111111,
+        "utm": {
+          "zone": 18,
+          "hemisphere": "S",
+          "easting": 760499.5475362509,
+          "northing": 8549500.30167916
+        },
+        "dms": "13°06′34.7″S  72°35′50.5″W"
+      },
+      {
+        "name": "machu_picchu:corner1",
+        "lat": -13.108777777777778,
+        "lon": -72.50519444444444,
+        "utm": {
+          "zone": 18,
+          "hemisphere": "S",
+          "easting": 770499.0092623476,
+          "northing": 8549498.628412416
+        },
+        "dms": "13°06′31.6″S  72°30′18.7″W"
+      },
+      {
+        "name": "machu_picchu:corner2",
+        "lat": -13.218055555555555,
+        "lon": -72.59630555555555,
+        "utm": {
+          "zone": 18,
+          "hemisphere": "S",
+          "easting": 760499.345225042,
+          "northing": 8537500.142931782
+        },
+        "dms": "13°13′05.0″S  72°35′46.7″W"
+      },
+      {
+        "name": "machu_picchu:corner3",
+        "lat": -13.217166666666667,
+        "lon": -72.50408333333333,
+        "utm": {
+          "zone": 18,
+          "hemisphere": "S",
+          "easting": 770500.465835666,
+          "northing": 8537500.697926104
+        },
+        "dms": "13°13′01.8″S  72°30′14.7″W"
+      },
+      {
+        "name": "mammoth_cave:center",
+        "lat": 37.191485524,
+        "lon": -86.092993078,
+        "utm": {
+          "zone": 16,
+          "hemisphere": "N",
+          "easting": 580500.0000024937,
+          "northing": 4116500.00006404
+        },
+        "dms": "37°11′29.3″N  86°05′34.8″W"
+      },
+      {
+        "name": "mammoth_cave:corner0",
+        "lat": 37.24597222222222,
+        "lon": -86.14872222222223,
+        "utm": {
+          "zone": 16,
+          "hemisphere": "N",
+          "easting": 575499.4164898074,
+          "northing": 4122498.9102403256
+        },
+        "dms": "37°14′45.5″N  86°08′55.4″W"
+      },
+      {
+        "name": "mammoth_cave:corner1",
+        "lat": 37.245111111111115,
+        "lon": -86.03597222222223,
+        "utm": {
+          "zone": 16,
+          "hemisphere": "N",
+          "easting": 585500.3725787889,
+          "northing": 4122499.263692526
+        },
+        "dms": "37°14′42.4″N  86°02′09.5″W"
+      },
+      {
+        "name": "mammoth_cave:corner2",
+        "lat": 37.13783333333333,
+        "lon": -86.14991666666667,
+        "utm": {
+          "zone": 16,
+          "hemisphere": "N",
+          "easting": 575501.0836572795,
+          "northing": 4110501.0115472106
+        },
+        "dms": "37°08′16.2″N  86°08′59.7″W"
+      },
+      {
+        "name": "mammoth_cave:corner3",
+        "lat": 37.13697222222222,
+        "lon": -86.03736111111111,
+        "utm": {
+          "zone": 16,
+          "hemisphere": "N",
+          "easting": 585499.0402649556,
+          "northing": 4110500.9637580146
+        },
+        "dms": "37°08′13.1″N  86°02′14.5″W"
+      },
+      {
+        "name": "monte_capanne:center",
+        "lat": 42.78421587,
+        "lon": 10.155349432,
+        "utm": {
+          "zone": 32,
+          "hemisphere": "N",
+          "easting": 594499.999971046,
+          "northing": 4737500.00018523
+        },
+        "dms": "42°47′03.2″N  10°09′19.3″E"
+      },
+      {
+        "name": "monte_capanne:corner0",
+        "lat": 42.83883333333333,
+        "lon": 10.095194444444445,
+        "utm": {
+          "zone": 32,
+          "hemisphere": "N",
+          "easting": 589500.8722790468,
+          "northing": 4743499.416804353
+        },
+        "dms": "42°50′19.8″N  10°05′42.7″E"
+      },
+      {
+        "name": "monte_capanne:corner1",
+        "lat": 42.837611111111116,
+        "lon": 10.217527777777779,
+        "utm": {
+          "zone": 32,
+          "hemisphere": "N",
+          "easting": 599500.2006505441,
+          "northing": 4743500.902530438
+        },
+        "dms": "42°50′15.4″N  10°13′03.1″E"
+      },
+      {
+        "name": "monte_capanne:corner2",
+        "lat": 42.730805555555555,
+        "lon": 10.093277777777779,
+        "utm": {
+          "zone": 32,
+          "hemisphere": "N",
+          "easting": 589499.7363686112,
+          "northing": 4731501.361403039
+        },
+        "dms": "42°43′50.9″N  10°05′35.8″E"
+      },
+      {
+        "name": "monte_capanne:corner3",
+        "lat": 42.72955555555556,
+        "lon": 10.215416666666666,
+        "utm": {
+          "zone": 32,
+          "hemisphere": "N",
+          "easting": 599500.5882619387,
+          "northing": 4731499.267556905
+        },
+        "dms": "42°43′46.4″N  10°12′55.5″E"
+      },
+      {
+        "name": "mount_everest:center",
+        "lat": 27.984582462,
+        "lon": 86.883054676,
+        "utm": {
+          "zone": 45,
+          "hemisphere": "N",
+          "easting": 488500.0000389096,
+          "northing": 3095499.9999905764
+        },
+        "dms": "27°59′04.5″N  86°52′59.0″E"
+      },
+      {
+        "name": "mount_everest:corner0",
+        "lat": 28.038694444444445,
+        "lon": 86.83213888888889,
+        "utm": {
+          "zone": 45,
+          "hemisphere": "N",
+          "easting": 483501.358090736,
+          "northing": 3101500.1253637644
+        },
+        "dms": "28°02′19.3″N  86°49′55.7″E"
+      },
+      {
+        "name": "mount_everest:corner1",
+        "lat": 28.038777777777778,
+        "lon": 86.93386111111111,
+        "utm": {
+          "zone": 45,
+          "hemisphere": "N",
+          "easting": 493499.38616105914,
+          "northing": 3101499.759610658
+        },
+        "dms": "28°02′19.6″N  86°56′01.9″E"
+      },
+      {
+        "name": "mount_everest:corner2",
+        "lat": 27.93036111111111,
+        "lon": 86.83230555555555,
+        "utm": {
+          "zone": 45,
+          "hemisphere": "N",
+          "easting": 483501.25810399436,
+          "northing": 3089499.462517057
+        },
+        "dms": "27°55′49.3″N  86°49′56.3″E"
+      },
+      {
+        "name": "mount_everest:corner3",
+        "lat": 27.930444444444447,
+        "lon": 86.93394444444445,
+        "utm": {
+          "zone": 45,
+          "hemisphere": "N",
+          "easting": 493501.0847470603,
+          "northing": 3089499.1392059303
+        },
+        "dms": "27°55′49.6″N  86°56′02.2″E"
+      },
+      {
+        "name": "mount_rainier:center",
+        "lat": 46.852185596,
+        "lon": -121.747288108,
+        "utm": {
+          "zone": 10,
+          "hemisphere": "N",
+          "easting": 595500.0000241238,
+          "northing": 5189500.000307394
+        },
+        "dms": "46°51′07.9″N  121°44′50.2″W"
+      },
+      {
+        "name": "mount_rainier:corner0",
+        "lat": 46.90686111111111,
+        "lon": -121.81166666666667,
+        "utm": {
+          "zone": 10,
+          "hemisphere": "N",
+          "easting": 590500.1801981523,
+          "northing": 5195499.391243605
+        },
+        "dms": "46°54′24.7″N  121°48′42.0″W"
+      },
+      {
+        "name": "mount_rainier:corner1",
+        "lat": 46.90541666666667,
+        "lon": -121.6803888888889,
+        "utm": {
+          "zone": 10,
+          "hemisphere": "N",
+          "easting": 600500.5231896214,
+          "northing": 5195498.689626932
+        },
+        "dms": "46°54′19.5″N  121°40′49.4″W"
+      },
+      {
+        "name": "mount_rainier:corner2",
+        "lat": 46.79888888888889,
+        "lon": -121.81405555555556,
+        "utm": {
+          "zone": 10,
+          "hemisphere": "N",
+          "easting": 590499.4685360164,
+          "northing": 5183498.5491486415
+        },
+        "dms": "46°47′56.0″N  121°48′50.6″W"
+      },
+      {
+        "name": "mount_rainier:corner3",
+        "lat": 46.79747222222222,
+        "lon": -121.68302777777778,
+        "utm": {
+          "zone": 10,
+          "hemisphere": "N",
+          "easting": 600500.7388690647,
+          "northing": 5183500.350897133
+        },
+        "dms": "46°47′50.9″N  121°40′58.9″W"
+      },
+      {
+        "name": "mount_st_helens:center",
+        "lat": 46.199206632,
+        "lon": -122.189930355,
+        "utm": {
+          "zone": 10,
+          "hemisphere": "N",
+          "easting": 562500.0000248132,
+          "northing": 5116500.000327296
+        },
+        "dms": "46°11′57.1″N  122°11′23.7″W"
+      },
+      {
+        "name": "mount_st_helens:corner0",
+        "lat": 46.25363888888889,
+        "lon": -122.254,
+        "utm": {
+          "zone": 10,
+          "hemisphere": "N",
+          "easting": 557499.92718569,
+          "northing": 5122499.566219182
+        },
+        "dms": "46°15′13.1″N  122°15′14.4″W"
+      },
+      {
+        "name": "mount_st_helens:corner1",
+        "lat": 46.252722222222225,
+        "lon": -122.12427777777778,
+        "utm": {
+          "zone": 10,
+          "hemisphere": "N",
+          "easting": 567499.705477969,
+          "northing": 5122499.943951054
+        },
+        "dms": "46°15′09.8″N  122°07′27.4″W"
+      },
+      {
+        "name": "mount_st_helens:corner2",
+        "lat": 46.14563888888889,
+        "lon": -122.25547222222222,
+        "utm": {
+          "zone": 10,
+          "hemisphere": "N",
+          "easting": 557499.0035734997,
+          "northing": 5110498.579101585
+        },
+        "dms": "46°08′44.3″N  122°15′19.7″W"
+      },
+      {
+        "name": "mount_st_helens:corner3",
+        "lat": 46.14472222222222,
+        "lon": -122.12599999999999,
+        "utm": {
+          "zone": 10,
+          "hemisphere": "N",
+          "easting": 567499.08361179,
+          "northing": 5110498.576176244
+        },
+        "dms": "46°08′41.0″N  122°07′33.6″W"
+      },
+      {
+        "name": "niagara_escarpment:center",
+        "lat": 43.178227211,
+        "lon": -79.025184647,
+        "utm": {
+          "zone": 17,
+          "hemisphere": "N",
+          "easting": 660499.9999720163,
+          "northing": 4782500.000212535
+        },
+        "dms": "43°10′41.6″N  79°01′30.7″W"
+      },
+      {
+        "name": "niagara_escarpment:corner0",
+        "lat": 43.23327777777778,
+        "lon": -79.08497222222222,
+        "utm": {
+          "zone": 17,
+          "hemisphere": "N",
+          "easting": 655500.7905017167,
+          "northing": 4788500.798704296
+        },
+        "dms": "43°13′59.8″N  79°05′05.9″W"
+      },
+      {
+        "name": "niagara_escarpment:corner1",
+        "lat": 43.23113888888889,
+        "lon": -78.96191666666667,
+        "utm": {
+          "zone": 17,
+          "hemisphere": "N",
+          "easting": 665498.9842803617,
+          "northing": 4788499.471381322
+        },
+        "dms": "43°13′52.1″N  78°57′42.9″W"
+      },
+      {
+        "name": "niagara_escarpment:corner2",
+        "lat": 43.125277777777775,
+        "lon": -79.08836111111111,
+        "utm": {
+          "zone": 17,
+          "hemisphere": "N",
+          "easting": 655499.5395849108,
+          "northing": 4776500.4734051535
+        },
+        "dms": "43°07′31.0″N  79°05′18.1″W"
+      },
+      {
+        "name": "niagara_escarpment:corner3",
+        "lat": 43.12316666666667,
+        "lon": -78.9655,
+        "utm": {
+          "zone": 17,
+          "hemisphere": "N",
+          "easting": 665499.4675068536,
+          "northing": 4776501.387926807
+        },
+        "dms": "43°07′23.4″N  78°57′55.8″W"
+      },
+      {
+        "name": "petra:center",
+        "lat": 30.326429539,
+        "lon": 35.449427154,
+        "utm": {
+          "zone": 36,
+          "hemisphere": "N",
+          "easting": 735500.0000556553,
+          "northing": 3357499.999999353
+        },
+        "dms": "30°19′35.1″N  35°26′57.9″E"
+      },
+      {
+        "name": "petra:corner0",
+        "lat": 30.3815,
+        "lon": 35.39877777777778,
+        "utm": {
+          "zone": 36,
+          "hemisphere": "N",
+          "easting": 730499.6562360328,
+          "northing": 3363501.0964048957
+        },
+        "dms": "30°22′53.4″N  35°23′55.6″E"
+      },
+      {
+        "name": "petra:corner1",
+        "lat": 30.379527777777778,
+        "lon": 35.50277777777778,
+        "utm": {
+          "zone": 36,
+          "hemisphere": "N",
+          "easting": 740500.9594961762,
+          "northing": 3363498.832560892
+        },
+        "dms": "30°22′46.3″N  35°30′10.0″E"
+      },
+      {
+        "name": "petra:corner2",
+        "lat": 30.273305555555556,
+        "lon": 35.39613888888889,
+        "utm": {
+          "zone": 36,
+          "hemisphere": "N",
+          "easting": 730499.4491565721,
+          "northing": 3351501.129278963
+        },
+        "dms": "30°16′23.9″N  35°23′46.1″E"
+      },
+      {
+        "name": "petra:corner3",
+        "lat": 30.27136111111111,
+        "lon": 35.50002777777778,
+        "utm": {
+          "zone": 36,
+          "hemisphere": "N",
+          "easting": 740500.9860035554,
+          "northing": 3351501.0203214195
+        },
+        "dms": "30°16′16.9″N  35°30′00.1″E"
+      },
+      {
+        "name": "rapa_nui:center",
+        "lat": -27.107548428,
+        "lon": -109.290111892,
+        "utm": {
+          "zone": 12,
+          "hemisphere": "S",
+          "easting": 669499.9999664344,
+          "northing": 7000499.99996982
+        },
+        "dms": "27°06′27.2″S  109°17′24.4″W"
+      },
+      {
+        "name": "rapa_nui:corner0",
+        "lat": -27.054000000000002,
+        "lon": -109.34133333333332,
+        "utm": {
+          "zone": 12,
+          "hemisphere": "S",
+          "easting": 664499.8132065336,
+          "northing": 7006500.558316383
+        },
+        "dms": "27°03′14.4″S  109°20′28.8″W"
+      },
+      {
+        "name": "rapa_nui:corner1",
+        "lat": -27.052777777777777,
+        "lon": -109.24052777777779,
+        "utm": {
+          "zone": 12,
+          "hemisphere": "S",
+          "easting": 674500.9925003059,
+          "northing": 7006500.267487826
+        },
+        "dms": "27°03′10.0″S  109°14′25.9″W"
+      },
+      {
+        "name": "rapa_nui:corner2",
+        "lat": -27.162305555555555,
+        "lon": -109.33972222222222,
+        "utm": {
+          "zone": 12,
+          "hemisphere": "S",
+          "easting": 664501.1418580646,
+          "northing": 6994499.46511337
+        },
+        "dms": "27°09′44.3″S  109°20′23.0″W"
+      },
+      {
+        "name": "rapa_nui:corner3",
+        "lat": -27.16108333333333,
+        "lon": -109.23883333333333,
+        "utm": {
+          "zone": 12,
+          "hemisphere": "S",
+          "easting": 674500.9597614838,
+          "northing": 6994498.561108822
+        },
+        "dms": "27°09′39.9″S  109°14′19.8″W"
+      },
+      {
+        "name": "slade:center",
+        "lat": 37.860342945,
+        "lon": -83.597444784,
+        "utm": {
+          "zone": 17,
+          "hemisphere": "N",
+          "easting": 271499.99999500834,
+          "northing": 4193500.000103544
+        },
+        "dms": "37°51′37.2″N  83°35′50.8″W"
+      },
+      {
+        "name": "slade:corner0",
+        "lat": 37.91308333333333,
+        "lon": -83.65616666666668,
+        "utm": {
+          "zone": 17,
+          "hemisphere": "N",
+          "easting": 266500.0153611053,
+          "northing": 4199498.585101921
+        },
+        "dms": "37°54′47.1″N  83°39′22.2″W"
+      },
+      {
+        "name": "slade:corner1",
+        "lat": 37.91561111111111,
+        "lon": -83.54252777777778,
+        "utm": {
+          "zone": 17,
+          "hemisphere": "N",
+          "easting": 276499.1652237334,
+          "northing": 4199500.3901148
+        },
+        "dms": "37°54′56.2″N  83°32′33.1″W"
+      },
+      {
+        "name": "slade:corner2",
+        "lat": 37.805055555555555,
+        "lon": -83.65227777777778,
+        "utm": {
+          "zone": 17,
+          "hemisphere": "N",
+          "easting": 266501.0978735605,
+          "northing": 4187500.029871645
+        },
+        "dms": "37°48′18.2″N  83°39′08.2″W"
+      },
+      {
+        "name": "slade:corner3",
+        "lat": 37.80755555555555,
+        "lon": -83.53880555555556,
+        "utm": {
+          "zone": 17,
+          "hemisphere": "N",
+          "easting": 276500.0821117341,
+          "northing": 4187499.832173484
+        },
+        "dms": "37°48′27.2″N  83°32′19.7″W"
+      },
+      {
+        "name": "stone_mountain:center",
+        "lat": 33.807646732,
+        "lon": -84.142708696,
+        "utm": {
+          "zone": 16,
+          "hemisphere": "N",
+          "easting": 764499.9999907216,
+          "northing": 3744500.0001003104
+        },
+        "dms": "33°48′27.5″N  84°08′33.8″W"
+      },
+      {
+        "name": "stone_mountain:corner0",
+        "lat": 33.862944444444445,
+        "lon": -84.1948888888889,
+        "utm": {
+          "zone": 16,
+          "hemisphere": "N",
+          "easting": 759500.8262415086,
+          "northing": 3750500.993576364
+        },
+        "dms": "33°51′46.6″N  84°11′41.6″W"
+      },
+      {
+        "name": "stone_mountain:corner1",
+        "lat": 33.860416666666666,
+        "lon": -84.08691666666667,
+        "utm": {
+          "zone": 16,
+          "hemisphere": "N",
+          "easting": 769500.5124767276,
+          "northing": 3750498.6404676433
+        },
+        "dms": "33°51′37.5″N  84°05′12.9″W"
+      },
+      {
+        "name": "stone_mountain:corner2",
+        "lat": 33.75483333333333,
+        "lon": -84.19841666666667,
+        "utm": {
+          "zone": 16,
+          "hemisphere": "N",
+          "easting": 759500.9135305767,
+          "northing": 3738499.8147003218
+        },
+        "dms": "33°45′17.4″N  84°11′54.3″W"
+      },
+      {
+        "name": "stone_mountain:corner3",
+        "lat": 33.75233333333333,
+        "lon": -84.09058333333333,
+        "utm": {
+          "zone": 16,
+          "hemisphere": "N",
+          "easting": 769500.2178450604,
+          "northing": 3738499.4078844846
+        },
+        "dms": "33°45′08.4″N  84°05′26.1″W"
+      },
+      {
+        "name": "stone_mountain_landcover_prototype:center",
+        "lat": 33.807646732,
+        "lon": -84.142708696,
+        "utm": {
+          "zone": 16,
+          "hemisphere": "N",
+          "easting": 764499.9999907216,
+          "northing": 3744500.0001003104
+        },
+        "dms": "33°48′27.5″N  84°08′33.8″W"
+      },
+      {
+        "name": "stone_mountain_landcover_prototype:corner0",
+        "lat": 33.862944444444445,
+        "lon": -84.1948888888889,
+        "utm": {
+          "zone": 16,
+          "hemisphere": "N",
+          "easting": 759500.8262415086,
+          "northing": 3750500.993576364
+        },
+        "dms": "33°51′46.6″N  84°11′41.6″W"
+      },
+      {
+        "name": "stone_mountain_landcover_prototype:corner1",
+        "lat": 33.860416666666666,
+        "lon": -84.08691666666667,
+        "utm": {
+          "zone": 16,
+          "hemisphere": "N",
+          "easting": 769500.5124767276,
+          "northing": 3750498.6404676433
+        },
+        "dms": "33°51′37.5″N  84°05′12.9″W"
+      },
+      {
+        "name": "stone_mountain_landcover_prototype:corner2",
+        "lat": 33.75483333333333,
+        "lon": -84.19841666666667,
+        "utm": {
+          "zone": 16,
+          "hemisphere": "N",
+          "easting": 759500.9135305767,
+          "northing": 3738499.8147003218
+        },
+        "dms": "33°45′17.4″N  84°11′54.3″W"
+      },
+      {
+        "name": "stone_mountain_landcover_prototype:corner3",
+        "lat": 33.75233333333333,
+        "lon": -84.09058333333333,
+        "utm": {
+          "zone": 16,
+          "hemisphere": "N",
+          "easting": 769500.2178450604,
+          "northing": 3738499.4078844846
+        },
+        "dms": "33°45′08.4″N  84°05′26.1″W"
+      },
+      {
+        "name": "stone_mountain_science_prototype:center",
+        "lat": 33.807646732,
+        "lon": -84.142708696,
+        "utm": {
+          "zone": 16,
+          "hemisphere": "N",
+          "easting": 764499.9999907216,
+          "northing": 3744500.0001003104
+        },
+        "dms": "33°48′27.5″N  84°08′33.8″W"
+      },
+      {
+        "name": "stone_mountain_science_prototype:corner0",
+        "lat": 33.862944444444445,
+        "lon": -84.1948888888889,
+        "utm": {
+          "zone": 16,
+          "hemisphere": "N",
+          "easting": 759500.8262415086,
+          "northing": 3750500.993576364
+        },
+        "dms": "33°51′46.6″N  84°11′41.6″W"
+      },
+      {
+        "name": "stone_mountain_science_prototype:corner1",
+        "lat": 33.860416666666666,
+        "lon": -84.08691666666667,
+        "utm": {
+          "zone": 16,
+          "hemisphere": "N",
+          "easting": 769500.5124767276,
+          "northing": 3750498.6404676433
+        },
+        "dms": "33°51′37.5″N  84°05′12.9″W"
+      },
+      {
+        "name": "stone_mountain_science_prototype:corner2",
+        "lat": 33.75483333333333,
+        "lon": -84.19841666666667,
+        "utm": {
+          "zone": 16,
+          "hemisphere": "N",
+          "easting": 759500.9135305767,
+          "northing": 3738499.8147003218
+        },
+        "dms": "33°45′17.4″N  84°11′54.3″W"
+      },
+      {
+        "name": "stone_mountain_science_prototype:corner3",
+        "lat": 33.75233333333333,
+        "lon": -84.09058333333333,
+        "utm": {
+          "zone": 16,
+          "hemisphere": "N",
+          "easting": 769500.2178450604,
+          "northing": 3738499.4078844846
+        },
+        "dms": "33°45′08.4″N  84°05′26.1″W"
+      },
+      {
+        "name": "stone_mountain_thematic_prototype:center",
+        "lat": 33.807646732,
+        "lon": -84.142708696,
+        "utm": {
+          "zone": 16,
+          "hemisphere": "N",
+          "easting": 764499.9999907216,
+          "northing": 3744500.0001003104
+        },
+        "dms": "33°48′27.5″N  84°08′33.8″W"
+      },
+      {
+        "name": "stone_mountain_thematic_prototype:corner0",
+        "lat": 33.862944444444445,
+        "lon": -84.1948888888889,
+        "utm": {
+          "zone": 16,
+          "hemisphere": "N",
+          "easting": 759500.8262415086,
+          "northing": 3750500.993576364
+        },
+        "dms": "33°51′46.6″N  84°11′41.6″W"
+      },
+      {
+        "name": "stone_mountain_thematic_prototype:corner1",
+        "lat": 33.860416666666666,
+        "lon": -84.08691666666667,
+        "utm": {
+          "zone": 16,
+          "hemisphere": "N",
+          "easting": 769500.5124767276,
+          "northing": 3750498.6404676433
+        },
+        "dms": "33°51′37.5″N  84°05′12.9″W"
+      },
+      {
+        "name": "stone_mountain_thematic_prototype:corner2",
+        "lat": 33.75483333333333,
+        "lon": -84.19841666666667,
+        "utm": {
+          "zone": 16,
+          "hemisphere": "N",
+          "easting": 759500.9135305767,
+          "northing": 3738499.8147003218
+        },
+        "dms": "33°45′17.4″N  84°11′54.3″W"
+      },
+      {
+        "name": "stone_mountain_thematic_prototype:corner3",
+        "lat": 33.75233333333333,
+        "lon": -84.09058333333333,
+        "utm": {
+          "zone": 16,
+          "hemisphere": "N",
+          "easting": 769500.2178450604,
+          "northing": 3738499.4078844846
+        },
+        "dms": "33°45′08.4″N  84°05′26.1″W"
+      },
+      {
+        "name": "table_mountain:center",
+        "lat": -33.939744173,
+        "lon": 18.408708237,
+        "utm": {
+          "zone": 34,
+          "hemisphere": "S",
+          "easting": 260499.9999531234,
+          "northing": 6241499.999895772
+        },
+        "dms": "33°56′23.1″S  18°24′31.3″E"
+      },
+      {
+        "name": "table_mountain:corner0",
+        "lat": -33.88452777777778,
+        "lon": 18.356333333333335,
+        "utm": {
+          "zone": 34,
+          "hemisphere": "S",
+          "easting": 255500.18220578335,
+          "northing": 6247501.087360166
+        },
+        "dms": "33°53′04.3″S  18°21′22.8″E"
+      },
+      {
+        "name": "table_mountain:corner1",
+        "lat": -33.886805555555554,
+        "lon": 18.46436111111111,
+        "utm": {
+          "zone": 34,
+          "hemisphere": "S",
+          "easting": 265499.92097061843,
+          "northing": 6247500.440027713
+        },
+        "dms": "33°53′12.5″S  18°27′51.7″E"
+      },
+      {
+        "name": "table_mountain:corner2",
+        "lat": -33.99263888888889,
+        "lon": 18.352972222222224,
+        "utm": {
+          "zone": 34,
+          "hemisphere": "S",
+          "easting": 255498.77744875837,
+          "northing": 6235501.196912305
+        },
+        "dms": "33°59′33.5″S  18°21′10.7″E"
+      },
+      {
+        "name": "table_mountain:corner3",
+        "lat": -33.99494444444444,
+        "lon": 18.46113888888889,
+        "utm": {
+          "zone": 34,
+          "hemisphere": "S",
+          "easting": 265498.8012348382,
+          "northing": 6235498.498535384
+        },
+        "dms": "33°59′41.8″S  18°27′40.1″E"
+      },
+      {
+        "name": "thingvellir:center",
+        "lat": 64.237628226,
+        "lon": -21.123720684,
+        "utm": {
+          "zone": 27,
+          "hemisphere": "N",
+          "easting": 493999.9999933624,
+          "northing": 7123500.000927661
+        },
+        "dms": "64°14′15.5″N  21°07′25.4″W"
+      },
+      {
+        "name": "thingvellir:corner0",
+        "lat": 64.29133333333333,
+        "lon": -21.227249999999998,
+        "utm": {
+          "zone": 27,
+          "hemisphere": "N",
+          "easting": 489000.6024967977,
+          "northing": 7129498.547773451
+        },
+        "dms": "64°17′28.8″N  21°13′38.1″W"
+      },
+      {
+        "name": "thingvellir:corner1",
+        "lat": 64.29152777777777,
+        "lon": -21.020666666666667,
+        "utm": {
+          "zone": 27,
+          "hemisphere": "N",
+          "easting": 498999.69350983936,
+          "northing": 7129500.724661677
+        },
+        "dms": "64°17′29.5″N  21°01′14.4″W"
+      },
+      {
+        "name": "thingvellir:corner2",
+        "lat": 64.18366666666667,
+        "lon": -21.226388888888888,
+        "utm": {
+          "zone": 27,
+          "hemisphere": "N",
+          "easting": 488999.58726509236,
+          "northing": 7117500.469913636
+        },
+        "dms": "64°11′01.2″N  21°13′35.0″W"
+      },
+      {
+        "name": "thingvellir:corner3",
+        "lat": 64.18383333333334,
+        "lon": -21.02058333333333,
+        "utm": {
+          "zone": 27,
+          "hemisphere": "N",
+          "easting": 498999.84417951846,
+          "northing": 7117499.640637862
+        },
+        "dms": "64°11′01.8″N  21°01′14.1″W"
+      },
+      {
+        "name": "uluru:center",
+        "lat": -25.34275612,
+        "lon": 131.061767081,
+        "utm": {
+          "zone": 52,
+          "hemisphere": "S",
+          "easting": 707499.9999572587,
+          "northing": 7195499.999940201
+        },
+        "dms": "25°20′33.9″S  131°03′42.4″E"
+      },
+      {
+        "name": "uluru:corner0",
+        "lat": -25.289305555555558,
+        "lon": 131.01122222222222,
+        "utm": {
+          "zone": 52,
+          "hemisphere": "S",
+          "easting": 702500.6369085845,
+          "northing": 7201498.532111088
+        },
+        "dms": "25°17′21.5″S  131°00′40.4″E"
+      },
+      {
+        "name": "uluru:corner1",
+        "lat": -25.287916666666668,
+        "lon": 131.11047222222223,
+        "utm": {
+          "zone": 52,
+          "hemisphere": "S",
+          "easting": 712498.9035718738,
+          "northing": 7201498.737335382
+        },
+        "dms": "25°17′16.5″S  131°06′37.7″E"
+      },
+      {
+        "name": "uluru:corner2",
+        "lat": -25.397583333333333,
+        "lon": 131.013,
+        "utm": {
+          "zone": 52,
+          "hemisphere": "S",
+          "easting": 702499.2205337281,
+          "northing": 7189501.1223185435
+        },
+        "dms": "25°23′51.3″S  131°00′46.8″E"
+      },
+      {
+        "name": "uluru:corner3",
+        "lat": -25.396194444444443,
+        "lon": 131.1123611111111,
+        "utm": {
+          "zone": 52,
+          "hemisphere": "S",
+          "easting": 712499.7739104329,
+          "northing": 7189500.542789568
+        },
+        "dms": "25°23′46.3″S  131°06′44.5″E"
+      },
+      {
+        "name": "white_sands:center",
+        "lat": 32.788376063,
+        "lon": -106.233431168,
+        "utm": {
+          "zone": 13,
+          "hemisphere": "N",
+          "easting": 384499.9999997782,
+          "northing": 3628500.000054197
+        },
+        "dms": "32°47′18.2″N  106°14′00.4″W"
+      },
+      {
+        "name": "white_sands:corner0",
+        "lat": 32.841944444444444,
+        "lon": -106.28758333333333,
+        "utm": {
+          "zone": 13,
+          "hemisphere": "N",
+          "easting": 379501.11823435104,
+          "northing": 3634499.4713275833
+        },
+        "dms": "32°50′31.0″N  106°17′15.3″W"
+      },
+      {
+        "name": "white_sands:corner1",
+        "lat": 32.843,
+        "lon": -106.18075,
+        "utm": {
+          "zone": 13,
+          "hemisphere": "N",
+          "easting": 389501.0706954757,
+          "northing": 3634499.677276098
+        },
+        "dms": "32°50′34.8″N  106°10′50.7″W"
+      },
+      {
+        "name": "white_sands:corner2",
+        "lat": 32.73372222222223,
+        "lon": -106.28602777777778,
+        "utm": {
+          "zone": 13,
+          "hemisphere": "N",
+          "easting": 379500.842192495,
+          "northing": 3622499.319935276
+        },
+        "dms": "32°44′01.4″N  106°17′09.7″W"
+      },
+      {
+        "name": "white_sands:corner3",
+        "lat": 32.73477777777778,
+        "lon": -106.17933333333333,
+        "utm": {
+          "zone": 13,
+          "hemisphere": "N",
+          "easting": 389499.8954615823,
+          "northing": 3622500.016665358
+        },
+        "dms": "32°44′05.2″N  106°10′45.6″W"
+      },
+      {
+        "name": "yosemite:center",
+        "lat": 37.752545003,
+        "lon": -119.582320347,
+        "utm": {
+          "zone": 11,
+          "hemisphere": "N",
+          "easting": 272500.00001830334,
+          "northing": 4181500.00009726
+        },
+        "dms": "37°45′09.2″N  119°34′56.4″W"
+      },
+      {
+        "name": "yosemite:corner0",
+        "lat": 37.805305555555556,
+        "lon": -119.64094444444446,
+        "utm": {
+          "zone": 11,
+          "hemisphere": "N",
+          "easting": 267499.813875963,
+          "northing": 4187499.4979829807
+        },
+        "dms": "37°48′19.1″N  119°38′27.4″W"
+      },
+      {
+        "name": "yosemite:corner1",
+        "lat": 37.807805555555554,
+        "lon": -119.52744444444444,
+        "utm": {
+          "zone": 11,
+          "hemisphere": "N",
+          "easting": 277501.15406429383,
+          "northing": 4187500.4474584176
+        },
+        "dms": "37°48′28.1″N  119°31′38.8″W"
+      },
+      {
+        "name": "yosemite:corner2",
+        "lat": 37.69727777777778,
+        "lon": -119.63711111111112,
+        "utm": {
+          "zone": 11,
+          "hemisphere": "N",
+          "easting": 267499.28158670117,
+          "northing": 4175501.355924545
+        },
+        "dms": "37°41′50.2″N  119°38′13.6″W"
+      },
+      {
+        "name": "yosemite:corner3",
+        "lat": 37.699749999999995,
+        "lon": -119.52377777777778,
+        "utm": {
+          "zone": 11,
+          "hemisphere": "N",
+          "easting": 277500.38233160065,
+          "northing": 4175500.2951980475
+        },
+        "dms": "37°41′59.1″N  119°31′25.6″W"
+      },
+      {
+        "name": "edge:equator_prime",
+        "lat": 0,
+        "lon": 0,
+        "utm": {
+          "zone": 31,
+          "hemisphere": "N",
+          "easting": 166021.44317933184,
+          "northing": 0
+        },
+        "dms": "0°00′00.0″N  0°00′00.0″E"
+      },
+      {
+        "name": "edge:equator_west",
+        "lat": 0,
+        "lon": -0.0001,
+        "utm": {
+          "zone": 30,
+          "hemisphere": "N",
+          "easting": 833967.4139510002,
+          "northing": 0
+        },
+        "dms": "0°00′00.0″N  0°00′00.4″W"
+      },
+      {
+        "name": "edge:equator_east",
+        "lat": 0,
+        "lon": 0.0001,
+        "utm": {
+          "zone": 31,
+          "hemisphere": "N",
+          "easting": 166032.58604899986,
+          "northing": 0
+        },
+        "dms": "0°00′00.0″N  0°00′00.4″E"
+      },
+      {
+        "name": "edge:zone31_edge_east",
+        "lat": 0,
+        "lon": 5.999999,
+        "utm": {
+          "zone": 31,
+          "hemisphere": "N",
+          "easting": 833978.4453919666,
+          "northing": 0
+        },
+        "dms": "0°00′00.0″N  6°00′00.0″E"
+      },
+      {
+        "name": "edge:zone32_edge_east",
+        "lat": 0,
+        "lon": 6,
+        "utm": {
+          "zone": 32,
+          "hemisphere": "N",
+          "easting": 166021.44317933184,
+          "northing": 0
+        },
+        "dms": "0°00′00.0″N  6°00′00.0″E"
+      },
+      {
+        "name": "edge:antimeridian_east",
+        "lat": 10,
+        "lon": 179.999999,
+        "utm": {
+          "zone": 60,
+          "hemisphere": "N",
+          "easting": 828928.6262531232,
+          "northing": 1106908.85324205
+        },
+        "dms": "10°00′00.0″N  180°00′00.0″E"
+      },
+      {
+        "name": "edge:antimeridian_west",
+        "lat": 10,
+        "lon": -179.999999,
+        "utm": {
+          "zone": 1,
+          "hemisphere": "N",
+          "easting": 171071.37374687678,
+          "northing": 1106908.85324205
+        },
+        "dms": "10°00′00.0″N  180°00′00.0″W"
+      },
+      {
+        "name": "edge:lon_180",
+        "lat": 10,
+        "lon": 180,
+        "utm": {
+          "zone": 1,
+          "hemisphere": "N",
+          "easting": 171071.26400910143,
+          "northing": 1106908.8542407374
+        },
+        "dms": "10°00′00.0″N  180°00′00.0″E"
+      },
+      {
+        "name": "edge:lon_neg180",
+        "lat": 10,
+        "lon": -180,
+        "utm": {
+          "zone": 1,
+          "hemisphere": "N",
+          "easting": 171071.26400910143,
+          "northing": 1106908.8542407374
+        },
+        "dms": "10°00′00.0″N  180°00′00.0″W"
+      },
+      {
+        "name": "edge:zone17_west_edge",
+        "lat": 37.86,
+        "lon": -84,
+        "utm": {
+          "zone": 17,
+          "hemisphere": "N",
+          "easting": 236078.05287225882,
+          "northing": 4194524.681987894
+        },
+        "dms": "37°51′36.0″N  84°00′00.0″W"
+      },
+      {
+        "name": "edge:zone17_west_inside",
+        "lat": 37.86,
+        "lon": -83.999999,
+        "utm": {
+          "zone": 17,
+          "hemisphere": "N",
+          "easting": 236078.14086623222,
+          "northing": 4194524.679157596
+        },
+        "dms": "37°51′36.0″N  84°00′00.0″W"
+      },
+      {
+        "name": "edge:zone17_east_inside",
+        "lat": 37.86,
+        "lon": -78.000001,
+        "utm": {
+          "zone": 17,
+          "hemisphere": "N",
+          "easting": 763921.8591337678,
+          "northing": 4194524.679157596
+        },
+        "dms": "37°51′36.0″N  78°00′00.0″W"
+      },
+      {
+        "name": "edge:zone17_east_edge",
+        "lat": 37.86,
+        "lon": -78,
+        "utm": {
+          "zone": 18,
+          "hemisphere": "N",
+          "easting": 236078.05287225993,
+          "northing": 4194524.681987894
+        },
+        "dms": "37°51′36.0″N  78°00′00.0″W"
+      },
+      {
+        "name": "edge:slade",
+        "lat": 37.860342945,
+        "lon": -83.597444784,
+        "utm": {
+          "zone": 17,
+          "hemisphere": "N",
+          "easting": 271499.99999500834,
+          "northing": 4193500.000103544
+        },
+        "dms": "37°51′37.2″N  83°35′50.8″W"
+      },
+      {
+        "name": "edge:kilauea",
+        "lat": 19.416750963,
+        "lon": -155.261765003,
+        "utm": {
+          "zone": 5,
+          "hemisphere": "N",
+          "easting": 262499.99996997917,
+          "northing": 2148499.9999940125
+        },
+        "dms": "19°25′00.3″N  155°15′42.4″W"
+      },
+      {
+        "name": "edge:machu_picchu",
+        "lat": -13.163413425,
+        "lon": -72.550732725,
+        "utm": {
+          "zone": 18,
+          "hemisphere": "S",
+          "easting": 765499.9999532676,
+          "northing": 8543500.000041412
+        },
+        "dms": "13°09′48.3″S  72°33′02.6″W"
+      },
+      {
+        "name": "edge:table_mountain",
+        "lat": -33.939744173,
+        "lon": 18.408708237,
+        "utm": {
+          "zone": 34,
+          "hemisphere": "S",
+          "easting": 260499.9999531234,
+          "northing": 6241499.999895772
+        },
+        "dms": "33°56′23.1″S  18°24′31.3″E"
+      },
+      {
+        "name": "edge:norway_inside",
+        "lat": 60,
+        "lon": 3,
+        "utm": {
+          "zone": 31,
+          "hemisphere": "N",
+          "easting": 500000,
+          "northing": 6651411.191122183
+        },
+        "dms": "60°00′00.0″N  3°00′00.0″E"
+      },
+      {
+        "name": "edge:norway_east_inside",
+        "lat": 60,
+        "lon": 11.999999,
+        "utm": {
+          "zone": 32,
+          "hemisphere": "N",
+          "easting": 667294.7653829982,
+          "northing": 6655205.481864423
+        },
+        "dms": "60°00′00.0″N  12°00′00.0″E"
+      },
+      {
+        "name": "edge:norway_south_edge",
+        "lat": 56,
+        "lon": 5,
+        "utm": {
+          "zone": 31,
+          "hemisphere": "N",
+          "easting": 624726.1517431712,
+          "northing": 6207884.60359237
+        },
+        "dms": "56°00′00.0″N  5°00′00.0″E"
+      },
+      {
+        "name": "edge:norway_north_edge",
+        "lat": 64,
+        "lon": 5,
+        "utm": {
+          "zone": 31,
+          "hemisphere": "N",
+          "easting": 597812.1100832178,
+          "northing": 7098548.749731926
+        },
+        "dms": "64°00′00.0″N  5°00′00.0″E"
+      },
+      {
+        "name": "edge:svalbard_31",
+        "lat": 78,
+        "lon": 5,
+        "utm": {
+          "zone": 31,
+          "hemisphere": "N",
+          "easting": 546411.0174719007,
+          "northing": 8659161.998157958
+        },
+        "dms": "78°00′00.0″N  5°00′00.0″E"
+      },
+      {
+        "name": "edge:svalbard_33",
+        "lat": 78,
+        "lon": 10,
+        "utm": {
+          "zone": 32,
+          "hemisphere": "N",
+          "easting": 523208.73807826114,
+          "northing": 8658567.700708646
+        },
+        "dms": "78°00′00.0″N  10°00′00.0″E"
+      },
+      {
+        "name": "edge:svalbard_35",
+        "lat": 78,
+        "lon": 25,
+        "utm": {
+          "zone": 35,
+          "hemisphere": "N",
+          "easting": 453588.9825280994,
+          "northing": 8659161.998157958
+        },
+        "dms": "78°00′00.0″N  25°00′00.0″E"
+      },
+      {
+        "name": "edge:svalbard_37",
+        "lat": 78,
+        "lon": 40,
+        "utm": {
+          "zone": 37,
+          "hemisphere": "N",
+          "easting": 523208.73807826114,
+          "northing": 8658567.700708646
+        },
+        "dms": "78°00′00.0″N  40°00′00.0″E"
+      },
+      {
+        "name": "edge:svalbard_edge_0",
+        "lat": 78,
+        "lon": -0.0001,
+        "utm": {
+          "zone": 30,
+          "hemisphere": "N",
+          "easting": 569598.0618078895,
+          "northing": 8660152.226070235
+        },
+        "dms": "78°00′00.0″N  0°00′00.4″W"
+      },
+      {
+        "name": "edge:svalbard_edge_9",
+        "lat": 78,
+        "lon": 9,
+        "utm": {
+          "zone": 32,
+          "hemisphere": "N",
+          "easting": 500000,
+          "northing": 8658369.586660586
+        },
+        "dms": "78°00′00.0″N  9°00′00.0″E"
+      },
+      {
+        "name": "edge:svalbard_edge_21",
+        "lat": 78,
+        "lon": 21,
+        "utm": {
+          "zone": 34,
+          "hemisphere": "N",
+          "easting": 500000,
+          "northing": 8658369.586660586
+        },
+        "dms": "78°00′00.0″N  21°00′00.0″E"
+      },
+      {
+        "name": "edge:svalbard_edge_33",
+        "lat": 78,
+        "lon": 33,
+        "utm": {
+          "zone": 36,
+          "hemisphere": "N",
+          "easting": 500000,
+          "northing": 8658369.586660586
+        },
+        "dms": "78°00′00.0″N  33°00′00.0″E"
+      },
+      {
+        "name": "edge:svalbard_edge_42",
+        "lat": 78,
+        "lon": 42,
+        "utm": {
+          "zone": 38,
+          "hemisphere": "N",
+          "easting": 430399.6201168815,
+          "northing": 8660152.344898688
+        },
+        "dms": "78°00′00.0″N  42°00′00.0″E"
+      },
+      {
+        "name": "edge:high_lat_83",
+        "lat": 83.999999,
+        "lon": 10,
+        "utm": {
+          "zone": 32,
+          "hemisphere": "N",
+          "easting": 511669.52269785205,
+          "northing": 9328195.000048712
+        },
+        "dms": "84°00′00.0″N  10°00′00.0″E"
+      },
+      {
+        "name": "edge:ups_north_84",
+        "lat": 84,
+        "lon": 10,
+        "utm": {
+          "zone": 32,
+          "hemisphere": "N",
+          "easting": 511669.520760185,
+          "northing": 9328195.111669052
+        },
+        "dms": "84°00′00.0″N  10°00′00.0″E"
+      },
+      {
+        "name": "edge:ups_north_pole",
+        "lat": 90,
+        "lon": 0,
+        "utm": {
+          "zone": 31,
+          "hemisphere": "N",
+          "easting": 499999.99415672704,
+          "northing": 9997964.83174045
+        },
+        "dms": "90°00′00.0″N  0°00′00.0″E"
+      },
+      {
+        "name": "edge:ups_north_pole_lon",
+        "lat": 90,
+        "lon": 123,
+        "utm": {
+          "zone": 51,
+          "hemisphere": "N",
+          "easting": 500000,
+          "northing": 9997964.831587438
+        },
+        "dms": "90°00′00.0″N  123°00′00.0″E"
+      },
+      {
+        "name": "edge:ups_south_pole",
+        "lat": -90,
+        "lon": 0,
+        "utm": {
+          "zone": 31,
+          "hemisphere": "S",
+          "easting": 499999.99415672704,
+          "northing": 2035.168259549886
+        },
+        "dms": "90°00′00.0″S  0°00′00.0″E"
+      },
+      {
+        "name": "edge:ups_south_pole_lon",
+        "lat": -90,
+        "lon": -45,
+        "utm": {
+          "zone": 23,
+          "hemisphere": "S",
+          "easting": 500000,
+          "northing": 2035.1684125624597
+        },
+        "dms": "90°00′00.0″S  45°00′00.0″W"
+      },
+      {
+        "name": "edge:ups_north_89",
+        "lat": 89.9999999,
+        "lon": 10,
+        "utm": {
+          "zone": 32,
+          "hemisphere": "N",
+          "easting": 500000.001948549,
+          "northing": 9997964.831604443
+        },
+        "dms": "90°00′00.0″N  10°00′00.0″E"
+      },
+      {
+        "name": "edge:ups_south_89",
+        "lat": -89.9999999,
+        "lon": 10,
+        "utm": {
+          "zone": 32,
+          "hemisphere": "S",
+          "easting": 500000.001948549,
+          "northing": 2035.1683955565095
+        },
+        "dms": "90°00′00.0″S  10°00′00.0″E"
+      },
+      {
+        "name": "edge:utm_south_80",
+        "lat": -80,
+        "lon": 10,
+        "utm": {
+          "zone": 32,
+          "hemisphere": "S",
+          "easting": 519384.80329597223,
+          "northing": 1118247.58443328
+        },
+        "dms": "80°00′00.0″S  10°00′00.0″E"
+      },
+      {
+        "name": "edge:ups_south_80",
+        "lat": -80.000001,
+        "lon": 10,
+        "utm": {
+          "zone": 32,
+          "hemisphere": "S",
+          "easting": 519384.80137759325,
+          "northing": 1118247.472833978
+        },
+        "dms": "80°00′00.0″S  10°00′00.0″E"
+      },
+      {
+        "name": "edge:ups_south_85",
+        "lat": -85,
+        "lon": 0,
+        "utm": {
+          "zone": 31,
+          "hemisphere": "S",
+          "easting": 470821.24803020136,
+          "northing": 559506.0952503607
+        },
+        "dms": "85°00′00.0″S  0°00′00.0″E"
+      },
+      {
+        "name": "edge:ups_south_85_east",
+        "lat": -85,
+        "lon": 90,
+        "utm": {
+          "zone": 46,
+          "hemisphere": "S",
+          "easting": 470821.2480302014,
+          "northing": 559506.0952503607
+        },
+        "dms": "85°00′00.0″S  90°00′00.0″E"
+      },
+      {
+        "name": "edge:band_8_north",
+        "lat": 8,
+        "lon": 0,
+        "utm": {
+          "zone": 31,
+          "hemisphere": "N",
+          "easting": 169256.15771496238,
+          "northing": 885503.7592950815
+        },
+        "dms": "8°00′00.0″N  0°00′00.0″E"
+      },
+      {
+        "name": "edge:band_8_below",
+        "lat": 7.999999,
+        "lon": 0,
+        "utm": {
+          "zone": 31,
+          "hemisphere": "N",
+          "easting": 169256.15690754162,
+          "northing": 885503.648596723
+        },
+        "dms": "8°00′00.0″N  0°00′00.0″E"
+      },
+      {
+        "name": "edge:band_neg8",
+        "lat": -8,
+        "lon": 0,
+        "utm": {
+          "zone": 31,
+          "hemisphere": "S",
+          "easting": 169256.15771496238,
+          "northing": 9114496.240704918
+        },
+        "dms": "8°00′00.0″S  0°00′00.0″E"
+      },
+      {
+        "name": "edge:band_neg8_more",
+        "lat": -8.000001,
+        "lon": 0,
+        "utm": {
+          "zone": 31,
+          "hemisphere": "S",
+          "easting": 169256.15852238343,
+          "northing": 9114496.130006561
+        },
+        "dms": "8°00′00.0″S  0°00′00.0″E"
+      },
+      {
+        "name": "edge:zone1_east",
+        "lat": 10,
+        "lon": -179,
+        "utm": {
+          "zone": 1,
+          "hemisphere": "N",
+          "easting": 280766.86117081344,
+          "northing": 1106077.1297055553
+        },
+        "dms": "10°00′00.0″N  179°00′00.0″W"
+      },
+      {
+        "name": "edge:zone60_west",
+        "lat": 10,
+        "lon": 179,
+        "utm": {
+          "zone": 60,
+          "hemisphere": "N",
+          "easting": 719233.1388291866,
+          "northing": 1106077.1297055553
+        },
+        "dms": "10°00′00.0″N  179°00′00.0″E"
+      },
+      {
+        "name": "edge:slade_corner_nw",
+        "lat": 37.91308333333333,
+        "lon": -83.65616666666666,
+        "utm": {
+          "zone": 17,
+          "hemisphere": "N",
+          "easting": 266500.0153611053,
+          "northing": 4199498.585101921
+        },
+        "dms": "37°54′47.1″N  83°39′22.2″W"
+      },
+      {
+        "name": "edge:slade_corner_se",
+        "lat": 37.80494444444444,
+        "lon": -83.53825,
+        "utm": {
+          "zone": 17,
+          "hemisphere": "N",
+          "easting": 276541.12341179873,
+          "northing": 4187208.7328325836
+        },
+        "dms": "37°48′17.8″N  83°32′17.7″W"
+      },
+      {
+        "name": "edge:negative_zero",
+        "lat": 0,
+        "lon": 0,
+        "utm": {
+          "zone": 31,
+          "hemisphere": "N",
+          "easting": 166021.44317933184,
+          "northing": 0
+        },
+        "dms": "0°00′00.0″N  0°00′00.0″E"
+      },
+      {
+        "name": "random:0",
+        "lat": 18.24357247968291,
+        "lon": 49.77102770343123,
+        "utm": {
+          "zone": 39,
+          "hemisphere": "N",
+          "easting": 370069.4957776996,
+          "northing": 2017570.0813818702
+        },
+        "dms": "18°14′36.9″N  49°46′15.7″E"
+      },
+      {
+        "name": "random:1",
+        "lat": 58.555644916960375,
+        "lon": 120.14616725311959,
+        "utm": {
+          "zone": 51,
+          "hemisphere": "N",
+          "easting": 333964.5283317596,
+          "northing": 6494103.444312793
+        },
+        "dms": "58°33′20.3″N  120°08′46.2″E"
+      },
+      {
+        "name": "random:2",
+        "lat": 21.771587201357164,
+        "lon": 63.92151517787889,
+        "utm": {
+          "zone": 41,
+          "hemisphere": "N",
+          "easting": 595274.1428637563,
+          "northing": 2407829.408655128
+        },
+        "dms": "21°46′17.7″N  63°55′17.5″E"
+      },
+      {
+        "name": "random:3",
+        "lat": -51.536721804306275,
+        "lon": -132.1192813033898,
+        "utm": {
+          "zone": 8,
+          "hemisphere": "S",
+          "easting": 699778.8524877233,
+          "northing": 4286552.938540567
+        },
+        "dms": "51°32′12.2″S  132°07′09.4″W"
+      },
+      {
+        "name": "random:4",
+        "lat": 14.767592699339602,
+        "lon": 138.72424241287047,
+        "utm": {
+          "zone": 54,
+          "hemisphere": "N",
+          "easting": 255020.38440718036,
+          "northing": 1633861.592021312
+        },
+        "dms": "14°46′03.3″N  138°43′27.3″E"
+      },
+      {
+        "name": "random:5",
+        "lat": 4.247833588961129,
+        "lon": -28.382747483391114,
+        "utm": {
+          "zone": 26,
+          "hemisphere": "N",
+          "easting": 346539.8436557731,
+          "northing": 469659.05320436455
+        },
+        "dms": "4°14′52.2″N  28°22′57.9″W"
+      },
+      {
+        "name": "random:6",
+        "lat": -80.00000005328799,
+        "lon": 1.4452323293054169e-8,
+        "utm": {
+          "zone": 31,
+          "hemisphere": "S",
+          "easting": 441867.78545447846,
+          "northing": 1116915.0373667832
+        },
+        "dms": "80°00′00.0″S  0°00′00.0″E"
+      },
+      {
+        "name": "random:7",
+        "lat": -80.0000000564347,
+        "lon": -84.00000007047576,
+        "utm": {
+          "zone": 16,
+          "hemisphere": "S",
+          "easting": 558132.2134427609,
+          "northing": 1116915.0370719954
+        },
+        "dms": "80°00′00.0″S  84°00′00.0″W"
+      },
+      {
+        "name": "random:8",
+        "lat": 11.496628057129016,
+        "lon": 179.999999999,
+        "utm": {
+          "zone": 60,
+          "hemisphere": "N",
+          "easting": 827309.3039074548,
+          "northing": 1272601.7729693677
+        },
+        "dms": "11°29′47.9″N  180°00′00.0″E"
+      },
+      {
+        "name": "random:9",
+        "lat": 80.97415472101707,
+        "lon": 19.858605366789597,
+        "utm": {
+          "zone": 34,
+          "hemisphere": "N",
+          "easting": 480010.77118301904,
+          "northing": 8990516.105868334
+        },
+        "dms": "80°58′27.0″N  19°51′31.0″E"
+      },
+      {
+        "name": "random:10",
+        "lat": 60.36591050968238,
+        "lon": 99.64534250276847,
+        "utm": {
+          "zone": 47,
+          "hemisphere": "N",
+          "easting": 535597.0873327658,
+          "northing": 6692337.1983153345
+        },
+        "dms": "60°21′57.3″N  99°38′43.2″E"
+      },
+      {
+        "name": "random:11",
+        "lat": 50.58035328613619,
+        "lon": 27.348090328320808,
+        "utm": {
+          "zone": 35,
+          "hemisphere": "N",
+          "easting": 524644.9969768642,
+          "northing": 5603218.109170945
+        },
+        "dms": "50°34′49.3″N  27°20′53.1″E"
+      },
+      {
+        "name": "random:12",
+        "lat": 16.762430032077972,
+        "lon": 157.24588075552663,
+        "utm": {
+          "zone": 57,
+          "hemisphere": "N",
+          "easting": 313027.71100321243,
+          "northing": 1854099.7897613994
+        },
+        "dms": "16°45′44.7″N  157°14′45.2″E"
+      },
+      {
+        "name": "random:13",
+        "lat": 85.76331791433711,
+        "lon": -49.25227067132559,
+        "utm": {
+          "zone": 22,
+          "hemisphere": "N",
+          "easting": 514413.28543338156,
+          "northing": 9525170.296824474
+        },
+        "dms": "85°45′47.9″N  49°15′08.2″W"
+      },
+      {
+        "name": "random:14",
+        "lat": 30.259911198720715,
+        "lon": 144.3881288465551,
+        "utm": {
+          "zone": 55,
+          "hemisphere": "N",
+          "easting": 248706.95728643105,
+          "northing": 3350473.7661291603
+        },
+        "dms": "30°15′35.7″N  144°23′17.3″E"
+      },
+      {
+        "name": "random:15",
+        "lat": 32.04314412312091,
+        "lon": -169.65064830195323,
+        "utm": {
+          "zone": 2,
+          "hemisphere": "N",
+          "easting": 627398.9488933937,
+          "northing": 3546013.9235784584
+        },
+        "dms": "32°02′35.3″N  169°39′02.3″W"
+      },
+      {
+        "name": "random:16",
+        "lat": -79.9999999895701,
+        "lon": 120.00000004854344,
+        "utm": {
+          "zone": 51,
+          "hemisphere": "S",
+          "easting": 441867.7857479237,
+          "northing": 1116915.044503579
+        },
+        "dms": "80°00′00.0″S  120°00′00.0″E"
+      },
+      {
+        "name": "random:17",
+        "lat": 56.00000006793024,
+        "lon": -78.0000000227665,
+        "utm": {
+          "zone": 17,
+          "hemisphere": "N",
+          "easting": 687071.4373636225,
+          "northing": 6210141.334987999
+        },
+        "dms": "56°00′00.0″N  78°00′00.0″W"
+      },
+      {
+        "name": "random:18",
+        "lat": 13.113242001291866,
+        "lon": -180,
+        "utm": {
+          "zone": 1,
+          "hemisphere": "N",
+          "easting": 174689.78543511953,
+          "northing": 1451592.2980304407
+        },
+        "dms": "13°06′47.7″N  180°00′00.0″W"
+      },
+      {
+        "name": "random:19",
+        "lat": 58.37193521979639,
+        "lon": 30.586883580537698,
+        "utm": {
+          "zone": 36,
+          "hemisphere": "N",
+          "easting": 358863.3965387476,
+          "northing": 6472651.322905983
+        },
+        "dms": "58°22′19.0″N  30°35′12.8″E"
+      },
+      {
+        "name": "random:20",
+        "lat": -60.84987761912413,
+        "lon": 109.28113639676224,
+        "utm": {
+          "zone": 49,
+          "hemisphere": "S",
+          "easting": 406602.7675603357,
+          "northing": 3252710.12297184
+        },
+        "dms": "60°50′59.6″S  109°16′52.1″E"
+      },
+      {
+        "name": "random:21",
+        "lat": 61.76422799003677,
+        "lon": -173.31453480284944,
+        "utm": {
+          "zone": 2,
+          "hemisphere": "N",
+          "easting": 377853.51746211265,
+          "northing": 6850089.355670746
+        },
+        "dms": "61°45′51.2″N  173°18′52.3″W"
+      },
+      {
+        "name": "random:22",
+        "lat": 59.70274991459624,
+        "lon": 131.86789915649933,
+        "utm": {
+          "zone": 52,
+          "hemisphere": "N",
+          "easting": 661364.4998671466,
+          "northing": 6621795.893139558
+        },
+        "dms": "59°42′09.9″N  131°52′04.4″E"
+      },
+      {
+        "name": "random:23",
+        "lat": -85.51267918488243,
+        "lon": -26.36791816904534,
+        "utm": {
+          "zone": 26,
+          "hemisphere": "S",
+          "easting": 505521.182181925,
+          "northing": 503000.5892089475
+        },
+        "dms": "85°30′45.6″S  26°22′04.5″W"
+      },
+      {
+        "name": "random:24",
+        "lat": -57.326041088188184,
+        "lon": -157.23764983086494,
+        "utm": {
+          "zone": 4,
+          "hemisphere": "S",
+          "easting": 606114.0660894662,
+          "northing": 3644945.862716454
+        },
+        "dms": "57°19′33.7″S  157°14′15.5″W"
+      },
+      {
+        "name": "random:25",
+        "lat": 20.873292888052063,
+        "lon": -63.42321757695572,
+        "utm": {
+          "zone": 20,
+          "hemisphere": "N",
+          "easting": 455978.18572951236,
+          "northing": 2308182.6491048
+        },
+        "dms": "20°52′23.9″N  63°25′23.6″W"
+      },
+      {
+        "name": "random:26",
+        "lat": -64.00000005241952,
+        "lon": 5.999999904440918,
+        "utm": {
+          "zone": 31,
+          "hemisphere": "S",
+          "easting": 646695.2223167948,
+          "northing": 2899532.9441286074
+        },
+        "dms": "64°00′00.0″S  6°00′00.0″E"
+      },
+      {
+        "name": "random:27",
+        "lat": 72.00000003758434,
+        "lon": -179.9999999843434,
+        "utm": {
+          "zone": 1,
+          "hemisphere": "N",
+          "easting": 396566.9463768911,
+          "northing": 7991508.54782213
+        },
+        "dms": "72°00′00.0″N  180°00′00.0″W"
+      },
+      {
+        "name": "random:28",
+        "lat": 79.62626910795191,
+        "lon": -180,
+        "utm": {
+          "zone": 1,
+          "hemisphere": "N",
+          "easting": 439718.89763264277,
+          "northing": 8841424.95285408
+        },
+        "dms": "79°37′34.6″N  180°00′00.0″W"
+      },
+      {
+        "name": "random:29",
+        "lat": 76.37297709824095,
+        "lon": 12.82400558651376,
+        "utm": {
+          "zone": 33,
+          "hemisphere": "N",
+          "easting": 442784.2017254409,
+          "northing": 8477860.048915977
+        },
+        "dms": "76°22′22.7″N  12°49′26.4″E"
+      },
+      {
+        "name": "random:30",
+        "lat": 74.650929284337,
+        "lon": -124.7712386429632,
+        "utm": {
+          "zone": 10,
+          "hemisphere": "N",
+          "easting": 447673.28559593094,
+          "northing": 8285440.326635713
+        },
+        "dms": "74°39′03.3″N  124°46′16.5″W"
+      },
+      {
+        "name": "random:31",
+        "lat": -10.289687786792513,
+        "lon": -12.952725676264208,
+        "utm": {
+          "zone": 28,
+          "hemisphere": "S",
+          "easting": 724215.4608082819,
+          "northing": 8861842.562926408
+        },
+        "dms": "10°17′22.9″S  12°57′09.8″W"
+      },
+      {
+        "name": "random:32",
+        "lat": -61.63749690185924,
+        "lon": 77.17818003146516,
+        "utm": {
+          "zone": 43,
+          "hemisphere": "S",
+          "easting": 615425.1046913568,
+          "northing": 3164270.99448915
+        },
+        "dms": "61°38′15.0″S  77°10′41.4″E"
+      },
+      {
+        "name": "random:33",
+        "lat": -71.61814334643586,
+        "lon": 108.53893476824925,
+        "utm": {
+          "zone": 49,
+          "hemisphere": "S",
+          "easting": 413400.08019243606,
+          "northing": 2051894.2339062588
+        },
+        "dms": "71°37′05.3″S  108°32′20.2″E"
+      },
+      {
+        "name": "random:34",
+        "lat": -74.56227466168053,
+        "lon": -150.61319573968805,
+        "utm": {
+          "zone": 5,
+          "hemisphere": "S",
+          "easting": 570901.340606411,
+          "northing": 1723807.1450035423
+        },
+        "dms": "74°33′44.2″S  150°36′47.5″W"
+      },
+      {
+        "name": "random:35",
+        "lat": -7.949555262349918,
+        "lon": 131.20733393190784,
+        "utm": {
+          "zone": 52,
+          "hemisphere": "S",
+          "easting": 743334.4992816583,
+          "northing": 9120630.390872136
+        },
+        "dms": "7°56′58.4″S  131°12′26.4″E"
+      },
+      {
+        "name": "random:36",
+        "lat": -63.99999997937109,
+        "lon": -179.99999993968544,
+        "utm": {
+          "zone": 1,
+          "hemisphere": "S",
+          "easting": 353304.7755776774,
+          "northing": 2899532.9521805914
+        },
+        "dms": "64°00′00.0″S  180°00′00.0″W"
+      },
+      {
+        "name": "random:37",
+        "lat": 83.99999993122003,
+        "lon": 21.000000083255905,
+        "utm": {
+          "zone": 34,
+          "hemisphere": "N",
+          "easting": 500000.0009716052,
+          "northing": 9328093.823450832
+        },
+        "dms": "84°00′00.0″N  21°00′00.0″E"
+      },
+      {
+        "name": "random:38",
+        "lat": -49.23694079652288,
+        "lon": 179.999999999,
+        "utm": {
+          "zone": 60,
+          "hemisphere": "S",
+          "easting": 718370.2104364255,
+          "northing": 4541872.16237465
+        },
+        "dms": "49°14′13.0″S  180°00′00.0″E"
+      },
+      {
+        "name": "random:39",
+        "lat": 63.3971240840948,
+        "lon": 34.65092793825349,
+        "utm": {
+          "zone": 36,
+          "hemisphere": "N",
+          "easting": 582478.8914720351,
+          "northing": 7030899.44835936
+        },
+        "dms": "63°23′49.6″N  34°39′03.3″E"
+      },
+      {
+        "name": "random:40",
+        "lat": 17.393329291028294,
+        "lon": -2.369478377344791,
+        "utm": {
+          "zone": 30,
+          "hemisphere": "N",
+          "easting": 566974.3083782813,
+          "northing": 1923178.092429783
+        },
+        "dms": "17°23′36.0″N  2°22′10.1″W"
+      },
+      {
+        "name": "random:41",
+        "lat": 75.35353123452887,
+        "lon": 49.99831297674007,
+        "utm": {
+          "zone": 39,
+          "hemisphere": "N",
+          "easting": 471728.734317862,
+          "northing": 8363291.330282794
+        },
+        "dms": "75°21′12.7″N  49°59′53.9″E"
+      },
+      {
+        "name": "random:42",
+        "lat": 76.4324753326668,
+        "lon": 9.983278849967377,
+        "utm": {
+          "zone": 32,
+          "hemisphere": "N",
+          "easting": 525748.0811571784,
+          "northing": 8483658.017870672
+        },
+        "dms": "76°25′56.9″N  9°58′59.8″E"
+      },
+      {
+        "name": "random:43",
+        "lat": -18.1486054106403,
+        "lon": 51.260533738380985,
+        "utm": {
+          "zone": 39,
+          "hemisphere": "S",
+          "easting": 527557.6667392298,
+          "northing": 7993353.690202069
+        },
+        "dms": "18°08′55.0″S  51°15′37.9″E"
+      },
+      {
+        "name": "random:44",
+        "lat": -89.41453169755152,
+        "lon": 62.29308684792031,
+        "utm": {
+          "zone": 41,
+          "hemisphere": "S",
+          "easting": 499193.53764094785,
+          "northing": 67397.18616625667
+        },
+        "dms": "89°24′52.3″S  62°17′35.1″E"
+      },
+      {
+        "name": "random:45",
+        "lat": -63.742929335300296,
+        "lon": -157.73490281434948,
+        "utm": {
+          "zone": 4,
+          "hemisphere": "S",
+          "easting": 562443.4217831285,
+          "northing": 2931013.133514761
+        },
+        "dms": "63°44′34.5″S  157°44′05.7″W"
+      },
+      {
+        "name": "random:46",
+        "lat": 71.99999992478186,
+        "lon": 20.999999949675985,
+        "utm": {
+          "zone": 34,
+          "hemisphere": "N",
+          "easting": 499999.9982643016,
+          "northing": 7988932.495715606
+        },
+        "dms": "72°00′00.0″N  21°00′00.0″E"
+      },
+      {
+        "name": "random:47",
+        "lat": 71.99999990208757,
+        "lon": -179.9999999857166,
+        "utm": {
+          "zone": 1,
+          "hemisphere": "N",
+          "easting": 396566.94557711633,
+          "northing": 7991508.532727722
+        },
+        "dms": "72°00′00.0″N  180°00′00.0″W"
+      },
+      {
+        "name": "random:48",
+        "lat": 69.42635775361899,
+        "lon": -180,
+        "utm": {
+          "zone": 1,
+          "hemisphere": "N",
+          "easting": 382385.05732895184,
+          "northing": 7704787.729724557
+        },
+        "dms": "69°25′34.9″N  180°00′00.0″W"
+      },
+      {
+        "name": "random:49",
+        "lat": 74.82217765937143,
+        "lon": 42.0654975033077,
+        "utm": {
+          "zone": 38,
+          "hemisphere": "N",
+          "easting": 414272.15720786067,
+          "northing": 8305885.96464823
+        },
+        "dms": "74°49′19.8″N  42°03′55.8″E"
+      },
+      {
+        "name": "random:50",
+        "lat": 33.31395855367278,
+        "lon": -66.2508534035157,
+        "utm": {
+          "zone": 19,
+          "hemisphere": "N",
+          "easting": 755939.6647037986,
+          "northing": 3689467.2263872726
+        },
+        "dms": "33°18′50.3″N  66°15′03.1″W"
+      },
+      {
+        "name": "random:51",
+        "lat": 28.612322190552504,
+        "lon": -163.46122606715915,
+        "utm": {
+          "zone": 3,
+          "hemisphere": "N",
+          "easting": 650442.1489202795,
+          "northing": 3166003.0512554278
+        },
+        "dms": "28°36′44.4″N  163°27′40.4″W"
+      },
+      {
+        "name": "random:52",
+        "lat": 61.123590186068384,
+        "lon": -29.120457978292904,
+        "utm": {
+          "zone": 26,
+          "hemisphere": "N",
+          "easting": 385773.02865950274,
+          "northing": 6778404.723774714
+        },
+        "dms": "61°07′24.9″N  29°07′13.6″W"
+      },
+      {
+        "name": "random:53",
+        "lat": 46.81767484356831,
+        "lon": 62.008846249840786,
+        "utm": {
+          "zone": 41,
+          "hemisphere": "N",
+          "easting": 424391.24790574994,
+          "northing": 5185380.188960374
+        },
+        "dms": "46°49′03.6″N  62°00′31.8″E"
+      },
+      {
+        "name": "random:54",
+        "lat": 30.87618992999076,
+        "lon": -18.974688589826627,
+        "utm": {
+          "zone": 27,
+          "hemisphere": "N",
+          "easting": 693617.0830106288,
+          "northing": 3417637.3863617904
+        },
+        "dms": "30°52′34.3″N  18°58′28.9″W"
+      },
+      {
+        "name": "random:55",
+        "lat": 33.765951663015414,
+        "lon": 7.766474865255958,
+        "utm": {
+          "zone": 32,
+          "hemisphere": "N",
+          "easting": 385771.7609081545,
+          "northing": 3736889.14124357
+        },
+        "dms": "33°45′57.4″N  7°45′59.3″E"
+      },
+      {
+        "name": "random:56",
+        "lat": 8.005851675952724e-8,
+        "lon": 119.99999992253133,
+        "utm": {
+          "zone": 50,
+          "hemisphere": "N",
+          "easting": 833978.5481884312,
+          "northing": 0.008861097274547704
+        },
+        "dms": "0°00′00.0″N  120°00′00.0″E"
+      },
+      {
+        "name": "random:57",
+        "lat": 84.00000006460718,
+        "lon": 5.999999934841588,
+        "utm": {
+          "zone": 31,
+          "hemisphere": "N",
+          "easting": 534994.6539262033,
+          "northing": 9329005.190179441
+        },
+        "dms": "84°00′00.0″N  6°00′00.0″E"
+      },
+      {
+        "name": "random:58",
+        "lat": -30.53672199711348,
+        "lon": 180,
+        "utm": {
+          "zone": 1,
+          "hemisphere": "S",
+          "easting": 212162.5421688665,
+          "northing": 6617908.119774502
+        },
+        "dms": "30°32′12.2″S  180°00′00.0″E"
+      },
+      {
+        "name": "random:59",
+        "lat": 73.20926471742193,
+        "lon": 38.266689996165596,
+        "utm": {
+          "zone": 37,
+          "hemisphere": "N",
+          "easting": 476355.80075758544,
+          "northing": 8123968.982356764
+        },
+        "dms": "73°12′33.4″N  38°16′00.1″E"
+      },
+      {
+        "name": "random:60",
+        "lat": -44.769007769145816,
+        "lon": 76.17339088202903,
+        "utm": {
+          "zone": 43,
+          "hemisphere": "S",
+          "easting": 592852.048081986,
+          "northing": 5042039.750612594
+        },
+        "dms": "44°46′08.4″S  76°10′24.2″E"
+      },
+      {
+        "name": "random:61",
+        "lat": -25.586557551281274,
+        "lon": 52.42679805160097,
+        "utm": {
+          "zone": 39,
+          "hemisphere": "S",
+          "easting": 643296.0792083434,
+          "northing": 7169330.337600544
+        },
+        "dms": "25°35′11.6″S  52°25′36.5″E"
+      },
+      {
+        "name": "random:62",
+        "lat": -62.08851974334002,
+        "lon": 91.41592117761633,
+        "utm": {
+          "zone": 46,
+          "hemisphere": "S",
+          "easting": 417276.9924136515,
+          "northing": 3114947.995300563
+        },
+        "dms": "62°05′18.7″S  91°24′57.3″E"
+      },
+      {
+        "name": "random:63",
+        "lat": 52.420138064221675,
+        "lon": 98.0143522634283,
+        "utm": {
+          "zone": 47,
+          "hemisphere": "N",
+          "easting": 432970.8785151788,
+          "northing": 5808225.772051212
+        },
+        "dms": "52°25′12.5″N  98°00′51.7″E"
+      },
+      {
+        "name": "random:64",
+        "lat": 86.5848663537916,
+        "lon": 130.08097418934403,
+        "utm": {
+          "zone": 52,
+          "hemisphere": "N",
+          "easting": 507188.99932226754,
+          "northing": 9616739.91472487
+        },
+        "dms": "86°35′05.5″N  130°04′51.5″E"
+      },
+      {
+        "name": "random:65",
+        "lat": 81.65056752032604,
+        "lon": -118.51085765008487,
+        "utm": {
+          "zone": 11,
+          "hemisphere": "N",
+          "easting": 475509.557590671,
+          "northing": 9066142.550347188
+        },
+        "dms": "81°39′02.0″N  118°30′39.1″W"
+      },
+      {
+        "name": "random:66",
+        "lat": -63.999999972716736,
+        "lon": 5.999999969496165,
+        "utm": {
+          "zone": 31,
+          "hemisphere": "S",
+          "easting": 646695.2259141012,
+          "northing": 2899532.9528528545
+        },
+        "dms": "64°00′00.0″S  6°00′00.0″E"
+      },
+      {
+        "name": "random:67",
+        "lat": 90,
+        "lon": 173.9999999493519,
+        "utm": {
+          "zone": 59,
+          "hemisphere": "N",
+          "easting": 500000.00584327284,
+          "northing": 9997964.83174045
+        },
+        "dms": "90°00′00.0″N  174°00′00.0″E"
+      },
+      {
+        "name": "random:68",
+        "lat": -67.71763905690726,
+        "lon": 180,
+        "utm": {
+          "zone": 1,
+          "hemisphere": "S",
+          "easting": 373100.17676118354,
+          "northing": 2485540.8356189597
+        },
+        "dms": "67°43′03.5″S  180°00′00.0″E"
+      },
+      {
+        "name": "random:69",
+        "lat": 66.04190217112122,
+        "lon": 39.871093027822916,
+        "utm": {
+          "zone": 37,
+          "hemisphere": "N",
+          "easting": 539470.0237065732,
+          "northing": 7324854.7895355895
+        },
+        "dms": "66°02′30.8″N  39°52′15.9″E"
+      },
+      {
+        "name": "random:70",
+        "lat": -68.82969870187267,
+        "lon": 81.85233683215665,
+        "utm": {
+          "zone": 44,
+          "hemisphere": "S",
+          "easting": 534351.1874440763,
+          "northing": 2364388.761747593
+        },
+        "dms": "68°49′46.9″S  81°51′08.4″E"
+      },
+      {
+        "name": "random:71",
+        "lat": -7.630193382731335,
+        "lon": 141.713546508487,
+        "utm": {
+          "zone": 54,
+          "hemisphere": "S",
+          "easting": 578703.45207029,
+          "northing": 9156519.408625709
+        },
+        "dms": "7°37′48.7″S  141°42′48.8″E"
+      },
+      {
+        "name": "random:72",
+        "lat": 46.99025220879673,
+        "lon": 100.71338108751246,
+        "utm": {
+          "zone": 47,
+          "hemisphere": "N",
+          "easting": 630283.1506120258,
+          "northing": 5205505.5338238785
+        },
+        "dms": "46°59′24.9″N  100°42′48.2″E"
+      },
+      {
+        "name": "random:73",
+        "lat": -40.80197907847298,
+        "lon": -95.92411847447244,
+        "utm": {
+          "zone": 15,
+          "hemisphere": "S",
+          "easting": 253326.78706064174,
+          "northing": 5479109.679478479
+        },
+        "dms": "40°48′07.1″S  95°55′26.8″W"
+      },
+      {
+        "name": "random:74",
+        "lat": 37.55664576878348,
+        "lon": -111.77418053970611,
+        "utm": {
+          "zone": 12,
+          "hemisphere": "N",
+          "easting": 431621.31144923385,
+          "northing": 4156907.4026204296
+        },
+        "dms": "37°33′23.9″N  111°46′27.0″W"
+      },
+      {
+        "name": "random:75",
+        "lat": 4.975604431348657,
+        "lon": -50.23614853323551,
+        "utm": {
+          "zone": 22,
+          "hemisphere": "N",
+          "easting": 584681.8685054947,
+          "northing": 550016.6090888266
+        },
+        "dms": "4°58′32.2″N  50°14′10.1″W"
+      },
+      {
+        "name": "random:76",
+        "lat": 64.0000000968948,
+        "lon": 12.000000052627621,
+        "utm": {
+          "zone": 33,
+          "hemisphere": "N",
+          "easting": 353304.7758183632,
+          "northing": 7100467.06092204
+        },
+        "dms": "64°00′00.0″N  12°00′00.0″E"
+      },
+      {
+        "name": "random:77",
+        "lat": -7.999999925868651,
+        "lon": 180.00000002622605,
+        "utm": {
+          "zone": 1,
+          "hemisphere": "S",
+          "easting": 169256.16054904,
+          "northing": 9114496.248932246
+        },
+        "dms": "8°00′00.0″S  180°00′00.0″E"
+      },
+      {
+        "name": "random:78",
+        "lat": -76.8318583437753,
+        "lon": 180,
+        "utm": {
+          "zone": 1,
+          "hemisphere": "S",
+          "easting": 423740.2684358001,
+          "northing": 1470045.5426083058
+        },
+        "dms": "76°49′54.7″S  180°00′00.0″E"
+      },
+      {
+        "name": "random:79",
+        "lat": 68.99552362501697,
+        "lon": 23.877445489183824,
+        "utm": {
+          "zone": 34,
+          "hemisphere": "N",
+          "easting": 615068.6557865727,
+          "northing": 7656561.149160625
+        },
+        "dms": "68°59′43.9″N  23°52′38.8″E"
+      },
+      {
+        "name": "random:80",
+        "lat": 10.917115675307727,
+        "lon": -155.0087029967578,
+        "utm": {
+          "zone": 5,
+          "hemisphere": "N",
+          "easting": 280458.4570297947,
+          "northing": 1207543.964792521
+        },
+        "dms": "10°55′01.6″N  155°00′31.3″W"
+      },
+      {
+        "name": "random:81",
+        "lat": -82.05155012899078,
+        "lon": -62.64671400972104,
+        "utm": {
+          "zone": 20,
+          "hemisphere": "S",
+          "easting": 505454.03230686986,
+          "northing": 889399.9581305981
+        },
+        "dms": "82°03′05.6″S  62°38′48.2″W"
+      },
+      {
+        "name": "random:82",
+        "lat": -27.02820361046426,
+        "lon": -18.40220177784795,
+        "utm": {
+          "zone": 27,
+          "hemisphere": "S",
+          "easting": 757728.9074094173,
+          "northing": 7007784.64417001
+        },
+        "dms": "27°01′41.5″S  18°24′07.9″W"
+      },
+      {
+        "name": "random:83",
+        "lat": 33.60555166309807,
+        "lon": -44.35860895225662,
+        "utm": {
+          "zone": 23,
+          "hemisphere": "N",
+          "easting": 559503.9275347077,
+          "northing": 3718606.0714623947
+        },
+        "dms": "33°36′20.0″N  44°21′31.0″W"
+      },
+      {
+        "name": "random:84",
+        "lat": 84.3738722746991,
+        "lon": 104.70142532254891,
+        "utm": {
+          "zone": 48,
+          "hemisphere": "N",
+          "easting": 496732.00186968426,
+          "northing": 9369840.553617088
+        },
+        "dms": "84°22′25.9″N  104°42′05.1″E"
+      },
+      {
+        "name": "random:85",
+        "lat": -12.636708395365332,
+        "lon": -70.33095689301598,
+        "utm": {
+          "zone": 19,
+          "hemisphere": "S",
+          "easting": 355450.3378058609,
+          "northing": 8602671.430125147
+        },
+        "dms": "12°38′12.2″S  70°19′51.4″W"
+      },
+      {
+        "name": "random:86",
+        "lat": -64.0000000303356,
+        "lon": 179.99999994198984,
+        "utm": {
+          "zone": 60,
+          "hemisphere": "S",
+          "easting": 646695.2242676559,
+          "northing": 2899532.9465009654
+        },
+        "dms": "64°00′00.0″S  180°00′00.0″E"
+      },
+      {
+        "name": "random:87",
+        "lat": 79.99999990441628,
+        "lon": 59.99999992723128,
+        "utm": {
+          "zone": 40,
+          "hemisphere": "N",
+          "easting": 558132.214272965,
+          "northing": 8883084.945979988
+        },
+        "dms": "80°00′00.0″N  60°00′00.0″E"
+      },
+      {
+        "name": "random:88",
+        "lat": -74.26784653710179,
+        "lon": 180,
+        "utm": {
+          "zone": 1,
+          "hemisphere": "S",
+          "easting": 409239.88464604237,
+          "northing": 1755791.9241082612
+        },
+        "dms": "74°16′04.2″S  180°00′00.0″E"
+      },
+      {
+        "name": "random:89",
+        "lat": 78.18247967990385,
+        "lon": 23.329046159477763,
+        "utm": {
+          "zone": 34,
+          "hemisphere": "N",
+          "easting": 553233.2871582689,
+          "northing": 8679793.727997987
+        },
+        "dms": "78°10′56.9″N  23°19′44.6″E"
+      },
+      {
+        "name": "random:90",
+        "lat": -84.72264439823931,
+        "lon": 70.66640164799662,
+        "utm": {
+          "zone": 42,
+          "hemisphere": "S",
+          "easting": 517109.70824252086,
+          "northing": 590983.536296526
+        },
+        "dms": "84°43′21.5″S  70°39′59.0″E"
+      },
+      {
+        "name": "random:91",
+        "lat": 65.07951329449415,
+        "lon": -159.10998619037616,
+        "utm": {
+          "zone": 4,
+          "hemisphere": "N",
+          "easting": 494828.84275862627,
+          "northing": 7217320.730039727
+        },
+        "dms": "65°04′46.2″N  159°06′36.0″W"
+      },
+      {
+        "name": "random:92",
+        "lat": -50.8775958981672,
+        "lon": -67.17662180107466,
+        "utm": {
+          "zone": 19,
+          "hemisphere": "S",
+          "easting": 628277.6745757327,
+          "northing": 4362203.000617529
+        },
+        "dms": "50°52′39.3″S  67°10′35.8″W"
+      },
+      {
+        "name": "random:93",
+        "lat": -18.048772280533,
+        "lon": -112.28600573988493,
+        "utm": {
+          "zone": 12,
+          "hemisphere": "S",
+          "easting": 363888.23976689903,
+          "northing": 8003945.1469986485
+        },
+        "dms": "18°02′55.6″S  112°17′09.6″W"
+      },
+      {
+        "name": "random:94",
+        "lat": 48.88700230090012,
+        "lon": -23.575356773590244,
+        "utm": {
+          "zone": 27,
+          "hemisphere": "N",
+          "easting": 311214.69168727414,
+          "northing": 5418092.084891062
+        },
+        "dms": "48°53′13.2″N  23°34′31.3″W"
+      },
+      {
+        "name": "random:95",
+        "lat": 57.771366966056206,
+        "lon": -170.87886810130024,
+        "utm": {
+          "zone": 2,
+          "hemisphere": "N",
+          "easting": 507205.58781607944,
+          "northing": 6403262.640192521
+        },
+        "dms": "57°46′16.9″N  170°52′43.9″W"
+      },
+      {
+        "name": "random:96",
+        "lat": -72.00000003103743,
+        "lon": -5.9999999077516755,
+        "utm": {
+          "zone": 30,
+          "hemisphere": "S",
+          "easting": 396566.9489792851,
+          "northing": 2008491.453038835
+        },
+        "dms": "72°00′00.0″S  6°00′00.0″W"
+      },
+      {
+        "name": "random:97",
+        "lat": -56.000000081678024,
+        "lon": -84.00000004249215,
+        "utm": {
+          "zone": 16,
+          "hemisphere": "S",
+          "easting": 687071.4360675601,
+          "northing": 3789858.6635361174
+        },
+        "dms": "56°00′00.0″S  84°00′00.0″W"
+      },
+      {
+        "name": "random:98",
+        "lat": 82.83118605619725,
+        "lon": -179.999999999,
+        "utm": {
+          "zone": 1,
+          "hemisphere": "N",
+          "easting": 458221.4712882415,
+          "northing": 9198699.423558293
+        },
+        "dms": "82°49′52.3″N  180°00′00.0″W"
+      },
+      {
+        "name": "random:99",
+        "lat": 81.40447829738532,
+        "lon": 42.90472838144918,
+        "utm": {
+          "zone": 38,
+          "hemisphere": "N",
+          "easting": 465046.5122178969,
+          "northing": 9038985.401575617
+        },
+        "dms": "81°24′16.1″N  42°54′17.0″E"
+      },
+      {
+        "name": "random:100",
+        "lat": 58.47507219039798,
+        "lon": 64.66338133996967,
+        "utm": {
+          "zone": 41,
+          "hemisphere": "N",
+          "easting": 597009.3888968588,
+          "northing": 6482803.868408658
+        },
+        "dms": "58°28′30.3″N  64°39′48.2″E"
+      },
+      {
+        "name": "random:101",
+        "lat": 89.22776819309433,
+        "lon": 101.97544165917736,
+        "utm": {
+          "zone": 47,
+          "hemisphere": "N",
+          "easting": 504475.318393852,
+          "northing": 9911862.073884632
+        },
+        "dms": "89°13′40.0″N  101°58′31.6″E"
+      },
+      {
+        "name": "random:102",
+        "lat": 56.50517378117587,
+        "lon": -82.2126736917309,
+        "utm": {
+          "zone": 17,
+          "hemisphere": "N",
+          "easting": 425359.88325118215,
+          "northing": 6262965.127102259
+        },
+        "dms": "56°30′18.6″N  82°12′45.6″W"
+      },
+      {
+        "name": "random:103",
+        "lat": -23.00306671532772,
+        "lon": -70.03999145668256,
+        "utm": {
+          "zone": 19,
+          "hemisphere": "S",
+          "easting": 393418.40214702976,
+          "northing": 7455762.723212268
+        },
+        "dms": "23°00′11.0″S  70°02′24.0″W"
+      },
+      {
+        "name": "random:104",
+        "lat": 23.74745367654998,
+        "lon": 49.816526233332894,
+        "utm": {
+          "zone": 39,
+          "hemisphere": "N",
+          "easting": 379388.0388117054,
+          "northing": 2626768.2846486554
+        },
+        "dms": "23°44′50.8″N  49°48′59.5″E"
+      },
+      {
+        "name": "random:105",
+        "lat": -20.56814066666749,
+        "lon": 84.55558915248656,
+        "utm": {
+          "zone": 45,
+          "hemisphere": "S",
+          "easting": 245173.11883121717,
+          "northing": 7723735.678727193
+        },
+        "dms": "20°34′05.3″S  84°33′20.1″E"
+      },
+      {
+        "name": "random:106",
+        "lat": 71.99999994447168,
+        "lon": 42.000000078434184,
+        "utm": {
+          "zone": 38,
+          "hemisphere": "N",
+          "easting": 396566.9480226235,
+          "northing": 7991508.537339912
+        },
+        "dms": "72°00′00.0″N  42°00′00.0″E"
+      },
+      {
+        "name": "random:107",
+        "lat": 71.99999990620492,
+        "lon": 5.999999918848396,
+        "utm": {
+          "zone": 31,
+          "hemisphere": "N",
+          "easting": 603433.0520962639,
+          "northing": 7991508.533071645
+        },
+        "dms": "72°00′00.0″N  6°00′00.0″E"
+      },
+      {
+        "name": "random:108",
+        "lat": 59.35648700067347,
+        "lon": 180,
+        "utm": {
+          "zone": 1,
+          "hemisphere": "N",
+          "easting": 329465.4353039031,
+          "northing": 6583590.6114640115
+        },
+        "dms": "59°21′23.4″N  180°00′00.0″E"
+      },
+      {
+        "name": "random:109",
+        "lat": 75.61619193728221,
+        "lon": 27.36447518635853,
+        "utm": {
+          "zone": 35,
+          "hemisphere": "N",
+          "easting": 510106.7366894189,
+          "northing": 8392390.633124474
+        },
+        "dms": "75°36′58.3″N  27°21′52.1″E"
+      },
+      {
+        "name": "random:110",
+        "lat": -63.2375541405707,
+        "lon": -44.53187478512717,
+        "utm": {
+          "zone": 23,
+          "hemisphere": "S",
+          "easting": 523518.69731524517,
+          "northing": 2987856.9629573105
+        },
+        "dms": "63°14′15.2″S  44°31′54.7″W"
+      },
+      {
+        "name": "random:111",
+        "lat": 33.50692508864621,
+        "lon": -85.1127868826147,
+        "utm": {
+          "zone": 16,
+          "hemisphere": "N",
+          "easting": 675293.0160601003,
+          "northing": 3709081.02882037
+        },
+        "dms": "33°30′24.9″N  85°06′46.0″W"
+      },
+      {
+        "name": "random:112",
+        "lat": -30.469414580986353,
+        "lon": -178.77075985776963,
+        "utm": {
+          "zone": 1,
+          "hemisphere": "S",
+          "easting": 330010.56534447207,
+          "northing": 6627865.581126197
+        },
+        "dms": "30°28′09.9″S  178°46′14.7″W"
+      },
+      {
+        "name": "random:113",
+        "lat": -89.33997425195618,
+        "lon": -21.20212268785707,
+        "utm": {
+          "zone": 27,
+          "hemisphere": "S",
+          "easting": 499740.0447321173,
+          "northing": 75725.9793274682
+        },
+        "dms": "89°20′23.9″S  21°12′07.6″W"
+      },
+      {
+        "name": "random:114",
+        "lat": -6.60261794895132,
+        "lon": -29.569936733036457,
+        "utm": {
+          "zone": 26,
+          "hemisphere": "S",
+          "easting": 215821.09428713802,
+          "northing": 9269446.79392127
+        },
+        "dms": "6°36′09.4″S  29°34′11.8″W"
+      },
+      {
+        "name": "random:115",
+        "lat": -43.52363735429296,
+        "lon": 76.75154310187088,
+        "utm": {
+          "zone": 43,
+          "hemisphere": "S",
+          "easting": 641548.245425249,
+          "northing": 5179543.298708636
+        },
+        "dms": "43°31′25.1″S  76°45′05.6″E"
+      },
+      {
+        "name": "random:116",
+        "lat": -55.99999993588024,
+        "lon": -77.99999995485054,
+        "utm": {
+          "zone": 18,
+          "hemisphere": "S",
+          "easting": 312928.5633934199,
+          "northing": 3789858.67976188
+        },
+        "dms": "56°00′00.0″S  78°00′00.0″W"
+      },
+      {
+        "name": "random:117",
+        "lat": -72.00000005833243,
+        "lon": -77.9999999251358,
+        "utm": {
+          "zone": 18,
+          "hemisphere": "S",
+          "easting": 396566.9485319432,
+          "northing": 2008491.4499678332
+        },
+        "dms": "72°00′00.0″S  78°00′00.0″W"
+      },
+      {
+        "name": "random:118",
+        "lat": 15.340041178970424,
+        "lon": 180,
+        "utm": {
+          "zone": 1,
+          "hemisphere": "N",
+          "easting": 177865.4636937249,
+          "northing": 1698169.1487814395
+        },
+        "dms": "15°20′24.1″N  180°00′00.0″E"
+      },
+      {
+        "name": "random:119",
+        "lat": 76.6642145571702,
+        "lon": 10.683535457267842,
+        "utm": {
+          "zone": 32,
+          "hemisphere": "N",
+          "easting": 543342.3240568836,
+          "northing": 8509922.262510173
+        },
+        "dms": "76°39′51.2″N  10°41′00.7″E"
+      },
+      {
+        "name": "random:120",
+        "lat": 70.2990545502802,
+        "lon": 144.19023474037976,
+        "utm": {
+          "zone": 55,
+          "hemisphere": "N",
+          "easting": 394318.75376970816,
+          "northing": 7801663.6906297235
+        },
+        "dms": "70°17′56.6″N  144°11′24.8″E"
+      },
+      {
+        "name": "random:121",
+        "lat": 73.30834042030878,
+        "lon": 85.34865321364697,
+        "utm": {
+          "zone": 45,
+          "hemisphere": "N",
+          "easting": 447065.3899284835,
+          "northing": 8135607.327293716
+        },
+        "dms": "73°18′30.0″N  85°20′55.2″E"
+      },
+      {
+        "name": "random:122",
+        "lat": 68.71346735507169,
+        "lon": 171.30046768170064,
+        "utm": {
+          "zone": 59,
+          "hemisphere": "N",
+          "easting": 512173.19851720106,
+          "northing": 7622442.744549314
+        },
+        "dms": "68°42′48.5″N  171°18′01.7″E"
+      },
+      {
+        "name": "random:123",
+        "lat": -33.49952314827719,
+        "lon": 43.20904845534119,
+        "utm": {
+          "zone": 38,
+          "hemisphere": "S",
+          "easting": 333635.2108677295,
+          "northing": 6291898.283633042
+        },
+        "dms": "33°29′58.3″S  43°12′32.6″E"
+      },
+      {
+        "name": "random:124",
+        "lat": 15.524914634806237,
+        "lon": 133.09993797128772,
+        "utm": {
+          "zone": 53,
+          "hemisphere": "N",
+          "easting": 296203.7583555894,
+          "northing": 1717289.9337647883
+        },
+        "dms": "15°31′29.7″N  133°05′59.8″E"
+      },
+      {
+        "name": "random:125",
+        "lat": -43.22692201106029,
+        "lon": 17.366527295807288,
+        "utm": {
+          "zone": 33,
+          "hemisphere": "S",
+          "easting": 692183.8483335322,
+          "northing": 5211266.3032941725
+        },
+        "dms": "43°13′36.9″S  17°21′59.5″E"
+      },
+      {
+        "name": "random:126",
+        "lat": -2.2472646922215977e-8,
+        "lon": 174.00000007173347,
+        "utm": {
+          "zone": 60,
+          "hemisphere": "S",
+          "easting": 166021.45117249707,
+          "northing": 9999999.997512665
+        },
+        "dms": "0°00′00.0″S  174°00′00.0″E"
+      },
+      {
+        "name": "random:127",
+        "lat": 71.99999997317659,
+        "lon": 119.99999998818923,
+        "utm": {
+          "zone": 50,
+          "hemisphere": "N",
+          "easting": 603433.05411329,
+          "northing": 7991508.540652557
+        },
+        "dms": "72°00′00.0″N  120°00′00.0″E"
+      }
+    ],
+    "segments": [
+      {
+        "name": "arches_national_park:center-nw",
+        "a_lat": 38.736547377,
+        "a_lon": -109.579053571,
+        "b_lat": 38.79127777777778,
+        "b_lon": -109.63552777777778,
+        "distance": 7810.991390729596,
+        "bearing": 321.19835150497136
+      },
+      {
+        "name": "badlands_national_park:center-nw",
+        "a_lat": 43.734126347,
+        "a_lon": -101.924272153,
+        "b_lat": 43.78647222222222,
+        "b_lon": -101.98897222222222,
+        "distance": 7802.444936769272,
+        "bearing": 318.26720768106196
+      },
+      {
+        "name": "bear_mountain:center-nw",
+        "a_lat": 41.3087448,
+        "a_lon": -74.0144358,
+        "b_lat": 41.36327777777778,
+        "b_lon": -74.07338888888889,
+        "distance": 7809.999596489675,
+        "bearing": 320.9529357162952
+      },
+      {
+        "name": "devils_tower:center-nw",
+        "a_lat": 44.590492323,
+        "a_lon": -104.716534332,
+        "b_lat": 44.64463888888889,
+        "b_lon": -104.77933333333333,
+        "distance": 7807.470279508665,
+        "bearing": 320.48048049994793
+      },
+      {
+        "name": "devils_tower_sheet:center-nw",
+        "a_lat": 44.590492323,
+        "a_lon": -104.716534332,
+        "b_lat": 44.71677777777778,
+        "b_lon": -104.85480555555554,
+        "distance": 17799.21678030534,
+        "bearing": 322.1340982086501
+      },
+      {
+        "name": "fort_sill:center-nw",
+        "a_lat": 34.72,
+        "a_lon": -98.53,
+        "b_lat": 34.77430555555556,
+        "b_lon": -98.58433333333333,
+        "distance": 7817.110201799435,
+        "bearing": 320.5920087983743
+      },
+      {
+        "name": "giants_causeway:center-nw",
+        "a_lat": 55.23252615,
+        "a_lon": -6.507511231,
+        "b_lat": 55.28797222222222,
+        "b_lon": -6.582777777777777,
+        "distance": 7794.665199112825,
+        "bearing": 322.30697215518336
+      },
+      {
+        "name": "gobekli:center-nw",
+        "a_lat": 37.221977211,
+        "a_lon": 38.926733119,
+        "b_lat": 37.275999999999996,
+        "b_lon": 38.87027777777778,
+        "distance": 7813.77099322157,
+        "bearing": 320.2615102787129
+      },
+      {
+        "name": "gobekli_adventure:center-nw",
+        "a_lat": 37.221977211,
+        "a_lon": 38.926733119,
+        "b_lat": 37.275999999999996,
+        "b_lon": 38.87027777777778,
+        "distance": 7813.77099322157,
+        "bearing": 320.2615102787129
+      },
+      {
+        "name": "grand_canyon:center-nw",
+        "a_lat": 36.001969494,
+        "a_lon": -111.848807809,
+        "b_lat": 36.055638888888886,
+        "b_lon": -111.90488888888889,
+        "distance": 7813.293064293871,
+        "bearing": 319.8166056826417
+      },
+      {
+        "name": "great_smoky_mountains:center-nw",
+        "a_lat": 35.563850924,
+        "a_lon": -83.521217595,
+        "b_lat": 35.61672222222222,
+        "b_lon": -83.57808333333332,
+        "distance": 7810.459915941895,
+        "bearing": 318.84240517819876
+      },
+      {
+        "name": "kansas_city:center-nw",
+        "a_lat": 39.075982319,
+        "a_lon": -94.647369535,
+        "b_lat": 39.129194444444444,
+        "b_lon": -94.70644444444444,
+        "distance": 7809.922958136135,
+        "bearing": 319.2731451969186
+      },
+      {
+        "name": "kc_surface_prototype:center-nw",
+        "a_lat": 39.094799986,
+        "a_lon": -94.589992727,
+        "b_lat": 39.12141666666667,
+        "b_lon": -94.61949999999999,
+        "distance": 3904.0271952022404,
+        "bearing": 319.3063086342807
+      },
+      {
+        "name": "kilauea:center-nw",
+        "a_lat": 19.416750963,
+        "a_lon": -155.261765003,
+        "b_lat": 19.470333333333333,
+        "b_lon": -155.31011111111113,
+        "distance": 7822.809403680216,
+        "bearing": 319.61625800774004
+      },
+      {
+        "name": "machu_picchu:center-nw",
+        "a_lat": -13.163413425,
+        "a_lon": -72.550732725,
+        "b_lat": -13.109638888888888,
+        "b_lon": -72.59736111111111,
+        "distance": 7826.114377775472,
+        "bearing": 319.816352619046
+      },
+      {
+        "name": "mammoth_cave:center-nw",
+        "a_lat": 37.191485524,
+        "a_lon": -86.092993078,
+        "b_lat": 37.24597222222222,
+        "b_lon": -86.14872222222223,
+        "distance": 7814.006604923641,
+        "bearing": 320.8543518329858
+      },
+      {
+        "name": "monte_capanne:center-nw",
+        "a_lat": 42.78421587,
+        "a_lon": 10.155349432,
+        "b_lat": 42.83883333333333,
+        "b_lon": 10.095194444444445,
+        "distance": 7807.811667066927,
+        "bearing": 321.0832545974425
+      },
+      {
+        "name": "mount_everest:center-nw",
+        "a_lat": 27.984582462,
+        "a_lon": 86.883054676,
+        "b_lat": 28.038694444444445,
+        "b_lon": 86.83213888888889,
+        "distance": 7822.247176390719,
+        "bearing": 320.2953584294044
+      },
+      {
+        "name": "mount_rainier:center-nw",
+        "a_lat": 46.852185596,
+        "a_lon": -121.747288108,
+        "b_lat": 46.90686111111111,
+        "b_lon": -121.81166666666667,
+        "distance": 7804.159379202647,
+        "bearing": 321.1950304231771
+      },
+      {
+        "name": "mount_st_helens:center-nw",
+        "a_lat": 46.199206632,
+        "a_lon": -122.189930355,
+        "b_lat": 46.25363888888889,
+        "b_lon": -122.254,
+        "distance": 7805.4591232052335,
+        "bearing": 320.86729612869806
+      },
+      {
+        "name": "niagara_escarpment:center-nw",
+        "a_lat": 43.178227211,
+        "a_lon": -79.025184647,
+        "b_lat": 43.23327777777778,
+        "b_lon": -79.08497222222222,
+        "distance": 7807.2149554976295,
+        "bearing": 321.6546029208659
+      },
+      {
+        "name": "petra:center-nw",
+        "a_lat": 30.326429539,
+        "a_lon": 35.449427154,
+        "b_lat": 30.3815,
+        "b_lon": 35.39877777777778,
+        "distance": 7817.734661497758,
+        "bearing": 321.5757209555798
+      },
+      {
+        "name": "rapa_nui:center-nw",
+        "a_lat": -27.107548428,
+        "a_lon": -109.290111892,
+        "b_lat": -27.054000000000002,
+        "b_lon": -109.34133333333332,
+        "distance": 7821.152218133443,
+        "bearing": 319.56816094627686
+      },
+      {
+        "name": "slade:center-nw",
+        "a_lat": 37.860342945,
+        "a_lon": -83.597444784,
+        "b_lat": 37.91308333333333,
+        "b_lon": -83.65616666666668,
+        "distance": 7806.967503179145,
+        "bearing": 318.7110971039614
+      },
+      {
+        "name": "stone_mountain:center-nw",
+        "a_lat": 33.807646732,
+        "a_lon": -84.142708696,
+        "b_lat": 33.862944444444445,
+        "b_lon": -84.1948888888889,
+        "distance": 7812.556945541778,
+        "bearing": 321.92473098456514
+      },
+      {
+        "name": "stone_mountain_landcover_prototype:center-nw",
+        "a_lat": 33.807646732,
+        "a_lon": -84.142708696,
+        "b_lat": 33.862944444444445,
+        "b_lon": -84.1948888888889,
+        "distance": 7812.556945541778,
+        "bearing": 321.92473098456514
+      },
+      {
+        "name": "stone_mountain_science_prototype:center-nw",
+        "a_lat": 33.807646732,
+        "a_lon": -84.142708696,
+        "b_lat": 33.862944444444445,
+        "b_lon": -84.1948888888889,
+        "distance": 7812.556945541778,
+        "bearing": 321.92473098456514
+      },
+      {
+        "name": "stone_mountain_thematic_prototype:center-nw",
+        "a_lat": 33.807646732,
+        "a_lon": -84.142708696,
+        "b_lat": 33.862944444444445,
+        "b_lon": -84.1948888888889,
+        "distance": 7812.556945541778,
+        "bearing": 321.92473098456514
+      },
+      {
+        "name": "table_mountain:center-nw",
+        "a_lat": -33.939744173,
+        "a_lon": 18.408708237,
+        "b_lat": -33.88452777777778,
+        "b_lon": 18.356333333333335,
+        "distance": 7813.86625686104,
+        "bearing": 321.77602733517057
+      },
+      {
+        "name": "thingvellir:center-nw",
+        "a_lat": 64.237628226,
+        "a_lon": -21.123720684,
+        "b_lat": 64.29133333333333,
+        "b_lon": -21.227249999999998,
+        "distance": 7787.721733449397,
+        "bearing": 320.11535919357596
+      },
+      {
+        "name": "uluru:center-nw",
+        "a_lat": -25.34275612,
+        "a_lon": 131.061767081,
+        "b_lat": -25.289305555555558,
+        "b_lon": 131.01122222222222,
+        "distance": 7818.999533484007,
+        "bearing": 319.4646642579001
+      },
+      {
+        "name": "white_sands:center-nw",
+        "a_lat": 32.788376063,
+        "a_lon": -106.233431168,
+        "b_lat": 32.841944444444444,
+        "b_lon": -106.28758333333333,
+        "distance": 7815.992598880494,
+        "bearing": 319.66403703908276
+      },
+      {
+        "name": "yosemite:center-nw",
+        "a_lat": 37.752545003,
+        "a_lon": -119.582320347,
+        "b_lat": 37.805305555555556,
+        "b_lon": -119.64094444444446,
+        "distance": 7807.9526755126735,
+        "bearing": 318.7277250806392
+      },
+      {
+        "name": "edge:equator_1deg",
+        "a_lat": 0,
+        "a_lon": 0,
+        "b_lat": 0,
+        "b_lon": 1,
+        "distance": 111195.0802335329,
+        "bearing": 90
+      },
+      {
+        "name": "edge:equator_west",
+        "a_lat": 0,
+        "a_lon": 0,
+        "b_lat": 0,
+        "b_lon": -1,
+        "distance": 111195.0802335329,
+        "bearing": 270
+      },
+      {
+        "name": "edge:meridian_1deg",
+        "a_lat": 0,
+        "a_lon": 0,
+        "b_lat": 1,
+        "b_lon": 0,
+        "distance": 111195.0802335329,
+        "bearing": 0
+      },
+      {
+        "name": "edge:same_point",
+        "a_lat": 37.86,
+        "a_lon": -83.59,
+        "b_lat": 37.86,
+        "b_lon": -83.59,
+        "distance": 0,
+        "bearing": 0
+      },
+      {
+        "name": "edge:antimeridian_short",
+        "a_lat": 0,
+        "a_lon": 179.9,
+        "b_lat": 0,
+        "b_lon": -179.9,
+        "distance": 22239.016046706758,
+        "bearing": 90
+      },
+      {
+        "name": "edge:antipodal_equator",
+        "a_lat": 0,
+        "a_lon": 0,
+        "b_lat": 0,
+        "b_lon": 180,
+        "distance": 20015114.442035925,
+        "bearing": 90
+      },
+      {
+        "name": "edge:antipodal_diagonal",
+        "a_lat": 45,
+        "a_lon": 0,
+        "b_lat": -45,
+        "b_lon": 180,
+        "distance": 20015114.442035925,
+        "bearing": 90
+      },
+      {
+        "name": "edge:north_pole",
+        "a_lat": 89,
+        "a_lon": 0,
+        "b_lat": 90,
+        "b_lon": 0,
+        "distance": 111195.0802335329,
+        "bearing": 0
+      },
+      {
+        "name": "edge:south_pole",
+        "a_lat": -89,
+        "a_lon": 0,
+        "b_lat": -90,
+        "b_lon": 0,
+        "distance": 111195.0802335329,
+        "bearing": 180
+      },
+      {
+        "name": "edge:high_lat",
+        "a_lat": 80,
+        "a_lon": 10,
+        "b_lat": 80,
+        "b_lon": 20,
+        "distance": 192850.61120781733,
+        "bearing": 85.07558484878632
+      },
+      {
+        "name": "edge:slade_short",
+        "a_lat": 37.860342945,
+        "a_lon": -83.597444784,
+        "b_lat": 37.861342945,
+        "b_lon": -83.597444784,
+        "distance": 111.19508023327376,
+        "bearing": 0
+      }
+    ],
+    "polygons": [
+      {
+        "name": "arches_national_park:frame",
+        "points": [
+          [
+            -109.63552777777778,
+            38.79127777777778
+          ],
+          [
+            -109.52041666666666,
+            38.78988888888889
+          ],
+          [
+            -109.52266666666667,
+            38.681777777777775
+          ],
+          [
+            -109.63758333333334,
+            38.683166666666665
+          ]
+        ],
+        "area": 119952232.75409578
+      },
+      {
+        "name": "badlands_national_park:frame",
+        "points": [
+          [
+            -101.98897222222222,
+            43.78647222222222
+          ],
+          [
+            -101.86483333333332,
+            43.78966666666666
+          ],
+          [
+            -101.85969444444444,
+            43.68175
+          ],
+          [
+            -101.98358333333333,
+            43.67858333333333
+          ]
+        ],
+        "area": 119698396.9627507
+      },
+      {
+        "name": "bear_mountain:frame",
+        "points": [
+          [
+            -74.07338888888889,
+            41.36327777777778
+          ],
+          [
+            -73.95386111111111,
+            41.36225
+          ],
+          [
+            -73.95558333333334,
+            41.25416666666667
+          ],
+          [
+            -74.07491666666667,
+            41.25519444444444
+          ]
+        ],
+        "area": 119904646.9420415
+      },
+      {
+        "name": "devils_tower:frame",
+        "points": [
+          [
+            -104.77933333333333,
+            44.64463888888889
+          ],
+          [
+            -104.65322222222223,
+            44.644333333333336
+          ],
+          [
+            -104.65386111111111,
+            44.53630555555555
+          ],
+          [
+            -104.77972222222222,
+            44.53661111111111
+          ]
+        ],
+        "area": 119839859.36698005
+      },
+      {
+        "name": "devils_tower_sheet:frame",
+        "points": [
+          [
+            -104.85480555555554,
+            44.71677777777778
+          ],
+          [
+            -104.57702777777777,
+            44.71608333333334
+          ],
+          [
+            -104.57886111111111,
+            44.46402777777778
+          ],
+          [
+            -104.85541666666666,
+            44.46472222222223
+          ]
+        ],
+        "area": 615149888.5229759
+      },
+      {
+        "name": "fort_sill:frame",
+        "points": [
+          [
+            -98.58433333333333,
+            34.77430555555556
+          ],
+          [
+            -98.47505555555556,
+            34.77388888888889
+          ],
+          [
+            -98.47572222222223,
+            34.66566666666667
+          ],
+          [
+            -98.58488888888888,
+            34.66608333333333
+          ]
+        ],
+        "area": 120129831.48846051
+      },
+      {
+        "name": "giants_causeway:frame",
+        "points": [
+          [
+            -6.582777777777777,
+            55.28797222222222
+          ],
+          [
+            -6.4255,
+            55.284749999999995
+          ],
+          [
+            -6.432444444444445,
+            55.177027777777774
+          ],
+          [
+            -6.589305555555555,
+            55.18025
+          ]
+        ],
+        "area": 119450616.93778576
+      },
+      {
+        "name": "gobekli:frame",
+        "points": [
+          [
+            38.87027777777778,
+            37.275999999999996
+          ],
+          [
+            38.98308333333333,
+            37.27608333333333
+          ],
+          [
+            38.983111111111114,
+            37.16791666666666
+          ],
+          [
+            38.870472222222226,
+            37.167833333333334
+          ]
+        ],
+        "area": 120046666.63552563
+      },
+      {
+        "name": "gobekli_adventure:frame",
+        "points": [
+          [
+            38.87027777777778,
+            37.275999999999996
+          ],
+          [
+            38.98308333333333,
+            37.27608333333333
+          ],
+          [
+            38.983111111111114,
+            37.16791666666666
+          ],
+          [
+            38.870472222222226,
+            37.167833333333334
+          ]
+        ],
+        "area": 120046666.63552563
+      },
+      {
+        "name": "grand_canyon:frame",
+        "points": [
+          [
+            -111.90488888888889,
+            36.055638888888886
+          ],
+          [
+            -111.79388888888889,
+            36.056444444444445
+          ],
+          [
+            -111.79280555555556,
+            35.948249999999994
+          ],
+          [
+            -111.90366666666667,
+            35.94747222222222
+          ]
+        ],
+        "area": 120047024.19830304
+      },
+      {
+        "name": "great_smoky_mountains:frame",
+        "points": [
+          [
+            -83.57808333333332,
+            35.61672222222222
+          ],
+          [
+            -83.46775,
+            35.61902777777778
+          ],
+          [
+            -83.46444444444445,
+            35.51094444444445
+          ],
+          [
+            -83.57461111111111,
+            35.50863888888889
+          ]
+        ],
+        "area": 119931585.92959183
+      },
+      {
+        "name": "kansas_city:frame",
+        "points": [
+          [
+            -94.70644444444444,
+            39.129194444444444
+          ],
+          [
+            -94.59080555555555,
+            39.130833333333335
+          ],
+          [
+            -94.58838888888889,
+            39.02275
+          ],
+          [
+            -94.70386111111111,
+            39.02111111111111
+          ]
+        ],
+        "area": 119921962.62768649
+      },
+      {
+        "name": "kc_surface_prototype:frame",
+        "points": [
+          [
+            -94.61949999999999,
+            39.12141666666667
+          ],
+          [
+            -94.56169444444444,
+            39.12222222222222
+          ],
+          [
+            -94.56049999999999,
+            39.06816666666667
+          ],
+          [
+            -94.61827777777778,
+            39.06738888888889
+          ]
+        ],
+        "area": 29979046.219677895
+      },
+      {
+        "name": "kilauea:frame",
+        "points": [
+          [
+            -155.31011111111113,
+            19.470333333333333
+          ],
+          [
+            -155.21491666666665,
+            19.471527777777776
+          ],
+          [
+            -155.21344444444443,
+            19.363166666666668
+          ],
+          [
+            -155.30858333333333,
+            19.361972222222224
+          ]
+        ],
+        "area": 120274712.81244302
+      },
+      {
+        "name": "machu_picchu:frame",
+        "points": [
+          [
+            -72.59736111111111,
+            -13.109638888888888
+          ],
+          [
+            -72.50519444444444,
+            -13.108777777777778
+          ],
+          [
+            -72.50408333333333,
+            -13.217166666666667
+          ],
+          [
+            -72.59630555555555,
+            -13.218055555555555
+          ]
+        ],
+        "area": 120335438.53320394
+      },
+      {
+        "name": "mammoth_cave:frame",
+        "points": [
+          [
+            -86.14872222222223,
+            37.24597222222222
+          ],
+          [
+            -86.03597222222223,
+            37.245111111111115
+          ],
+          [
+            -86.03736111111111,
+            37.13697222222222
+          ],
+          [
+            -86.14991666666667,
+            37.13783333333333
+          ]
+        ],
+        "area": 120001227.45694977
+      },
+      {
+        "name": "monte_capanne:frame",
+        "points": [
+          [
+            10.095194444444445,
+            42.83883333333333
+          ],
+          [
+            10.217527777777779,
+            42.837611111111116
+          ],
+          [
+            10.215416666666666,
+            42.72955555555556
+          ],
+          [
+            10.093277777777779,
+            42.730805555555555
+          ]
+        ],
+        "area": 119864559.3948914
+      },
+      {
+        "name": "mount_everest:frame",
+        "points": [
+          [
+            86.83213888888889,
+            28.038694444444445
+          ],
+          [
+            86.93386111111111,
+            28.038777777777778
+          ],
+          [
+            86.93394444444445,
+            27.930444444444447
+          ],
+          [
+            86.83230555555555,
+            27.93036111111111
+          ]
+        ],
+        "area": 120273127.45318496
+      },
+      {
+        "name": "mount_rainier:frame",
+        "points": [
+          [
+            -121.81166666666667,
+            46.90686111111111
+          ],
+          [
+            -121.6803888888889,
+            46.90541666666667
+          ],
+          [
+            -121.68302777777778,
+            46.79747222222222
+          ],
+          [
+            -121.81405555555556,
+            46.79888888888889
+          ]
+        ],
+        "area": 119755914.29225576
+      },
+      {
+        "name": "mount_st_helens:frame",
+        "points": [
+          [
+            -122.254,
+            46.25363888888889
+          ],
+          [
+            -122.12427777777778,
+            46.252722222222225
+          ],
+          [
+            -122.12599999999999,
+            46.14472222222222
+          ],
+          [
+            -122.25547222222222,
+            46.14563888888889
+          ]
+        ],
+        "area": 119794912.2779213
+      },
+      {
+        "name": "niagara_escarpment:frame",
+        "points": [
+          [
+            -79.08497222222222,
+            43.23327777777778
+          ],
+          [
+            -78.96191666666667,
+            43.23113888888889
+          ],
+          [
+            -78.9655,
+            43.12316666666667
+          ],
+          [
+            -79.08836111111111,
+            43.125277777777775
+          ]
+        ],
+        "area": 119785162.02275127
+      },
+      {
+        "name": "petra:frame",
+        "points": [
+          [
+            35.39877777777778,
+            30.3815
+          ],
+          [
+            35.50277777777778,
+            30.379527777777778
+          ],
+          [
+            35.50002777777778,
+            30.27136111111111
+          ],
+          [
+            35.39613888888889,
+            30.273305555555556
+          ]
+        ],
+        "area": 120065440.90223062
+      },
+      {
+        "name": "rapa_nui:frame",
+        "points": [
+          [
+            -109.34133333333332,
+            -27.054000000000002
+          ],
+          [
+            -109.24052777777779,
+            -27.052777777777777
+          ],
+          [
+            -109.23883333333333,
+            -27.16108333333333
+          ],
+          [
+            -109.33972222222222,
+            -27.162305555555555
+          ]
+        ],
+        "area": 120234928.36362359
+      },
+      {
+        "name": "slade:frame",
+        "points": [
+          [
+            -83.65616666666668,
+            37.91308333333333
+          ],
+          [
+            -83.54252777777778,
+            37.91561111111111
+          ],
+          [
+            -83.53880555555556,
+            37.80755555555555
+          ],
+          [
+            -83.65227777777778,
+            37.805055555555555
+          ]
+        ],
+        "area": 119857848.478251
+      },
+      {
+        "name": "stone_mountain:frame",
+        "points": [
+          [
+            -84.1948888888889,
+            33.862944444444445
+          ],
+          [
+            -84.08691666666667,
+            33.860416666666666
+          ],
+          [
+            -84.09058333333333,
+            33.75233333333333
+          ],
+          [
+            -84.19841666666667,
+            33.75483333333333
+          ]
+        ],
+        "area": 119924795.80687763
+      },
+      {
+        "name": "stone_mountain_landcover_prototype:frame",
+        "points": [
+          [
+            -84.1948888888889,
+            33.862944444444445
+          ],
+          [
+            -84.08691666666667,
+            33.860416666666666
+          ],
+          [
+            -84.09058333333333,
+            33.75233333333333
+          ],
+          [
+            -84.19841666666667,
+            33.75483333333333
+          ]
+        ],
+        "area": 119924795.80687763
+      },
+      {
+        "name": "stone_mountain_science_prototype:frame",
+        "points": [
+          [
+            -84.1948888888889,
+            33.862944444444445
+          ],
+          [
+            -84.08691666666667,
+            33.860416666666666
+          ],
+          [
+            -84.09058333333333,
+            33.75233333333333
+          ],
+          [
+            -84.19841666666667,
+            33.75483333333333
+          ]
+        ],
+        "area": 119924795.80687763
+      },
+      {
+        "name": "stone_mountain_thematic_prototype:frame",
+        "points": [
+          [
+            -84.1948888888889,
+            33.862944444444445
+          ],
+          [
+            -84.08691666666667,
+            33.860416666666666
+          ],
+          [
+            -84.09058333333333,
+            33.75233333333333
+          ],
+          [
+            -84.19841666666667,
+            33.75483333333333
+          ]
+        ],
+        "area": 119924795.80687763
+      },
+      {
+        "name": "table_mountain:frame",
+        "points": [
+          [
+            18.356333333333335,
+            -33.88452777777778
+          ],
+          [
+            18.46436111111111,
+            -33.886805555555554
+          ],
+          [
+            18.46113888888889,
+            -33.99494444444444
+          ],
+          [
+            18.352972222222224,
+            -33.99263888888889
+          ]
+        ],
+        "area": 119970355.23693863
+      },
+      {
+        "name": "thingvellir:frame",
+        "points": [
+          [
+            -21.227249999999998,
+            64.29133333333333
+          ],
+          [
+            -21.020666666666667,
+            64.29152777777777
+          ],
+          [
+            -21.02058333333333,
+            64.18383333333334
+          ],
+          [
+            -21.226388888888888,
+            64.18366666666667
+          ]
+        ],
+        "area": 119321036.55423672
+      },
+      {
+        "name": "uluru:frame",
+        "points": [
+          [
+            131.01122222222222,
+            -25.289305555555558
+          ],
+          [
+            131.11047222222223,
+            -25.287916666666668
+          ],
+          [
+            131.1123611111111,
+            -25.396194444444443
+          ],
+          [
+            131.013,
+            -25.397583333333333
+          ]
+        ],
+        "area": 120182589.70532492
+      },
+      {
+        "name": "white_sands:frame",
+        "points": [
+          [
+            -106.28758333333333,
+            32.841944444444444
+          ],
+          [
+            -106.18075,
+            32.843
+          ],
+          [
+            -106.17933333333333,
+            32.73477777777778
+          ],
+          [
+            -106.28602777777778,
+            32.73372222222223
+          ]
+        ],
+        "area": 120115718.69840844
+      },
+      {
+        "name": "yosemite:frame",
+        "points": [
+          [
+            -119.64094444444446,
+            37.805305555555556
+          ],
+          [
+            -119.52744444444444,
+            37.807805555555554
+          ],
+          [
+            -119.52377777777778,
+            37.699749999999995
+          ],
+          [
+            -119.63711111111112,
+            37.69727777777778
+          ]
+        ],
+        "area": 119883844.95206924
+      },
+      {
+        "name": "edge:unit_equator",
+        "points": [
+          [
+            0,
+            0
+          ],
+          [
+            1,
+            0
+          ],
+          [
+            1,
+            1
+          ],
+          [
+            0,
+            1
+          ]
+        ],
+        "area": 12363718145.179935
+      },
+      {
+        "name": "edge:unit_equator_cw",
+        "points": [
+          [
+            0,
+            0
+          ],
+          [
+            0,
+            1
+          ],
+          [
+            1,
+            1
+          ],
+          [
+            1,
+            0
+          ]
+        ],
+        "area": 12363718145.179935
+      },
+      {
+        "name": "edge:triangle",
+        "points": [
+          [
+            0,
+            0
+          ],
+          [
+            1,
+            0
+          ],
+          [
+            0,
+            1
+          ]
+        ],
+        "area": 6181859072.589968
+      },
+      {
+        "name": "edge:two_points",
+        "points": [
+          [
+            0,
+            0
+          ],
+          [
+            1,
+            0
+          ]
+        ],
+        "area": 0
+      },
+      {
+        "name": "edge:one_point",
+        "points": [
+          [
+            0,
+            0
+          ]
+        ],
+        "area": 0
+      },
+      {
+        "name": "edge:duplicate_points",
+        "points": [
+          [
+            5,
+            5
+          ],
+          [
+            5,
+            5
+          ],
+          [
+            5,
+            5
+          ]
+        ],
+        "area": 0
+      },
+      {
+        "name": "edge:antimeridian_square",
+        "points": [
+          [
+            179.9,
+            0
+          ],
+          [
+            -179.9,
+            0
+          ],
+          [
+            -179.9,
+            1
+          ],
+          [
+            179.9,
+            1
+          ]
+        ],
+        "area": 4448465788635.745
+      },
+      {
+        "name": "edge:high_lat_square",
+        "points": [
+          [
+            10,
+            80
+          ],
+          [
+            20,
+            80
+          ],
+          [
+            20,
+            81
+          ],
+          [
+            10,
+            81
+          ]
+        ],
+        "area": 20406797822.311344
+      }
+    ],
+    "dms_pair": [
+      {
+        "name": "value0",
+        "lon": 0,
+        "lat": 0,
+        "expected": "0°00′00.0″N  0°00′00.0″E"
+      },
+      {
+        "name": "value1",
+        "lon": 0,
+        "lat": 0,
+        "expected": "0°00′00.0″N  0°00′00.0″E"
+      },
+      {
+        "name": "value2",
+        "lon": 12.345,
+        "lat": 12.345,
+        "expected": "12°20′42.0″N  12°20′42.0″E"
+      },
+      {
+        "name": "value3",
+        "lon": -12.345,
+        "lat": -12.345,
+        "expected": "12°20′42.0″S  12°20′42.0″W"
+      },
+      {
+        "name": "value4",
+        "lon": 59.95,
+        "lat": 59.95,
+        "expected": "59°57′00.0″N  59°57′00.0″E"
+      },
+      {
+        "name": "value5",
+        "lon": 59.949999,
+        "lat": 59.949999,
+        "expected": "59°57′00.0″N  59°57′00.0″E"
+      },
+      {
+        "name": "value6",
+        "lon": -59.95,
+        "lat": -59.95,
+        "expected": "59°57′00.0″S  59°57′00.0″W"
+      },
+      {
+        "name": "value7",
+        "lon": 59.9999,
+        "lat": 59.9999,
+        "expected": "59°59′59.6″N  59°59′59.6″E"
+      },
+      {
+        "name": "value8",
+        "lon": 0.99999,
+        "lat": 0.99999,
+        "expected": "1°00′00.0″N  1°00′00.0″E"
+      },
+      {
+        "name": "value9",
+        "lon": -0.0001,
+        "lat": -0.0001,
+        "expected": "0°00′00.4″S  0°00′00.4″W"
+      },
+      {
+        "name": "value10",
+        "lon": 89.99999,
+        "lat": 89.99999,
+        "expected": "90°00′00.0″N  90°00′00.0″E"
+      },
+      {
+        "name": "value11",
+        "lon": -89.99999,
+        "lat": -89.99999,
+        "expected": "90°00′00.0″S  90°00′00.0″W"
+      },
+      {
+        "name": "value12",
+        "lon": 179.99999,
+        "lat": 179.99999,
+        "expected": "180°00′00.0″N  180°00′00.0″E"
+      },
+      {
+        "name": "value13",
+        "lon": -179.99999,
+        "lat": -179.99999,
+        "expected": "180°00′00.0″S  180°00′00.0″W"
+      },
+      {
+        "name": "value14",
+        "lon": 45.5,
+        "lat": 45.5,
+        "expected": "45°30′00.0″N  45°30′00.0″E"
+      },
+      {
+        "name": "value15",
+        "lon": -45.5,
+        "lat": -45.5,
+        "expected": "45°30′00.0″S  45°30′00.0″W"
+      },
+      {
+        "name": "value16",
+        "lon": 1.0083333333,
+        "lat": 1.0083333333,
+        "expected": "1°00′30.0″N  1°00′30.0″E"
+      },
+      {
+        "name": "value17",
+        "lon": -1.9999999,
+        "lat": -1.9999999,
+        "expected": "2°00′00.0″S  2°00′00.0″W"
+      },
+      {
+        "name": "value18",
+        "lon": 37.860342945,
+        "lat": 37.860342945,
+        "expected": "37°51′37.2″N  37°51′37.2″E"
+      },
+      {
+        "name": "value19",
+        "lon": -83.597444784,
+        "lat": -83.597444784,
+        "expected": "83°35′50.8″S  83°35′50.8″W"
+      },
+      {
+        "name": "value20",
+        "lon": 0.3333333333333333,
+        "lat": 0.3333333333333333,
+        "expected": "0°20′00.0″N  0°20′00.0″E"
+      },
+      {
+        "name": "value21",
+        "lon": -0.6666666666666666,
+        "lat": -0.6666666666666666,
+        "expected": "0°40′00.0″S  0°40′00.0″W"
+      },
+      {
+        "name": "slade",
+        "lon": -83.597444784,
+        "lat": 37.860342945,
+        "expected": "37°51′37.2″N  83°35′50.8″W"
+      },
+      {
+        "name": "fort_sill_corner",
+        "lon": -98.5843333333,
+        "lat": 34.7743055556,
+        "expected": "34°46′27.5″N  98°35′03.6″W"
+      },
+      {
+        "name": "cross_hemi",
+        "lon": 179.99999,
+        "lat": -89.99999,
+        "expected": "90°00′00.0″S  180°00′00.0″E"
+      }
+    ]
+  }
+}

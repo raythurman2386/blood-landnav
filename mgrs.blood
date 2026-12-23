@@ -1,0 +1,208 @@
+/// MGRS 100 km squares and formatted grid references from WGS 84 lat/lon.
+///
+/// Mirrors `mgrs-convert 0.1.0` (NGA TM 8358.1 AA scheme, GeographicLib zone rules,
+/// Karney transverse Mercator and UPS) so the results match `landnav geo`'s audit.
+namespace landnav_geo
+
+priv const BOUNDARY_EPS: f64 = 1.0 / 268_435_456.0
+priv const TILE_UM: i64 = 100_000_000_000
+priv const POW10_11MP: [i64; 12] = [
+    100_000_000_000, 10_000_000_000, 1_000_000_000, 100_000_000, 10_000_000, 1_000_000,
+    100_000, 10_000, 1_000, 100, 10, 1,
+]
+priv const BAND_LETTERS: str = "CDEFGHJKLMNPQRSTUVWX"
+priv const ROW_LETTERS: str = "ABCDEFGHJKLMNPQRSTUV"
+
+priv fn col_set(zone: u8) -> str {
+    let m: u8 = zone % 3u8
+    if m == 0u8 { "STUVWXYZ" } else if m == 1u8 { "ABCDEFGH" } else { "JKLMNPQR" }
+}
+
+priv fn letter_at(table: str, pos: i64) -> u8 {
+    if pos < 0i64 { return 63u8 }
+    let p: u64 = pos.to_u64()
+    if p >= table.len() { return 63u8 }
+    table.byte(p)
+}
+
+priv fn row_shift(zone: u8) -> i64 {
+    if zone % 2u8 == 0u8 { 5i64 } else { 0i64 }
+}
+
+priv fn push_ascii_mgrs(mut s: str, b: u8) {
+    if b < 128u8 { s.push_byte(b) } else { s.push("?") }
+}
+
+priv fn push_padded_u64(mut s: str, value: u64, width: u64) {
+    let digits: u64 = std.text.decimal_len(value)
+    let pad: u64 = if digits < width { width - digits } else { 0u64 }
+    let i: u64 = 0u64
+    while i < pad {
+        s.push_byte(48u8)
+        i += 1u64
+    }
+    std.text.push_u64(mut s, value)
+}
+
+/// Truncates one axis to its 100 km tile index and in-tile micrometre offset.
+priv fn axis_fields(value: f64) -> (i64, i64) {
+    let um: i64 = std.f64.floor(value * 1_000_000.0).to_i64()
+    let tile: i64 = div_euclid_i64(um, TILE_UM)
+    let offset: i64 = rem_euclid_i64(um, TILE_UM)
+    (tile, offset)
+}
+
+priv fn digits_at(offset_um: i64, p: u8) -> i64 {
+    let idx: u64 = p.to_u64()
+    let div: i64 = if idx < 12u64 { POW10_11MP[idx] } else { 1i64 }
+    div_euclid_i64(offset_um, div)
+}
+
+/// Pulls a coordinate on an excluded upper MGRS edge just inside the grid.
+priv fn utm_nudge(north: bool, e: f64, n_frame: f64) -> (f64, f64) {
+    let e2: f64 = if e == 900_000.0 { e - BOUNDARY_EPS } else { e }
+    let top: f64 = if north { 9_500_000.0 } else { 19_500_000.0 }
+    let on_eq: bool = !north && n_frame == 10_000_000.0
+    let n2: f64 = if n_frame == top || on_eq { n_frame - BOUNDARY_EPS } else { n_frame }
+    (e2, n2)
+}
+
+/// Pulls a UPS coordinate on an excluded upper MGRS edge just inside the grid.
+priv fn ups_nudge(north: bool, e: f64, n: f64) -> (f64, f64) {
+    let hi: f64 = if north { 2_700_000.0 } else { 3_200_000.0 }
+    let e2: f64 = if e == hi { e - BOUNDARY_EPS } else { e }
+    let n2: f64 = if n == hi { n - BOUNDARY_EPS } else { n }
+    (e2, n2)
+}
+
+/// MGRS latitude band index: floor(lat / 8) clamped to [-10, 9].
+priv fn band_index(lat: f64) -> i64 {
+    let f: f64 = std.f64.floor(lat / 8.0)
+    let ib: i64 = if lat < 0.0 && f == 0.0 { -1i64 } else { f.to_i64() }
+    if ib < -10i64 { -10i64 } else if ib > 9i64 { 9i64 } else { ib }
+}
+
+/// UPS column table lookup: returns (base, table) for a polar band letter.
+priv fn ups_col_table(band: u8) -> (i64, str) {
+    if band == 89u8 { (13i64, "RSTUXYZ") } else if band == 90u8 { (20i64, "ABCFGHJ") } else if band == 65u8 { (8i64, "JKLPQRSTUXYZ") } else if band == 66u8 { (20i64, "ABCFGHJKLPQR") } else { (0i64, "") }
+}
+
+/// Formats a UTM/UPS coordinate to an MGRS string at `precision` digit pairs (0..=11).
+///
+/// Matches `mgrs-convert` `Mgrs::Display`: two-digit zero-padded zone for UTM (e.g.
+/// "05QKB"), band and two 100 km square letters, then `precision` easting digits and
+/// `precision` northing digits. `precision == 0` is the 100 km square.
+pub fn mgrs_at(lat: f64, lon: f64, precision: u8) -> str fails { GeoError } {
+    if !valid_lat(lat) { fail GeoError.BadLatitude }
+    if !valid_lon(lon) { fail GeoError.BadLongitude }
+    if precision > MGRS_PRECISION_MAX { fail GeoError.BadPrecision }
+    let nlon: f64 = normalize_lon(lon)
+    let zone: u8 = standard_zone(lat, nlon)
+    let north: bool = lat >= 0.0
+    let out: str = ""
+    let p: u8 = precision
+    if zone == 0u8 {
+        let uv: (f64, f64) = polar_forward(north, lat, nlon)
+        let e0: f64 = uv.0
+        let n0: f64 = uv.1
+        let nudged: (f64, f64) = ups_nudge(north, e0, n0)
+        let ef: (i64, i64) = axis_fields(nudged.0)
+        let nf: (i64, i64) = axis_fields(nudged.1)
+        let lo: i64 = if north { 13i64 } else { 8i64 }
+        let hi: i64 = if north { 26i64 } else { 31i64 }
+        let col_raw: i64 = ef.0
+        let row_raw: i64 = nf.0
+        let col: i64 = if col_raw < lo { lo } else if col_raw > hi { hi } else { col_raw }
+        let row: i64 = if row_raw < lo { lo } else if row_raw > hi { hi } else { row_raw }
+        let east_half: bool = e0 >= 2_000_000.0
+        let band: u8 = if north {
+            if east_half { 90u8 } else { 89u8 }
+        } else if east_half {
+            66u8
+        } else {
+            65u8
+        }
+        let ct: (i64, str) = ups_col_table(band)
+        let col_letter: u8 = letter_at(ct.1, col - ct.0)
+        let rbase: i64 = if north { 13i64 } else { 8i64 }
+        let rtable: str = if north { "ABCDEFGHJKLMNP" } else { "ABCDEFGHJKLMNPQRSTUVWXYZ" }
+        let row_letter: u8 = letter_at(rtable, row - rbase)
+        push_ascii_mgrs(mut out, band)
+        push_ascii_mgrs(mut out, col_letter)
+        push_ascii_mgrs(mut out, row_letter)
+        if p > 0u8 {
+            let width: u64 = p.to_u64()
+            push_padded_u64(mut out, digits_at(ef.1, p).to_u64(), width)
+            push_padded_u64(mut out, digits_at(nf.1, p).to_u64(), width)
+        }
+        return out
+    }
+    let uv: (f64, f64) = utm_project_zone(lat, nlon, zone, north)
+    let nudged: (f64, f64) = utm_nudge(north, uv.0, uv.1)
+    let ef: (i64, i64) = axis_fields(nudged.0)
+    let nf: (i64, i64) = axis_fields(nudged.1)
+    let row_raw: i64 = nf.0 - (if north { 0i64 } else { 100i64 })
+    let row: i64 = if row_raw < -90i64 { -90i64 } else if row_raw > 94i64 { 94i64 } else { row_raw }
+    let col_raw: i64 = ef.0
+    let col: i64 = if col_raw < 1i64 { 1i64 } else if col_raw > 8i64 { 8i64 } else { col_raw }
+    let ib: i64 = band_index(lat)
+    let band: u8 = letter_at(BAND_LETTERS, ib + 10i64)
+    let set: str = col_set(zone)
+    let col_letter: u8 = letter_at(set, col - 1i64)
+    let row_letter: u8 = letter_at(ROW_LETTERS, rem_euclid_i64(row + row_shift(zone), 20i64))
+    let z: u64 = zone.to_u64()
+    if z < 10u64 { out.push_byte(48u8) }
+    std.text.push_u64(mut out, z)
+    push_ascii_mgrs(mut out, band)
+    push_ascii_mgrs(mut out, col_letter)
+    push_ascii_mgrs(mut out, row_letter)
+    if p > 0u8 {
+        let width: u64 = p.to_u64()
+        push_padded_u64(mut out, digits_at(ef.1, p).to_u64(), width)
+        push_padded_u64(mut out, digits_at(nf.1, p).to_u64(), width)
+    }
+    out
+}
+
+/// The 100 km MGRS square for a WGS 84 coordinate, with `mgrs-convert` Display formatting
+/// (e.g. "17SKB", "05QKB").
+pub fn mgrs_square(lat: f64, lon: f64) -> str fails { GeoError } {
+    mgrs_at(lat, lon, 0u8)?
+}
+
+/// Normalizes an MGRS square label the way `landnav geo`'s audit does: strips Unicode
+/// whitespace, uppercases the ASCII suffix, and drops leading zeros from the zone number.
+pub fn normalize_mgrs_square(text: str) -> str {
+    let t: str = text.trim()
+    let compact: str = ""
+    for ch in t.chars() {
+        if !std.text.is_whitespace(ch) { compact.push_char(ch) }
+    }
+    let digits_len: u64 = 0u64
+    while digits_len < compact.len() {
+        let b: u8 = compact.byte(digits_len)
+        if b >= 48u8 && b <= 57u8 { digits_len += 1u64 } else { break }
+    }
+    let rest_s: str = compact[digits_len..compact.len()].clone()
+    let rest: str = ""
+    for ch in rest_s.chars() {
+        if ch < 128u32 {
+            let b: u8 = ch.to_u8()
+            if b >= 97u8 && b <= 122u8 { rest.push_byte(b - 32u8) } else { rest.push_byte(b) }
+        } else {
+            rest.push_char(ch)
+        }
+    }
+    let dig: u64 = 0u64
+    while dig < digits_len {
+        if compact.byte(dig) == 48u8 { dig += 1u64 } else { break }
+    }
+    let zone: str = ""
+    if dig >= digits_len {
+        zone.push_byte(48u8)
+    } else {
+        zone.push(compact[dig..digits_len].clone())
+    }
+    zone.push(rest)
+    zone
+}

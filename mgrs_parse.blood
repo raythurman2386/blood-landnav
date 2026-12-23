@@ -1,0 +1,337 @@
+/// MGRS reference parsing, canonical formatting and cell-center conversion.
+///
+/// Mirrors `mgrs-convert 0.1.0` `Mgrs::from_str`, `Display`, `to_utmups` and `to_latlon`.
+namespace landnav_geo
+
+priv const MGRS_BAND_ROW_WINDOW: [(i64, i64); 20] = [
+    (-90i64, -81i64), (-80i64, -72i64), (-71i64, -63i64), (-63i64, -54i64),
+    (-54i64, -45i64), (-45i64, -36i64), (-36i64, -27i64), (-27i64, -18i64),
+    (-18i64, -9i64), (-9i64, -1i64), (0i64, 8i64), (8i64, 17i64),
+    (17i64, 26i64), (26i64, 35i64), (35i64, 44i64), (44i64, 53i64),
+    (53i64, 62i64), (62i64, 70i64), (71i64, 79i64), (80i64, 94i64),
+]
+
+priv const MGRS_CELL: [f64; 12] = [
+    100_000.0, 10_000.0, 1_000.0, 100.0, 10.0, 1.0,
+    0.1, 0.01, 0.001, 0.0001, 0.00001, 0.000001,
+]
+
+/// A parsed MGRS reference (`mgrs-convert` cell fields).
+///
+/// `zone` is 1..=60 for UTM or 0 for UPS; `band` is the ASCII band letter (C..X for
+/// UTM, A/B/Y/Z for UPS); `col` and `row` are 100 km indices; `e_digits` and
+/// `n_digits` are in `0..10^precision`; `precision` is the digit-pair count 0..=11.
+@derive(Copy, Eq, Show)
+pub struct Mgrs {
+    pub zone: u8
+    pub north: bool
+    pub band: u8
+    pub col: i64
+    pub row: i64
+    pub e_digits: i64
+    pub n_digits: i64
+    pub precision: u8
+}
+
+priv fn mgrs_ascii_space(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 12u8 || b == 13u8
+}
+
+priv fn mgrs_upper(b: u8) -> u8 {
+    if b >= 97u8 && b <= 122u8 { b - 32u8 } else { b }
+}
+
+priv fn is_mgrs_digit(b: u8) -> bool {
+    b >= 48u8 && b <= 57u8
+}
+
+priv fn is_mgrs_letter(b: u8) -> bool {
+    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+}
+
+priv fn pos_of(table: str, c: u8) -> Option<i64> {
+    let i: u64 = 0u64
+    while i < table.len() {
+        if table.byte(i) == c { return .Some(i.to_i64()) }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn mgrs_band_window(ib: i64) -> (i64, i64) {
+    let idx: i64 = ib + 10i64
+    if idx < 0i64 || idx >= 20i64 { return (0i64, 0i64) }
+    MGRS_BAND_ROW_WINDOW[idx.to_u64()]
+}
+
+priv fn mgrs_row_exception(cand: i64, ib: i64, col: i64) -> bool {
+    let sband: i64 = if ib >= 0i64 { ib } else { -(ib + 1i64) }
+    let srow: i64 = if cand >= 0i64 { cand } else { -(cand + 1i64) }
+    let c0: i64 = col - 1i64
+    let scol: i64 = if c0 <= 3i64 { c0 } else { 7i64 - c0 }
+    if srow == 70i64 && sband == 8i64 { return scol >= 2i64 }
+    if srow == 71i64 && sband == 7i64 { return scol <= 2i64 }
+    if srow == 79i64 && sband == 9i64 { return scol >= 1i64 }
+    if srow == 80i64 && sband == 8i64 { return scol <= 1i64 }
+    false
+}
+
+/// Canonical `mgrs-convert` Display text for parsed MGRS fields.
+pub fn Mgrs.to_text(m: Mgrs) -> str {
+    let out: str = ""
+    let col_letter: u8 = 63u8
+    let row_letter: u8 = 63u8
+    if m.zone > 0u8 {
+        let z: u64 = m.zone.to_u64()
+        if z < 10u64 { out.push_byte(48u8) }
+        std.text.push_u64(mut out, z)
+        let set: str = col_set(m.zone)
+        col_letter = letter_at(set, m.col - 1i64)
+        row_letter = letter_at(ROW_LETTERS, rem_euclid_i64(m.row + row_shift(m.zone), 20i64))
+    } else {
+        let ct: (i64, str) = ups_col_table(m.band)
+        col_letter = letter_at(ct.1, m.col - ct.0)
+        let rbase: i64 = if m.north { 13i64 } else { 8i64 }
+        let rtable: str = if m.north { "ABCDEFGHJKLMNP" } else { "ABCDEFGHJKLMNPQRSTUVWXYZ" }
+        row_letter = letter_at(rtable, m.row - rbase)
+    }
+    push_ascii_mgrs(mut out, m.band)
+    push_ascii_mgrs(mut out, col_letter)
+    push_ascii_mgrs(mut out, row_letter)
+    if m.precision > 0u8 {
+        let width: u64 = m.precision.to_u64()
+        push_padded_u64(mut out, m.e_digits.to_u64(), width)
+        push_padded_u64(mut out, m.n_digits.to_u64(), width)
+    }
+    out
+}
+
+/// Parses an MGRS reference using `mgrs-convert 0.1.0` rules.
+///
+/// Trims outer ASCII whitespace, requires ASCII uppercase/lowercase letters and digits,
+/// an optional 1-2 digit zone 1..=60 (or none for UPS), a band letter, two square letters
+/// and an even digit block of at most 22 digits. Returns `.None` for any invalid form.
+pub fn parse_mgrs(text: str) -> Option<Mgrs> {
+    let n0: u64 = text.len()
+    let scan: u64 = 0u64
+    while scan < n0 {
+        if text.byte(scan) >= 128u8 { return .None }
+        scan += 1u64
+    }
+    let start: u64 = 0u64
+    while start < n0 && mgrs_ascii_space(text.byte(start)) { start += 1u64 }
+    let end: u64 = n0
+    while end > start && mgrs_ascii_space(text.byte(end - 1u64)) { end -= 1u64 }
+    if start >= end { return .None }
+    let t: str = text[start..end].clone()
+    let i: u64 = 0u64
+    while i < t.len() {
+        if mgrs_ascii_space(t.byte(i)) { return .None }
+        i += 1u64
+    }
+    let zone_len: u64 = 0u64
+    while zone_len < t.len() && is_mgrs_digit(t.byte(zone_len)) { zone_len += 1u64 }
+    if zone_len > 2u64 { return .None }
+    let zone: u8 = 0u8
+    if zone_len > 0u64 {
+        let z: u64 = 0u64
+        let k: u64 = 0u64
+        while k < zone_len {
+            z = z * 10u64 + (t.byte(k) - 48u8).to_u64()
+            k += 1u64
+        }
+        if z < 1u64 || z > 60u64 { return .None }
+        zone = z.to_u8()
+    }
+    let pos: u64 = zone_len
+    if pos >= t.len() { return .None }
+    let band: u8 = mgrs_upper(t.byte(pos))
+    if zone > 0u8 {
+        if pos_of(BAND_LETTERS, band) is .None { return .None }
+    } else if !(band == 65u8 || band == 66u8 || band == 89u8 || band == 90u8) {
+        return .None
+    }
+    if pos + 2u64 >= t.len() { return .None }
+    let col_c0: u8 = t.byte(pos + 1u64)
+    let row_c0: u8 = t.byte(pos + 2u64)
+    if !is_mgrs_letter(col_c0) || !is_mgrs_letter(row_c0) { return .None }
+    let col_c: u8 = mgrs_upper(col_c0)
+    let row_c: u8 = mgrs_upper(row_c0)
+    let digs_at: u64 = pos + 3u64
+    let digs_len: u64 = t.len() - digs_at
+    if digs_len > 22u64 { return .None }
+    if digs_len % 2u64 != 0u64 { return .None }
+    let half: u64 = digs_len / 2u64
+    let d: u64 = 0u64
+    while d < digs_len {
+        if !is_mgrs_digit(t.byte(digs_at + d)) { return .None }
+        d += 1u64
+    }
+    let e_digits: i64 = 0i64
+    let k1: u64 = 0u64
+    while k1 < half {
+        e_digits = e_digits * 10i64 + (t.byte(digs_at + k1) - 48u8).to_i64()
+        k1 += 1u64
+    }
+    let n_digits: i64 = 0i64
+    let k2: u64 = 0u64
+    while k2 < half {
+        n_digits = n_digits * 10i64 + (t.byte(digs_at + half + k2) - 48u8).to_i64()
+        k2 += 1u64
+    }
+    let precision: u8 = half.to_u8()
+    if zone > 0u8 {
+        let set: str = col_set(zone)
+        let col_pos: Option<i64> = pos_of(set, col_c)
+        if col_pos is .None { return .None }
+        let col: i64 = (col_pos ?? 0i64) + 1i64
+        let row_pos_opt: Option<i64> = pos_of(ROW_LETTERS, row_c)
+        if row_pos_opt is .None { return .None }
+        let row_pos: i64 = row_pos_opt ?? 0i64
+        let band_pos_opt: Option<i64> = pos_of(BAND_LETTERS, band)
+        if band_pos_opt is .None { return .None }
+        let ib: i64 = (band_pos_opt ?? 0i64) - 10i64
+        let residue: i64 = rem_euclid_i64(row_pos - row_shift(zone), 20i64)
+        let win: (i64, i64) = mgrs_band_window(ib)
+        let start_row: i64 = win.0 - 1i64
+        let row: i64 = start_row + rem_euclid_i64(residue - start_row, 20i64)
+        let in_window: bool = row >= win.0 && row <= win.1
+        if !in_window && !mgrs_row_exception(row, ib, col) { return .None }
+        let north: bool = ib >= 0i64
+        return .Some(Mgrs { zone, north, band, col, row, e_digits, n_digits, precision })
+    }
+    let north: bool = band == 89u8 || band == 90u8
+    let ct: (i64, str) = ups_col_table(band)
+    let cpos: Option<i64> = pos_of(ct.1, col_c)
+    if cpos is .None { return .None }
+    let col: i64 = ct.0 + (cpos ?? 0i64)
+    let rbase: i64 = if north { 13i64 } else { 8i64 }
+    let rtable: str = if north { "ABCDEFGHJKLMNP" } else { "ABCDEFGHJKLMNPQRSTUVWXYZ" }
+    let rpos: Option<i64> = pos_of(rtable, row_c)
+    if rpos is .None { return .None }
+    let row: i64 = rbase + (rpos ?? 0i64)
+    .Some(Mgrs { zone: 0u8, north, band, col, row, e_digits, n_digits, precision })
+}
+
+/// The cell-center UTM/UPS coordinate of a parsed MGRS reference.
+pub fn Mgrs.to_utm(m: Mgrs) -> Utm {
+    let idx: u64 = m.precision.to_u64()
+    let cell: f64 = if idx < 12u64 { MGRS_CELL[idx] } else { 1.0 }
+    let e: f64 = m.col.to_f64() * 100_000.0 + (m.e_digits.to_f64() + 0.5) * cell
+    let n_abs: f64 = m.row.to_f64() * 100_000.0 + (m.n_digits.to_f64() + 0.5) * cell
+    if m.zone == 0u8 {
+        Utm { zone: 0u8, north: m.north, easting: e, northing: n_abs }
+    } else {
+        let n_frame: f64 = if m.north { n_abs } else { n_abs + 10_000_000.0 }
+        Utm { zone: m.zone, north: m.north, easting: e, northing: n_frame }
+    }
+}
+
+/// The geodetic cell-center coordinate of a parsed MGRS reference.
+pub fn Mgrs.to_latlon(m: Mgrs) -> LatLon {
+    let u: Utm = m.to_utm()
+    if u.zone == 0u8 {
+        let ll: (f64, f64) = polar_reverse(u.north, u.easting, u.northing)
+        LatLon { lat: clamp_lat(ll.0), lon: normalize_lon(ll.1) }
+    } else {
+        let ll: (f64, f64) = utm_inverse_zone(u.zone, u.north, u.easting, u.northing)
+        LatLon { lat: clamp_lat(ll.0), lon: normalize_lon(ll.1) }
+    }
+}
+
+/// Validates `Utm` transfer ranges and computes its MGRS reference at `precision` digits.
+pub fn mgrs_from_utm(u: Utm, precision: u8) -> str fails { GeoError } {
+    if precision > MGRS_PRECISION_MAX { fail GeoError.BadPrecision }
+    if !std.f64.is_finite(u.easting) { fail GeoError.BadEasting }
+    if !std.f64.is_finite(u.northing) { fail GeoError.BadNorthing }
+    if u.zone == 0u8 {
+        let lo: f64 = if u.north { 1_200_000.0 } else { 700_000.0 }
+        let hi: f64 = if u.north { 2_800_000.0 } else { 3_300_000.0 }
+        if !(u.easting >= lo && u.easting <= hi) { fail GeoError.BadEasting }
+        if !(u.northing >= lo && u.northing <= hi) { fail GeoError.BadNorthing }
+        let mlo: f64 = if u.north { 1_300_000.0 } else { 800_000.0 }
+        let mhi: f64 = if u.north { 2_700_000.0 } else { 3_200_000.0 }
+        if !(u.easting >= mlo && u.easting <= mhi) { fail GeoError.OutsideMgrsExtent }
+        if !(u.northing >= mlo && u.northing <= mhi) { fail GeoError.OutsideMgrsExtent }
+        let nudged: (f64, f64) = ups_nudge(u.north, u.easting, u.northing)
+        let ef: (i64, i64) = axis_fields(nudged.0)
+        let nf: (i64, i64) = axis_fields(nudged.1)
+        let flo: i64 = if u.north { 13i64 } else { 8i64 }
+        let fhi: i64 = if u.north { 26i64 } else { 31i64 }
+        let col: i64 = if ef.0 < flo { flo } else if ef.0 > fhi { fhi } else { ef.0 }
+        let row: i64 = if nf.0 < flo { flo } else if nf.0 > fhi { fhi } else { nf.0 }
+        let east_half: bool = nudged.0 >= 2_000_000.0
+        let band: u8 = if u.north {
+            if east_half { 90u8 } else { 89u8 }
+        } else if east_half {
+            66u8
+        } else {
+            65u8
+        }
+        let m: Mgrs = Mgrs {
+            zone: 0u8, north: u.north, band, col, row,
+            e_digits: digits_at(ef.1, precision), n_digits: digits_at(nf.1, precision),
+            precision,
+        }
+        return m.to_text()
+    }
+    if u.zone > 60u8 { fail GeoError.BadZone }
+    if !(u.easting >= 0.0 && u.easting <= 1_000_000.0) { fail GeoError.BadEasting }
+    let fold: f64 = if u.north { 0.0 } else { 10_000_000.0 }
+    if !(u.northing >= -9_100_000.0 + fold && u.northing <= 9_600_000.0 + fold) {
+        fail GeoError.BadNorthing
+    }
+    if !(u.easting >= 100_000.0 && u.easting <= 900_000.0) { fail GeoError.OutsideMgrsExtent }
+    if !(u.northing >= -9_000_000.0 + fold && u.northing <= 9_500_000.0 + fold) {
+        fail GeoError.OutsideMgrsExtent
+    }
+    let nudged: (f64, f64) = utm_nudge(u.north, u.easting, u.northing)
+    let ef: (i64, i64) = axis_fields(nudged.0)
+    let nf: (i64, i64) = axis_fields(nudged.1)
+    let row_raw: i64 = nf.0 - (if u.north { 0i64 } else { 100i64 })
+    let col_raw: i64 = ef.0
+    let col: i64 = if col_raw < 1i64 { 1i64 } else if col_raw > 8i64 { 8i64 } else { col_raw }
+    let row: i64 = if row_raw < -90i64 { -90i64 } else if row_raw > 94i64 { 94i64 } else { row_raw }
+    let inv: (f64, f64) = utm_inverse_zone(u.zone, u.north, nudged.0, nudged.1)
+    let raw_ib: i64 = band_index(inv.0)
+    let ib: i64 = if row_raw < 0i64 {
+        if raw_ib > -1i64 { -1i64 } else { raw_ib }
+    } else if raw_ib < 0i64 {
+        0i64
+    } else {
+        raw_ib
+    }
+    let band: u8 = letter_at(BAND_LETTERS, ib + 10i64)
+    let m: Mgrs = Mgrs {
+        zone: u.zone,
+        north: row_raw >= 0i64,
+        band,
+        col,
+        row,
+        e_digits: digits_at(ef.1, precision),
+        n_digits: digits_at(nf.1, precision),
+        precision,
+    }
+    m.to_text()
+}
+
+/// Normalized canonical MGRS text, or `.None` if `text` is not a valid reference.
+pub fn normalize_mgrs(text: str) -> Option<str> {
+    let parsed: Option<Mgrs> = parse_mgrs(text)
+    if parsed is .Some(m) { return .Some(m.to_text()) }
+    .None
+}
+
+/// Parses `text` and returns its cell-center UTM/UPS coordinate.
+pub fn mgrs_to_utm(text: str) -> Utm fails { GeoError } {
+    let parsed: Option<Mgrs> = parse_mgrs(text)
+    if parsed is .Some(m) { return m.to_utm() }
+    fail GeoError.BadMgrs
+}
+
+/// Parses `text` and returns its cell-center WGS 84 latitude/longitude.
+pub fn mgrs_to_latlon(text: str) -> LatLon fails { GeoError } {
+    let parsed: Option<Mgrs> = parse_mgrs(text)
+    if parsed is .Some(m) { return m.to_latlon() }
+    fail GeoError.BadMgrs
+}

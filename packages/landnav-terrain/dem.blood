@@ -1,0 +1,742 @@
+//! Pure-Blood DEM terrain operations matching terrio 0.15.0 / GDAL `gdaldem` semantics.
+//!
+//! The operations mirror `terrio::ops::dem` (GDAL 3.12 arithmetic):
+//! Horn or Zevenbergen–Thorne gradients, hillshade (standard or combined), slope in degrees or
+//! percent, aspect as an azimuth or trigonometric angle, Riley/Wilson TRI, TPI and roughness.
+//! Input grids carry spacing in metres; `scale` multiplies horizontal spacing exactly as terrio's
+//! `-s` / `-xscale`/`-yscale` does. The returned grid keeps the input dimensions, spacing and
+//! nodata sentinel; uncomputed cells (borders without `compute_edges`, windows touching nodata)
+//! carry that sentinel (or NaN when the input has no nodata value).
+
+namespace landnav_terrain
+
+const D2R: f64 = std.f64.PI / 180.0
+const R2D: f64 = 180.0 / std.f64.PI
+
+/// Gradient formula for hillshade, slope and aspect (`gdaldem -alg`).
+@derive(Copy, Eq, Show)
+pub enum GradientAlg {
+    /// Horn (1981), the default and better on rough terrain.
+    Horn
+    /// Zevenbergen and Thorne (1987), better on smooth terrain.
+    ZevenbergenThorne
+}
+
+/// Terrain Ruggedness Index formula (`gdaldem TRI -alg`).
+@derive(Copy, Eq, Show)
+pub enum TriAlg {
+    /// Riley et al. (1999): square root of squared differences, the default.
+    Riley
+    /// Wilson et al. (2007): mean absolute difference.
+    Wilson
+}
+
+/// Options for [`hillshade`], matching terrio's `DemOptions` defaults.
+@derive(Copy, Eq, Show)
+pub struct HillshadeOptions {
+    /// Light azimuth in degrees clockwise from north (default 315).
+    pub azimuth: f64
+    /// Light altitude in degrees above the horizon (default 45).
+    pub altitude: f64
+    /// Vertical exaggeration (default 1).
+    pub z_factor: f64
+    /// Horizontal unit multiplier applied to both cell spacings (default 1).
+    pub scale: f64
+    /// Gradient formula (default Horn).
+    pub alg: GradientAlg
+    /// Compute edge and nodata-adjacent cells (default false).
+    pub compute_edges: bool
+    /// Combined hillshade + slope shading (`-combined`, default false).
+    pub combined: bool
+}
+
+/// Default hillshade options: azimuth 315, altitude 45, z-factor 1, scale 1, Horn.
+pub fn HillshadeOptions.default() -> HillshadeOptions {
+    HillshadeOptions {
+        azimuth: 315.0,
+        altitude: 45.0,
+        z_factor: 1.0,
+        scale: 1.0,
+        alg: .Horn,
+        compute_edges: false,
+        combined: false,
+    }
+}
+
+/// Options for [`slope`].
+@derive(Copy, Eq, Show)
+pub struct SlopeOptions {
+    /// Horizontal unit multiplier applied to both cell spacings (default 1).
+    pub scale: f64
+    /// Gradient formula (default Horn).
+    pub alg: GradientAlg
+    /// Compute edge and nodata-adjacent cells (default false).
+    pub compute_edges: bool
+    /// Return slope percent rather than degrees (default false).
+    pub percent: bool
+}
+
+/// Default slope options: scale 1, Horn, degrees, no edge computation.
+pub fn SlopeOptions.default() -> SlopeOptions {
+    SlopeOptions {
+        scale: 1.0,
+        alg: .Horn,
+        compute_edges: false,
+        percent: false,
+    }
+}
+
+/// Options for [`aspect`].
+@derive(Copy, Eq, Show)
+pub struct AspectOptions {
+    /// Gradient formula (default Horn).
+    pub alg: GradientAlg
+    /// Compute edge and nodata-adjacent cells (default false).
+    pub compute_edges: bool
+    /// Trigonometric angle counterclockwise from east instead of azimuth (default false).
+    pub trigonometric: bool
+    /// Flat cells return 0 instead of nodata (`-zero_for_flat`, default false).
+    pub zero_for_flat: bool
+}
+
+/// Default aspect options: Horn, azimuth, flat areas nodata, no edge computation.
+pub fn AspectOptions.default() -> AspectOptions {
+    AspectOptions {
+        alg: .Horn,
+        compute_edges: false,
+        trigonometric: false,
+        zero_for_flat: false,
+    }
+}
+
+/// Options for [`tri`].
+@derive(Copy, Eq, Show)
+pub struct TriOptions {
+    /// TRI formula (default Riley).
+    pub alg: TriAlg
+    /// Compute edge and nodata-adjacent cells (default false).
+    pub compute_edges: bool
+}
+
+/// Default TRI options: Riley, no edge computation.
+pub fn TriOptions.default() -> TriOptions {
+    TriOptions {
+        alg: .Riley,
+        compute_edges: false,
+    }
+}
+
+/// Validate a grid and refuse grids with no usable samples.
+priv fn validate_grid(g: DemGrid) fails { TerrainError } {
+    if g.cols == 0u64 || g.rows == 0u64 { fail TerrainError.EmptyGrid }
+    if g.cols < 3u64 || g.rows < 3u64 { fail TerrainError.TooSmall }
+    if g.cols > std.u64.MAX / g.rows { fail TerrainError.BadGrid }
+    let n = g.cols * g.rows
+    if n != g.values.len() { fail TerrainError.BadGrid }
+    if !std.f64.is_finite(g.cell_x) || !std.f64.is_finite(g.cell_y) { fail TerrainError.BadGrid }
+    if !(g.cell_x > 0.0) || !(g.cell_y > 0.0) { fail TerrainError.BadGrid }
+    let any_valid = false
+    let any_finite = false
+    let i: u64 = 0
+    while i < g.values.len() {
+        let v = g.values[i]
+        if std.f64.is_finite(v) { any_finite = true }
+        if is_valid(v, g.nodata) { any_valid = true }
+        i += 1
+    }
+    if !any_valid {
+        if !any_finite { fail TerrainError.NonFinite }
+        fail TerrainError.NoValidCells
+    }
+}
+
+/// The sentinel written into uncomputed output cells. The input's nodata value is preserved;
+/// without one, NaN marks invalid output cells (non-finite samples are invalid per `is_valid`).
+priv fn output_nodata(g: DemGrid) -> f64 {
+    if g.nodata is .Some(nd) { nd } else { std.f64.NAN }
+}
+
+priv fn valid_scale(s: f64) -> bool {
+    std.f64.is_finite(s) && s > 0.0
+}
+
+priv fn check_hillshade(o: HillshadeOptions) fails { TerrainError } {
+    if !valid_scale(o.z_factor) || !valid_scale(o.scale) { fail TerrainError.BadOptions }
+    if !std.f64.is_finite(o.altitude) || o.altitude <= 0.0 { fail TerrainError.BadOptions }
+    if !std.f64.is_finite(o.azimuth) { fail TerrainError.BadOptions }
+}
+
+priv fn check_slope(o: SlopeOptions) fails { TerrainError } {
+    if !valid_scale(o.scale) { fail TerrainError.BadOptions }
+}
+
+/// Window layout used by all 3x3 operations:
+/// `[NW, N, NE, W, C, E, SW, S, SE]`.
+@derive(Copy)
+priv enum WindowOp {
+    Hillshade(HillshadeOptions)
+    Slope(SlopeOptions)
+    Aspect(AspectOptions)
+    Tri(TriOptions)
+    Roughness
+}
+
+/// The Horn or Zevenbergen–Thorne gradient numerators `(west-east, south-north)`.
+priv fn gradient_numerators(w: [f64; 9], alg: GradientAlg) -> (f64, f64) {
+    match alg {
+        .Horn => {
+            let x = (w[0] + w[3] + w[3] + w[6]) - (w[2] + w[5] + w[5] + w[8])
+            let y = (w[6] + w[7] + w[7] + w[8]) - (w[0] + w[1] + w[1] + w[2])
+            (x, y)
+        }
+        .ZevenbergenThorne => (w[3] - w[5], w[7] - w[1]),
+    }
+}
+
+/// Aspect's `(dx, dy)` numerators: east-west and south-north.
+priv fn aspect_numerators(w: [f64; 9], alg: GradientAlg) -> (f64, f64) {
+    match alg {
+        .Horn => {
+            let dx = (w[2] + w[5] + w[5] + w[8]) - (w[0] + w[3] + w[3] + w[6])
+            let dy = (w[6] + w[7] + w[7] + w[8]) - (w[0] + w[1] + w[1] + w[2])
+            (dx, dy)
+        }
+        .ZevenbergenThorne => (w[5] - w[3], w[7] - w[1]),
+    }
+}
+
+priv fn eval_hillshade(g: DemGrid, w: [f64; 9], o: HillshadeOptions) -> f64 {
+    let inv_ew = 1.0 / (g.cell_x * o.scale)
+    // North-up grids have a negative north-south cell step; mirror terrio's gt[5].
+    let inv_ns = 1.0 / (-g.cell_y * o.scale)
+    let (nx, ny) = gradient_numerators(w, o.alg)
+    let x = nx * inv_ew
+    let y = ny * inv_ns
+    let sin_alt = std.f64.sin(o.altitude * D2R)
+    let cos_alt = std.f64.cos(o.altitude * D2R)
+    let az = o.azimuth * D2R
+    let z_factor = o.z_factor / if o.alg is .Horn { 8.0 } else { 2.0 }
+    let cos_alt_mul_z = cos_alt * z_factor
+    let cos_az = std.f64.cos(az) * cos_alt_mul_z
+    let sin_az = std.f64.sin(az) * cos_alt_mul_z
+    let square_z = z_factor * z_factor
+    let xx_plus_yy = x * x + y * y
+    let shade = if o.combined {
+        let slope = xx_plus_yy * square_z
+        let ratio = (sin_alt - (y * cos_az - x * sin_az)) / (1.0 + slope).sqrt()
+        let clamped = std.f64.clamp(ratio, -1.0, 1.0)
+        let cang = std.f64.acos(clamped)
+        let combined_cang = 1.0 - cang * std.f64.atan(slope.sqrt()) / ((std.f64.PI * std.f64.PI) / 4.0)
+        if combined_cang <= 0.0 { 1.0 } else { 1.0 + 254.0 * combined_cang }
+    } else {
+        let cang = (254.0 * sin_alt
+            - (y * cos_az * 254.0 - x * sin_az * 254.0))
+            / (1.0 + square_z * xx_plus_yy).sqrt()
+        if cang <= 0.0 { 1.0 } else { 1.0 + cang }
+    }
+    let rounded = std.f64.floor(shade + 0.5)
+    std.f64.clamp(rounded, 0.0, 255.0)
+}
+
+priv fn eval_slope(g: DemGrid, w: [f64; 9], o: SlopeOptions) -> f64 {
+    let (nx, ny) = gradient_numerators(w, o.alg)
+    let div = if o.alg is .Horn { 8.0 } else { 2.0 }
+    let dx = nx / (g.cell_x * o.scale)
+    let dy = ny / (-g.cell_y * o.scale)
+    let tangent = (dx * dx + dy * dy).sqrt() / div
+    if o.percent { 100.0 * tangent } else { std.f64.atan(tangent) * R2D }
+}
+
+priv fn eval_aspect(w: [f64; 9], o: AspectOptions, flat: f64) -> f64 {
+    let (dx, dy) = aspect_numerators(w, o.alg)
+    if dx == 0.0 && dy == 0.0 {
+        return if o.zero_for_flat { 0.0 } else { flat }
+    }
+    let a = std.f64.atan2(dy, -dx) * R2D
+    if o.trigonometric {
+        if a < 0.0 { a += 360.0 }
+    } else {
+        if a > 90.0 { a = 450.0 - a } else { a = 90.0 - a }
+    }
+    if a == 360.0 { 0.0 } else { a }
+}
+
+/// Terrio-compatible Float32 aspect helpers: source samples and 3x3 gradient sums use f32
+/// arithmetic (matching `terrio::ops::dem`'s `Px` for f32), with the angle computed and cast to
+/// f32 exactly as terrio's `aspect()` does. Invalid cells use a NaN marker in the f32 window.
+priv fn sum121_f32(w: [f32; 9], a: u64, b: u64, c: u64) -> f32 {
+    let s = w[a] + w[b]
+    let s = s + w[b]
+    s + w[c]
+}
+
+priv fn aspect_numerators_f32(w: [f32; 9], alg: GradientAlg) -> (f32, f32) {
+    match alg {
+        .Horn => {
+            let dx = sum121_f32(w, 2u64, 5u64, 8u64) - sum121_f32(w, 0u64, 3u64, 6u64)
+            let dy = sum121_f32(w, 6u64, 7u64, 8u64) - sum121_f32(w, 0u64, 1u64, 2u64)
+            (dx, dy)
+        }
+        .ZevenbergenThorne => (w[5] - w[3], w[7] - w[1]),
+    }
+}
+
+priv fn eval_aspect_f32(w: [f32; 9], o: AspectOptions, flat: f64) -> f64 {
+    let (dx, dy) = aspect_numerators_f32(w, o.alg)
+    if dx == 0.0f32 && dy == 0.0f32 {
+        return if o.zero_for_flat { 0.0 } else { flat }
+    }
+    let a: f32 = (std.f64.atan2(dy.to_f64(), -dx.to_f64()) / D2R).to_f32()
+    if o.trigonometric {
+        if a < 0.0f32 { a = a + 360.0f32 }
+    } else {
+        if a > 90.0f32 { a = 450.0f32 - a } else { a = 90.0f32 - a }
+    }
+    let result: f32 = if a == 360.0f32 { 0.0f32 } else { a }
+    result.to_f64()
+}
+
+priv fn row_value_f32(g: DemGrid, y: u64, x: u64) -> f32 {
+    let v = row_value(g, y, x)
+    if is_valid(v, g.nodata) { v.to_f32() } else { std.f32.NAN }
+}
+
+priv fn interpolate_f32(g: DemGrid, a: f32, b: f32) -> f32 {
+    if std.f32.is_nan(a) || std.f32.is_nan(b) { return std.f32.NAN }
+    let v = 2.0f32 * a - b
+    if g.nodata is .Some(nd) {
+        let nd32 = nd.to_f32()
+        if !std.f32.is_nan(nd32) && v == nd32 && nd32 != 0.0f32 {
+            return nd32 * (1.0f32 + 3.0f32 * std.f32.EPSILON)
+        }
+    }
+    v
+}
+
+/// Build the f32 3x3 window centred at `(x, y)`, mirroring `build_window`'s GDAL edge rules.
+priv fn build_window_f32(g: DemGrid, x: u64, y: u64, edges: bool) -> [f32; 9] {
+    let cols = g.cols
+    let rows = g.rows
+    let jmin = if x > 0u64 { x - 1u64 } else { 0u64 }
+    let jmax = min_u64(x + 1u64, cols - 1u64)
+    if y == 0u64 {
+        let r0m = row_value_f32(g, 0u64, jmin)
+        let r0c = row_value_f32(g, 0u64, x)
+        let r0p = row_value_f32(g, 0u64, jmax)
+        let r1m = row_value_f32(g, 1u64, jmin)
+        let r1c = row_value_f32(g, 1u64, x)
+        let r1p = row_value_f32(g, 1u64, jmax)
+        [
+            interpolate_f32(g, r0m, r1m), interpolate_f32(g, r0c, r1c), interpolate_f32(g, r0p, r1p),
+            r0m, r0c, r0p,
+            r1m, r1c, r1p,
+        ]
+    } else if y == rows - 1u64 {
+        let im = row_value_f32(g, rows - 2u64, jmin)
+        let ic = row_value_f32(g, rows - 2u64, x)
+        let ip = row_value_f32(g, rows - 2u64, jmax)
+        let lm = row_value_f32(g, rows - 1u64, jmin)
+        let lc = row_value_f32(g, rows - 1u64, x)
+        let lp = row_value_f32(g, rows - 1u64, jmax)
+        [
+            im, ic, ip,
+            lm, lc, lp,
+            interpolate_f32(g, lm, im), interpolate_f32(g, lc, ic), interpolate_f32(g, lp, ip),
+        ]
+    } else if edges && x == 0u64 {
+        let tm = row_value_f32(g, y - 1u64, 0u64)
+        let tc = row_value_f32(g, y - 1u64, 1u64)
+        let mm = row_value_f32(g, y, 0u64)
+        let mc = row_value_f32(g, y, 1u64)
+        let bm = row_value_f32(g, y + 1u64, 0u64)
+        let bc = row_value_f32(g, y + 1u64, 1u64)
+        [
+            interpolate_f32(g, tm, tc), tm, tc,
+            interpolate_f32(g, mm, mc), mm, mc,
+            interpolate_f32(g, bm, bc), bm, bc,
+        ]
+    } else if edges && x == cols - 1u64 {
+        let tm = row_value_f32(g, y - 1u64, cols - 2u64)
+        let tc = row_value_f32(g, y - 1u64, cols - 1u64)
+        let mm = row_value_f32(g, y, cols - 2u64)
+        let mc = row_value_f32(g, y, cols - 1u64)
+        let bm = row_value_f32(g, y + 1u64, cols - 2u64)
+        let bc = row_value_f32(g, y + 1u64, cols - 1u64)
+        [
+            tm, tc, interpolate_f32(g, tc, tm),
+            mm, mc, interpolate_f32(g, mc, mm),
+            bm, bc, interpolate_f32(g, bc, bm),
+        ]
+    } else {
+        [
+            row_value_f32(g, y - 1u64, jmin), row_value_f32(g, y - 1u64, x), row_value_f32(g, y - 1u64, jmax),
+            row_value_f32(g, y, jmin), row_value_f32(g, y, x), row_value_f32(g, y, jmax),
+            row_value_f32(g, y + 1u64, jmin), row_value_f32(g, y + 1u64, x), row_value_f32(g, y + 1u64, jmax),
+        ]
+    }
+}
+
+priv fn clean_cell_f32(v: f32, c: f32) -> f32 {
+    if std.f32.is_nan(v) { c } else { v }
+}
+
+priv fn eval_checked_aspect_f32(
+    g: DemGrid,
+    op: AspectOptions,
+    w: [f32; 9],
+    edges: bool,
+    dst_nd: f64,
+) -> f64 {
+    let c = w[4]
+    if std.f32.is_nan(c) { return dst_nd }
+    if !edges {
+        let k: u64 = 0
+        while k < 9u64 {
+            if std.f32.is_nan(w[k]) { return dst_nd }
+            k += 1
+        }
+    }
+    let win: [f32; 9] = [
+        clean_cell_f32(w[0], c), clean_cell_f32(w[1], c), clean_cell_f32(w[2], c),
+        clean_cell_f32(w[3], c), c, clean_cell_f32(w[5], c),
+        clean_cell_f32(w[6], c), clean_cell_f32(w[7], c), clean_cell_f32(w[8], c),
+    ]
+    let value = eval_aspect_f32(win, op, dst_nd)
+    if !std.f64.is_finite(value) { dst_nd } else { value }
+}
+
+priv fn eval_tri(w: [f64; 9], alg: TriAlg) -> f64 {
+    let c = w[4]
+    match alg {
+        .Wilson => {
+            let s = (w[0] - c).abs() + (w[1] - c).abs() + (w[2] - c).abs() + (w[3] - c).abs()
+                + (w[5] - c).abs() + (w[6] - c).abs() + (w[7] - c).abs() + (w[8] - c).abs()
+            s * 0.125
+        }
+        .Riley => {
+            let sum = 0.0
+            let k: u64 = 0
+            while k < 9u64 {
+                if k != 4u64 {
+                    let d = w[k] - c
+                    sum += d * d
+                }
+                k += 1
+            }
+            sum.sqrt()
+        }
+    }
+}
+
+priv fn eval_roughness(w: [f64; 9]) -> f64 {
+    let lo = w[0]
+    let hi = w[0]
+    let k: u64 = 1
+    while k < 9u64 {
+        let v = w[k]
+        if v > hi { hi = v }
+        if v < lo { lo = v }
+        k += 1
+    }
+    hi - lo
+}
+
+priv fn eval_window(g: DemGrid, op: WindowOp, w: [f64; 9], dst_nd: f64) -> f64 {
+    match op {
+        .Hillshade(o) => eval_hillshade(g, w, o),
+        .Slope(o) => eval_slope(g, w, o),
+        .Aspect(o) => eval_aspect(w, o, dst_nd),
+        .Tri(o) => eval_tri(w, o.alg),
+        .Roughness => eval_roughness(w),
+    }
+}
+
+/// Terrio's `INTERPOL()`: `2a - b`, kept away from the nodata sentinel. Non-finite values mark
+/// an invalid interpolated cell (which `compute_edges` replaces with the window centre).
+priv fn interpolate(g: DemGrid, a: f64, b: f64) -> f64 {
+    if !is_valid(a, g.nodata) || !is_valid(b, g.nodata) { return std.f64.NAN }
+    let v = 2.0 * a - b
+    if g.nodata is .Some(nd) && v == nd {
+        if nd != 0.0 { return nd * (1.0 + 3.0 * std.f64.EPSILON) }
+    }
+    if !std.f64.is_finite(v) { return std.f64.NAN }
+    v
+}
+
+priv fn clean_cell(g: DemGrid, v: f64, c: f64) -> f64 {
+    if is_valid(v, g.nodata) { v } else { c }
+}
+
+/// Evaluate one 3x3 window with terrio/GDAL nodata rules. `w` may contain invalid values when
+/// `edges` is true (they are replaced by the centre); when `edges` is false any invalid cell in
+/// the window makes the result nodata.
+priv fn eval_checked(g: DemGrid, op: WindowOp, w: [f64; 9], edges: bool, dst_nd: f64) -> f64 {
+    let c = w[4]
+    if !is_valid(c, g.nodata) { return dst_nd }
+    if !edges {
+        let k: u64 = 0
+        while k < 9u64 {
+            if !is_valid(w[k], g.nodata) { return dst_nd }
+            k += 1
+        }
+    }
+    let win: [f64; 9] = [
+        clean_cell(g, w[0], c), clean_cell(g, w[1], c), clean_cell(g, w[2], c),
+        clean_cell(g, w[3], c), c, clean_cell(g, w[5], c),
+        clean_cell(g, w[6], c), clean_cell(g, w[7], c), clean_cell(g, w[8], c),
+    ]
+    let value = eval_window(g, op, win, dst_nd)
+    if !std.f64.is_finite(value) { dst_nd } else { value }
+}
+
+priv fn row_value(g: DemGrid, y: u64, x: u64) -> f64 {
+    g.values[g.cols * y + x]
+}
+
+priv fn min_u64(a: u64, b: u64) -> u64 {
+    if a < b { a } else { b }
+}
+
+/// Build the 3x3 window centred at `(x, y)`. Border windows linearly extrapolate the missing
+/// row/column as GDAL does; corners repeat the edge column rather than extrapolating diagonally.
+priv fn build_window(g: DemGrid, x: u64, y: u64, edges: bool) -> [f64; 9] {
+    let cols = g.cols
+    let rows = g.rows
+    let jmin = if x > 0u64 { x - 1u64 } else { 0u64 }
+    let jmax = min_u64(x + 1u64, cols - 1u64)
+    if y == 0u64 {
+        let r0m = row_value(g, 0u64, jmin)
+        let r0c = row_value(g, 0u64, x)
+        let r0p = row_value(g, 0u64, jmax)
+        let r1m = row_value(g, 1u64, jmin)
+        let r1c = row_value(g, 1u64, x)
+        let r1p = row_value(g, 1u64, jmax)
+        [
+            interpolate(g, r0m, r1m), interpolate(g, r0c, r1c), interpolate(g, r0p, r1p),
+            r0m, r0c, r0p,
+            r1m, r1c, r1p,
+        ]
+    } else if y == rows - 1u64 {
+        let im = row_value(g, rows - 2u64, jmin)
+        let ic = row_value(g, rows - 2u64, x)
+        let ip = row_value(g, rows - 2u64, jmax)
+        let lm = row_value(g, rows - 1u64, jmin)
+        let lc = row_value(g, rows - 1u64, x)
+        let lp = row_value(g, rows - 1u64, jmax)
+        [
+            im, ic, ip,
+            lm, lc, lp,
+            interpolate(g, lm, im), interpolate(g, lc, ic), interpolate(g, lp, ip),
+        ]
+    } else if edges && x == 0u64 {
+        let tm = row_value(g, y - 1u64, 0u64)
+        let tc = row_value(g, y - 1u64, 1u64)
+        let mm = row_value(g, y, 0u64)
+        let mc = row_value(g, y, 1u64)
+        let bm = row_value(g, y + 1u64, 0u64)
+        let bc = row_value(g, y + 1u64, 1u64)
+        [
+            interpolate(g, tm, tc), tm, tc,
+            interpolate(g, mm, mc), mm, mc,
+            interpolate(g, bm, bc), bm, bc,
+        ]
+    } else if edges && x == cols - 1u64 {
+        let tm = row_value(g, y - 1u64, cols - 2u64)
+        let tc = row_value(g, y - 1u64, cols - 1u64)
+        let mm = row_value(g, y, cols - 2u64)
+        let mc = row_value(g, y, cols - 1u64)
+        let bm = row_value(g, y + 1u64, cols - 2u64)
+        let bc = row_value(g, y + 1u64, cols - 1u64)
+        [
+            tm, tc, interpolate(g, tc, tm),
+            mm, mc, interpolate(g, mc, mm),
+            bm, bc, interpolate(g, bc, bm),
+        ]
+    } else {
+        [
+            row_value(g, y - 1u64, jmin), row_value(g, y - 1u64, x), row_value(g, y - 1u64, jmax),
+            row_value(g, y, jmin), row_value(g, y, x), row_value(g, y, jmax),
+            row_value(g, y + 1u64, jmin), row_value(g, y + 1u64, x), row_value(g, y + 1u64, jmax),
+        ]
+    }
+}
+
+/// Run a 3x3 operation over the grid, preserving dimensions, spacing and nodata.
+priv fn run_3x3(g: DemGrid, op: WindowOp, edges: bool, dst_nd: f64) -> DemGrid {
+    let cols = g.cols
+    let rows = g.rows
+    let out: Vec<f64> = Vec.with_capacity<f64>(cols * rows)
+    let y: u64 = 0
+    while y < rows {
+        let x: u64 = 0
+        while x < cols {
+            let border = x == 0u64 || y == 0u64 || x + 1u64 == cols || y + 1u64 == rows
+            let value = if border && !edges {
+                dst_nd
+            } else {
+                let w = build_window(g, x, y, edges)
+                eval_checked(g, op, w, edges, dst_nd)
+            }
+            out.push(value)
+            x += 1
+        }
+        y += 1
+    }
+    DemGrid {
+        cols: g.cols,
+        rows: g.rows,
+        cell_x: g.cell_x,
+        cell_y: g.cell_y,
+        values: out,
+        nodata: g.nodata,
+    }
+}
+
+/// Shaded relief, rounded to the 0–255 byte scale of `gdaldem hillshade`.
+pub fn hillshade(g: DemGrid, o: HillshadeOptions) -> DemGrid fails { TerrainError } {
+    validate_grid(g)?
+    check_hillshade(o)?
+    let dst_nd = output_nodata(g)
+    run_3x3(g, .Hillshade(o), o.compute_edges, dst_nd)
+}
+
+/// Slope in degrees, or percent with `o.percent`.
+pub fn slope(g: DemGrid, o: SlopeOptions) -> DemGrid fails { TerrainError } {
+    validate_grid(g)?
+    check_slope(o)?
+    let dst_nd = output_nodata(g)
+    run_3x3(g, .Slope(o), o.compute_edges, dst_nd)
+}
+
+/// Aspect as an azimuth clockwise from north, or a trigonometric angle with `o.trigonometric`.
+pub fn aspect(g: DemGrid, o: AspectOptions) -> DemGrid fails { TerrainError } {
+    validate_grid(g)?
+    let dst_nd = output_nodata(g)
+    run_3x3(g, .Aspect(o), o.compute_edges, dst_nd)
+}
+
+/// Terrio-compatible aspect with Float32-source gradient arithmetic.
+///
+/// Source samples are rounded to `f32`, Horn/Zevenbergen–Thorne window sums are accumulated in
+/// `f32`, and the angle is computed in `f64`, divided by `D2R`, cast to `f32`, and converted by
+/// `aspect_of` in `f32` exactly as `terrio::ops::dem::aspect` does. Values are returned in the
+/// `DemGrid`'s `f64` buffer. Nodata, `compute_edges`, `zero_for_flat` and `trigonometric`
+/// semantics match [`aspect`]; this is the variant to use for parity with terrio/GDAL Float32
+/// rasters (including the geographic `stone_mountain` fixture).
+pub fn aspect_f32(g: DemGrid, o: AspectOptions) -> DemGrid fails { TerrainError } {
+    validate_grid(g)?
+    let dst_nd = output_nodata(g)
+    let cols = g.cols
+    let rows = g.rows
+    let out: Vec<f64> = Vec.with_capacity<f64>(cols * rows)
+    let y: u64 = 0
+    while y < rows {
+        let x: u64 = 0
+        while x < cols {
+            let border = x == 0u64 || y == 0u64 || x + 1u64 == cols || y + 1u64 == rows
+            let value = if border && !o.compute_edges {
+                dst_nd
+            } else {
+                let w = build_window_f32(g, x, y, o.compute_edges)
+                eval_checked_aspect_f32(g, o, w, o.compute_edges, dst_nd)
+            }
+            out.push(value)
+            x += 1
+        }
+        y += 1
+    }
+    DemGrid {
+        cols: g.cols,
+        rows: g.rows,
+        cell_x: g.cell_x,
+        cell_y: g.cell_y,
+        values: out,
+        nodata: g.nodata,
+    }
+}
+
+/// Terrain Ruggedness Index (Riley or Wilson) in elevation units.
+pub fn tri(g: DemGrid, o: TriOptions) -> DemGrid fails { TerrainError } {
+    validate_grid(g)?
+    let dst_nd = output_nodata(g)
+    run_3x3(g, .Tri(o), o.compute_edges, dst_nd)
+}
+
+/// Topographic Position Index: centre elevation minus the mean of the other cells in a square
+/// window of half-width `radius` cells (radius 1 is terrio/GDAL's 3x3 window). Cells within
+/// `radius` of the frame edge, and windows containing nodata, give nodata as without
+/// `compute_edges`. With radius 1 this matches `terrio dem TPI` and `gdaldem TPI` cell for cell.
+pub fn tpi(g: DemGrid, radius: u64) -> DemGrid fails { TerrainError } {
+    validate_grid(g)?
+    if radius == 0u64 { fail TerrainError.BadOptions }
+    let cols = g.cols
+    let rows = g.rows
+    let dst_nd = output_nodata(g)
+    let out: Vec<f64> = Vec.with_capacity<f64>(cols * rows)
+    let y: u64 = 0
+    while y < rows {
+        let x: u64 = 0
+        while x < cols {
+            let border = x < radius || y < radius
+                || (cols - 1u64 - x) < radius || (rows - 1u64 - y) < radius
+            let value = if border {
+                dst_nd
+            } else {
+                let c = row_value(g, y, x)
+                if !is_valid(c, g.nodata) {
+                    dst_nd
+                } else {
+                    let sum = 0.0
+                    let count = 0u64
+                    let bad = false
+                    let yy_start = y - radius
+                    let yy_end = y + radius
+                    let xx_start = x - radius
+                    let xx_end = x + radius
+                    let yy = yy_start
+                    while yy <= yy_end {
+                        let xx = xx_start
+                        while xx <= xx_end {
+                            if xx != x || yy != y {
+                                let v = row_value(g, yy, xx)
+                                if !is_valid(v, g.nodata) {
+                                    bad = true
+                                } else {
+                                    sum += v
+                                    count += 1u64
+                                }
+                            }
+                            xx += 1u64
+                        }
+                        yy += 1u64
+                    }
+                    if bad || count == 0u64 {
+                        dst_nd
+                    } else {
+                        let val = c - sum / count.to_f64()
+                        if std.f64.is_finite(val) { val } else { dst_nd }
+                    }
+                }
+            }
+            out.push(value)
+            x += 1u64
+        }
+        y += 1u64
+    }
+    DemGrid {
+        cols: g.cols,
+        rows: g.rows,
+        cell_x: g.cell_x,
+        cell_y: g.cell_y,
+        values: out,
+        nodata: g.nodata,
+    }
+}
+
+/// Roughness: the largest elevation difference within the 3x3 window (default edges: border and
+/// nodata-adjacent cells are nodata).
+pub fn roughness(g: DemGrid) -> DemGrid fails { TerrainError } {
+    validate_grid(g)?
+    let dst_nd = output_nodata(g)
+    run_3x3(g, .Roughness, false, dst_nd)
+}

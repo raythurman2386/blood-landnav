@@ -1,0 +1,297 @@
+terrio version: terrio 0.15.0
+terrio path: /home/raymondthurman/.local/bin/terrio
+fixtures dir: /mnt/development/blood-landnav/tools/terrio-parity
+
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/rapa_nui_64x64_int16.tif
+[ok: size=[64, 64] data_type=Int16 nodata=None epsg=4326]
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/stone_mountain_64x64_float32.tif
+[ok: size=[64, 64] data_type=Float32 nodata=-999999.0 epsg=4326]
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/synthetic_nodata_32x32_int16.tif
+[ok: size=[32, 32] data_type=Int16 nodata=-32768.0 epsg=4326]
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/synthetic_ridge_valley_48x48_float32.tif
+[ok: size=[48, 48] data_type=Float32 nodata=-999999.0 epsg=4326]
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/utm_obstacle_32x32_int16.tif
+[ok: size=[32, 32] data_type=Int16 nodata=None epsg=32617]
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/utm_flat_16x16_int16.tif
+[ok: size=[16, 16] data_type=Int16 nodata=None epsg=32617]
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/utm_valley_32x32_int16.tif
+[ok: size=[32, 32] data_type=Int16 nodata=None epsg=32617]
+[exit 0]
+### case: rapa_nui_64x64_int16__hillshade
+$ /home/raymondthurman/.local/bin/terrio dem hillshade /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/rapa_nui_64x64_int16.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/rapa_nui_64x64_int16__hillshade.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/rapa_nui_64x64_int16__hillshade.tif
+[ok: size=[64, 64] data_type=Byte nodata=0.0 epsg=4326]
+[exit 0]
+### case: rapa_nui_64x64_int16__slope
+$ /home/raymondthurman/.local/bin/terrio dem slope /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/rapa_nui_64x64_int16.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/rapa_nui_64x64_int16__slope.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/rapa_nui_64x64_int16__slope.tif
+[ok: size=[64, 64] data_type=Float32 nodata=-9999.0 epsg=4326]
+[exit 0]
+### case: rapa_nui_64x64_int16__aspect
+$ /home/raymondthurman/.local/bin/terrio dem aspect /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/rapa_nui_64x64_int16.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/rapa_nui_64x64_int16__aspect.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/rapa_nui_64x64_int16__aspect.tif
+[ok: size=[64, 64] data_type=Float32 nodata=-9999.0 epsg=4326]
+[exit 0]
+### case: rapa_nui_64x64_int16__tri
+$ /home/raymondthurman/.local/bin/terrio dem TRI /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/rapa_nui_64x64_int16.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/rapa_nui_64x64_int16__tri.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/rapa_nui_64x64_int16__tri.tif
+[ok: size=[64, 64] data_type=Float32 nodata=-9999.0 epsg=4326]
+[exit 0]
+### case: rapa_nui_64x64_int16__tpi
+$ /home/raymondthurman/.local/bin/terrio dem TPI /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/rapa_nui_64x64_int16.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/rapa_nui_64x64_int16__tpi.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/rapa_nui_64x64_int16__tpi.tif
+[ok: size=[64, 64] data_type=Float32 nodata=-9999.0 epsg=4326]
+[exit 0]
+### case: rapa_nui_64x64_int16__roughness
+$ /home/raymondthurman/.local/bin/terrio dem roughness /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/rapa_nui_64x64_int16.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/rapa_nui_64x64_int16__roughness.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/rapa_nui_64x64_int16__roughness.tif
+[ok: size=[64, 64] data_type=Float32 nodata=-9999.0 epsg=4326]
+[exit 0]
+### case: stone_mountain_64x64_float32__hillshade
+$ /home/raymondthurman/.local/bin/terrio dem hillshade /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/stone_mountain_64x64_float32.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/stone_mountain_64x64_float32__hillshade.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/stone_mountain_64x64_float32__hillshade.tif
+[ok: size=[64, 64] data_type=Byte nodata=0.0 epsg=4326]
+[exit 0]
+### case: stone_mountain_64x64_float32__slope
+$ /home/raymondthurman/.local/bin/terrio dem slope /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/stone_mountain_64x64_float32.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/stone_mountain_64x64_float32__slope.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/stone_mountain_64x64_float32__slope.tif
+[ok: size=[64, 64] data_type=Float32 nodata=-9999.0 epsg=4326]
+[exit 0]
+### case: stone_mountain_64x64_float32__aspect
+$ /home/raymondthurman/.local/bin/terrio dem aspect /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/stone_mountain_64x64_float32.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/stone_mountain_64x64_float32__aspect.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/stone_mountain_64x64_float32__aspect.tif
+[ok: size=[64, 64] data_type=Float32 nodata=-9999.0 epsg=4326]
+[exit 0]
+### case: stone_mountain_64x64_float32__tri
+$ /home/raymondthurman/.local/bin/terrio dem TRI /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/stone_mountain_64x64_float32.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/stone_mountain_64x64_float32__tri.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/stone_mountain_64x64_float32__tri.tif
+[ok: size=[64, 64] data_type=Float32 nodata=-9999.0 epsg=4326]
+[exit 0]
+### case: stone_mountain_64x64_float32__tpi
+$ /home/raymondthurman/.local/bin/terrio dem TPI /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/stone_mountain_64x64_float32.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/stone_mountain_64x64_float32__tpi.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/stone_mountain_64x64_float32__tpi.tif
+[ok: size=[64, 64] data_type=Float32 nodata=-9999.0 epsg=4326]
+[exit 0]
+### case: stone_mountain_64x64_float32__roughness
+$ /home/raymondthurman/.local/bin/terrio dem roughness /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/stone_mountain_64x64_float32.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/stone_mountain_64x64_float32__roughness.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/stone_mountain_64x64_float32__roughness.tif
+[ok: size=[64, 64] data_type=Float32 nodata=-9999.0 epsg=4326]
+[exit 0]
+### case: synthetic_nodata_32x32_int16__hillshade
+$ /home/raymondthurman/.local/bin/terrio dem hillshade /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/synthetic_nodata_32x32_int16.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_nodata_32x32_int16__hillshade.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_nodata_32x32_int16__hillshade.tif
+[ok: size=[32, 32] data_type=Byte nodata=0.0 epsg=4326]
+[exit 0]
+### case: synthetic_nodata_32x32_int16__slope
+$ /home/raymondthurman/.local/bin/terrio dem slope /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/synthetic_nodata_32x32_int16.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_nodata_32x32_int16__slope.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_nodata_32x32_int16__slope.tif
+[ok: size=[32, 32] data_type=Float32 nodata=-9999.0 epsg=4326]
+[exit 0]
+### case: synthetic_nodata_32x32_int16__aspect
+$ /home/raymondthurman/.local/bin/terrio dem aspect /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/synthetic_nodata_32x32_int16.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_nodata_32x32_int16__aspect.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_nodata_32x32_int16__aspect.tif
+[ok: size=[32, 32] data_type=Float32 nodata=-9999.0 epsg=4326]
+[exit 0]
+### case: synthetic_nodata_32x32_int16__tri
+$ /home/raymondthurman/.local/bin/terrio dem TRI /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/synthetic_nodata_32x32_int16.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_nodata_32x32_int16__tri.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_nodata_32x32_int16__tri.tif
+[ok: size=[32, 32] data_type=Float32 nodata=-9999.0 epsg=4326]
+[exit 0]
+### case: synthetic_nodata_32x32_int16__tpi
+$ /home/raymondthurman/.local/bin/terrio dem TPI /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/synthetic_nodata_32x32_int16.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_nodata_32x32_int16__tpi.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_nodata_32x32_int16__tpi.tif
+[ok: size=[32, 32] data_type=Float32 nodata=-9999.0 epsg=4326]
+[exit 0]
+### case: synthetic_nodata_32x32_int16__roughness
+$ /home/raymondthurman/.local/bin/terrio dem roughness /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/synthetic_nodata_32x32_int16.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_nodata_32x32_int16__roughness.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_nodata_32x32_int16__roughness.tif
+[ok: size=[32, 32] data_type=Float32 nodata=-9999.0 epsg=4326]
+[exit 0]
+### case: synthetic_ridge_valley_48x48_float32__hillshade
+$ /home/raymondthurman/.local/bin/terrio dem hillshade /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/synthetic_ridge_valley_48x48_float32.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_ridge_valley_48x48_float32__hillshade.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_ridge_valley_48x48_float32__hillshade.tif
+[ok: size=[48, 48] data_type=Byte nodata=0.0 epsg=4326]
+[exit 0]
+### case: synthetic_ridge_valley_48x48_float32__slope
+$ /home/raymondthurman/.local/bin/terrio dem slope /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/synthetic_ridge_valley_48x48_float32.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_ridge_valley_48x48_float32__slope.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_ridge_valley_48x48_float32__slope.tif
+[ok: size=[48, 48] data_type=Float32 nodata=-9999.0 epsg=4326]
+[exit 0]
+### case: synthetic_ridge_valley_48x48_float32__aspect
+$ /home/raymondthurman/.local/bin/terrio dem aspect /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/synthetic_ridge_valley_48x48_float32.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_ridge_valley_48x48_float32__aspect.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_ridge_valley_48x48_float32__aspect.tif
+[ok: size=[48, 48] data_type=Float32 nodata=-9999.0 epsg=4326]
+[exit 0]
+### case: synthetic_ridge_valley_48x48_float32__tri
+$ /home/raymondthurman/.local/bin/terrio dem TRI /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/synthetic_ridge_valley_48x48_float32.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_ridge_valley_48x48_float32__tri.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_ridge_valley_48x48_float32__tri.tif
+[ok: size=[48, 48] data_type=Float32 nodata=-9999.0 epsg=4326]
+[exit 0]
+### case: synthetic_ridge_valley_48x48_float32__tpi
+$ /home/raymondthurman/.local/bin/terrio dem TPI /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/synthetic_ridge_valley_48x48_float32.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_ridge_valley_48x48_float32__tpi.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_ridge_valley_48x48_float32__tpi.tif
+[ok: size=[48, 48] data_type=Float32 nodata=-9999.0 epsg=4326]
+[exit 0]
+### case: synthetic_ridge_valley_48x48_float32__roughness
+$ /home/raymondthurman/.local/bin/terrio dem roughness /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/synthetic_ridge_valley_48x48_float32.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_ridge_valley_48x48_float32__roughness.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_ridge_valley_48x48_float32__roughness.tif
+[ok: size=[48, 48] data_type=Float32 nodata=-9999.0 epsg=4326]
+[exit 0]
+### case: synthetic_nodata_32x32_int16__hillshade_compute_edges
+$ /home/raymondthurman/.local/bin/terrio dem hillshade --compute-edges /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/synthetic_nodata_32x32_int16.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_nodata_32x32_int16__hillshade_compute_edges.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_nodata_32x32_int16__hillshade_compute_edges.tif
+[ok: size=[32, 32] data_type=Byte nodata=0.0 epsg=4326]
+[exit 0]
+### case: synthetic_nodata_32x32_int16__slope_compute_edges
+$ /home/raymondthurman/.local/bin/terrio dem slope --compute-edges /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/synthetic_nodata_32x32_int16.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_nodata_32x32_int16__slope_compute_edges.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_nodata_32x32_int16__slope_compute_edges.tif
+[ok: size=[32, 32] data_type=Float32 nodata=-9999.0 epsg=4326]
+[exit 0]
+### case: synthetic_ridge_valley_48x48_float32__hillshade_az270_alt30
+$ /home/raymondthurman/.local/bin/terrio dem hillshade --az 270 --alt 30 /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/synthetic_ridge_valley_48x48_float32.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_ridge_valley_48x48_float32__hillshade_az270_alt30.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_ridge_valley_48x48_float32__hillshade_az270_alt30.tif
+[ok: size=[48, 48] data_type=Byte nodata=0.0 epsg=4326]
+[exit 0]
+### case: synthetic_ridge_valley_48x48_float32__slope_percent
+$ /home/raymondthurman/.local/bin/terrio dem slope -p /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/synthetic_ridge_valley_48x48_float32.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_ridge_valley_48x48_float32__slope_percent.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_ridge_valley_48x48_float32__slope_percent.tif
+[ok: size=[48, 48] data_type=Float32 nodata=-9999.0 epsg=4326]
+[exit 0]
+### case: synthetic_ridge_valley_48x48_float32__aspect_zero_for_flat
+$ /home/raymondthurman/.local/bin/terrio dem aspect --zero-for-flat /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/synthetic_ridge_valley_48x48_float32.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_ridge_valley_48x48_float32__aspect_zero_for_flat.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_ridge_valley_48x48_float32__aspect_zero_for_flat.tif
+[ok: size=[48, 48] data_type=Float32 nodata=None epsg=4326]
+[exit 0]
+### case: synthetic_ridge_valley_48x48_float32__aspect_trigonometric
+$ /home/raymondthurman/.local/bin/terrio dem aspect --trigonometric /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/synthetic_ridge_valley_48x48_float32.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_ridge_valley_48x48_float32__aspect_trigonometric.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_ridge_valley_48x48_float32__aspect_trigonometric.tif
+[ok: size=[48, 48] data_type=Float32 nodata=-9999.0 epsg=4326]
+[exit 0]
+### case: synthetic_ridge_valley_48x48_float32__tri_wilson
+$ /home/raymondthurman/.local/bin/terrio dem TRI --alg Wilson /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/synthetic_ridge_valley_48x48_float32.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_ridge_valley_48x48_float32__tri_wilson.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/synthetic_ridge_valley_48x48_float32__tri_wilson.tif
+[ok: size=[48, 48] data_type=Float32 nodata=-9999.0 epsg=4326]
+[exit 0]
+### case: utm_flat_16x16_int16__aspect
+$ /home/raymondthurman/.local/bin/terrio dem aspect /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/utm_flat_16x16_int16.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/utm_flat_16x16_int16__aspect.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/utm_flat_16x16_int16__aspect.tif
+[ok: size=[16, 16] data_type=Float32 nodata=-9999.0 epsg=32617]
+[exit 0]
+### case: utm_flat_16x16_int16__aspect_zero_for_flat
+$ /home/raymondthurman/.local/bin/terrio dem aspect --zero-for-flat /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/utm_flat_16x16_int16.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/utm_flat_16x16_int16__aspect_zero_for_flat.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/utm_flat_16x16_int16__aspect_zero_for_flat.tif
+[ok: size=[16, 16] data_type=Float32 nodata=None epsg=32617]
+[exit 0]
+### case: utm_flat_16x16_int16__slope
+$ /home/raymondthurman/.local/bin/terrio dem slope /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/utm_flat_16x16_int16.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/utm_flat_16x16_int16__slope.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/utm_flat_16x16_int16__slope.tif
+[ok: size=[16, 16] data_type=Float32 nodata=-9999.0 epsg=32617]
+[exit 0]
+### case: utm_flat_16x16_int16__hillshade
+$ /home/raymondthurman/.local/bin/terrio dem hillshade /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/utm_flat_16x16_int16.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/utm_flat_16x16_int16__hillshade.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/utm_flat_16x16_int16__hillshade.tif
+[ok: size=[16, 16] data_type=Byte nodata=0.0 epsg=32617]
+[exit 0]
+### case: utm_flat_16x16_int16__viewshed_normal
+$ /home/raymondthurman/.local/bin/terrio viewshed --ox 500075 --oy 4000085 --oz 2 --tz 0 --md 0 --om NORMAL /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/utm_flat_16x16_int16.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/utm_flat_16x16_int16__viewshed_normal.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/utm_flat_16x16_int16__viewshed_normal.tif
+[ok: size=[16, 16] data_type=Byte nodata=None epsg=32617]
+[exit 0]
+### case: utm_obstacle_32x32_int16__hillshade
+$ /home/raymondthurman/.local/bin/terrio dem hillshade /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/utm_obstacle_32x32_int16.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/utm_obstacle_32x32_int16__hillshade.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/utm_obstacle_32x32_int16__hillshade.tif
+[ok: size=[32, 32] data_type=Byte nodata=0.0 epsg=32617]
+[exit 0]
+### case: utm_obstacle_32x32_int16__slope
+$ /home/raymondthurman/.local/bin/terrio dem slope /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/utm_obstacle_32x32_int16.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/utm_obstacle_32x32_int16__slope.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/utm_obstacle_32x32_int16__slope.tif
+[ok: size=[32, 32] data_type=Float32 nodata=-9999.0 epsg=32617]
+[exit 0]
+### case: utm_obstacle_32x32_int16__aspect
+$ /home/raymondthurman/.local/bin/terrio dem aspect /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/utm_obstacle_32x32_int16.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/utm_obstacle_32x32_int16__aspect.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/utm_obstacle_32x32_int16__aspect.tif
+[ok: size=[32, 32] data_type=Float32 nodata=-9999.0 epsg=32617]
+[exit 0]
+### case: utm_obstacle_32x32_int16__viewshed_normal
+$ /home/raymondthurman/.local/bin/terrio viewshed --ox 500045 --oy 4000155 --oz 2 --tz 0 --md 0 --om NORMAL /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/utm_obstacle_32x32_int16.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/utm_obstacle_32x32_int16__viewshed_normal.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/utm_obstacle_32x32_int16__viewshed_normal.tif
+[ok: size=[32, 32] data_type=Byte nodata=None epsg=32617]
+[exit 0]
+### case: utm_obstacle_32x32_int16__viewshed_normal_md120
+$ /home/raymondthurman/.local/bin/terrio viewshed --ox 500045 --oy 4000155 --oz 2 --tz 0 --md 120 --om NORMAL --ov 0 /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/utm_obstacle_32x32_int16.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/utm_obstacle_32x32_int16__viewshed_normal_md120.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/utm_obstacle_32x32_int16__viewshed_normal_md120.tif
+[ok: size=[17, 25] data_type=Byte nodata=None epsg=32617]
+[exit 0]
+### case: utm_valley_32x32_int16__hillshade
+$ /home/raymondthurman/.local/bin/terrio dem hillshade /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/utm_valley_32x32_int16.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/utm_valley_32x32_int16__hillshade.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/utm_valley_32x32_int16__hillshade.tif
+[ok: size=[32, 32] data_type=Byte nodata=0.0 epsg=32617]
+[exit 0]
+### case: utm_valley_32x32_int16__slope
+$ /home/raymondthurman/.local/bin/terrio dem slope /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/utm_valley_32x32_int16.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/utm_valley_32x32_int16__slope.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/utm_valley_32x32_int16__slope.tif
+[ok: size=[32, 32] data_type=Float32 nodata=-9999.0 epsg=32617]
+[exit 0]
+### case: utm_valley_32x32_int16__aspect
+$ /home/raymondthurman/.local/bin/terrio dem aspect /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/utm_valley_32x32_int16.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/utm_valley_32x32_int16__aspect.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/utm_valley_32x32_int16__aspect.tif
+[ok: size=[32, 32] data_type=Float32 nodata=-9999.0 epsg=32617]
+[exit 0]
+### case: utm_valley_32x32_int16__viewshed_normal
+$ /home/raymondthurman/.local/bin/terrio viewshed --ox 500085 --oy 4000155 --oz 2 --tz 0 --md 0 --om NORMAL /mnt/development/blood-landnav/tools/terrio-parity/fixtures/inputs/utm_valley_32x32_int16.tif /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/utm_valley_32x32_int16__viewshed_normal.tif
+[exit 0]
+$ /home/raymondthurman/.local/bin/terrio info --json /mnt/development/blood-landnav/tools/terrio-parity/fixtures/expected/utm_valley_32x32_int16__viewshed_normal.tif
+[ok: size=[32, 32] data_type=Byte nodata=None epsg=32617]
+[exit 0]
+
+inputs: 7  cases: 45

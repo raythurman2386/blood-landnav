@@ -1,0 +1,93 @@
+# AGENTS.md — Blood LandNav Field Kit
+
+Workspace project (`workspace.blood`) with a pure-Blood geospatial kernel, native CLI host,
+C-ABI WASM adapters, parity fixtures, and an offline browser demo.
+
+## First rules
+
+- Preserve the capability boundary:
+  - `landnav-geo` (root), `packages/landnav-raster`, `packages/landnav-terrain`,
+    `packages/landnav-viewshed`: `caps: []`, no FFI, no runtime deps; `verify` is test-only.
+  - `packages/landnav-kit`: native host with `[.Fs, .Stdio, .Env]`; keep parsing/conversion
+    helpers pure and tested.
+  - `packages/landnav-kit-wasm` and `wasm/`: only packages with `ffi: Ffi { symbols: ... }`.
+- Do not edit `landnav-maps` from this repo. Viewer integration is plan-only in
+  `docs/INTEGRATION_PLAN.md` until reviewed.
+- No commit/tag/publish without review.
+- Keep terrio parity fixtures static and reproducible; do not weaken tolerances to hide diffs.
+
+## Blood environment
+
+```sh
+export PATH=/tmp/opencode/blood-toolchain:/tmp/opencode/clang-root/bin:$PATH
+export LD_LIBRARY_PATH=/tmp/opencode/clang-root/usr/lib64
+export BLOOD_CC=/tmp/opencode/clang-root/bin/clang
+export HOME=/tmp/opencode/blood-home
+```
+
+`HOME` is overridden for Blood commands; use absolute paths and do not rely on `~` there.
+Blood 0.0.19 source/docs: `/tmp/opencode/blood-src` (`docs/guide/`, `blood guide`).
+
+## Checks (workspace root)
+
+```sh
+blood pkg fetch
+blood check
+blood test .          # 86 tests across all members (some cached)
+blood lint landnav-geo
+blood lint landnav-geo.wasm
+blood lint landnav-raster
+blood lint landnav-terrain
+blood lint landnav-viewshed
+blood lint landnav_kit
+blood lint landnav-kit-wasm
+```
+
+Builds:
+
+```sh
+blood build landnav_kit.main -o /tmp/opencode/bin/landnav-kit
+blood build wasm --target wasm32-unknown-unknown --emit cdylib -o landnav_geo.wasm
+blood build packages/landnav-kit-wasm --target wasm32-unknown-unknown --emit cdylib \
+  -o demo/landnav_kit.wasm
+sh tools/verify_all.sh   # full local validation chain
+```
+
+## Package notes
+
+- **`landnav-geo`** (root): public API in `docs/GEODETIC.md`, tests in
+  `landnav_geo_tests.blood`, `property_tests.blood`, `parity_tests.blood`; parity harness in
+  `parity/`, benchmark in `bench/`. `wasm/` is the geo C-ABI adapter.
+- **`packages/landnav-raster`**: `landnav_raster.blood` (types), `tiff_parse.blood`,
+  `tiff_write.blood`, tests/property tests. Classic single-band TIFF only.
+- **`packages/landnav-terrain`**: `types.blood` shared `DemGrid`/`TerrainError`; `dem.blood`
+  operations. Do not break existing option/API names.
+- **`packages/landnav-viewshed`**: own `DemGrid` contract; `viewshed.blood` + tests/parity.
+  Observer coordinates are top-left-relative projected metres (north-positive `y`).
+- **`packages/landnav-kit`**: `args.blood`, `transform.blood`, `report.blood`, `main.blood`,
+  `kit_tests.blood`. CLI host only. `viewshed --md` crop and geographic scale derivation live in
+  `transform.blood` and must match terrio fixtures.
+- **`packages/landnav-kit-wasm`**: `exports.blood` (`lk_*` exports), `landnav_kit_wasm_tests.blood`.
+  Keep WASM output GeoTIFF uncompressed so the browser demo can decode it without inflate.
+- **`demo/`**: zero-build static page + `landnav_kit.js` glue + `landnav_kit.wasm` + samples;
+  run `node demo/smoke.js` (add `--strict` to fail on compare mismatches).
+- **`tools/terrio-parity/`**: Python stdlib oracle/fixtures/harness; regenerate with
+  `python3 generate_fixtures.py` (needs `terrio 0.15.0` on PATH); compare with `compare.py`.
+- **`tools/map-run/`**: `run_map.py --slug <slug> --kit <path>` runs the Blood kit on one
+  `landnav-maps` area (geodetic checks + six terrain modes vs terrio on the full DEM; optional
+  projected viewshed) and writes a report. This is the acceptance check for the next map run;
+  never writes to `landnav-maps`.
+
+## Parity status
+
+- Terrain CLI + WASM parity: **45/45** `tools/terrio-parity` cases pass (strict mode exits 0).
+  `aspect_f32` supplies terrio-compatible Float32 accumulation for aspect; all aspect fixtures
+  are bit-identical.
+- `landnav-geo`: **33 tests** and **4,050** judged Rust/JS/`mgrs-convert` parity checks pass;
+  stress harness, PROJ accuracy check, and four-backend benchmark pass; `landnav_geo.wasm` is
+  114,620 bytes with 27 `lg_*` exports and 0 imports.
+- Workspace: `blood check`, `blood test .` (**86/86**), all package lints, native CLI, both WASM
+  builds, strict demo smoke, and CLI/WASM terrio parity are clean; `tools/verify_all.sh`
+  passes end to end.
+- `landnav-maps` integration remains unapplied and approval-gated; it is the canonical oracle
+  for parity work.

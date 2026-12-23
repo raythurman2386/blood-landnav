@@ -1,0 +1,48 @@
+{
+  "type": "raster",
+  "driver": "GTiff",
+  "size": [
+    16,
+    16
+  ],
+  "band_count": 1,
+  "geo_transform": [
+    500000.0,
+    10.0,
+    0.0,
+    4000160.0,
+    0.0,
+    -10.0
+  ],
+  "crs": {
+    "epsg": 32617,
+    "name": "WGS 84 / UTM zone 17N",
+    "wkt": "PROJCS[\"WGS 84 / UTM zone 17N\",GEOGCS[\"WGS 84\",DATUM[\"WGS_1984\",SPHEROID[\"WGS 84\",6378137,298.257223563,AUTHORITY[\"EPSG\",\"7030\"]],AUTHORITY[\"EPSG\",\"6326\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AUTHORITY[\"EPSG\",\"4326\"]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"latitude_of_origin\",0],PARAMETER[\"central_meridian\",-81],PARAMETER[\"scale_factor\",0.9996],PARAMETER[\"false_easting\",500000],PARAMETER[\"false_northing\",0],UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]],AXIS[\"Easting\",EAST],AXIS[\"Northing\",NORTH],AUTHORITY[\"EPSG\",\"32617\"]]"
+  },
+  "extent": [
+    500000.0,
+    4000000.0,
+    500160.0,
+    4000160.0
+  ],
+  "wgs84_extent": [
+    -81.0,
+    36.144718085612396,
+    -80.99822145190846,
+    36.146160614812004
+  ],
+  "bands": [
+    {
+      "band": 1,
+      "data_type": "Int16",
+      "nodata": null,
+      "statistics": null
+    }
+  ],
+  "metadata": [
+    [
+      "AREA_OR_POINT",
+      "Area"
+    ]
+  ]
+}

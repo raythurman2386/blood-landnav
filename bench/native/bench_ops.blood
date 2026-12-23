@@ -1,0 +1,24 @@
+/// Demonstrates Blood's built-in `blood bench` harness (std.perf.Bencher) on landnav-geo.
+namespace bench_native
+
+pub fn bench_gm_mils(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0u64
+    let i: u64 = 0u64
+    while b.step() {
+        let v: i64 = landnav_geo.gm_mils(-5.0 - (i % 100u64).to_f64() * 0.01)
+        acc = acc.wrapping_add(v.to_u64())
+        i = i + 1u64
+    }
+    std.u64.black_box(acc)
+}
+
+pub fn bench_haversine(mut b: std.perf.Bencher) -> u64 {
+    let acc: u64 = 0u64
+    let i: u64 = 0u64
+    while b.step() {
+        let d: f64 = landnav_geo.haversine_m(37.860342945, -83.597444784, -13.163413425, -72.550732725)
+        acc = acc.wrapping_add(d.to_u64())
+        i = i + 1u64
+    }
+    std.u64.black_box(acc)
+}

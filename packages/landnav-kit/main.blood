@@ -1,0 +1,90 @@
+//! Native command-line host for the pure-Blood LandNav field kernel.
+namespace landnav_kit
+
+priv fn read_raster(path: str) -> landnav_raster.Raster needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let bytes = std.sys.Fs.read(path)?
+    let r = try {
+        landnav_raster.parse_geotiff(bytes.view_of())?
+    } catch {
+        e => fail KitError { message: "cannot read TIFF '$path': ${landnav_raster.RasterError.message(e)}" },
+    }
+    r
+}
+
+priv fn write_raster(path: str, r: landnav_raster.Raster) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = landnav_raster.write_geotiff_deflate(r)
+    std.sys.Fs.write(path, bytes)?
+}
+
+priv fn write_line(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let line = "$text\n"
+    std.sys.Stdio.write_out(line)?
+}
+
+priv fn execute(cmd: Command) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { KitError, std.sys.IoError } {
+    match cmd {
+        .Help => {
+            write_line(usage_text())?
+            0u8
+        },
+        .Version => {
+            write_line("landnav-kit 0.1.0")?
+            0u8
+        },
+        .Dem(spec) => {
+            let r = read_raster(spec.input_path)?
+            let out = run_dem(spec, r)?
+            write_raster(spec.output_path, out)?
+            0u8
+        },
+        .Viewshed(spec) => {
+            let r = read_raster(spec.input_path)?
+            let out = run_viewshed(spec, r)?
+            write_raster(spec.output_path, out)?
+            0u8
+        },
+        .Info(path) => {
+            let r = read_raster(path)?
+            write_line(info_json(r))?
+            0u8
+        },
+        .Dump(path) => {
+            let r = read_raster(path)?
+            write_line(dump_json(r, true))?
+            0u8
+        },
+        .Geo(g) => {
+            let text = match g {
+                .Utm { lat, lon } => geo_utm_json(lat, lon)?,
+                .Mgrs { lat, lon, precision } => geo_mgrs_json(lat, lon, precision)?,
+                .Dms { lon, lat } => geo_dms_json(lon, lat),
+                .Measure { lat1, lon1, lat2, lon2 } => geo_measure_json(lat1, lon1, lat2, lon2),
+                .Convergence { zone, north, easting, northing } => geo_convergence_json(zone, north, easting, northing)?,
+                .Gm { decl_deg, conv_deg } => geo_gm_json(decl_deg, conv_deg),
+                .ParseLatLon { text } => geo_parse_latlon_json(text)?,
+            }
+            write_line(text)?
+            0u8
+        },
+    }
+}
+
+/// CLI entry point: parse arguments, run the command and report failures on stderr.
+pub fn main() -> u8 {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio } {
+        let args = std.os.args()
+        try {
+            let cmd = parse_command(args)?
+            execute(cmd)?
+        } catch {
+            KitError { message } => {
+                std.sys.Stdio.eprintln("error: $message")
+                1u8
+            },
+            std.sys.IoError { kind, path } => {
+                std.sys.Stdio.eprintln("error: I/O error on $path: $kind")
+                1u8
+            },
+        }
+    }
+}

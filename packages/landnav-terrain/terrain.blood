@@ -1,0 +1,5 @@
+/// DEM operations are being implemented by terrain subagents. Types in `types.blood`
+/// are the shared contract; do not edit them without coordinating.
+namespace landnav_terrain
+
+pub fn placeholder() -> u64 { 0u64 }

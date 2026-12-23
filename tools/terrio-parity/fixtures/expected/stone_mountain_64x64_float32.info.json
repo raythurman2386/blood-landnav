@@ -1,0 +1,48 @@
+{
+  "type": "raster",
+  "driver": "GTiff",
+  "size": [
+    64,
+    64
+  ],
+  "band_count": 1,
+  "geo_transform": [
+    -84.14888888861041,
+    0.00009259259269220327,
+    0.0,
+    33.8098148148492,
+    0.0,
+    -0.00009259259269220327
+  ],
+  "crs": {
+    "epsg": 4326,
+    "name": "WGS 84",
+    "wkt": "GEOGCS[\"WGS 84\",DATUM[\"WGS_1984\",SPHEROID[\"WGS 84\",6378137,298.257223563,AUTHORITY[\"EPSG\",\"7030\"]],AUTHORITY[\"EPSG\",\"6326\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AXIS[\"Latitude\",NORTH],AXIS[\"Longitude\",EAST],AUTHORITY[\"EPSG\",\"4326\"]]"
+  },
+  "extent": [
+    -84.14888888861041,
+    33.803888888916894,
+    -84.14296296267811,
+    33.8098148148492
+  ],
+  "wgs84_extent": [
+    -84.14888888861041,
+    33.803888888916894,
+    -84.14296296267811,
+    33.8098148148492
+  ],
+  "bands": [
+    {
+      "band": 1,
+      "data_type": "Float32",
+      "nodata": -999999.0,
+      "statistics": null
+    }
+  ],
+  "metadata": [
+    [
+      "AREA_OR_POINT",
+      "Area"
+    ]
+  ]
+}

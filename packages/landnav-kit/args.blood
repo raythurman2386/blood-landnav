@@ -1,0 +1,552 @@
+/// Command-line argument parsing for the `landnav-kit` host.
+///
+/// Pure code: every function here works on argument strings only and returns typed requests so
+/// dispatch, tests and error paths do not touch the filesystem.
+namespace landnav_kit
+
+/// A user-facing failure. The CLI prints `error: <message>` to stderr and exits non-zero.
+pub struct KitError {
+    pub message: str
+}
+
+/// Human-readable explanation for a [[KitError]].
+pub fn KitError.message(e: KitError) -> str {
+    e.message.clone()
+}
+
+/// Terrain product requested by `dem <mode>`.
+@derive(Copy, Eq, Show)
+pub enum DemMode {
+    Hillshade
+    Slope
+    Aspect
+    Tri
+    Tpi
+    Roughness
+}
+
+/// Gradient / TRI algorithm accepted by `--alg`.
+@derive(Copy, Eq, Show)
+pub enum AlgOption {
+    Horn
+    ZevenbergenThorne
+    Riley
+    Wilson
+}
+
+/// Viewshed output mode accepted by `--om`.
+@derive(Copy, Eq, Show)
+pub enum OmOption {
+    Normal
+    Dem
+    Ground
+    Accum
+}
+
+/// Parsed `dem` request. `scale` is `None` when the horizontal scale must be derived from the
+/// CRS; `xscale`/`yscale` are only set together.
+pub struct DemSpec {
+    pub mode: DemMode
+    pub input_path: str
+    pub output_path: str
+    pub band: u64 = 1
+    pub kernel_version: str = "3.12"
+    pub threads: u64 = 0
+    pub compute_edges: bool = false
+    pub alg: Option<AlgOption> = .None
+    pub z_factor: f64 = 1.0
+    pub scale: Option<f64> = .None
+    pub xscale: Option<f64> = .None
+    pub yscale: Option<f64> = .None
+    pub azimuth: f64 = 315.0
+    pub altitude: f64 = 45.0
+    pub combined: bool = false
+    pub percent: bool = false
+    pub trigonometric: bool = false
+    pub zero_for_flat: bool = false
+    pub radius: u64 = 1
+}
+
+pub fn DemSpec.default() -> DemSpec {
+    DemSpec {
+        mode: .Hillshade,
+        input_path: "",
+        output_path: "",
+        band: 1u64,
+        kernel_version: "3.12",
+        threads: 0u64,
+        compute_edges: false,
+        alg: .None,
+        z_factor: 1.0,
+        scale: .None,
+        xscale: .None,
+        yscale: .None,
+        azimuth: 315.0,
+        altitude: 45.0,
+        combined: false,
+        percent: false,
+        trigonometric: false,
+        zero_for_flat: false,
+        radius: 1u64,
+    }
+}
+
+/// Parsed `viewshed` request.
+pub struct ViewshedSpec {
+    pub input_path: str
+    pub output_path: str
+    pub band: u64 = 1
+    pub threads: u64 = 0
+    pub ox: f64 = 0.0
+    pub oy: f64 = 0.0
+    pub oz: f64 = 2.0
+    pub tz: f64 = 0.0
+    pub md: f64 = 0.0
+    pub cc: Option<f64> = .None
+    pub om: OmOption = .Normal
+    pub observer_spacing: u64 = 10
+    pub out_of_range: u8 = 0
+}
+
+pub fn ViewshedSpec.default() -> ViewshedSpec {
+    ViewshedSpec {
+        input_path: "",
+        output_path: "",
+        band: 1u64,
+        threads: 0u64,
+        ox: 0.0,
+        oy: 0.0,
+        oz: 2.0,
+        tz: 0.0,
+        md: 0.0,
+        cc: .None,
+        om: .Normal,
+        observer_spacing: 10u64,
+        out_of_range: 0u8,
+    }
+}
+
+/// Parsed `geo` subcommand.
+@derive(Eq, Show)
+pub enum GeoCommand {
+    Utm { lat: f64, lon: f64 }
+    Mgrs { lat: f64, lon: f64, precision: u8 }
+    Dms { lon: f64, lat: f64 }
+    Measure { lat1: f64, lon1: f64, lat2: f64, lon2: f64 }
+    Convergence { zone: u8, north: bool, easting: f64, northing: f64 }
+    Gm { decl_deg: f64, conv_deg: f64 }
+    ParseLatLon { text: str }
+}
+
+/// Top-level command selected from argv.
+pub enum Command {
+    Help
+    Version
+    Dem(DemSpec)
+    Viewshed(ViewshedSpec)
+    Info(str)
+    Dump(str)
+    Geo(GeoCommand)
+}
+
+/// Parsed `dem` mode name, case-insensitive; `shade` is terrio's alias for `hillshade`.
+pub fn parse_dem_mode(text: str) -> Option<DemMode> {
+    if std.text.eq_ignore_ascii_case(text, "hillshade") || std.text.eq_ignore_ascii_case(text, "shade") {
+        return .Some(DemMode.Hillshade)
+    }
+    if std.text.eq_ignore_ascii_case(text, "slope") { return .Some(DemMode.Slope) }
+    if std.text.eq_ignore_ascii_case(text, "aspect") { return .Some(DemMode.Aspect) }
+    if std.text.eq_ignore_ascii_case(text, "tri") { return .Some(DemMode.Tri) }
+    if std.text.eq_ignore_ascii_case(text, "tpi") { return .Some(DemMode.Tpi) }
+    if std.text.eq_ignore_ascii_case(text, "roughness") { return .Some(DemMode.Roughness) }
+    .None
+}
+
+/// Parsed `--alg` name, case-insensitive.
+pub fn parse_alg(text: str) -> Option<AlgOption> {
+    if std.text.eq_ignore_ascii_case(text, "horn") { return .Some(AlgOption.Horn) }
+    if std.text.eq_ignore_ascii_case(text, "zevenbergenthorne") { return .Some(AlgOption.ZevenbergenThorne) }
+    if std.text.eq_ignore_ascii_case(text, "riley") { return .Some(AlgOption.Riley) }
+    if std.text.eq_ignore_ascii_case(text, "wilson") { return .Some(AlgOption.Wilson) }
+    .None
+}
+
+/// Parsed `--om` name, case-insensitive.
+pub fn parse_om(text: str) -> Option<OmOption> {
+    if std.text.eq_ignore_ascii_case(text, "normal") { return .Some(OmOption.Normal) }
+    if std.text.eq_ignore_ascii_case(text, "dem") { return .Some(OmOption.Dem) }
+    if std.text.eq_ignore_ascii_case(text, "ground") { return .Some(OmOption.Ground) }
+    if std.text.eq_ignore_ascii_case(text, "accum") { return .Some(OmOption.Accum) }
+    .None
+}
+
+priv fn parse_f64_arg(flag: str, text: str) -> f64 fails { KitError } {
+    let v = try { std.num.parse_f64(text)? } catch {
+        std.Malformed { .. } => fail KitError { message: "invalid number for $flag: '$text'" },
+    }
+    if !std.f64.is_finite(v) {
+        fail KitError { message: "non-finite number for $flag" }
+    }
+    v
+}
+
+priv fn parse_u64_arg(flag: str, text: str) -> u64 fails { KitError } {
+    try { std.num.parse_u64(text)? } catch {
+        std.Malformed { .. } | std.Overflow { .. } => fail KitError { message: "invalid integer for $flag: '$text'" },
+    }
+}
+
+priv fn next_value(args: [str], i: u64, flag: str) -> str fails { KitError } {
+    if i + 1u64 >= args.len() {
+        fail KitError { message: "$flag requires a value" }
+    }
+    args[i + 1u64].clone()
+}
+
+priv fn parse_dem(args: [str]) -> DemSpec fails { KitError } {
+    if args.len() < 2u64 {
+        fail KitError { message: "dem requires a mode (hillshade, slope, aspect, TRI, TPI or roughness)" }
+    }
+    let mode = match parse_dem_mode(args[1]) {
+        .Some(m) => m,
+        .None => fail KitError { message: "unknown DEM mode '${args[1]}'" },
+    }
+    let spec = DemSpec { mode, ..DemSpec.default() }
+    let positionals: Vec<str> = Vec.new()
+    let i: u64 = 2u64
+    while i < args.len() {
+        let tok = args[i]
+        if tok == "-b" || tok == "--band" {
+            let v = next_value(args, i, tok)?
+            let band = parse_u64_arg(tok, v)?
+            if band != 1u64 { fail KitError { message: "only band 1 is supported (got $band)" } }
+            spec.band = band
+            i += 2u64
+        } else if tok == "--kernel-version" {
+            let v = next_value(args, i, tok)?
+            if v != "3.12" && v != "3.13" {
+                fail KitError { message: "--kernel-version must be 3.12 or 3.13 (got '$v')" }
+            }
+            spec.kernel_version = v
+            i += 2u64
+        } else if tok == "--threads" {
+            let v = next_value(args, i, tok)?
+            spec.threads = parse_u64_arg(tok, v)?
+            i += 2u64
+        } else if tok == "--compute-edges" {
+            spec.compute_edges = true
+            i += 1u64
+        } else if tok == "--alg" {
+            let v = next_value(args, i, tok)?
+            let a = match parse_alg(v) {
+                .Some(a) => a,
+                .None => fail KitError { message: "unknown algorithm '$v' (expected Horn, ZevenbergenThorne, Riley or Wilson)" },
+            }
+            spec.alg = .Some(a)
+            i += 2u64
+        } else if tok == "-z" || tok == "--z-factor" {
+            let v = next_value(args, i, tok)?
+            spec.z_factor = parse_f64_arg(tok, v)?
+            i += 2u64
+        } else if tok == "-s" || tok == "--scale" {
+            let v = next_value(args, i, tok)?
+            spec.scale = .Some(parse_f64_arg(tok, v)?)
+            i += 2u64
+        } else if tok == "--xscale" {
+            let v = next_value(args, i, tok)?
+            spec.xscale = .Some(parse_f64_arg(tok, v)?)
+            i += 2u64
+        } else if tok == "--yscale" {
+            let v = next_value(args, i, tok)?
+            spec.yscale = .Some(parse_f64_arg(tok, v)?)
+            i += 2u64
+        } else if tok == "--az" {
+            let v = next_value(args, i, tok)?
+            spec.azimuth = parse_f64_arg(tok, v)?
+            i += 2u64
+        } else if tok == "--alt" {
+            let v = next_value(args, i, tok)?
+            spec.altitude = parse_f64_arg(tok, v)?
+            i += 2u64
+        } else if tok == "--combined" {
+            spec.combined = true
+            i += 1u64
+        } else if tok == "-p" || tok == "--percent" {
+            spec.percent = true
+            i += 1u64
+        } else if tok == "--trigonometric" {
+            spec.trigonometric = true
+            i += 1u64
+        } else if tok == "--zero-for-flat" {
+            spec.zero_for_flat = true
+            i += 1u64
+        } else if tok == "--radius" {
+            let v = next_value(args, i, tok)?
+            let r = parse_u64_arg(tok, v)?
+            if r == 0u64 { fail KitError { message: "--radius must be at least 1" } }
+            spec.radius = r
+            i += 2u64
+        } else if tok == "-h" || tok == "--help" {
+            fail KitError { message: "run 'landnav-kit --help' for usage" }
+        } else if tok.starts_with("-") {
+            fail KitError { message: "unknown dem option '$tok'" }
+        } else {
+            positionals.push(tok.clone())
+            i += 1u64
+        }
+    }
+    if positionals.len() != 2u64 {
+        fail KitError { message: "dem requires INPUT and OUTPUT paths" }
+    }
+    spec.input_path = positionals[0].clone()
+    spec.output_path = positionals[1].clone()
+    if spec.scale is .Some(_) && (spec.xscale is .Some(_) || spec.yscale is .Some(_)) {
+        fail KitError { message: "--scale cannot be combined with --xscale/--yscale" }
+    }
+    if (spec.xscale is .Some(_)) != (spec.yscale is .Some(_)) {
+        fail KitError { message: "--xscale and --yscale must be given together" }
+    }
+    match spec.mode {
+        .Hillshade | .Slope | .Aspect => {
+            if spec.alg is .Some(.Riley) || spec.alg is .Some(.Wilson) {
+                fail KitError { message: "hillshade, slope and aspect use Horn or ZevenbergenThorne" }
+            }
+        },
+        .Tri => {
+            if spec.alg is .Some(.Horn) || spec.alg is .Some(.ZevenbergenThorne) {
+                fail KitError { message: "TRI uses Riley or Wilson" }
+            }
+        },
+        .Tpi | .Roughness => {}
+    }
+    spec
+}
+
+priv fn parse_viewshed(args: [str]) -> ViewshedSpec fails { KitError } {
+    let spec = ViewshedSpec.default()
+    let positionals: Vec<str> = Vec.new()
+    let i: u64 = 1u64
+    while i < args.len() {
+        let tok = args[i]
+        if tok == "--ox" {
+            let v = next_value(args, i, tok)?
+            spec.ox = parse_f64_arg(tok, v)?
+            i += 2u64
+        } else if tok == "--oy" {
+            let v = next_value(args, i, tok)?
+            spec.oy = parse_f64_arg(tok, v)?
+            i += 2u64
+        } else if tok == "--oz" {
+            let v = next_value(args, i, tok)?
+            spec.oz = parse_f64_arg(tok, v)?
+            i += 2u64
+        } else if tok == "--tz" {
+            let v = next_value(args, i, tok)?
+            spec.tz = parse_f64_arg(tok, v)?
+            i += 2u64
+        } else if tok == "--md" {
+            let v = next_value(args, i, tok)?
+            spec.md = parse_f64_arg(tok, v)?
+            i += 2u64
+        } else if tok == "--cc" {
+            let v = next_value(args, i, tok)?
+            spec.cc = .Some(parse_f64_arg(tok, v)?)
+            i += 2u64
+        } else if tok == "--om" {
+            let v = next_value(args, i, tok)?
+            let om = match parse_om(v) {
+                .Some(m) => m,
+                .None => fail KitError { message: "viewshed mode must be NORMAL, DEM, GROUND or ACCUM (got '$v')" },
+            }
+            spec.om = om
+            i += 2u64
+        } else if tok == "--os" {
+            let v = next_value(args, i, tok)?
+            let spacing = parse_u64_arg(tok, v)?
+            if spacing == 0u64 { fail KitError { message: "--os must be positive" } }
+            spec.observer_spacing = spacing
+            i += 2u64
+        } else if tok == "--ov" {
+            let v = next_value(args, i, tok)?
+            let ov = parse_u64_arg(tok, v)?
+            if ov > 255u64 { fail KitError { message: "--ov must be between 0 and 255" } }
+            spec.out_of_range = ov.to_u8()
+            i += 2u64
+        } else if tok == "-b" || tok == "--band" {
+            let v = next_value(args, i, tok)?
+            let band = parse_u64_arg(tok, v)?
+            if band != 1u64 { fail KitError { message: "only band 1 is supported (got $band)" } }
+            spec.band = band
+            i += 2u64
+        } else if tok == "--threads" {
+            let v = next_value(args, i, tok)?
+            spec.threads = parse_u64_arg(tok, v)?
+            i += 2u64
+        } else if tok == "-h" || tok == "--help" {
+            fail KitError { message: "run 'landnav-kit --help' for usage" }
+        } else if tok.starts_with("-") {
+            fail KitError { message: "unknown viewshed option '$tok'" }
+        } else {
+            positionals.push(tok.clone())
+            i += 1u64
+        }
+    }
+    if positionals.len() != 2u64 {
+        fail KitError { message: "viewshed requires INPUT and OUTPUT paths" }
+    }
+    spec.input_path = positionals[0].clone()
+    spec.output_path = positionals[1].clone()
+    spec
+}
+
+/// Parse argv (without the program name) into a typed [[Command]], or fail with a [[KitError]].
+pub fn parse_command(args: [str]) -> Command fails { KitError } {
+    if args.len() == 0u64 {
+        return Command.Help
+    }
+    let first = args[0]
+    if first == "help" || first == "--help" || first == "-h" {
+        return Command.Help
+    }
+    if first == "version" || first == "--version" || first == "-V" {
+        return Command.Version
+    }
+    if first == "dem" {
+        return Command.Dem(parse_dem(args)?)
+    }
+    if first == "viewshed" {
+        return Command.Viewshed(parse_viewshed(args)?)
+    }
+    if first == "info" {
+        if args.len() != 2u64 {
+            fail KitError { message: "info requires exactly one INPUT path" }
+        }
+        return Command.Info(args[1].clone())
+    }
+    if first == "dump" {
+        if args.len() != 2u64 {
+            fail KitError { message: "dump requires exactly one INPUT path" }
+        }
+        return Command.Dump(args[1].clone())
+    }
+    if first == "geo" {
+        return Command.Geo(parse_geo(args)?)
+    }
+    fail KitError { message: "unknown command '$first' (try 'landnav-kit --help')" }
+}
+
+priv fn parse_hemisphere(text: str) -> bool fails { KitError } {
+    if std.text.eq_ignore_ascii_case(text, "N") || std.text.eq_ignore_ascii_case(text, "true") || text == "1" {
+        return true
+    }
+    if std.text.eq_ignore_ascii_case(text, "S") || std.text.eq_ignore_ascii_case(text, "false") || text == "0" {
+        return false
+    }
+    fail KitError { message: "hemisphere must be N or S (got '$text')" }
+}
+
+priv fn parse_geo(args: [str]) -> GeoCommand fails { KitError } {
+    if args.len() < 2u64 {
+        fail KitError { message: "geo requires a subcommand: utm, mgrs, dms, measure, convergence, gm or parse-latlon" }
+    }
+    let sub = args[1]
+    if sub == "utm" {
+        if args.len() != 4u64 {
+            fail KitError { message: "usage: landnav-kit geo utm <lat> <lon>" }
+        }
+        return GeoCommand.Utm {
+            lat: parse_f64_arg("lat", args[2])?,
+            lon: parse_f64_arg("lon", args[3])?,
+        }
+    }
+    if sub == "mgrs" {
+        if args.len() != 4u64 && args.len() != 5u64 {
+            fail KitError { message: "usage: landnav-kit geo mgrs <lat> <lon> [precision]" }
+        }
+        let lat = parse_f64_arg("lat", args[2])?
+        let lon = parse_f64_arg("lon", args[3])?
+        let precision: u8 = if args.len() == 5u64 {
+            let p = parse_u64_arg("precision", args[4])?
+            if p > 11u64 { fail KitError { message: "precision must be 0..11" } }
+            p.to_u8()
+        } else {
+            5u8
+        }
+        return GeoCommand.Mgrs { lat, lon, precision }
+    }
+    if sub == "dms" {
+        if args.len() != 4u64 {
+            fail KitError { message: "usage: landnav-kit geo dms <lon> <lat>" }
+        }
+        return GeoCommand.Dms {
+            lon: parse_f64_arg("lon", args[2])?,
+            lat: parse_f64_arg("lat", args[3])?,
+        }
+    }
+    if sub == "measure" {
+        if args.len() != 6u64 {
+            fail KitError { message: "usage: landnav-kit geo measure <lat1> <lon1> <lat2> <lon2>" }
+        }
+        return GeoCommand.Measure {
+            lat1: parse_f64_arg("lat1", args[2])?,
+            lon1: parse_f64_arg("lon1", args[3])?,
+            lat2: parse_f64_arg("lat2", args[4])?,
+            lon2: parse_f64_arg("lon2", args[5])?,
+        }
+    }
+    if sub == "convergence" {
+        if args.len() != 6u64 {
+            fail KitError { message: "usage: landnav-kit geo convergence <zone> <N|S> <easting> <northing>" }
+        }
+        let zone_u = parse_u64_arg("zone", args[2])?
+        if zone_u < 1u64 || zone_u > 60u64 { fail KitError { message: "zone must be 1..60" } }
+        return GeoCommand.Convergence {
+            zone: zone_u.to_u8(),
+            north: parse_hemisphere(args[3])?,
+            easting: parse_f64_arg("easting", args[4])?,
+            northing: parse_f64_arg("northing", args[5])?,
+        }
+    }
+    if sub == "gm" {
+        if args.len() != 4u64 {
+            fail KitError { message: "usage: landnav-kit geo gm <decl_deg> <conv_deg>" }
+        }
+        return GeoCommand.Gm {
+            decl_deg: parse_f64_arg("decl_deg", args[2])?,
+            conv_deg: parse_f64_arg("conv_deg", args[3])?,
+        }
+    }
+    if sub == "parse-latlon" {
+        if args.len() != 3u64 {
+            fail KitError { message: "usage: landnav-kit geo parse-latlon \"<lat DMS>  <lon DMS>\"" }
+        }
+        return GeoCommand.ParseLatLon { text: args[2].clone() }
+    }
+    fail KitError { message: "unknown geo subcommand '$sub' (expected utm, mgrs, dms, measure, convergence, gm or parse-latlon)" }
+}
+
+/// CLI usage and command summary.
+pub fn usage_text() -> str {
+    let s = "landnav-kit 0.1.0 - pure-Blood LandNav field kernel CLI\n\n"
+    s.push("Usage:\n")
+    s.push("  landnav-kit dem <mode> [options] <input.tif> <output.tif>\n")
+    s.push("  landnav-kit viewshed [options] <input.tif> <output.tif>\n")
+    s.push("  landnav-kit info <input.tif>\n")
+    s.push("  landnav-kit dump <input.tif>\n")
+    s.push("  landnav-kit geo utm <lat> <lon>\n")
+    s.push("  landnav-kit geo mgrs <lat> <lon> [precision]\n")
+    s.push("  landnav-kit geo dms <lon> <lat>\n")
+    s.push("  landnav-kit geo measure <lat1> <lon1> <lat2> <lon2>\n")
+    s.push("  landnav-kit geo convergence <zone> <N|S> <easting> <northing>\n")
+    s.push("  landnav-kit geo gm <decl_deg> <conv_deg>\n")
+    s.push("  landnav-kit geo parse-latlon \"<lat DMS>  <lon DMS>\"\n")
+    s.push("  landnav-kit version | --help\n\n")
+    s.push("DEM modes: hillshade, slope, aspect, TRI, TPI, roughness (case-insensitive)\n")
+    s.push("DEM options: -b/--band 1, --kernel-version 3.12|3.13, --threads N,\n")
+    s.push("  --compute-edges, --alg Horn|ZevenbergenThorne|Riley|Wilson,\n")
+    s.push("  -z/--z-factor Z, -s/--scale S, --xscale/--yscale, --az DEG, --alt DEG,\n")
+    s.push("  --combined, -p/--percent, --trigonometric, --zero-for-flat, --radius N\n")
+    s.push("Viewshed options: --ox X, --oy Y, --oz H, --tz H, --md D, --cc C,\n")
+    s.push("  --om NORMAL|DEM|GROUND|ACCUM, --os N, --ov 0..255, -b/--band 1\n")
+    s
+}

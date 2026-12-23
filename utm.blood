@@ -1,0 +1,327 @@
+/// WGS 84 Transverse Mercator (Karney n^6 series), UPS polar stereographic, UTM zone
+/// rules, and the legacy `map-core.js` UTM forward projection.
+namespace landnav_geo
+
+priv const E2: f64 = WGS84_F * (2.0 - WGS84_F)
+priv const E2M: f64 = 1.0 - E2
+priv const N3RD: f64 = WGS84_F / (2.0 - WGS84_F)
+priv const N3RD2: f64 = N3RD * N3RD
+priv const N3RD3: f64 = N3RD2 * N3RD
+priv const N3RD4: f64 = N3RD2 * N3RD2
+priv const N3RD5: f64 = N3RD4 * N3RD
+priv const N3RD6: f64 = N3RD4 * N3RD2
+priv const A1: f64 = WGS84_A / (1.0 + N3RD) * (1.0 + N3RD2 / 4.0 + N3RD4 / 64.0 + N3RD6 / 256.0)
+priv const K0_UTM: f64 = 0.9996
+priv const K0_UPS: f64 = 0.994
+priv const FALSE_EASTING: f64 = 500_000.0
+priv const FALSE_NORTHING: f64 = 10_000_000.0
+priv const UPS_FALSE_EN: f64 = 2_000_000.0
+
+/// Forward Krueger series coefficients (Karney 2011, eq. 35).
+priv const ALPHA: [f64; 6] = [
+    N3RD / 2.0 - 2.0 / 3.0 * N3RD2 + 5.0 / 16.0 * N3RD3 + 41.0 / 180.0 * N3RD4 - 127.0 / 288.0 * N3RD5 + 7891.0 / 37800.0 * N3RD6,
+    13.0 / 48.0 * N3RD2 - 3.0 / 5.0 * N3RD3 + 557.0 / 1440.0 * N3RD4 + 281.0 / 630.0 * N3RD5 - 1_983_433.0 / 1_935_360.0 * N3RD6,
+    61.0 / 240.0 * N3RD3 - 103.0 / 140.0 * N3RD4 + 15061.0 / 26880.0 * N3RD5 + 167_603.0 / 181_440.0 * N3RD6,
+    49561.0 / 161_280.0 * N3RD4 - 179.0 / 168.0 * N3RD5 + 6_601_661.0 / 7_257_600.0 * N3RD6,
+    34729.0 / 80640.0 * N3RD5 - 3_418_889.0 / 1_995_840.0 * N3RD6,
+    212_378_941.0 / 319_334_400.0 * N3RD6,
+]
+
+/// Reverse Krueger series coefficients (Karney 2011, eq. 36).
+priv const BETA: [f64; 6] = [
+    N3RD / 2.0 - 2.0 / 3.0 * N3RD2 + 37.0 / 96.0 * N3RD3 - 1.0 / 360.0 * N3RD4 - 81.0 / 512.0 * N3RD5 + 96199.0 / 604_800.0 * N3RD6,
+    N3RD2 / 48.0 + N3RD3 / 15.0 - 437.0 / 1440.0 * N3RD4 + 46.0 / 105.0 * N3RD5 - 1_118_711.0 / 3_870_720.0 * N3RD6,
+    17.0 / 480.0 * N3RD3 - 37.0 / 840.0 * N3RD4 - 209.0 / 4480.0 * N3RD5 + 5569.0 / 90720.0 * N3RD6,
+    4397.0 / 161_280.0 * N3RD4 - 11.0 / 504.0 * N3RD5 - 830_251.0 / 7_257_600.0 * N3RD6,
+    4583.0 / 161_280.0 * N3RD5 - 108_847.0 / 3_991_680.0 * N3RD6,
+    20_648_693.0 / 638_668_800.0 * N3RD6,
+]
+
+/// Normalizes a finite longitude into [-180, 180); 180 maps to -180.
+pub fn normalize_lon(lon: f64) -> f64 {
+    if !std.f64.is_finite(lon) { return lon }
+    if lon >= -180.0 && lon < 180.0 { return lon }
+    let r: f64 = std.f64.rem_euclid(lon, 360.0)
+    if r >= 180.0 { r - 360.0 } else { r }
+}
+
+/// Central meridian of a UTM zone in degrees.
+pub fn central_meridian(zone: u8) -> f64 {
+    zone.to_f64() * 6.0 - 183.0
+}
+
+/// Standard UTM zone for a valid latitude and longitude, or 0 for UPS.
+///
+/// Matches `mgrs-convert 0.1.0` / GeographicLib `UTMUPS::StandardZone`: UTM for latitude
+/// [-80, 84), UPS outside; Norway [56, 64) x [3, 12) -> zone 32; Svalbard [72, 84) has
+/// widened zones 31/33/35/37; otherwise floor((lon + 180) / 6) + 1 clamped 1..60.
+pub fn standard_zone(lat: f64, lon: f64) -> u8 {
+    let nlon: f64 = normalize_lon(lon)
+    if !(lat >= -80.0 && lat < 84.0) { return 0u8 }
+    if lat >= 56.0 && lat < 64.0 && nlon >= 3.0 && nlon < 12.0 { return 32u8 }
+    if lat >= 72.0 && lat < 84.0 {
+        if nlon >= 0.0 && nlon < 9.0 { return 31u8 }
+        if nlon >= 9.0 && nlon < 21.0 { return 33u8 }
+        if nlon >= 21.0 && nlon < 33.0 { return 35u8 }
+        if nlon >= 33.0 && nlon < 42.0 { return 37u8 }
+    }
+    let ilon: i64 = std.f64.floor(nlon).to_i64()
+    let zone: i64 = (ilon + 180i64) / 6i64 + 1i64
+    if zone < 1i64 {
+        1u8
+    } else if zone > 60i64 {
+        60u8
+    } else {
+        zone.to_u8()
+    }
+}
+
+/// `tau' = tan(conformal latitude)` from `tau = tan(latitude)` (Karney 2011, sec. 3).
+priv fn taupf(tau: f64) -> f64 {
+    let tau1: f64 = std.f64.sqrt(1.0 + tau * tau)
+    let es: f64 = std.f64.sqrt(E2)
+    let sig: f64 = sinh_f64(es * atanh_f64(es * tau / tau1))
+    std.f64.sqrt(1.0 + sig * sig) * tau - sig * tau1
+}
+
+/// Inverse of `taupf` by Newton's method, bounded to five iterations.
+priv fn tauf(taup: f64) -> f64 {
+    let tau: f64 = taup / E2M
+    let stol: f64 = 0.1 * std.f64.sqrt(std.f64.EPSILON) * std.f64.max(std.f64.abs(taup), 1.0)
+    let i: u64 = 0
+    while i < 5u64 {
+        let taupa: f64 = taupf(tau)
+        let dtau: f64 = (taup - taupa) * (1.0 + E2M * tau * tau)
+            / (E2M * std.f64.sqrt(1.0 + tau * tau) * std.f64.sqrt(1.0 + taupa * taupa))
+        let next_tau: f64 = tau + dtau
+        tau = next_tau
+        if std.f64.abs(dtau) < stol { i = 5u64 } else { i += 1u64 }
+    }
+    tau
+}
+
+/// Clenshaw summation of a Fourier sine series for complex `xi + i*eta`.
+priv fn clenshaw(c: [f64; 6], xi: f64, eta: f64) -> (f64, f64) {
+    let sc: (f64, f64) = std.f64.sin_cos(2.0 * xi)
+    let s2x: f64 = sc.0
+    let c2x: f64 = sc.1
+    let ch2e: f64 = std.f64.cosh(2.0 * eta)
+    let sh2e: f64 = std.f64.sinh(2.0 * eta)
+    let xr: f64 = 2.0 * c2x * ch2e
+    let xi_im: f64 = -2.0 * s2x * sh2e
+    let b1r: f64 = 0.0
+    let b1i: f64 = 0.0
+    let b2r: f64 = 0.0
+    let b2i: f64 = 0.0
+    let k: u64 = 0
+    while k < 6u64 {
+        let cj: f64 = c[5u64 - k]
+        let tr: f64 = cj + (xr * b1r - xi_im * b1i) - b2r
+        let ti: f64 = (xr * b1i + xi_im * b1r) - b2i
+        b2r = b1r
+        b2i = b1i
+        b1r = tr
+        b1i = ti
+        k += 1u64
+    }
+    let sr: f64 = s2x * ch2e
+    let si: f64 = c2x * sh2e
+    (b1r * sr - b1i * si, b1r * si + b1i * sr)
+}
+
+/// Transverse Mercator forward: latitude and longitude offset from the central meridian
+/// in degrees -> (x east, y north) metres scaled by k0, without false origin.
+priv fn tm_forward(lat: f64, dlon: f64) -> (f64, f64) {
+    let phi: f64 = lat * DEG_TO_RAD
+    let lam: f64 = dlon * DEG_TO_RAD
+    let tau: f64 = std.f64.tan(phi)
+    let taup: f64 = taupf(tau)
+    let slam: f64 = std.f64.sin(lam)
+    let clam: f64 = std.f64.cos(lam)
+    let xip: f64 = std.f64.atan2(taup, clam)
+    let etap: f64 = asinh_f64(slam / std.f64.hypot(taup, clam))
+    let d: (f64, f64) = clenshaw(ALPHA, xip, etap)
+    let xi: f64 = xip + d.0
+    let eta: f64 = etap + d.1
+    (K0_UTM * A1 * eta, K0_UTM * A1 * xi)
+}
+
+/// Transverse Mercator reverse: (x, y) without false origin -> (lat, dlon) degrees.
+priv fn tm_reverse(x: f64, y: f64) -> (f64, f64) {
+    let xi: f64 = y / (K0_UTM * A1)
+    let eta: f64 = x / (K0_UTM * A1)
+    let d: (f64, f64) = clenshaw(BETA, xi, eta)
+    let xip: f64 = xi - d.0
+    let etap: f64 = eta - d.1
+    let sc: (f64, f64) = std.f64.sin_cos(xip)
+    let sxip: f64 = sc.0
+    let cxip: f64 = sc.1
+    let sheta: f64 = sinh_f64(etap)
+    let taup: f64 = sxip / std.f64.hypot(sheta, cxip)
+    let tau: f64 = tauf(taup)
+    let lat: f64 = std.f64.atan(tau) * RAD_TO_DEG
+    let dlon: f64 = std.f64.atan2(sheta, cxip) * RAD_TO_DEG
+    (lat, dlon)
+}
+
+/// UPS pole-scale normalization constant `C = (1 - f) exp(e atanh e)`.
+priv fn c_ps() -> f64 {
+    (1.0 - WGS84_F) * std.f64.exp(std.f64.sqrt(E2) * atanh_f64(std.f64.sqrt(E2)))
+}
+
+/// UPS polar stereographic forward -> (easting, northing) with 2,000,000 m false origin.
+priv fn polar_forward(north: bool, lat: f64, lon: f64) -> (f64, f64) {
+    let lat_p: f64 = if north { lat } else { -lat }
+    let rho: f64 = if lat_p == 90.0 {
+        0.0
+    } else {
+        let tau: f64 = std.f64.tan(lat_p * DEG_TO_RAD)
+        let taup: f64 = taupf(tau)
+        let tprime: f64 = 1.0 / (taup + std.f64.sqrt(1.0 + taup * taup))
+        2.0 * WGS84_A * K0_UPS * tprime / c_ps()
+    }
+    let slam: f64 = std.f64.sin(lon * DEG_TO_RAD)
+    let clam: f64 = std.f64.cos(lon * DEG_TO_RAD)
+    let x: f64 = UPS_FALSE_EN + rho * slam
+    let y: f64 = if north {
+        UPS_FALSE_EN - rho * clam
+    } else {
+        UPS_FALSE_EN + rho * clam
+    }
+    (x, y)
+}
+
+/// UPS polar stereographic reverse -> (lat, lon) degrees.
+priv fn polar_reverse(north: bool, easting: f64, northing: f64) -> (f64, f64) {
+    let x: f64 = easting - UPS_FALSE_EN
+    let yp: f64 = if north {
+        UPS_FALSE_EN - northing
+    } else {
+        northing - UPS_FALSE_EN
+    }
+    let rho: f64 = std.f64.hypot(x, yp)
+    let lat_p: f64 = if rho == 0.0 {
+        90.0
+    } else {
+        let tprime: f64 = rho * c_ps() / (2.0 * WGS84_A * K0_UPS)
+        let taup: f64 = (1.0 / tprime - tprime) / 2.0
+        std.f64.atan(tauf(taup)) * RAD_TO_DEG
+    }
+    let lon: f64 = std.f64.atan2(x, yp) * RAD_TO_DEG
+    let lat: f64 = if north { lat_p } else { -lat_p }
+    (lat, lon)
+}
+
+/// Projects (lat, lon) in a specific UTM zone and frame; no range validation.
+priv fn utm_project_zone(lat: f64, lon: f64, zone: u8, north: bool) -> (f64, f64) {
+    let dlon: f64 = lon - central_meridian(zone)
+    let p: (f64, f64) = tm_forward(lat, dlon)
+    let fold: f64 = if north { 0.0 } else { FALSE_NORTHING }
+    (FALSE_EASTING + p.0, fold + p.1)
+}
+
+/// Inverse of `utm_project_zone` without range validation.
+priv fn utm_inverse_zone(zone: u8, north: bool, easting: f64, northing: f64) -> (f64, f64) {
+    let x: f64 = easting - FALSE_EASTING
+    let fold: f64 = if north { 0.0 } else { FALSE_NORTHING }
+    let y: f64 = northing - fold
+    let p: (f64, f64) = tm_reverse(x, y)
+    (p.0, central_meridian(zone) + p.1)
+}
+
+/// WGS 84 lat/lon -> UTM (or UPS when `standard_zone` returns 0), Karney series.
+///
+/// Uses the standard zone rules (Norway/Svalbard exceptions, UPS at |lat| >= 80/84).
+/// Returns a `Utm` with `zone == 0` for polar UPS results. Fails on a non-finite or
+/// out-of-range latitude/longitude.
+pub fn utm_forward(lat: f64, lon: f64) -> Utm fails { GeoError } {
+    if !valid_lat(lat) { fail GeoError.BadLatitude }
+    if !valid_lon(lon) { fail GeoError.BadLongitude }
+    let nlon: f64 = normalize_lon(lon)
+    let zone: u8 = standard_zone(lat, nlon)
+    let north: bool = lat >= 0.0
+    if zone == 0u8 {
+        let p: (f64, f64) = polar_forward(north, lat, nlon)
+        return Utm { zone: 0u8, north, easting: p.0, northing: p.1 }
+    }
+    let p: (f64, f64) = utm_project_zone(lat, nlon, zone, north)
+    Utm { zone, north, easting: p.0, northing: p.1 }
+}
+
+/// UTM/UPS grid coordinate -> WGS 84 lat/lon, validating the transfer ranges used by
+/// `mgrs-convert` (zone 1..60 or 0 for UPS, finite easting/northing in range).
+pub fn utm_inverse(u: Utm) -> LatLon fails { GeoError } {
+    if !std.f64.is_finite(u.easting) { fail GeoError.BadEasting }
+    if !std.f64.is_finite(u.northing) { fail GeoError.BadNorthing }
+    if u.zone == 0u8 {
+        let lo: f64 = if u.north { 1_200_000.0 } else { 700_000.0 }
+        let hi: f64 = if u.north { 2_800_000.0 } else { 3_300_000.0 }
+        if !(u.easting >= lo && u.easting <= hi) { fail GeoError.BadEasting }
+        if !(u.northing >= lo && u.northing <= hi) { fail GeoError.BadNorthing }
+        let p: (f64, f64) = polar_reverse(u.north, u.easting, u.northing)
+        return LatLon { lat: clamp_lat(p.0), lon: normalize_lon(p.1) }
+    }
+    if u.zone > 60u8 { fail GeoError.BadZone }
+    if !(u.easting >= 0.0 && u.easting <= 1_000_000.0) { fail GeoError.BadEasting }
+    let fold: f64 = if u.north { 0.0 } else { FALSE_NORTHING }
+    if !(u.northing >= -9_100_000.0 + fold && u.northing <= 9_600_000.0 + fold) {
+        fail GeoError.BadNorthing
+    }
+    let p: (f64, f64) = utm_inverse_zone(u.zone, u.north, u.easting, u.northing)
+    LatLon { lat: clamp_lat(p.0), lon: normalize_lon(p.1) }
+}
+
+priv fn clamp_lat(lat: f64) -> f64 {
+    if lat < -90.0 { -90.0 } else if lat > 90.0 { 90.0 } else { lat }
+}
+
+/// Legacy UTM forward matching `landnav-maps/web/js/map-core.js latLonToUtm` exactly:
+/// standard Snyder series, latitude clamped to +/-89.999999, base zone rule (no
+/// Norway/Svalbard exceptions, no UPS), longitude normalized to [-180, 180).
+pub fn utm_forward_js(lat: f64, lon: f64) -> Utm {
+    // map-core.js clamps any finite latitude; keep the same behavior for finite out-of-range
+    // inputs rather than refusing them. Non-finite values return NaN fields with zone 0.
+    if !std.f64.is_finite(lat) || !std.f64.is_finite(lon) {
+        return Utm { zone: 0u8, north: false, easting: std.f64.NAN, northing: std.f64.NAN }
+    }
+    let norm_lon: f64 = ((((lon + 180.0) % 360.0) + 360.0) % 360.0) - 180.0
+    let clamped_lat: f64 = std.f64.max(-89.999999, std.f64.min(89.999999, lat))
+    let a: f64 = 6_378_137.0
+    let f: f64 = 1.0 / 298.257_223_563
+    let k0: f64 = 0.9996
+    let e2: f64 = f * (2.0 - f)
+    let ep2: f64 = e2 / (1.0 - e2)
+    let zone_i: i64 = std.f64.floor((norm_lon + 180.0) / 6.0).to_i64() + 1i64
+    let zone_clamped: i64 = if zone_i < 1i64 { 1i64 } else if zone_i > 60i64 { 60i64 } else { zone_i }
+    let zone: u8 = zone_clamped.to_u8()
+    let lon0: f64 = ((zone.to_f64() - 1.0) * 6.0 - 180.0 + 3.0) * 3.141_592_653_589_793 / 180.0
+    let phi: f64 = clamped_lat * 3.141_592_653_589_793 / 180.0
+    let lam: f64 = norm_lon * 3.141_592_653_589_793 / 180.0
+    let sin_phi: f64 = std.f64.sin(phi)
+    let cos_phi: f64 = std.f64.cos(phi)
+    let tan_phi: f64 = std.f64.tan(phi)
+    let n: f64 = a / std.f64.sqrt(1.0 - e2 * sin_phi * sin_phi)
+    let t: f64 = tan_phi * tan_phi
+    let c: f64 = ep2 * cos_phi * cos_phi
+    let aa: f64 = cos_phi * (lam - lon0)
+    let e4: f64 = e2 * e2
+    let e6: f64 = e4 * e2
+    let m: f64 = a * (
+        (1.0 - e2 / 4.0 - 3.0 * e4 / 64.0 - 5.0 * e6 / 256.0) * phi
+        - (3.0 * e2 / 8.0 + 3.0 * e4 / 32.0 + 45.0 * e6 / 1024.0) * std.f64.sin(2.0 * phi)
+        + (15.0 * e4 / 256.0 + 45.0 * e6 / 1024.0) * std.f64.sin(4.0 * phi)
+        - (35.0 * e6 / 3072.0) * std.f64.sin(6.0 * phi)
+    )
+    let aa3: f64 = aa * aa * aa
+    let aa5: f64 = aa3 * aa * aa
+    let aa2: f64 = aa * aa
+    let aa4: f64 = aa2 * aa2
+    let aa6: f64 = aa4 * aa2
+    let easting: f64 = k0 * n * (aa + (1.0 - t + c) * aa3 / 6.0
+        + (5.0 - 18.0 * t + t * t + 72.0 * c - 58.0 * ep2) * aa5 / 120.0) + 500_000.0
+    let northing0: f64 = k0 * (m + n * tan_phi * (aa2 / 2.0
+        + (5.0 - t + 9.0 * c + 4.0 * c * c) * aa4 / 24.0
+        + (61.0 - 58.0 * t + t * t + 600.0 * c - 330.0 * ep2) * aa6 / 720.0))
+    let northing: f64 = if clamped_lat < 0.0 { northing0 + 10_000_000.0 } else { northing0 }
+    Utm { zone, north: clamped_lat >= 0.0, easting, northing }
+}

@@ -1,0 +1,9 @@
+/// `landnav-viewshed`: pure-Blood single-observer viewshed matching terrio/GDAL's
+/// normal visibility mode for the LandNav field kit. No I/O, no FFI, `caps: []`.
+Package {
+    name: "landnav-viewshed"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

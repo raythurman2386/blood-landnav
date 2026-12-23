@@ -1,0 +1,324 @@
+/// C-ABI exports for the `landnav-geo` WebAssembly build.
+namespace landnav_geo_wasm
+
+priv fn write_str(s: str, mut out: [u8]) -> i32 {
+    if s.len() > out.len() { return -2i32 }
+    let i: u64 = 0u64
+    while i < s.len() {
+        out[i] = s.byte(i)
+        i += 1u64
+    }
+    s.len().to_i32()
+}
+
+priv fn write2(mut out: [f64], a: f64, b: f64) -> i32 {
+    if out.len() < 2u64 { return -2i32 }
+    out[0] = a
+    out[1] = b
+    0i32
+}
+
+priv fn write4(mut out: [f64], a: f64, b: f64, c: f64, d: f64) -> i32 {
+    if out.len() < 4u64 { return -2i32 }
+    out[0] = a
+    out[1] = b
+    out[2] = c
+    out[3] = d
+    0i32
+}
+
+@export("lg_abi_version")
+pub fn lg_abi_version() -> u32 { 1u32 }
+
+@export("lg_utm_forward")
+pub fn lg_utm_forward(lat: f64, lon: f64, mut out: [f64]) -> i32 {
+    let u: landnav_geo.Utm = try {
+        landnav_geo.utm_forward(lat, lon)?
+    } catch {
+        landnav_geo.GeoError.BadLatitude | landnav_geo.GeoError.BadLongitude
+            | landnav_geo.GeoError.BadZone | landnav_geo.GeoError.BadPrecision
+            | landnav_geo.GeoError.BadEasting | landnav_geo.GeoError.BadNorthing
+            | landnav_geo.GeoError.OutsideMgrsExtent | landnav_geo.GeoError.BadMgrs
+            | landnav_geo.GeoError.NonFinite => return -1i32
+    }
+    write4(mut out, u.zone.to_f64(), if u.north { 1.0 } else { 0.0 }, u.easting, u.northing)
+}
+
+@export("lg_utm_inverse")
+pub fn lg_utm_inverse(zone: u32, north: u32, easting: f64, northing: f64, mut out: [f64]) -> i32 {
+    if zone > 255u32 { return -1i32 }
+    let u: landnav_geo.Utm = landnav_geo.Utm {
+        zone: zone.to_u8(),
+        north: north != 0u32,
+        easting,
+        northing,
+    }
+    let ll: landnav_geo.LatLon = try {
+        landnav_geo.utm_inverse(u)?
+    } catch {
+        landnav_geo.GeoError.BadLatitude | landnav_geo.GeoError.BadLongitude
+            | landnav_geo.GeoError.BadZone | landnav_geo.GeoError.BadPrecision
+            | landnav_geo.GeoError.BadEasting | landnav_geo.GeoError.BadNorthing
+            | landnav_geo.GeoError.OutsideMgrsExtent | landnav_geo.GeoError.BadMgrs
+            | landnav_geo.GeoError.NonFinite => return -1i32
+    }
+    write2(mut out, ll.lat, ll.lon)
+}
+
+@export("lg_utm_forward_js")
+pub fn lg_utm_forward_js(lat: f64, lon: f64, mut out: [f64]) -> i32 {
+    let u: landnav_geo.Utm = landnav_geo.utm_forward_js(lat, lon)
+    write4(mut out, u.zone.to_f64(), if u.north { 1.0 } else { 0.0 }, u.easting, u.northing)
+}
+
+@export("lg_mgrs_at")
+pub fn lg_mgrs_at(lat: f64, lon: f64, precision: u32, mut out: [u8]) -> i32 {
+    if precision > 255u32 { return -1i32 }
+    let s: str = try {
+        landnav_geo.mgrs_at(lat, lon, precision.to_u8())?
+    } catch {
+        landnav_geo.GeoError.BadLatitude | landnav_geo.GeoError.BadLongitude
+            | landnav_geo.GeoError.BadZone | landnav_geo.GeoError.BadPrecision
+            | landnav_geo.GeoError.BadEasting | landnav_geo.GeoError.BadNorthing
+            | landnav_geo.GeoError.OutsideMgrsExtent | landnav_geo.GeoError.BadMgrs
+            | landnav_geo.GeoError.NonFinite => return -1i32
+    }
+    write_str(s, mut out)
+}
+
+@export("lg_mgrs_square")
+pub fn lg_mgrs_square(lat: f64, lon: f64, mut out: [u8]) -> i32 {
+    let s: str = try {
+        landnav_geo.mgrs_square(lat, lon)?
+    } catch {
+        landnav_geo.GeoError.BadLatitude | landnav_geo.GeoError.BadLongitude
+            | landnav_geo.GeoError.BadZone | landnav_geo.GeoError.BadPrecision
+            | landnav_geo.GeoError.BadEasting | landnav_geo.GeoError.BadNorthing
+            | landnav_geo.GeoError.OutsideMgrsExtent | landnav_geo.GeoError.BadMgrs
+            | landnav_geo.GeoError.NonFinite => return -1i32
+    }
+    write_str(s, mut out)
+}
+
+@export("lg_normalize_mgrs_square")
+pub fn lg_normalize_mgrs_square(text: [u8], mut out: [u8]) -> i32 {
+    let s: str = try {
+        std.text.from_utf8_slice(text)?
+    } catch {
+        std.Malformed { .. } => return -1i32
+    }
+    write_str(landnav_geo.normalize_mgrs_square(s), mut out)
+}
+
+@export("lg_format_dms_pair")
+pub fn lg_format_dms_pair(lon: f64, lat: f64, mut out: [u8]) -> i32 {
+    write_str(landnav_geo.format_dms_pair(lon, lat), mut out)
+}
+
+@export("lg_format_dms")
+pub fn lg_format_dms(value: f64, axis: u32, decimals: u32, mut out: [u8]) -> i32 {
+    let d: u8 = if decimals > 12u32 { 12u8 } else { decimals.to_u8() }
+    let ax: landnav_geo.Axis = if axis == 0u32 { .Lat } else { .Lon }
+    write_str(landnav_geo.format_dms(value, ax, d), mut out)
+}
+
+@export("lg_format_dms_short")
+pub fn lg_format_dms_short(value: f64, precise: u32, mut out: [u8]) -> i32 {
+    write_str(landnav_geo.format_dms_short(value, precise != 0u32), mut out)
+}
+
+@export("lg_parse_dms")
+pub fn lg_parse_dms(text: [u8], mut out: [f64]) -> i32 {
+    let s: str = try {
+        std.text.from_utf8_slice(text)?
+    } catch {
+        std.Malformed { .. } => return -1i32
+    }
+    let v: Option<f64> = landnav_geo.parse_dms(s)
+    if v is .Some(x) {
+        if out.len() < 1u64 { return -2i32 }
+        out[0] = x
+        return 0i32
+    }
+    -1i32
+}
+
+@export("lg_parse_degrees")
+pub fn lg_parse_degrees(text: [u8], mut out: [f64]) -> i32 {
+    let s: str = try {
+        std.text.from_utf8_slice(text)?
+    } catch {
+        std.Malformed { .. } => return -1i32
+    }
+    let v: Option<f64> = landnav_geo.parse_degrees(s)
+    if v is .Some(x) {
+        if out.len() < 1u64 { return -2i32 }
+        out[0] = x
+        return 0i32
+    }
+    -1i32
+}
+
+@export("lg_parse_latlon_dms")
+pub fn lg_parse_latlon_dms(text: [u8], mut out: [f64]) -> i32 {
+    let s: str = try {
+        std.text.from_utf8_slice(text)?
+    } catch {
+        std.Malformed { .. } => return -1i32
+    }
+    let v: Option<landnav_geo.LatLon> = landnav_geo.parse_latlon_dms(s)
+    if v is .Some(ll) {
+        return write2(mut out, ll.lat, ll.lon)
+    }
+    -1i32
+}
+
+@export("lg_grid_convergence")
+pub fn lg_grid_convergence(zone: u32, north: u32, easting: f64, northing: f64, mut out: [f64]) -> i32 {
+    if zone > 255u32 { return -1i32 }
+    let c: f64 = try {
+        landnav_geo.grid_convergence_deg(zone.to_u8(), north != 0u32, easting, northing)?
+    } catch {
+        landnav_geo.GeoError.BadLatitude | landnav_geo.GeoError.BadLongitude
+            | landnav_geo.GeoError.BadZone | landnav_geo.GeoError.BadPrecision
+            | landnav_geo.GeoError.BadEasting | landnav_geo.GeoError.BadNorthing
+            | landnav_geo.GeoError.OutsideMgrsExtent | landnav_geo.GeoError.BadMgrs
+            | landnav_geo.GeoError.NonFinite => return -1i32
+    }
+    if out.len() < 1u64 { return -2i32 }
+    out[0] = c
+    0i32
+}
+
+@export("lg_gm_angle")
+pub fn lg_gm_angle(decl_deg: f64, conv_deg: f64) -> f64 {
+    landnav_geo.gm_angle_deg(decl_deg, conv_deg)
+}
+
+@export("lg_gm_mils")
+pub fn lg_gm_mils(deg: f64) -> i32 {
+    let v: i64 = landnav_geo.gm_mils(deg)
+    if v > 2_000_000_000i64 { return 2_000_000_000i32 }
+    v.to_i32()
+}
+
+@export("lg_convergence_mils")
+pub fn lg_convergence_mils(deg: f64) -> i32 {
+    let v: i64 = landnav_geo.convergence_mils(deg)
+    if v > 2_000_000_000i64 { return 2_000_000_000i32 }
+    v.to_i32()
+}
+
+@export("lg_format_gm_text")
+pub fn lg_format_gm_text(gm_deg: f64, decl_deg: f64, mut out: [u8]) -> i32 {
+    write_str(landnav_geo.format_gm_text(gm_deg, decl_deg), mut out)
+}
+
+@export("lg_format_gm_angle")
+pub fn lg_format_gm_angle(deg: f64, mut out: [u8]) -> i32 {
+    write_str(landnav_geo.format_gm_angle(deg), mut out)
+}
+
+@export("lg_haversine")
+pub fn lg_haversine(a_lat: f64, a_lon: f64, b_lat: f64, b_lon: f64) -> f64 {
+    landnav_geo.haversine_m(a_lat, a_lon, b_lat, b_lon)
+}
+
+@export("lg_initial_bearing")
+pub fn lg_initial_bearing(a_lat: f64, a_lon: f64, b_lat: f64, b_lon: f64) -> f64 {
+    landnav_geo.initial_bearing_deg(a_lat, a_lon, b_lat, b_lon)
+}
+
+@export("lg_polygon_area")
+pub fn lg_polygon_area(coords: [f64]) -> f64 {
+    let pts: Vec<landnav_geo.LatLon> = Vec.new<landnav_geo.LatLon>()
+    let n: u64 = coords.len() / 2u64
+    let i: u64 = 0u64
+    while i < n {
+        pts.push(landnav_geo.LatLon { lat: coords[i * 2u64 + 1u64], lon: coords[i * 2u64] })
+        i += 1u64
+    }
+    landnav_geo.polygon_area_m2(pts)
+}
+
+@export("lg_path_length")
+pub fn lg_path_length(coords: [f64]) -> f64 {
+    let pts: Vec<landnav_geo.LatLon> = Vec.new<landnav_geo.LatLon>()
+    let n: u64 = coords.len() / 2u64
+    let i: u64 = 0u64
+    while i < n {
+        pts.push(landnav_geo.LatLon { lat: coords[i * 2u64 + 1u64], lon: coords[i * 2u64] })
+        i += 1u64
+    }
+    landnav_geo.path_length_m(pts)
+}
+
+@export("lg_mgrs_from_utm")
+pub fn lg_mgrs_from_utm(zone: u32, north: u32, easting: f64, northing: f64, precision: u32, mut out: [u8]) -> i32 {
+    if zone > 255u32 || precision > 255u32 { return -1i32 }
+    let s: str = try {
+        landnav_geo.mgrs_from_utm(landnav_geo.Utm {
+            zone: zone.to_u8(),
+            north: north != 0u32,
+            easting,
+            northing,
+        }, precision.to_u8())?
+    } catch {
+        landnav_geo.GeoError.BadLatitude | landnav_geo.GeoError.BadLongitude
+            | landnav_geo.GeoError.BadZone | landnav_geo.GeoError.BadPrecision
+            | landnav_geo.GeoError.BadEasting | landnav_geo.GeoError.BadNorthing
+            | landnav_geo.GeoError.OutsideMgrsExtent | landnav_geo.GeoError.BadMgrs
+            | landnav_geo.GeoError.NonFinite => return -1i32
+    }
+    write_str(s, mut out)
+}
+
+@export("lg_normalize_mgrs")
+pub fn lg_normalize_mgrs(text: [u8], mut out: [u8]) -> i32 {
+    let s: str = try {
+        std.text.from_utf8_slice(text)?
+    } catch {
+        std.Malformed { .. } => return -1i32
+    }
+    let v: Option<str> = landnav_geo.normalize_mgrs(s)
+    if v is .Some(canonical) { return write_str(canonical, mut out) }
+    -1i32
+}
+
+@export("lg_mgrs_to_utm")
+pub fn lg_mgrs_to_utm(text: [u8], mut out: [f64]) -> i32 {
+    let s: str = try {
+        std.text.from_utf8_slice(text)?
+    } catch {
+        std.Malformed { .. } => return -1i32
+    }
+    let u: landnav_geo.Utm = try {
+        landnav_geo.mgrs_to_utm(s)?
+    } catch {
+        landnav_geo.GeoError.BadLatitude | landnav_geo.GeoError.BadLongitude
+            | landnav_geo.GeoError.BadZone | landnav_geo.GeoError.BadPrecision
+            | landnav_geo.GeoError.BadEasting | landnav_geo.GeoError.BadNorthing
+            | landnav_geo.GeoError.OutsideMgrsExtent | landnav_geo.GeoError.BadMgrs
+            | landnav_geo.GeoError.NonFinite => return -1i32
+    }
+    write4(mut out, u.zone.to_f64(), if u.north { 1.0 } else { 0.0 }, u.easting, u.northing)
+}
+
+@export("lg_mgrs_to_latlon")
+pub fn lg_mgrs_to_latlon(text: [u8], mut out: [f64]) -> i32 {
+    let s: str = try {
+        std.text.from_utf8_slice(text)?
+    } catch {
+        std.Malformed { .. } => return -1i32
+    }
+    let ll: landnav_geo.LatLon = try {
+        landnav_geo.mgrs_to_latlon(s)?
+    } catch {
+        landnav_geo.GeoError.BadLatitude | landnav_geo.GeoError.BadLongitude
+            | landnav_geo.GeoError.BadZone | landnav_geo.GeoError.BadPrecision
+            | landnav_geo.GeoError.BadEasting | landnav_geo.GeoError.BadNorthing
+            | landnav_geo.GeoError.OutsideMgrsExtent | landnav_geo.GeoError.BadMgrs
+            | landnav_geo.GeoError.NonFinite => return -1i32
+    }
+    write2(mut out, ll.lat, ll.lon)
+}

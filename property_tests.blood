@@ -1,0 +1,257 @@
+//! Property tests for `landnav-geo` using `pkg/verify` shrinking.
+namespace landnav_geo
+
+priv fn near_p(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+priv fn utm_roundtrip_ok(lat: f64, lon: f64) -> bool {
+    let u: Utm = utm_forward(lat, lon) ?? Utm { zone: 0u8, north: false, easting: 0.0, northing: 0.0 }
+    let is_utm_lat: bool = lat >= -80.0 && lat < 84.0
+    if is_utm_lat && u.zone == 0u8 { return false }
+    if !is_utm_lat && u.zone != 0u8 { return false }
+    let back: LatLon = utm_inverse(u) ?? LatLon { lat: 999.0, lon: 999.0 }
+    if !near_p(back.lat, lat, 1.0e-8) { return false }
+    let lon_diff: f64 = std.f64.abs(normalize_lon(back.lon - lon))
+    if !(near_p(lon_diff, 0.0, 1.0e-8) || near_p(lon_diff, 360.0, 1.0e-8)) { return false }
+    true
+}
+
+test "utm forward/inverse round-trips generated coordinates" {
+    verify.property(
+        name: "utm_roundtrip",
+        seed: 0x6c67_656f_0001u64,
+        trials: 200u64,
+        shrink_replays: 128u64,
+    ) { mut t =>
+        let lat: f64 = -89.9 + t.uint_span(0u64, 179_800_000u64).to_f64() / 1_000_000.0
+        let lon: f64 = -180.0 + t.uint_span(0u64, 360_000_000u64).to_f64() / 1_000_000.0
+        utm_roundtrip_ok(lat, lon)
+    }
+}
+
+priv fn is_upper_mgrs_letter(b: u8) -> bool {
+    b >= 65u8 && b <= 90u8 && b != 73u8 && b != 79u8
+}
+
+priv fn is_digit_byte(b: u8) -> bool {
+    b >= 48u8 && b <= 57u8
+}
+
+priv fn band_letter_ok(b: u8, utm: bool) -> bool {
+    if utm {
+        let table: str = "CDEFGHJKLMNPQRSTUVWX"
+        let i: u64 = 0u64
+        while i < table.len() {
+            if table.byte(i) == b { return true }
+            i += 1u64
+        }
+        return false
+    }
+    b == 65u8 || b == 66u8 || b == 89u8 || b == 90u8
+}
+
+priv fn mgrs_shape_ok(s: str, precision: u8) -> bool {
+    let p2: u64 = precision.to_u64() * 2u64
+    let n: u64 = s.len()
+    let utm_len: u64 = 5u64 + p2
+    let ups_len: u64 = 3u64 + p2
+    let utm: bool = n == utm_len
+    if !utm && n != ups_len { return false }
+    let at: u64 = if utm { 2u64 } else { 0u64 }
+    if utm {
+        let z0: u8 = s.byte(0u64)
+        let z1: u8 = s.byte(1u64)
+        if !is_digit_byte(z0) || !is_digit_byte(z1) { return false }
+        let zone: u64 = (z0 - 48u8).to_u64() * 10u64 + (z1 - 48u8).to_u64()
+        if zone < 1u64 || zone > 60u64 { return false }
+    }
+    if !band_letter_ok(s.byte(at), utm) { return false }
+    if !is_upper_mgrs_letter(s.byte(at + 1u64)) { return false }
+    if !is_upper_mgrs_letter(s.byte(at + 2u64)) { return false }
+    let d: u64 = at + 3u64
+    while d < n {
+        if !is_digit_byte(s.byte(d)) { return false }
+        d += 1u64
+    }
+    true
+}
+
+priv fn mgrs_invariants_ok(lat: f64, lon: f64, precision: u8) -> bool {
+    let s: str = mgrs_at(lat, lon, precision) ?? ""
+    if s.len() == 0u64 { return false }
+    if !mgrs_shape_ok(s, precision) { return false }
+    let p0: str = mgrs_at(lat, lon, 0u8) ?? ""
+    let sq: str = mgrs_square(lat, lon) ?? ""
+    if sq != p0 { return false }
+    let norm: str = normalize_mgrs_square(s)
+    if norm.len() == 0u64 { return false }
+    if normalize_mgrs_square(norm) != norm { return false }
+    true
+}
+
+test "MGRS formatting never traps and has valid shape for all precisions" {
+    verify.property(
+        name: "mgrs_shape_invariants",
+        seed: 0x6c67_656f_0002u64,
+        trials: 160u64,
+        shrink_replays: 128u64,
+    ) { mut t =>
+        let lat: f64 = -90.0 + t.uint_span(0u64, 180_000_000u64).to_f64() / 1_000_000.0
+        let lon: f64 = -180.0 + t.uint_span(0u64, 360_000_000u64).to_f64() / 1_000_000.0
+        let precision: u8 = t.uint_span(0u64, 11u64).to_u8()
+        mgrs_invariants_ok(lat, lon, precision)
+    }
+}
+
+priv fn dms_format_reasonable(s: str, finite: bool, neg: bool) -> bool {
+    if s.len() == 0u64 { return false }
+    if !finite { return s == "NaN" || s == "inf" || s == "-inf" }
+    let has_hemi: bool = s.ends_with("N") || s.ends_with("S") || s.ends_with("E") || s.ends_with("W")
+    if !has_hemi { return false }
+    if s.contains("60′") { return false }
+    // A rounded seconds field can never render 60 seconds; huge-degree fallbacks have no ″.
+    if s.contains("″") && s.contains("60.") { return false }
+    if neg && (s.ends_with("N") || s.ends_with("E")) { return false }
+    true
+}
+
+priv fn dms_format_invariants_ok(value: f64, axis_code: u64, decimals: u8) -> bool {
+    let axis: Axis = if axis_code == 0u64 { .Lat } else { .Lon }
+    let s: str = format_dms(value, axis, decimals)
+    let finite: bool = std.f64.is_finite(value)
+    if !dms_format_reasonable(s, finite, value < 0.0) { return false }
+    if finite && std.f64.abs(value) < 1.0e12 {
+        let back: Option<f64> = parse_dms(s)
+        if back is .None { return false }
+        if back is .Some(b) {
+            let factor: f64 = 1.0
+            let k: u8 = 0u8
+            while k < decimals { factor = factor * 10.0; k += 1u8 }
+            let tol: f64 = 0.5 / (3600.0 * factor) + 1.0e-8
+            if !near_p(b, value, tol) { return false }
+        }
+    }
+    true
+}
+
+test "DMS formatting rolls over cleanly and parses back for generated angles" {
+    verify.property(
+        name: "dms_format_roundtrip",
+        seed: 0x6c67_656f_0003u64,
+        trials: 200u64,
+        shrink_replays: 128u64,
+    ) { mut t =>
+        let value: f64 = t.draw<f64>()
+        let axis_code: u64 = t.uint_span(0u64, 1u64)
+        let decimals: u8 = t.uint_span(0u64, 6u64).to_u8()
+        dms_format_invariants_ok(value, axis_code, decimals)
+    }
+}
+
+test "all formatters are total over arbitrary f64 bit patterns" {
+    verify.property(
+        name: "format_total_f64",
+        seed: 0x6c67_656f_0004u64,
+        trials: 180u64,
+        shrink_replays: 128u64,
+    ) { mut t =>
+        let a: f64 = t.draw<f64>()
+        let b: f64 = t.draw<f64>()
+        let dec: u8 = t.uint_span(0u64, 6u64).to_u8()
+        let lat_s: str = format_dms(a, .Lat, dec)
+        let lon_s: str = format_dms(b, .Lon, dec)
+        let pair: str = format_dms_pair(b, a)
+        let short: str = format_dms_short(a, true)
+        let short2: str = format_dms_short(b, false)
+        let gm_text: str = format_gm_text(a, b)
+        let gm_angle_s: str = format_gm_angle(a)
+        let gm_mils_s: str = format_gm_mils(a)
+        let conv_mils_s: str = format_convergence_mils(b)
+        lat_s.len() > 0u64 && lon_s.len() > 0u64 && pair.len() > 0u64 && short.len() > 0u64
+            && short2.len() > 0u64 && gm_text.len() > 0u64 && gm_angle_s.len() > 0u64
+            && gm_mils_s.len() > 0u64 && conv_mils_s.len() > 0u64
+    }
+}
+
+test "arbitrary UTF-8 parsers and MGRS normalizer never trap" {
+    verify.property(
+        name: "parse_arbitrary_utf8",
+        seed: 0x6c67_656f_0005u64,
+        trials: 160u64,
+        shrink_replays: 128u64,
+    ) { mut t =>
+        let text: str = t.utf8(80u64)
+        let d: Option<f64> = parse_dms(text)
+        let g: Option<f64> = parse_degrees(text)
+        let ll: Option<LatLon> = parse_latlon_dms(text)
+        let n1: str = normalize_mgrs_square(text)
+        let n2: str = normalize_mgrs_square(n1)
+        if n1 != n2 { return false }
+        if d is .Some(v) { if std.f64.is_nan(v) { return false } }
+        if g is .Some(v) { if std.f64.is_nan(v) { return false } }
+        if ll is .Some(p) { if std.f64.is_nan(p.lat) || std.f64.is_nan(p.lon) { return false } }
+        true
+    }
+}
+
+priv fn measure_invariants_ok(a_lat: f64, a_lon: f64, b_lat: f64, b_lon: f64) -> bool {
+    let d1: f64 = haversine_m(a_lat, a_lon, b_lat, b_lon)
+    let d2: f64 = haversine_m(b_lat, b_lon, a_lat, a_lon)
+    if !std.f64.is_finite(d1) || d1 < 0.0 { return false }
+    if !near_p(d1, d2, 1.0e-6) { return false }
+    let max_d: f64 = 3.141_592_653_589_793 * EARTH_RADIUS_M + 1.0
+    if d1 > max_d { return false }
+    let same: f64 = haversine_m(a_lat, a_lon, a_lat, a_lon)
+    if same != 0.0 { return false }
+    let brg: f64 = initial_bearing_deg(a_lat, a_lon, b_lat, b_lon)
+    if std.f64.is_finite(brg) && !(brg >= 0.0 && brg < 360.0) { return false }
+    let pts: Vec<LatLon> = [
+        LatLon { lat: a_lat, lon: a_lon },
+        LatLon { lat: a_lat, lon: b_lon },
+        LatLon { lat: b_lat, lon: b_lon },
+        LatLon { lat: b_lat, lon: a_lon },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    if !std.f64.is_finite(area) || area < 0.0 { return false }
+    let rev: Vec<LatLon> = [
+        LatLon { lat: b_lat, lon: a_lon },
+        LatLon { lat: b_lat, lon: b_lon },
+        LatLon { lat: a_lat, lon: b_lon },
+        LatLon { lat: a_lat, lon: a_lon },
+    ]
+    if !near_p(area, polygon_area_m2(rev), 1.0e-6 * (1.0 + area)) { return false }
+    let empty: Vec<LatLon> = []
+    if polygon_area_m2(empty) != 0.0 { return false }
+    if path_length_m(pts) < 0.0 { return false }
+    true
+}
+
+test "measure helpers satisfy distance, bearing and area invariants" {
+    verify.property(
+        name: "measure_invariants",
+        seed: 0x6c67_656f_0006u64,
+        trials: 160u64,
+        shrink_replays: 128u64,
+    ) { mut t =>
+        let a_lat: f64 = -90.0 + t.uint_span(0u64, 180_000_000u64).to_f64() / 1_000_000.0
+        let a_lon: f64 = -180.0 + t.uint_span(0u64, 360_000_000u64).to_f64() / 1_000_000.0
+        let b_lat: f64 = -90.0 + t.uint_span(0u64, 180_000_000u64).to_f64() / 1_000_000.0
+        let b_lon: f64 = -180.0 + t.uint_span(0u64, 360_000_000u64).to_f64() / 1_000_000.0
+        measure_invariants_ok(a_lat, a_lon, b_lat, b_lon)
+    }
+}
+
+test "mils rounding stays non-negative and aligned" {
+    verify.property(
+        name: "mils_invariants",
+        seed: 0x6c67_656f_0007u64,
+        trials: 160u64,
+        shrink_replays: 128u64,
+    ) { mut t =>
+        let deg: f64 = t.draw<f64>()
+        let gm: i64 = gm_mils(deg)
+        let conv: i64 = convergence_mils(deg)
+        gm >= 0i64 && conv >= 0i64 && (gm % 10i64) == 0i64
+    }
+}

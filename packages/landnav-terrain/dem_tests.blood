@@ -1,0 +1,510 @@
+//! Behavior, edge-case and terrio/GDAL cross-check tests for `landnav-terrain` DEM operations.
+namespace landnav_terrain
+
+priv fn near(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+priv fn filled_values(n: u64, v: f64) -> Vec<f64> {
+    let out: Vec<f64> = Vec.with_capacity<f64>(n)
+    let i: u64 = 0
+    while i < n {
+        out.push(v)
+        i += 1
+    }
+    out
+}
+
+priv fn plane_values(cols: u64, rows: u64, a: f64, b: f64, c: f64) -> Vec<f64> {
+    let vals: Vec<f64> = Vec.with_capacity<f64>(cols * rows)
+    let y: u64 = 0
+    while y < rows {
+        let x: u64 = 0
+        while x < cols {
+            vals.push(a * x.to_f64() + b * y.to_f64() + c)
+            x += 1
+        }
+        y += 1
+    }
+    vals
+}
+
+priv fn plane_grid(cols: u64, rows: u64, cx: f64, cy: f64, a: f64, b: f64, c: f64, nodata: Option<f64>) -> DemGrid {
+    DemGrid {
+        cols,
+        rows,
+        cell_x: cx,
+        cell_y: cy,
+        values: plane_values(cols, rows, a, b, c),
+        nodata,
+    }
+}
+
+priv fn flat_grid(cols: u64, rows: u64, cx: f64, cy: f64, z: f64, nodata: Option<f64>) -> DemGrid {
+    DemGrid {
+        cols,
+        rows,
+        cell_x: cx,
+        cell_y: cy,
+        values: plane_values(cols, rows, 0.0, 0.0, z),
+        nodata,
+    }
+}
+
+priv fn bump_grid(size: u64, center: f64, nodata: Option<f64>) -> DemGrid {
+    let vals: Vec<f64> = Vec.with_capacity<f64>(size * size)
+    let y: u64 = 0
+    while y < size {
+        let x: u64 = 0
+        while x < size {
+            vals.push(if x == size / 2u64 && y == size / 2u64 { center } else { 0.0 })
+            x += 1
+        }
+        y += 1
+    }
+    DemGrid { cols: size, rows: size, cell_x: 10.0, cell_y: 10.0, values: vals, nodata }
+}
+
+/// The 7x6 mixed terrain fixture used for the terrio 0.15.0 cross-checks:
+/// z = 100 + 3x - 2y + 20 at (3,2), with nodata -9999 at (1,1), 10 m cells.
+priv fn mixed_grid() -> DemGrid {
+    let cols = 7u64
+    let rows = 6u64
+    let vals: Vec<f64> = Vec.with_capacity<f64>(cols * rows)
+    let y: u64 = 0
+    while y < rows {
+        let x: u64 = 0
+        while x < cols {
+            let z = if x == 1u64 && y == 1u64 {
+                -9999.0
+            } else {
+                100.0 + 3.0 * x.to_f64() - 2.0 * y.to_f64()
+                    + if x == 3u64 && y == 2u64 { 20.0 } else { 0.0 }
+            }
+            vals.push(z)
+            x += 1
+        }
+        y += 1
+    }
+    DemGrid { cols, rows, cell_x: 10.0, cell_y: 10.0, values: vals, nodata: .Some(-9999.0) }
+}
+
+priv fn check_table(g: DemGrid, want: [f64; 42], tol: f64) -> bool {
+    if g.values.len() != 42u64 { return false }
+    let i: u64 = 0
+    while i < 42u64 {
+        let got = g.values[i]
+        let exp = want[i]
+        if exp == -9999.0 {
+            if got != -9999.0 { return false }
+        } else if !near(got, exp, tol) {
+            return false
+        }
+        i += 1
+    }
+    true
+}
+
+priv fn all_near(vals: [f64], want: f64, tol: f64) -> bool {
+    let i: u64 = 0
+    while i < vals.len() {
+        if !near(vals[i], want, tol) { return false }
+        i += 1
+    }
+    true
+}
+
+priv fn slope_error(g: DemGrid, o: SlopeOptions) -> Option<TerrainError> {
+    try {
+        let _ = slope(g, o)?
+        .None
+    } catch { e => .Some(e) }
+}
+
+priv fn hillshade_error(g: DemGrid, o: HillshadeOptions) -> Option<TerrainError> {
+    try {
+        let _ = hillshade(g, o)?
+        .None
+    } catch { e => .Some(e) }
+}
+
+priv fn tpi_error(g: DemGrid, radius: u64) -> Option<TerrainError> {
+    try {
+        let _ = tpi(g, radius)?
+        .None
+    } catch { e => .Some(e) }
+}
+
+test "option defaults match terrio DemOptions" {
+    let h = HillshadeOptions.default()
+    assert h.azimuth == 315.0
+    assert h.altitude == 45.0
+    assert h.z_factor == 1.0
+    assert h.scale == 1.0
+    assert h.alg == .Horn
+    assert !h.compute_edges
+    assert !h.combined
+    let s = SlopeOptions.default()
+    assert s.scale == 1.0 && s.alg == .Horn && !s.compute_edges && !s.percent
+    let a = AspectOptions.default()
+    assert a.alg == .Horn && !a.compute_edges && !a.trigonometric && !a.zero_for_flat
+    let t = TriOptions.default()
+    assert t.alg == .Riley && !t.compute_edges
+}
+
+test "plane slope aspect and hillshade match analytic values and terrio outputs" {
+    let g = plane_grid(5u64, 5u64, 10.0, 10.0, 10.0, 5.0, 0.0, .Some(-9999.0))
+    let want_deg = 48.18968510422141
+    let want_pct = 111.80339887498948
+    let s = slope(g, SlopeOptions.default())?
+    assert s.cols == 5u64 && s.rows == 5u64 && s.cell_x == 10.0 && s.cell_y == 10.0
+    assert s.nodata == .Some(-9999.0)
+    assert near(s.values[2u64 * 5u64 + 2u64], want_deg, 1e-9)
+    assert s.values[0u64] == -9999.0
+    assert s.values[4u64] == -9999.0
+    let p = slope(g, SlopeOptions { percent: true, ..SlopeOptions.default() })?
+    assert near(p.values[12u64], want_pct, 1e-9)
+    let ze = slope(g, SlopeOptions { compute_edges: true, ..SlopeOptions.default() })?
+    assert near(ze.values[12u64], want_deg, 1e-9)
+    assert near(ze.values[0u64], 35.264389682754654, 1e-9)
+    assert near(ze.values[4u64], 35.264389682754654, 1e-9)
+    assert near(ze.values[2u64], want_deg, 1e-9)
+
+    let a = aspect(g, AspectOptions.default())?
+    assert near(a.values[12u64], 296.56505117707795, 1e-9)
+    assert a.values[0u64] == -9999.0
+    let at = aspect(g, AspectOptions { trigonometric: true, ..AspectOptions.default() })?
+    assert near(at.values[12u64], 153.434948822922, 1e-9)
+    // Zevenbergen-Thorne gradient has the same direction on a plane.
+    let azt = aspect(g, AspectOptions { alg: .ZevenbergenThorne, ..AspectOptions.default() })?
+    assert near(azt.values[12u64], 296.56505117707795, 1e-9)
+
+    let h = hillshade(g, HillshadeOptions.default())?
+    assert h.values[12u64] == 248.0
+    assert h.values[0u64] == -9999.0
+    let hc = hillshade(g, HillshadeOptions { combined: true, ..HillshadeOptions.default() })?
+    assert hc.values[12u64] == 234.0
+    let he = hillshade(g, HillshadeOptions { compute_edges: true, ..HillshadeOptions.default() })?
+    // Corners repeat the edge column/row, as in GDAL, so the plane's corner hillside differs.
+    assert he.values[0u64] == 251.0
+    assert he.values[4u64] == 251.0
+    assert he.values[2u64] == 248.0
+    assert he.values[12u64] == 248.0
+    // Scale multiplies horizontal cell size: scale 2 halves the plane's slope.
+    let scaled = slope(g, SlopeOptions { scale: 2.0, ..SlopeOptions.default() })?
+    let want_half = std.f64.atan(1.25_f64.sqrt() / 2.0) * 180.0 / std.f64.PI
+    assert near(scaled.values[12u64], want_half, 1e-9)
+}
+
+test "flat surfaces give terrio constants and zero_for_flat behavior" {
+    let g = flat_grid(5u64, 5u64, 10.0, 10.0, 100.0, .Some(-9999.0))
+    let s = slope(g, SlopeOptions.default())?
+    assert s.values[12u64] == 0.0
+    assert s.values[0u64] == -9999.0
+    let se = slope(g, SlopeOptions { compute_edges: true, ..SlopeOptions.default() })?
+    assert all_near(se.values.view_of(), 0.0, 1e-12)
+
+    let a = aspect(g, AspectOptions.default())?
+    assert a.values[12u64] == -9999.0
+    let ae = aspect(g, AspectOptions { compute_edges: true, zero_for_flat: true, ..AspectOptions.default() })?
+    assert all_near(ae.values.view_of(), 0.0, 1e-12)
+    let a0 = aspect(g, AspectOptions { zero_for_flat: true, ..AspectOptions.default() })?
+    assert a0.values[12u64] == 0.0 && a0.values[0u64] == -9999.0
+
+    let h = hillshade(g, HillshadeOptions.default())?
+    assert h.values[12u64] == 181.0
+    assert h.values[0u64] == -9999.0
+    let he = hillshade(g, HillshadeOptions { compute_edges: true, ..HillshadeOptions.default() })?
+    assert all_near(he.values.view_of(), 181.0, 1e-12)
+    let hc = hillshade(g, HillshadeOptions { combined: true, ..HillshadeOptions.default() })?
+    assert hc.values[12u64] == 255.0
+
+    let tr = tri(g, TriOptions.default())?
+    assert tr.values[12u64] == 0.0 && tr.values[0u64] == -9999.0
+    let tw = tri(g, TriOptions { alg: .Wilson, ..TriOptions.default() })?
+    assert tw.values[12u64] == 0.0
+    let r = roughness(g)?
+    assert r.values[12u64] == 0.0 && r.values[0u64] == -9999.0
+    let tp = tpi(g, 1u64)?
+    assert tp.values[12u64] == 0.0 && tp.values[0u64] == -9999.0
+    let tp2 = tpi(g, 2u64)?
+    assert tp2.values[12u64] == 0.0 && tp2.values[0u64] == -9999.0
+    assert tp2.values[6u64] == -9999.0
+}
+
+test "nodata absent uses NaN for uncomputed output cells" {
+    let g = plane_grid(5u64, 5u64, 10.0, 10.0, 10.0, 5.0, 0.0, .None)
+    let s = slope(g, SlopeOptions.default())?
+    assert s.nodata is .None
+    assert !is_valid(s.values[0u64], s.nodata)
+    assert std.f64.is_nan(s.values[0u64]) || !std.f64.is_finite(s.values[0u64])
+    assert is_valid(s.values[12u64], s.nodata)
+}
+
+test "bump ridge TRI TPI and roughness match terrio" {
+    let b = bump_grid(5u64, 8.0, .Some(-9999.0))
+    let riley = tri(b, TriOptions.default())?
+    let center = 2u64 * 5u64 + 2u64
+    let neighbor = 1u64 * 5u64 + 1u64
+    assert near(riley.values[center], 22.627416997969522, 1e-9)
+    assert near(riley.values[neighbor], 8.0, 1e-9)
+    assert riley.values[0u64] == -9999.0
+    let wilson = tri(b, TriOptions { alg: .Wilson, ..TriOptions.default() })?
+    assert near(wilson.values[center], 8.0, 1e-9)
+    assert near(wilson.values[neighbor], 1.0, 1e-9)
+    let tp = tpi(b, 1u64)?
+    assert near(tp.values[center], 8.0, 1e-9)
+    assert near(tp.values[neighbor], -1.0, 1e-9)
+    assert tp.values[0u64] == -9999.0
+    let r = roughness(b)?
+    assert r.values[center] == 8.0 && r.values[neighbor] == 8.0
+    assert r.values[0u64] == -9999.0
+
+    // A bigger square radius, window clipped only by terrio's border exclusion.
+    let b7 = bump_grid(7u64, 8.0, .Some(-9999.0))
+    let tp2 = tpi(b7, 2u64)?
+    assert near(tp2.values[3u64 * 7u64 + 3u64], 8.0, 1e-9)
+    assert near(tp2.values[2u64 * 7u64 + 2u64], -1.0 / 3.0, 1e-9)
+    assert tp2.values[1u64 * 7u64 + 1u64] == -9999.0
+    // Radius beyond the grid makes every cell a border cell, not an error.
+    let huge = tpi(b7, 100u64)?
+    assert all_near(huge.values.view_of(), -9999.0, 0.0)
+}
+
+test "nodata windows follow terrio compute_edges rules" {
+    let g = mixed_grid()
+    // Without compute_edges, an interior cell whose 3x3 window touches (1,1) is nodata.
+    let r = roughness(g)?
+    let cols = 7u64
+    assert r.values[1u64 * cols + 1u64] == -9999.0
+    assert r.values[1u64 * cols + 2u64] == -9999.0
+    assert r.values[2u64 * cols + 1u64] == -9999.0
+    assert r.values[2u64 * cols + 2u64] == -9999.0
+    assert r.values[1u64 * cols + 3u64] == 23.0
+    assert r.values[2u64 * cols + 3u64] == 25.0
+    assert r.values[0u64] == -9999.0
+
+    let s = slope(g, SlopeOptions { compute_edges: true, ..SlopeOptions.default() })?
+    // The nodata centre still gives nodata, while neighbours replace it with their centre value.
+    assert s.values[1u64 * cols + 1u64] == -9999.0
+    assert near(s.values[1u64 * cols + 3u64], 22.9898, 2e-3)
+    assert near(s.values[1u64 * cols + 0u64], 14.0362, 2e-3)
+
+    // Radius-1 TPI without compute_edges, cross-checked against `terrio dem TPI` default.
+    let tp = tpi(g, 1u64)?
+    assert tp.values[0u64] == -9999.0
+    assert tp.values[1u64 * cols + 2u64] == -9999.0
+    assert near(tp.values[1u64 * cols + 3u64], -2.5, 1e-9)
+    assert near(tp.values[2u64 * cols + 3u64], 20.0, 1e-9)
+    assert near(tp.values[3u64 * cols + 1u64], 0.0, 1e-9)
+}
+
+test "terrio 0.15.0 CLI cross-check on mixed fixture" {
+    let g = mixed_grid()
+    let s_zt = slope(g, SlopeOptions { alg: .ZevenbergenThorne, compute_edges: true, ..SlopeOptions.default() })?
+    let want_s_zt: [f64; 42] = [
+        14.036243, 16.699244, 19.827028, 19.827028, 19.827028, 19.827028, 14.036243,
+        11.309933, -9999.000000, 14.036243, 40.510590, 19.827028, 19.827028, 19.827028,
+        19.827028, 17.548401, 52.754784, 19.827028, 36.055031, 19.827028, 19.827028,
+        19.827028, 19.827028, 19.827028, 51.046120, 19.827028, 19.827028, 19.827028,
+        19.827028, 19.827028, 19.827028, 19.827028, 19.827028, 19.827028, 19.827028,
+        14.036243, 19.827028, 19.827028, 19.827028, 19.827028, 19.827028, 14.036243,
+    ]
+    assert check_table(s_zt, want_s_zt, 2e-3)
+
+    let pct = slope(g, SlopeOptions { percent: true, compute_edges: true, ..SlopeOptions.default() })?
+    let want_pct: [f64; 42] = [
+        16.770510, 31.622776, 27.041636, 36.055511, 36.055511, 36.055511, 25.000000,
+        25.000000, -9999.000000, 47.762432, 42.426407, 7.071068, 36.055511, 36.055511,
+        27.041636, 33.541019, 81.566689, 36.055511, 28.284271, 36.055511, 36.055511,
+        36.055511, 36.055511, 71.063354, 76.157730, 45.276924, 36.055511, 36.055511,
+        36.055511, 36.055511, 36.055511, 36.055511, 36.055511, 36.055511, 36.055511,
+        25.000000, 36.055511, 36.055511, 36.055511, 36.055511, 36.055511, 25.000000,
+    ]
+    assert check_table(pct, want_pct, 2e-3)
+
+    let asp = aspect(g, AspectOptions { alg: .ZevenbergenThorne, compute_edges: true, trigonometric: true, ..AspectOptions.default() })?
+    let want_asp: [f64; 42] = [
+        233.130096, 180.000000, 213.690063, 213.690063, 213.690063, 213.690063, 233.130096,
+        270.000000, -9999.000000, 233.130096, 110.556046, 213.690063, 213.690063, 213.690063,
+        213.690063, 198.434952, 188.746155, 213.690063, 344.054596, 213.690063, 213.690063,
+        213.690063, 213.690063, 213.690063, 255.963745, 213.690063, 213.690063, 213.690063,
+        213.690063, 213.690063, 213.690063, 213.690063, 213.690063, 213.690063, 213.690063,
+        233.130096, 213.690063, 213.690063, 213.690063, 213.690063, 213.690063, 233.130096,
+    ]
+    assert check_table(asp, want_asp, 2e-3)
+
+    let hs_zt = hillshade(g, HillshadeOptions { alg: .ZevenbergenThorne, compute_edges: true, ..HillshadeOptions.default() })?
+    let want_hs_zt: [f64; 42] = [
+        169.0, 210.0, 182.0, 182.0, 182.0, 182.0, 169.0,
+        152.0, -9999.0, 169.0, 244.0, 182.0, 182.0, 182.0,
+        182.0, 196.0, 194.0, 182.0, 54.0, 182.0, 182.0,
+        182.0, 182.0, 182.0, 42.0, 182.0, 182.0, 182.0,
+        182.0, 182.0, 182.0, 182.0, 182.0, 182.0, 182.0,
+        169.0, 182.0, 182.0, 182.0, 182.0, 182.0, 169.0,
+    ]
+    assert check_table(hs_zt, want_hs_zt, 0.0)
+
+    let hs_c = hillshade(g, HillshadeOptions { compute_edges: true, combined: true, ..HillshadeOptions.default() })?
+    let want_hs_c: [f64; 42] = [
+        240.0, 233.0, 234.0, 227.0, 227.0, 227.0, 234.0,
+        234.0, -9999.0, 232.0, 239.0, 250.0, 227.0, 227.0,
+        234.0, 230.0, 206.0, 227.0, 225.0, 227.0, 227.0,
+        227.0, 227.0, 197.0, 178.0, 207.0, 227.0, 227.0,
+        227.0, 227.0, 227.0, 227.0, 227.0, 227.0, 227.0,
+        234.0, 227.0, 227.0, 227.0, 227.0, 227.0, 234.0,
+    ]
+    assert check_table(hs_c, want_hs_c, 0.0)
+
+    let tri_w = tri(g, TriOptions { alg: .Wilson, compute_edges: true })?
+    let want_tri: [f64; 42] = [
+        1.375, 2.25, 2.0, 2.75, 2.75, 2.75, 2.125,
+        2.0, -9999.0, 4.875, 4.75, 4.0, 2.75, 2.75,
+        2.0, 2.5, 5.125, 20.0, 4.5, 2.75, 2.75,
+        2.75, 2.75, 5.25, 5.25, 5.0, 2.75, 2.75,
+        2.75, 2.75, 2.75, 2.75, 2.75, 2.75, 2.75,
+        2.125, 2.75, 2.75, 2.75, 2.75, 2.75, 2.125,
+    ]
+    assert check_table(tri_w, want_tri, 1e-4)
+}
+
+test "custom hillshade options match terrio" {
+    let g = mixed_grid()
+    let h = hillshade(g, HillshadeOptions { z_factor: 2.0, azimuth: 120.0, altitude: 30.0, ..HillshadeOptions.default() })?
+    // Terrio output has nodata 0 for hillshade; our invalid sentinel preserves input -9999.
+    assert h.values[0u64] == -9999.0
+    assert near(h.values[1u64 * 7u64 + 4u64], 97.0, 0.0)
+    assert near(h.values[2u64 * 7u64 + 4u64], 216.0, 0.0)
+    assert near(h.values[3u64 * 7u64 + 2u64], 10.0, 0.0)
+    assert near(h.values[3u64 * 7u64 + 4u64], 154.0, 0.0)
+}
+
+test "options and grid validation fail with typed TerrainError" {
+    let g = flat_grid(3u64, 3u64, 1.0, 1.0, 0.0, .None)
+    assert slope_error(g, SlopeOptions { scale: 0.0, ..SlopeOptions.default() }) == .Some(TerrainError.BadOptions)
+    assert slope_error(g, SlopeOptions { scale: -1.0, ..SlopeOptions.default() }) == .Some(TerrainError.BadOptions)
+    assert slope_error(g, SlopeOptions { scale: std.f64.NAN, ..SlopeOptions.default() }) == .Some(TerrainError.BadOptions)
+    assert slope_error(g, SlopeOptions { scale: std.f64.INFINITY, ..SlopeOptions.default() }) == .Some(TerrainError.BadOptions)
+    assert hillshade_error(g, HillshadeOptions { z_factor: 0.0, ..HillshadeOptions.default() }) == .Some(TerrainError.BadOptions)
+    assert hillshade_error(g, HillshadeOptions { z_factor: std.f64.NAN, ..HillshadeOptions.default() }) == .Some(TerrainError.BadOptions)
+    assert hillshade_error(g, HillshadeOptions { altitude: 0.0, ..HillshadeOptions.default() }) == .Some(TerrainError.BadOptions)
+    assert hillshade_error(g, HillshadeOptions { altitude: -5.0, ..HillshadeOptions.default() }) == .Some(TerrainError.BadOptions)
+    assert hillshade_error(g, HillshadeOptions { altitude: std.f64.INFINITY, ..HillshadeOptions.default() }) == .Some(TerrainError.BadOptions)
+    assert hillshade_error(g, HillshadeOptions { azimuth: std.f64.NAN, ..HillshadeOptions.default() }) == .Some(TerrainError.BadOptions)
+    assert hillshade_error(g, HillshadeOptions { scale: std.f64.NAN, ..HillshadeOptions.default() }) == .Some(TerrainError.BadOptions)
+    assert tpi_error(g, 0u64) == .Some(TerrainError.BadOptions)
+    assert slope_error(g, SlopeOptions.default()) == .None
+
+    let empty: DemGrid = DemGrid { cols: 0u64, rows: 0u64, cell_x: 1.0, cell_y: 1.0, values: [], nodata: .None }
+    assert slope_error(empty, SlopeOptions.default()) == .Some(TerrainError.EmptyGrid)
+    let small = flat_grid(2u64, 3u64, 1.0, 1.0, 0.0, .None)
+    assert slope_error(small, SlopeOptions.default()) == .Some(TerrainError.TooSmall)
+    let odd: DemGrid = DemGrid { cols: 3u64, rows: 3u64, cell_x: 1.0, cell_y: 1.0, values: filled_values(2u64, 1.0), nodata: .None }
+    assert slope_error(odd, SlopeOptions.default()) == .Some(TerrainError.BadGrid)
+    let bad_x: DemGrid = DemGrid { cols: 3u64, rows: 3u64, cell_x: 0.0, cell_y: 1.0, values: filled_values(9u64, 0.0), nodata: .None }
+    assert slope_error(bad_x, SlopeOptions.default()) == .Some(TerrainError.BadGrid)
+    let bad_y: DemGrid = DemGrid { cols: 3u64, rows: 3u64, cell_x: 1.0, cell_y: std.f64.NAN, values: filled_values(9u64, 0.0), nodata: .None }
+    assert slope_error(bad_y, SlopeOptions.default()) == .Some(TerrainError.BadGrid)
+    let all_nd: DemGrid = DemGrid { cols: 3u64, rows: 3u64, cell_x: 1.0, cell_y: 1.0, values: filled_values(9u64, -9999.0), nodata: .Some(-9999.0) }
+    assert slope_error(all_nd, SlopeOptions.default()) == .Some(TerrainError.NoValidCells)
+    let all_nan: DemGrid = DemGrid { cols: 3u64, rows: 3u64, cell_x: 1.0, cell_y: 1.0, values: filled_values(9u64, std.f64.NAN), nodata: .None }
+    assert slope_error(all_nan, SlopeOptions.default()) == .Some(TerrainError.NonFinite)
+}
+
+test "degenerate grids and extreme finite values never trap" {
+    // Minimal 3x3 plane: default leaves only the centre valid; compute_edges fills all cells.
+    let g = plane_grid(3u64, 3u64, 10.0, 10.0, 10.0, 0.0, 0.0, .Some(-9999.0))
+    let s = slope(g, SlopeOptions.default())?
+    assert near(s.values[4u64], 45.0, 1e-9)
+    assert s.values[0u64] == -9999.0 && s.values[1u64] == -9999.0
+    let se = slope(g, SlopeOptions { compute_edges: true, ..SlopeOptions.default() })?
+    let i: u64 = 0
+    while i < 9u64 {
+        assert se.values[i] != -9999.0
+        i += 1
+    }
+
+    let hv: Vec<f64> = Vec.with_capacity<f64>(9u64)
+    hv.push(1.0e308)
+    hv.push(-1.0e308)
+    hv.push(1.0e308)
+    hv.push(-1.0e308)
+    hv.push(0.0)
+    hv.push(1.0e308)
+    hv.push(1.0e308)
+    hv.push(-1.0e308)
+    hv.push(1.0e308)
+    let huge: DemGrid = DemGrid {
+        cols: 3u64,
+        rows: 3u64,
+        cell_x: 1.0,
+        cell_y: 1.0,
+        values: hv,
+        nodata: .Some(-9999.0),
+    }
+    let hs = hillshade(huge, HillshadeOptions { compute_edges: true, ..HillshadeOptions.default() })?
+    let ss = slope(huge, SlopeOptions { compute_edges: true, ..SlopeOptions.default() })?
+    let as_ = aspect(huge, AspectOptions { compute_edges: true, zero_for_flat: true, ..AspectOptions.default() })?
+    let tr = tri(huge, TriOptions { compute_edges: true, ..TriOptions.default() })?
+    let ro = roughness(huge)?
+    let tp = tpi(huge, 1u64)?
+    let k: u64 = 0
+    while k < 9u64 {
+        assert std.f64.is_finite(hs.values[k])
+        assert std.f64.is_finite(ss.values[k])
+        assert std.f64.is_finite(as_.values[k])
+        assert std.f64.is_finite(tr.values[k])
+        assert std.f64.is_finite(ro.values[k])
+        assert std.f64.is_finite(tp.values[k])
+        k += 1
+    }
+}
+
+test "aspect_f32 matches terrio Float32 gradient arithmetic on stone mountain window" {
+    // 3x3 elevation window around row 1, col 47 of
+    // tools/terrio-parity/fixtures/inputs/stone_mountain_64x64_float32.tif.
+    let vals: Vec<f64> = Vec.with_capacity<f64>(9u64)
+    vals.push(273.5185546875)
+    vals.push(273.2922058105469)
+    vals.push(273.4420471191406)
+    vals.push(273.2938232421875)
+    vals.push(273.170166015625)
+    vals.push(273.3681945800781)
+    vals.push(273.53570556640625)
+    vals.push(273.5128479003906)
+    vals.push(273.5792541503906)
+    let g = DemGrid { cols: 3u64, rows: 3u64, cell_x: 1.0, cell_y: 1.0, values: vals, nodata: .None }
+    let a = aspect_f32(g, AspectOptions.default())?
+    // Exact binary32 value of terrio's expected 348.993011 at row 1 col 47.
+    assert near(a.values[4u64], 348.9930114746094, 1e-9)
+    assert !is_valid(a.values[0u64], a.nodata)
+    // Trigonometric angle is the same 3x3 center in [0,360), in f32.
+    let at = aspect_f32(g, AspectOptions { trigonometric: true, ..AspectOptions.default() })?
+    assert near(at.values[4u64], 101.00699615478516, 1e-9)
+}
+
+test "aspect_f32 agrees with aspect on planes and handles edges nodata and flat" {
+    let p = plane_grid(5u64, 5u64, 10.0, 10.0, 10.0, 5.0, 0.0, .Some(-9999.0))
+    let a64 = aspect(p, AspectOptions.default())?
+    let a32 = aspect_f32(p, AspectOptions.default())?
+    assert near(a32.values[12u64], a64.values[12u64], 2e-5)
+    assert a32.values[0u64] == -9999.0
+    let at64 = aspect(p, AspectOptions { alg: .ZevenbergenThorne, compute_edges: true, ..AspectOptions.default() })?
+    let at32 = aspect_f32(p, AspectOptions { alg: .ZevenbergenThorne, compute_edges: true, ..AspectOptions.default() })?
+    assert near(at32.values[12u64], at64.values[12u64], 2e-5)
+    assert near(at32.values[0u64], at64.values[0u64], 2e-5)
+
+    let flat = flat_grid(5u64, 5u64, 10.0, 10.0, 100.0, .Some(-9999.0))
+    let f = aspect_f32(flat, AspectOptions { compute_edges: true, zero_for_flat: true, ..AspectOptions.default() })?
+    assert all_near(f.values.view_of(), 0.0, 1e-12)
+    let fn_ = aspect_f32(flat, AspectOptions { zero_for_flat: true, ..AspectOptions.default() })?
+    assert fn_.values[12u64] == 0.0 && fn_.values[0u64] == -9999.0
+    let fdef = aspect_f32(flat, AspectOptions.default())?
+    assert fdef.values[12u64] == -9999.0
+
+    // Nodata center is invalid with compute_edges; neighbour windows replace it by their center.
+    let m = mixed_grid()
+    let m32 = aspect_f32(m, AspectOptions { compute_edges: true, alg: .ZevenbergenThorne, trigonometric: true, ..AspectOptions.default() })?
+    assert m32.values[1u64 * 7u64 + 1u64] == -9999.0
+    assert near(m32.values[1u64 * 7u64 + 3u64], 110.556046, 1e-4)
+}

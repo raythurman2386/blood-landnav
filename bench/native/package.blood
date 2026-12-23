@@ -1,0 +1,10 @@
+/// Native Blood benchmark executable for `landnav-geo` (not part of the core package).
+Package {
+    name: "landnav-geo-native-bench"
+    version: "0.1.0"
+    src: "."
+    entry: "bench_native.main"
+    caps: [.Stdio, .Env]
+    deps: [Dep { name: "landnav-geo", source: .Path { path: "../.." } }]
+    ffi: Ffi {}
+}
