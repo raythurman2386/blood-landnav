@@ -321,6 +321,7 @@ priv fn apply_gt(gt: GeoTransform, x: f64, y: f64) -> (f64, f64) {
 priv fn exact_map(
     r: Raster,
     kind: WarpKind,
+    proj: landnav_geo.ProjTmerc,
     zone: u8,
     north: bool,
     dst_gt: GeoTransform,
@@ -330,23 +331,11 @@ priv fn exact_map(
     let (wx, wy) = apply_gt(dst_gt, xout, yout)
     let lonlat: (f64, f64) = match kind {
         .GeographicToUtm => {
-            let u = landnav_geo.Utm { zone, north, easting: wx, northing: wy }
-            let ll: landnav_geo.LatLon = try { landnav_geo.utm_inverse(u)? } catch {
-                landnav_geo.GeoError.BadLatitude => return .None,
-                landnav_geo.GeoError.BadLongitude => return .None,
-                landnav_geo.GeoError.BadZone => return .None,
-                landnav_geo.GeoError.BadPrecision => return .None,
-                landnav_geo.GeoError.BadEasting => return .None,
-                landnav_geo.GeoError.BadNorthing => return .None,
-                landnav_geo.GeoError.OutsideMgrsExtent => return .None,
-                landnav_geo.GeoError.BadMgrs => return .None,
-                landnav_geo.GeoError.BadDate => return .None,
-                landnav_geo.GeoError.NonFinite => return .None,
-            }
+            let ll: (f64, f64) = landnav_geo.proj_utm_inverse(proj, zone, north, wx, wy)
             if r.epsg is .Some(4269u32) {
-                wgs84_to_nad83(ll.lon, ll.lat)
+                wgs84_to_nad83(ll.1, ll.0)
             } else {
-                (ll.lon, ll.lat)
+                (ll.1, ll.0)
             }
         },
         .Nad83ToWgs84 => wgs84_to_nad83(wx, wy),
@@ -362,6 +351,7 @@ priv fn exact_map(
 priv fn approx_rec(
     r: Raster,
     kind: WarpKind,
+    proj: landnav_geo.ProjTmerc,
     zone: u8,
     north: bool,
     dst_gt: GeoTransform,
@@ -379,7 +369,7 @@ priv fn approx_rec(
     if exact_all {
         let i = lo
         while i <= hi {
-            match exact_map(r, kind, zone, north, dst_gt, xs[i], y) {
+            match exact_map(r, kind, proj, zone, north, dst_gt, xs[i], y) {
                 .Some(p) => {
                     ox[i] = p.0
                     oy[i] = p.1
@@ -396,14 +386,14 @@ priv fn approx_rec(
         return
     }
     let mid = lo + (n - 1u64) / 2u64
-    let p0 = exact_map(r, kind, zone, north, dst_gt, xs[lo], y)
-    let pm = exact_map(r, kind, zone, north, dst_gt, xs[mid], y)
-    let p1 = exact_map(r, kind, zone, north, dst_gt, xs[hi], y)
+    let p0 = exact_map(r, kind, proj, zone, north, dst_gt, xs[lo], y)
+    let pm = exact_map(r, kind, proj, zone, north, dst_gt, xs[mid], y)
+    let p1 = exact_map(r, kind, proj, zone, north, dst_gt, xs[hi], y)
     let ok_anchors = p0 is .Some(_) && pm is .Some(_) && p1 is .Some(_)
     if !ok_anchors {
         let i = lo
         while i <= hi {
-            match exact_map(r, kind, zone, north, dst_gt, xs[i], y) {
+            match exact_map(r, kind, proj, zone, north, dst_gt, xs[i], y) {
                 .Some(p) => {
                     ox[i] = p.0
                     oy[i] = p.1
@@ -428,14 +418,14 @@ priv fn approx_rec(
     let xm = xs[mid] - xs[lo]
     let err = std.f64.abs((a0.0 + ddx * xm) - am.0) + std.f64.abs((a0.1 + ddy * xm) - am.1)
     if err > max_error {
-        approx_rec(r, kind, zone, north, dst_gt, xs, y, mut ox, mut oy, mut ook, lo, mid, max_error)
-        approx_rec(r, kind, zone, north, dst_gt, xs, y, mut ox, mut oy, mut ook, mid, hi, max_error)
+        approx_rec(r, kind, proj, zone, north, dst_gt, xs, y, mut ox, mut oy, mut ook, lo, mid, max_error)
+        approx_rec(r, kind, proj, zone, north, dst_gt, xs, y, mut ox, mut oy, mut ook, mid, hi, max_error)
         return
     }
     // grid_invariant aliasing probe halfway between the first anchor and the next point.
     let step = xspan / (n - 1u64).to_f64() / 2.0
     let probe_x = xs[lo] + step
-    let faithful = match exact_map(r, kind, zone, north, dst_gt, probe_x, y) {
+    let faithful = match exact_map(r, kind, proj, zone, north, dst_gt, probe_x, y) {
         .Some(pp) => {
             let pe = std.f64.abs(pp.0 - (a0.0 + ddx * step)) + std.f64.abs(pp.1 - (a0.1 + ddy * step))
             pe <= max_error
@@ -445,7 +435,7 @@ priv fn approx_rec(
     if !faithful {
         let i = lo
         while i <= hi {
-            match exact_map(r, kind, zone, north, dst_gt, xs[i], y) {
+            match exact_map(r, kind, proj, zone, north, dst_gt, xs[i], y) {
                 .Some(p) => {
                     ox[i] = p.0
                     oy[i] = p.1
@@ -493,6 +483,7 @@ priv struct RowCoords {
 priv fn transform_row(
     r: Raster,
     kind: WarpKind,
+    proj: landnav_geo.ProjTmerc,
     zone: u8,
     north: bool,
     dst_gt: GeoTransform,
@@ -508,7 +499,7 @@ priv fn transform_row(
     if max_error == 0.0 {
         let i = 0u64
         while i < n {
-            match exact_map(r, kind, zone, north, dst_gt, out_xs[i], y) {
+            match exact_map(r, kind, proj, zone, north, dst_gt, out_xs[i], y) {
                 .Some(p) => {
                     sx[i] = p.0
                     sy[i] = p.1
@@ -549,7 +540,7 @@ priv fn transform_row(
         let cx: Vec<f64> = zeros_f64(513u64)
         let cy: Vec<f64> = zeros_f64(513u64)
         let cok: Vec<u8> = Vec.zeroed_u8(513u64)
-        approx_rec(r, kind, zone, north, dst_gt, bx, y, mut cx, mut cy, mut cok, 0u64, 512u64, max_error)
+        approx_rec(r, kind, proj, zone, north, dst_gt, bx, y, mut cx, mut cy, mut cok, 0u64, 512u64, max_error)
         let lo = if begin > start { begin } else { start }
         let hi = if end < start + 512i64 { end } else { start + 512i64 }
         let pos = lo
@@ -627,6 +618,7 @@ pub fn warp_geographic_to_utm(
     let rows = rowsf.to_u64()
     if cols > 100_000_000u64 / rows { fail OpError.TooManyCells }
     let dst_gt = GeoTransform { x0: xmin, dx: resolution, rx: 0.0, y0: ymax, ry: 0.0, dy: 0.0 - resolution }
+    let proj: landnav_geo.ProjTmerc = landnav_geo.proj_tmerc_wgs84()
     let n = cols * rows
     let fill = match src.nodata { .Some(nd) => nd, .None => 0.0 }
     let values: Vec<f64> = Vec.with_capacity<f64>(n)
@@ -638,7 +630,7 @@ pub fn warp_geographic_to_utm(
         let j = 0u64
         while j < rows {
             let ycenter = j.to_f64() + 0.5
-            let row = transform_row(src, .GeographicToUtm, zone, north, dst_gt, centers, ycenter, error_threshold)
+            let row = transform_row(src, .GeographicToUtm, proj, zone, north, dst_gt, centers, ycenter, error_threshold)
             let i = 0u64
             while i < cols {
                 if row.ok[i] == 1u8 {
@@ -654,12 +646,12 @@ pub fn warp_geographic_to_utm(
             j += 1u64
         }
     } else {
-        let top = transform_row(src, .GeographicToUtm, zone, north, dst_gt, corners, 0.0, error_threshold)
+        let top = transform_row(src, .GeographicToUtm, proj, zone, north, dst_gt, corners, 0.0, error_threshold)
         let j = 0u64
         while j < rows {
             let ycenter = j.to_f64() + 0.5
-            let center = transform_row(src, .GeographicToUtm, zone, north, dst_gt, centers, ycenter, error_threshold)
-            let bottom = transform_row(src, .GeographicToUtm, zone, north, dst_gt, corners, (j + 1u64).to_f64(), error_threshold)
+            let center = transform_row(src, .GeographicToUtm, proj, zone, north, dst_gt, centers, ycenter, error_threshold)
+            let bottom = transform_row(src, .GeographicToUtm, proj, zone, north, dst_gt, corners, (j + 1u64).to_f64(), error_threshold)
             let i = 0u64
             while i < cols {
                 let sx = fill
@@ -756,10 +748,11 @@ pub fn warp_nad83_to_wgs84(src: Raster, resampling: Resampling, error_threshold:
     let src_all = Raster.values_f64(src)
     let centers = row_centers(cols)
     let corners = row_corners(cols)
+    let proj: landnav_geo.ProjTmerc = landnav_geo.proj_tmerc_wgs84()
     if resampling is .Nearest || src.data_type() is .U8 {
         let j = 0u64
         while j < rows {
-            let row = transform_row(src, .Nad83ToWgs84, 0u8, true, dst_gt, centers, j.to_f64() + 0.5, error_threshold)
+            let row = transform_row(src, .Nad83ToWgs84, proj, 0u8, true, dst_gt, centers, j.to_f64() + 0.5, error_threshold)
             let i = 0u64
             while i < cols {
                 if row.ok[i] == 1u8 {
@@ -775,11 +768,11 @@ pub fn warp_nad83_to_wgs84(src: Raster, resampling: Resampling, error_threshold:
             j += 1u64
         }
     } else {
-        let top = transform_row(src, .Nad83ToWgs84, 0u8, true, dst_gt, corners, 0.0, error_threshold)
+        let top = transform_row(src, .Nad83ToWgs84, proj, 0u8, true, dst_gt, corners, 0.0, error_threshold)
         let j = 0u64
         while j < rows {
-            let center = transform_row(src, .Nad83ToWgs84, 0u8, true, dst_gt, centers, j.to_f64() + 0.5, error_threshold)
-            let bottom = transform_row(src, .Nad83ToWgs84, 0u8, true, dst_gt, corners, (j + 1u64).to_f64(), error_threshold)
+            let center = transform_row(src, .Nad83ToWgs84, proj, 0u8, true, dst_gt, centers, j.to_f64() + 0.5, error_threshold)
+            let bottom = transform_row(src, .Nad83ToWgs84, proj, 0u8, true, dst_gt, corners, (j + 1u64).to_f64(), error_threshold)
             let i = 0u64
             while i < cols {
                 let outv = fill

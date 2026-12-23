@@ -1,0 +1,361 @@
+//! PROJ-compatible exact Transverse Mercator (Poder/Engsager) for WGS 84 UTM, ported from
+//! `terrio-crs` (itself a port of PROJ's tmerc.cpp / latitudes.cpp), so vector reprojection and
+//! peak coordinate transforms match `landnav-maps` to the last bit.
+namespace landnav_geo
+
+const PROJ_ETMERC_ORDER: u64 = 6u64
+const PROJ_WGS84_A: f64 = 6378137.0
+const PROJ_WGS84_F: f64 = 1.0 / 298.257223563
+const PROJ_D2R: f64 = std.f64.PI / 180.0
+const PROJ_R2D: f64 = 180.0 / std.f64.PI
+const PROJ_UTM_K0: f64 = 0.9996
+
+const PROJ_AUXLAT_COEFFS: [f64; 150] = [
+    3.0 / 2.0,
+    -27.0 / 32.0,
+    269.0 / 512.0,
+    21.0 / 16.0,
+    -55.0 / 32.0,
+    6759.0 / 4096.0,
+    151.0 / 96.0,
+    -417.0 / 128.0,
+    1097.0 / 512.0,
+    -15543.0 / 2560.0,
+    8011.0 / 2560.0,
+    293393.0 / 61440.0,
+    2.0,
+    -2.0 / 3.0,
+    -2.0,
+    116.0 / 45.0,
+    26.0 / 45.0,
+    -2854.0 / 675.0,
+    7.0 / 3.0,
+    -8.0 / 5.0,
+    -227.0 / 45.0,
+    2704.0 / 315.0,
+    2323.0 / 945.0,
+    56.0 / 15.0,
+    -136.0 / 35.0,
+    -1262.0 / 105.0,
+    73814.0 / 2835.0,
+    4279.0 / 630.0,
+    -332.0 / 35.0,
+    -399572.0 / 14175.0,
+    4174.0 / 315.0,
+    -144838.0 / 6237.0,
+    601676.0 / 22275.0,
+    4.0 / 3.0,
+    4.0 / 45.0,
+    -16.0 / 35.0,
+    -2582.0 / 14175.0,
+    60136.0 / 467775.0,
+    28112932.0 / 212837625.0,
+    46.0 / 45.0,
+    152.0 / 945.0,
+    -11966.0 / 14175.0,
+    -21016.0 / 51975.0,
+    251310128.0 / 638512875.0,
+    3044.0 / 2835.0,
+    3802.0 / 14175.0,
+    -94388.0 / 66825.0,
+    -8797648.0 / 10945935.0,
+    6059.0 / 4725.0,
+    41072.0 / 93555.0,
+    -1472637812.0 / 638512875.0,
+    768272.0 / 467775.0,
+    455935736.0 / 638512875.0,
+    4210684958.0 / 1915538625.0,
+    -3.0 / 2.0,
+    9.0 / 16.0,
+    -3.0 / 32.0,
+    15.0 / 16.0,
+    -15.0 / 32.0,
+    135.0 / 2048.0,
+    -35.0 / 48.0,
+    105.0 / 256.0,
+    315.0 / 512.0,
+    -189.0 / 512.0,
+    -693.0 / 1280.0,
+    1001.0 / 2048.0,
+    1.0 / 2.0,
+    -2.0 / 3.0,
+    5.0 / 16.0,
+    41.0 / 180.0,
+    -127.0 / 288.0,
+    7891.0 / 37800.0,
+    13.0 / 48.0,
+    -3.0 / 5.0,
+    557.0 / 1440.0,
+    281.0 / 630.0,
+    -1983433.0 / 1935360.0,
+    61.0 / 240.0,
+    -103.0 / 140.0,
+    15061.0 / 26880.0,
+    167603.0 / 181440.0,
+    49561.0 / 161280.0,
+    -179.0 / 168.0,
+    6601661.0 / 7257600.0,
+    34729.0 / 80640.0,
+    -3418889.0 / 1995840.0,
+    212378941.0 / 319334400.0,
+    -2.0,
+    2.0 / 3.0,
+    4.0 / 3.0,
+    -82.0 / 45.0,
+    32.0 / 45.0,
+    4642.0 / 4725.0,
+    5.0 / 3.0,
+    -16.0 / 15.0,
+    -13.0 / 9.0,
+    904.0 / 315.0,
+    -1522.0 / 945.0,
+    -26.0 / 15.0,
+    34.0 / 21.0,
+    8.0 / 5.0,
+    -12686.0 / 2835.0,
+    1237.0 / 630.0,
+    -12.0 / 5.0,
+    -24832.0 / 14175.0,
+    -734.0 / 315.0,
+    109598.0 / 31185.0,
+    444337.0 / 155925.0,
+    -1.0 / 2.0,
+    2.0 / 3.0,
+    -37.0 / 96.0,
+    1.0 / 360.0,
+    81.0 / 512.0,
+    -96199.0 / 604800.0,
+    -1.0 / 48.0,
+    -1.0 / 15.0,
+    437.0 / 1440.0,
+    -46.0 / 105.0,
+    1118711.0 / 3870720.0,
+    -17.0 / 480.0,
+    37.0 / 840.0,
+    209.0 / 4480.0,
+    -5569.0 / 90720.0,
+    -4397.0 / 161280.0,
+    11.0 / 504.0,
+    830251.0 / 7257600.0,
+    -4583.0 / 161280.0,
+    108847.0 / 3991680.0,
+    -20648693.0 / 638668800.0,
+    -4.0 / 3.0,
+    -4.0 / 45.0,
+    88.0 / 315.0,
+    538.0 / 4725.0,
+    20824.0 / 467775.0,
+    -44732.0 / 2837835.0,
+    34.0 / 45.0,
+    8.0 / 105.0,
+    -2482.0 / 14175.0,
+    -37192.0 / 467775.0,
+    -12467764.0 / 212837625.0,
+    -1532.0 / 2835.0,
+    -898.0 / 14175.0,
+    54968.0 / 467775.0,
+    100320856.0 / 1915538625.0,
+    6007.0 / 14175.0,
+    24496.0 / 467775.0,
+    -5884124.0 / 70945875.0,
+    -23356.0 / 66825.0,
+    -839792.0 / 19348875.0,
+    570284222.0 / 1915538625.0,]
+
+const PROJ_AUXLAT_PTRS: [u64; 37] = [
+    0u64, 0u64, 0u64, 0u64, 12u64, 33u64, 54u64, 54u64, 54u64, 54u64, 54u64, 54u64, 54u64, 54u64, 54u64, 54u64, 54u64, 54u64, 54u64, 66u64, 66u64, 66u64, 66u64, 87u64, 87u64, 108u64, 108u64, 108u64, 129u64, 129u64, 129u64, 150u64, 150u64,
+    150u64, 150u64, 150u64, 150u64,]
+
+/// Precomputed PROJ exact Transverse Mercator coefficients for WGS 84 (unit ellipsoid).
+pub struct ProjTmerc {
+    pub qn: f64
+    pub cgb: [f64; 6]
+    pub cbg: [f64; 6]
+    pub utg: [f64; 6]
+    pub gtu: [f64; 6]
+}
+
+/// Target UTM projection plus its cached Transverse Mercator constants.
+pub struct UtmProj {
+    pub epsg: u32
+    pub zone: u8
+    pub north: bool
+    pub t: ProjTmerc
+}
+
+priv fn proj_polyval(x: f64, p: [f64], start: u64, n: u64) -> f64 {
+    let y: f64 = p[start + n]
+    let i: i64 = n.to_i64() - 1i64
+    while i >= 0i64 {
+        y = y * x + p[start + i.to_u64()]
+        i -= 1i64
+    }
+    y
+}
+
+priv fn proj_auxlat_coeffs(n: f64, auxin: u8, auxout: u8) -> [f64; 6] {
+    let o: u64 = PROJ_AUXLAT_PTRS[(6u64 * auxout.to_u64() + auxin.to_u64())]
+    let d: f64 = n
+    let n2: f64 = n * n
+    let even: bool = auxin <= 3u8 && auxout <= 3u8
+    let f: [f64; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let l: u64 = 0u64
+    while l < 6u64 {
+        let m: u64 = if even { (5u64 - l) / 2u64 } else { 5u64 - l }
+        f[l] = d * proj_polyval(if even { n2 } else { n }, PROJ_AUXLAT_COEFFS, o, m)
+        o += m + 1u64
+        d *= n
+        l += 1u64
+    }
+    f
+}
+
+priv fn proj_clenshaw_aux(szeta: f64, czeta: f64, f: [f64; 6]) -> f64 {
+    let u0: f64 = 0.0
+    let u1: f64 = 0.0
+    let x: f64 = 2.0 * (czeta - szeta) * (czeta + szeta)
+    let k: i64 = 5i64
+    while k >= 0i64 {
+        let t: f64 = x * u0 - u1 + f[k.to_u64()]
+        u1 = u0
+        u0 = t
+        k -= 1i64
+    }
+    2.0 * szeta * czeta * u0
+}
+
+priv fn proj_auxlat_convert(zeta: f64, f: [f64; 6]) -> f64 {
+    zeta + proj_clenshaw_aux(std.f64.sin(zeta), std.f64.cos(zeta), f)
+}
+
+priv fn proj_auxlat_convert_sc(zeta: f64, szeta: f64, czeta: f64, f: [f64; 6]) -> f64 {
+    zeta + proj_clenshaw_aux(szeta, czeta, f)
+}
+
+priv fn proj_rectifying_radius(n: f64) -> f64 {
+    let n2: f64 = n * n
+    let y: f64 = 1.0 / 256.0
+    let y: f64 = y * n2 + 1.0 / 64.0
+    let y: f64 = y * n2 + 1.0 / 4.0
+    let y: f64 = y * n2 + 1.0
+    y / (1.0 + n)
+}
+
+priv fn proj_clen_s(
+    a: [f64; 6],
+    sin_r: f64,
+    cos_r: f64,
+    sinh_i: f64,
+    cosh_i: f64,
+) -> (f64, f64) {
+    let r: f64 = 2.0 * cos_r * cosh_i
+    let i: f64 = -2.0 * sin_r * sinh_i
+    let hr: f64 = a[5u64]
+    let hr1: f64 = 0.0
+    let hi: f64 = 0.0
+    let hi1: f64 = 0.0
+    let k: i64 = 4i64
+    while k >= 0i64 {
+        let hr2: f64 = hr1
+        let hi2: f64 = hi1
+        hr1 = hr
+        hi1 = hi
+        hr = -hr2 + r * hr1 - i * hi1 + a[k.to_u64()]
+        hi = -hi2 + i * hr1 + r * hi1
+        k -= 1i64
+    }
+    let r2: f64 = sin_r * cosh_i
+    let i2: f64 = cos_r * sinh_i
+    (r2 * hr - i2 * hi, r2 * hi + i2 * hr)
+}
+
+/// Build the PROJ exact Transverse Mercator constants for WGS 84 UTM (k0=0.9996, lat0=0).
+pub fn proj_tmerc_wgs84() -> ProjTmerc {
+    let es: f64 = 2.0 * PROJ_WGS84_F - PROJ_WGS84_F * PROJ_WGS84_F
+    let e: f64 = std.f64.sqrt(es)
+    let half = std.f64.asin(e) / 2.0
+    let t: f64 = std.f64.tan(half)
+    let n: f64 = t * t
+    ProjTmerc {
+        qn: PROJ_UTM_K0 * proj_rectifying_radius(n),
+        cgb: proj_auxlat_coeffs(n, 4u8, 0u8),
+        cbg: proj_auxlat_coeffs(n, 0u8, 4u8),
+        utg: proj_auxlat_coeffs(n, 3u8, 4u8),
+        gtu: proj_auxlat_coeffs(n, 4u8, 3u8),
+    }
+}
+
+/// PROJ exact Transverse Mercator forward on the unit ellipsoid. `lam` is longitude offset from
+/// the central meridian in radians; `phi` is latitude in radians. Returns `(x_east, y_north)`.
+pub fn proj_tmerc_fwd(t: ProjTmerc, lam: f64, phi: f64) -> (f64, f64) {
+    let cn: f64 = proj_auxlat_convert(phi, t.cbg)
+    let sin_cn: f64 = std.f64.sin(cn)
+    let cos_cn: f64 = std.f64.cos(cn)
+    let sin_ce: f64 = std.f64.sin(lam)
+    let cos_ce: f64 = std.f64.cos(lam)
+    let cos_cn_cos_ce: f64 = cos_cn * cos_ce
+    let cn2: f64 = std.f64.atan2(sin_cn, cos_cn_cos_ce)
+    let inv_denom_tan_ce: f64 = 1.0 / std.f64.hypot(sin_cn, cos_cn_cos_ce)
+    let tan_ce: f64 = sin_ce * cos_cn * inv_denom_tan_ce
+    // asinh(tan_ce)
+    let ce2: f64 = std.f64.ln(tan_ce + std.f64.sqrt(tan_ce * tan_ce + 1.0))
+    let two_inv: f64 = 2.0 * inv_denom_tan_ce
+    let two_inv_sq: f64 = two_inv * inv_denom_tan_ce
+    let tmp_r: f64 = cos_cn_cos_ce * two_inv_sq
+    let sin_arg_r: f64 = sin_cn * tmp_r
+    let cos_arg_r: f64 = cos_cn_cos_ce * tmp_r - 1.0
+    let sinh_arg_i: f64 = tan_ce * two_inv
+    let cosh_arg_i: f64 = two_inv_sq - 1.0
+    let d: (f64, f64) = proj_clen_s(t.gtu, sin_arg_r, cos_arg_r, sinh_arg_i, cosh_arg_i)
+    let cnf: f64 = cn2 + d.0
+    let cef: f64 = ce2 + d.1
+    (t.qn * cef, t.qn * cnf)
+}
+
+/// PROJ exact Transverse Mercator inverse on the unit ellipsoid. Returns `(lam, phi)` radians.
+pub fn proj_tmerc_inv(t: ProjTmerc, x: f64, y: f64) -> (f64, f64) {
+    let cn: f64 = y / t.qn
+    let ce: f64 = x / t.qn
+    let sin_arg_r: f64 = std.f64.sin(2.0 * cn)
+    let cos_arg_r: f64 = std.f64.cos(2.0 * cn)
+    let exp_2_ce: f64 = std.f64.exp(2.0 * ce)
+    let half_inv: f64 = 0.5 / exp_2_ce
+    let sinh_arg_i: f64 = 0.5 * exp_2_ce - half_inv
+    let cosh_arg_i: f64 = 0.5 * exp_2_ce + half_inv
+    let d: (f64, f64) = proj_clen_s(t.utg, sin_arg_r, cos_arg_r, sinh_arg_i, cosh_arg_i)
+    let cnf: f64 = cn + d.0
+    let cef: f64 = ce + d.1
+    let sin_cn: f64 = std.f64.sin(cnf)
+    let cos_cn: f64 = std.f64.cos(cnf)
+    let sinh_ce: f64 = std.f64.sinh(cef)
+    let ce_ang: f64 = std.f64.atan2(sinh_ce, cos_cn)
+    let modulus_ce: f64 = std.f64.hypot(sinh_ce, cos_cn)
+    let rr: f64 = std.f64.hypot(sin_cn, modulus_ce)
+    let cn_ang: f64 = std.f64.atan2(sin_cn, modulus_ce)
+    let phi: f64 = proj_auxlat_convert_sc(cn_ang, sin_cn / rr, modulus_ce / rr, t.cgb)
+    (ce_ang, phi)
+}
+
+/// WGS 84 geographic -> target UTM using precomputed PROJ exact Transverse Mercator constants.
+/// Returns `(easting, northing)` in metres.
+pub fn proj_utm_forward(t: ProjTmerc, lat: f64, lon: f64, zone: u8, north: bool) -> (f64, f64) {
+    let lon0: f64 = central_meridian(zone)
+    let lam: f64 = (lon - lon0) * PROJ_D2R
+    let phi: f64 = lat * PROJ_D2R
+    let xy: (f64, f64) = proj_tmerc_fwd(t, lam, phi)
+    let fold: f64 = if north { 0.0 } else { 10000000.0 }
+    (500000.0 + PROJ_WGS84_A * xy.0, fold + PROJ_WGS84_A * xy.1)
+}
+
+/// Target UTM -> WGS 84 `(lat, lon)` degrees using precomputed PROJ exact Transverse Mercator
+/// constants.
+pub fn proj_utm_inverse(t: ProjTmerc, zone: u8, north: bool, easting: f64, northing: f64) -> (f64, f64) {
+    let fold: f64 = if north { 0.0 } else { 10000000.0 }
+    let xn: f64 = (easting - 500000.0) / PROJ_WGS84_A
+    let yn: f64 = (northing - fold) / PROJ_WGS84_A
+    let lp: (f64, f64) = proj_tmerc_inv(t, xn, yn)
+    let lon0: f64 = central_meridian(zone)
+    let lon: f64 = lon0 + lp.0 * PROJ_R2D
+    let lat: f64 = lp.1 * PROJ_R2D
+    (lat, lon)
+}

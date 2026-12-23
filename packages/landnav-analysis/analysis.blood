@@ -1,0 +1,829 @@
+//! Shared config options, frame math, DEM warping, UTM -> WGS 84 reprojection and JSON
+//! serializers for the pure-Blood analysis prep packs.
+namespace landnav_analysis
+
+// ------------------------------------------------------------------ errors
+
+/// A user-facing analysis preparation failure.
+@derive(Eq, Show)
+pub struct AnalysisError {
+    pub message: str
+}
+
+/// Human-readable explanation for an [[AnalysisError]].
+pub fn AnalysisError.message(e: AnalysisError) -> str {
+    e.message.clone()
+}
+
+pub fn analysis_error(msg: str) -> AnalysisError {
+    AnalysisError { message: msg.clone() }
+}
+
+// ------------------------------------------------------------------ constants and option types
+
+pub const CLIFFS_LAYER: str = "Cliffs"
+pub const CLIFFS_FILENAME: str = "terrain_cliffs.geojson"
+pub const VIEWSHED_LAYER: str = "Viewshed"
+pub const VIEWSHED_FILENAME: str = "viewshed_visible.geojson"
+pub const DEPRESSIONS_LAYER: str = "Depression Basins"
+pub const DEPRESSIONS_FILENAME: str = "science_depressions.geojson"
+pub const STATS_FILENAME: str = "science_stats.json"
+pub const DEFAULT_CLIFF_DEG: f64 = 25.0
+pub const DEFAULT_OBSERVER_HEIGHT: f64 = 2.0
+pub const DEFAULT_OBSERVER_SPACING: u64 = 10u64
+pub const DEFAULT_DEPRESSION_MIN_DEPTH_M: f64 = 0.05
+pub const DEFAULT_MIN_DEPRESSION_CELLS: u64 = 25u64
+
+/// Gradient algorithm for `prep.terrain.gradient`.
+@derive(Copy, Eq, Show)
+pub enum TerrainGradient {
+    Horn
+    ZevenbergenThorne
+}
+
+/// Parsed `prep.terrain` options.
+@derive(Copy, Eq, Show)
+pub struct TerrainPrepOptions {
+    pub cliff_deg: f64
+    pub resolution_m: Option<f64>
+    pub gradient: TerrainGradient
+}
+
+/// Default terrain options: 25° cliffs, automatic resolution, Horn gradient.
+pub fn TerrainPrepOptions.default() -> TerrainPrepOptions {
+    TerrainPrepOptions {
+        cliff_deg: DEFAULT_CLIFF_DEG,
+        resolution_m: .None,
+        gradient: .Horn,
+    }
+}
+
+/// Parsed `prep.viewshed` options.
+@derive(Eq, Show)
+pub struct ViewshedPrepOptions {
+    pub observer_e: Option<f64>
+    pub observer_n: Option<f64>
+    pub observer_height: f64
+    pub max_distance_m: f64
+    pub resolution_m: Option<f64>
+    pub mode: landnav_viewshed.ViewshedMode
+    pub observer_spacing: u64
+    pub curvature_coefficient: Option<f64>
+}
+
+/// Default viewshed options: normal mode, 2 m observer, automatic resolution, no radius cap.
+pub fn ViewshedPrepOptions.default() -> ViewshedPrepOptions {
+    ViewshedPrepOptions {
+        observer_e: .None,
+        observer_n: .None,
+        observer_height: DEFAULT_OBSERVER_HEIGHT,
+        max_distance_m: 0.0,
+        resolution_m: .None,
+        mode: .Normal,
+        observer_spacing: DEFAULT_OBSERVER_SPACING,
+        curvature_coefficient: .None,
+    }
+}
+
+// ------------------------------------------------------------------ option parsing
+
+priv fn prep_object(cfg: landnav_build.JValue) -> Option<landnav_build.JValue> {
+    match landnav_build.obj_get(cfg, "prep") {
+        Option.Some(p) => match landnav_build.as_obj_opt(p) {
+            Option.Some(_) => Option.Some(p),
+            Option.None => Option.None,
+        },
+        Option.None => Option.None,
+    }
+}
+
+/// Parse `prep.terrain`: absent/null/false -> None; true or object -> options.
+pub fn terrain_options(cfg: landnav_build.JValue) -> Option<TerrainPrepOptions> fails { AnalysisError } {
+    let prep: landnav_build.JValue = match prep_object(cfg) {
+        Option.Some(p) => p,
+        Option.None => return Option.None,
+    }
+    let v: landnav_build.JValue = match landnav_build.obj_get(prep, "terrain") {
+        Option.Some(x) => x,
+        Option.None => return Option.None,
+    }
+    if landnav_build.is_null(v) {
+        return Option.None
+    }
+    if landnav_build.is_bool(v) {
+        let b: bool = match landnav_build.as_bool_opt(v) {
+            Option.Some(flag) => flag,
+            Option.None => false,
+        }
+        if !b { return Option.None }
+        return Option.Some(TerrainPrepOptions.default())
+    }
+    let rows: Vec<(str, landnav_build.JValue)> = match landnav_build.as_obj_opt(v) {
+        Option.Some(r) => r,
+        Option.None => fail analysis_error("prep.terrain must be true, false, or an object"),
+    }
+    let o: TerrainPrepOptions = TerrainPrepOptions.default()
+    let i: u64 = 0u64
+    while i < rows.len() {
+        let key: str = rows[i].0.clone()
+        let val: landnav_build.JValue = rows[i].1.clone()
+        if key == "cliff_deg" {
+            match landnav_build.as_f64_opt(val) {
+                Option.Some(x) => {
+                    if !std.f64.is_finite(x) || x <= 0.0 || x >= 90.0 {
+                        fail analysis_error("prep.terrain.cliff_deg must be between 0 and 90")
+                    }
+                    o.cliff_deg = x
+                },
+                Option.None => fail analysis_error("prep.terrain.cliff_deg must be a number"),
+            }
+        } else if key == "resolution_m" {
+            match landnav_build.as_f64_opt(val) {
+                Option.Some(x) => {
+                    if !std.f64.is_finite(x) || x <= 0.0 {
+                        fail analysis_error("prep.terrain.resolution_m must be positive")
+                    }
+                    o.resolution_m = .Some(x)
+                },
+                Option.None => fail analysis_error("prep.terrain.resolution_m must be a number"),
+            }
+        } else if key == "gradient" {
+            match landnav_build.as_str_opt(val) {
+                Option.Some(s) => {
+                    let low: str = std.text.ascii_lower_str(s)
+                    if low == "horn" {
+                        o.gradient = .Horn
+                    } else if low == "zevenbergen_thorne" || low == "zevenbergenthorne" {
+                        o.gradient = .ZevenbergenThorne
+                    } else {
+                        fail analysis_error("prep.terrain.gradient must be 'horn' or 'zevenbergen_thorne', got \"$s\"")
+                    }
+                },
+                Option.None => fail analysis_error("prep.terrain.gradient must be 'horn' or 'zevenbergen_thorne'"),
+            }
+        } else {
+            fail analysis_error("unknown prep.terrain option: $key")
+        }
+        i += 1u64
+    }
+    Option.Some(o)
+}
+
+priv fn parse_viewshed_mode(text: str) -> landnav_viewshed.ViewshedMode fails { AnalysisError } {
+    let low: str = std.text.ascii_lower_str(text)
+    if low == "normal" || low == "single" {
+        return .Normal
+    }
+    if low == "cumulative" || low == "accum" {
+        return .Cumulative
+    }
+    if low == "ground" {
+        return .Ground
+    }
+    if low == "dem" {
+        return .Dem
+    }
+    fail analysis_error("prep.viewshed.mode must be normal, cumulative, ground or dem, got \"$text\"")
+}
+
+/// Parse `prep.viewshed`: absent/null/false -> None; true or object -> options.
+pub fn viewshed_options(cfg: landnav_build.JValue) -> Option<ViewshedPrepOptions> fails { AnalysisError } {
+    let prep: landnav_build.JValue = match prep_object(cfg) {
+        Option.Some(p) => p,
+        Option.None => return Option.None,
+    }
+    let v: landnav_build.JValue = match landnav_build.obj_get(prep, "viewshed") {
+        Option.Some(x) => x,
+        Option.None => return Option.None,
+    }
+    if landnav_build.is_null(v) {
+        return Option.None
+    }
+    if landnav_build.is_bool(v) {
+        let b: bool = match landnav_build.as_bool_opt(v) {
+            Option.Some(flag) => flag,
+            Option.None => false,
+        }
+        if !b { return Option.None }
+        return Option.Some(ViewshedPrepOptions.default())
+    }
+    let rows: Vec<(str, landnav_build.JValue)> = match landnav_build.as_obj_opt(v) {
+        Option.Some(r) => r,
+        Option.None => fail analysis_error("prep.viewshed must be true, false, or an object"),
+    }
+    let o: ViewshedPrepOptions = ViewshedPrepOptions.default()
+    let i: u64 = 0u64
+    while i < rows.len() {
+        let key: str = rows[i].0.clone()
+        let val: landnav_build.JValue = rows[i].1.clone()
+        if key == "observer_e" {
+            match landnav_build.as_f64_opt(val) {
+                Option.Some(x) => o.observer_e = .Some(x),
+                Option.None => fail analysis_error("prep.viewshed.observer_e must be a number"),
+            }
+        } else if key == "observer_n" {
+            match landnav_build.as_f64_opt(val) {
+                Option.Some(x) => o.observer_n = .Some(x),
+                Option.None => fail analysis_error("prep.viewshed.observer_n must be a number"),
+            }
+        } else if key == "observer_height" {
+            match landnav_build.as_f64_opt(val) {
+                Option.Some(x) => {
+                    if !std.f64.is_finite(x) || x < 0.0 {
+                        fail analysis_error("prep.viewshed.observer_height must be nonnegative")
+                    }
+                    o.observer_height = x
+                },
+                Option.None => fail analysis_error("prep.viewshed.observer_height must be a number"),
+            }
+        } else if key == "max_distance_m" {
+            match landnav_build.as_f64_opt(val) {
+                Option.Some(x) => {
+                    if !std.f64.is_finite(x) || x < 0.0 {
+                        fail analysis_error("prep.viewshed.max_distance_m must be nonnegative")
+                    }
+                    o.max_distance_m = x
+                },
+                Option.None => fail analysis_error("prep.viewshed.max_distance_m must be a number"),
+            }
+        } else if key == "resolution_m" {
+            match landnav_build.as_f64_opt(val) {
+                Option.Some(x) => {
+                    if !std.f64.is_finite(x) || x <= 0.0 {
+                        fail analysis_error("prep.viewshed.resolution_m must be positive")
+                    }
+                    o.resolution_m = .Some(x)
+                },
+                Option.None => fail analysis_error("prep.viewshed.resolution_m must be a number"),
+            }
+        } else if key == "mode" {
+            match landnav_build.as_str_opt(val) {
+                Option.Some(s) => o.mode = parse_viewshed_mode(s)?,
+                Option.None => fail analysis_error("prep.viewshed.mode must be a string"),
+            }
+        } else if key == "observer_spacing" {
+            match landnav_build.as_i64_opt(val) {
+                Option.Some(n) => {
+                    if n <= 0i64 {
+                        fail analysis_error("prep.viewshed.observer_spacing must be positive")
+                    }
+                    o.observer_spacing = n.to_u64()
+                },
+                Option.None => fail analysis_error("prep.viewshed.observer_spacing must be a positive integer"),
+            }
+        } else if key == "curvature_coefficient" {
+            if landnav_build.is_null(val) {
+                o.curvature_coefficient = .None
+            } else {
+                match landnav_build.as_f64_opt(val) {
+                    Option.Some(x) => {
+                        if !std.f64.is_finite(x) || x < 0.0 {
+                            fail analysis_error("prep.viewshed.curvature_coefficient must be finite and nonnegative")
+                        }
+                        o.curvature_coefficient = .Some(x)
+                    },
+                    Option.None => fail analysis_error("prep.viewshed.curvature_coefficient must be a number or null"),
+                }
+            }
+        } else {
+            fail analysis_error("unknown prep.viewshed option: $key")
+        }
+        i += 1u64
+    }
+    if o.mode == .Cumulative {
+        if o.max_distance_m != 0.0 {
+            fail analysis_error("prep.viewshed.max_distance_m must be 0 in cumulative mode (ignored by GDAL/terrio)")
+        }
+        if o.observer_e is .Some(_) || o.observer_n is .Some(_) {
+            fail analysis_error("prep.viewshed.observer_e/observer_n are not used in cumulative mode; omit them")
+        }
+    }
+    let has_e: bool = o.observer_e is .Some(_)
+    let has_n: bool = o.observer_n is .Some(_)
+    if has_e != has_n {
+        fail analysis_error("prep.viewshed requires both observer_e and observer_n, or neither (highest peak / center)")
+    }
+    Option.Some(o)
+}
+
+// ------------------------------------------------------------------ config helpers
+
+/// Output filename for a named layer in `config.layers`, or the official missing-layer error.
+pub fn layer_filename(
+    cfg: landnav_build.JValue,
+    name: str,
+    default_name: str,
+) -> str fails { AnalysisError } {
+    let layers_v: landnav_build.JValue = match landnav_build.obj_get(cfg, "layers") {
+        Option.Some(v) => v,
+        Option.None => fail analysis_error("config missing layers"),
+    }
+    let layers: Vec<landnav_build.JValue> = match landnav_build.as_arr_opt(layers_v) {
+        Option.Some(a) => a,
+        Option.None => fail analysis_error("config missing layers"),
+    }
+    let i: u64 = 0u64
+    while i < layers.len() {
+        match landnav_build.as_arr_opt(layers[i]) {
+            Option.Some(arr) => {
+                if arr.len() >= 2u64 {
+                    match (landnav_build.as_str_opt(arr[0]), landnav_build.as_str_opt(arr[1])) {
+                        (Option.Some(layer_name), Option.Some(filename)) => {
+                            if layer_name == name {
+                                return filename
+                            }
+                        },
+                        _ => {},
+                    }
+                }
+            },
+            Option.None => {},
+        }
+        i += 1u64
+    }
+    fail analysis_error("layers must include [\"$name\", \"$default_name\"] for this analysis")
+}
+
+/// The map frame `[xmin, ymin, xmax, ymax]` from `center.e/n`, geometry frame mm and scale.
+pub fn frame_rect(cfg: landnav_build.JValue) -> [f64; 4] fails { AnalysisError } {
+    let center_v: landnav_build.JValue = match landnav_build.obj_get(cfg, "center") {
+        Option.Some(v) => v,
+        Option.None => fail analysis_error("config missing center"),
+    };
+    let ce: f64 = match landnav_build.obj_get(center_v, "e") {
+        Option.Some(v) => match landnav_build.as_f64_opt(v) {
+            Option.Some(x) => x,
+            Option.None => fail analysis_error("center.e missing"),
+        },
+        Option.None => fail analysis_error("center.e missing"),
+    };
+    let cn: f64 = match landnav_build.obj_get(center_v, "n") {
+        Option.Some(v) => match landnav_build.as_f64_opt(v) {
+            Option.Some(x) => x,
+            Option.None => fail analysis_error("center.n missing"),
+        },
+        Option.None => fail analysis_error("center.n missing"),
+    };
+    let geom: landnav_build.JValue = landnav_build.geometry_for(cfg)
+    let frame_v: landnav_build.JValue = match landnav_build.obj_get(geom, "frame") {
+        Option.Some(v) => v,
+        Option.None => fail analysis_error("geometry missing frame"),
+    };
+    let w_mm: f64 = match landnav_build.obj_get(frame_v, "w") {
+        Option.Some(v) => match landnav_build.as_f64_opt(v) {
+            Option.Some(x) => x,
+            Option.None => fail analysis_error("frame.w missing"),
+        },
+        Option.None => fail analysis_error("frame.w missing"),
+    };
+    let h_mm: f64 = match landnav_build.obj_get(frame_v, "h") {
+        Option.Some(v) => match landnav_build.as_f64_opt(v) {
+            Option.Some(x) => x,
+            Option.None => fail analysis_error("frame.h missing"),
+        },
+        Option.None => fail analysis_error("frame.h missing"),
+    };
+    let scale: f64 = match landnav_build.obj_get(cfg, "scale") {
+        Option.Some(v) => match landnav_build.as_f64_opt(v) {
+            Option.Some(x) => x,
+            Option.None => landnav_build.SCALE,
+        },
+        Option.None => landnav_build.SCALE,
+    };
+    let half_w: f64 = w_mm * scale / 2000.0
+    let half_h: f64 = h_mm * scale / 2000.0
+    [ce - half_w, cn - half_h, ce + half_w, cn + half_h]
+}
+
+/// Parse a config CRS string such as `"EPSG:32616"` into its numeric EPSG code.
+pub fn parse_epsg(crs: str) -> u32 fails { AnalysisError } {
+    let digits: str = crs.trim().clone()
+    if std.text.starts_with(digits, "EPSG:") || std.text.starts_with(digits, "epsg:") {
+        digits = digits[5u64..digits.len()].clone()
+    }
+    let n: i64 = try {
+        std.num.parse_i64(digits)?
+    } catch {
+        std.Malformed { .. } | std.Overflow { .. } => fail analysis_error("unsupported config crs \"$crs\""),
+    }
+    if n <= 0i64 || n > 4294967295i64 {
+        fail analysis_error("unsupported config crs \"$crs\"")
+    }
+    n.to_u32()
+}
+
+/// Config EPSG code from `config.crs`.
+pub fn config_epsg(cfg: landnav_build.JValue) -> u32 fails { AnalysisError } {
+    let crs_v: landnav_build.JValue = match landnav_build.obj_get(cfg, "crs") {
+        Option.Some(v) => v,
+        Option.None => fail analysis_error("config crs missing"),
+    };
+    let crs: str = match landnav_build.as_str_opt(crs_v) {
+        Option.Some(s) => s,
+        Option.None => fail analysis_error("config crs missing"),
+    }
+    parse_epsg(crs)?
+}
+
+/// UTM `(zone, north)` for an EPSG code, or None for non-UTM CRSs.
+pub fn utm_zone_north(epsg: u32) -> Option<(u8, bool)> {
+    if epsg >= 32601u32 && epsg <= 32660u32 {
+        return .Some(((epsg - 32600u32).to_u8(), true))
+    }
+    if epsg >= 32701u32 && epsg <= 32760u32 {
+        return .Some(((epsg - 32700u32).to_u8(), false))
+    }
+    .None
+}
+
+/// Transform a target UTM coordinate to WGS 84 `(lon, lat)` degrees, using the PROJ-compatible
+/// exact Transverse Mercator in `landnav_geo`.
+pub fn reproject_to_wgs84(epsg: u32, e: f64, n: f64) -> (f64, f64) fails { AnalysisError } {
+    if !std.f64.is_finite(e) || !std.f64.is_finite(n) {
+        fail analysis_error("non-finite UTM coordinate")
+    }
+    let zn: (u8, bool) = match utm_zone_north(epsg) {
+        Option.Some(z) => z,
+        Option.None => fail analysis_error("unsupported analysis CRS EPSG:$epsg (expected UTM)"),
+    };
+    let t: landnav_geo.ProjTmerc = landnav_geo.proj_tmerc_wgs84()
+    let ll: (f64, f64) = landnav_geo.proj_utm_inverse(t, zn.0, zn.1, e, n)
+    (ll.1, ll.0)
+}
+
+/// Transform a WGS 84 `(lon, lat)` point into the target UTM coordinate.
+pub fn reproject_from_wgs84(epsg: u32, lon: f64, lat: f64) -> (f64, f64) fails { AnalysisError } {
+    if !std.f64.is_finite(lon) || !std.f64.is_finite(lat) || lat < -90.0 || lat > 90.0 {
+        fail analysis_error("invalid WGS 84 coordinate")
+    }
+    let zn: (u8, bool) = match utm_zone_north(epsg) {
+        Option.Some(z) => z,
+        Option.None => fail analysis_error("unsupported analysis CRS EPSG:$epsg (expected UTM)"),
+    };
+    let t: landnav_geo.ProjTmerc = landnav_geo.proj_tmerc_wgs84()
+    landnav_geo.proj_utm_forward(t, lat, lon, zn.0, zn.1)
+}
+
+/// Source ground-cell resolution in metres, matching `hydro::source_resolution_m`.
+pub fn source_resolution_m(src: landnav_raster.Raster, lat: f64) -> f64 {
+    let epsg: Option<u32> = src.epsg
+    let geographic: bool = match epsg {
+        Option.Some(code) => code == 4326u32 || code == 4269u32 || code == 4258u32
+            || (code >= 4000u32 && code <= 4999u32 && code != 4978u32),
+        Option.None => false,
+    }
+    let cx: f64 = std.f64.abs(src.transform.dx)
+    let cy: f64 = std.f64.abs(src.transform.dy)
+    if geographic {
+        let mx: f64 = cx * 111320.0 * std.f64.cos(lat * (std.f64.PI / 180.0))
+        let my: f64 = cy * 111320.0
+        let avg: f64 = std.f64.max((std.f64.abs(mx) + std.f64.abs(my)) / 2.0, 1.0)
+        if avg >= 5.0 {
+            let r: f64 = std.f64.round(avg / 5.0) * 5.0
+            if r > 5.0 { r } else { 5.0 }
+        } else {
+            avg
+        }
+    } else {
+        std.f64.max(cx, std.f64.max(cy, 1.0))
+    }
+}
+
+// ------------------------------------------------------------------ DEM warp
+
+/// A warped analysis DEM plus the resolution used.
+@derive(Eq, Show)
+pub struct WarpedDem {
+    pub raster: landnav_raster.Raster
+    pub resolution: f64
+}
+
+/// Warp `src` (geographic WGS 84 / NAD83) to the map UTM frame, bilinear, like `terrain.rs`.
+pub fn warp_dem_for_analysis(
+    cfg: landnav_build.JValue,
+    src: landnav_raster.Raster,
+    resolution_override: Option<f64>,
+) -> WarpedDem fails { AnalysisError } {
+    let center_lat: f64 = match landnav_build.obj_get(cfg, "center") {
+        Option.Some(c) => match landnav_build.obj_get(c, "lat") {
+            Option.Some(v) => match landnav_build.as_f64_opt(v) {
+                Option.Some(x) => x,
+                Option.None => 0.0,
+            },
+            Option.None => 0.0,
+        },
+        Option.None => 0.0,
+    };
+    let resolution: f64 = match resolution_override {
+        Option.Some(r) => r,
+        Option.None => source_resolution_m(src, center_lat),
+    }
+    let target_epsg: u32 = config_epsg(cfg)?
+    let rect: [f64; 4] = frame_rect(cfg)?
+    let warped: landnav_raster.Raster = try {
+        landnav_raster.warp_geographic_to_utm(
+            src, target_epsg, rect[0], rect[1], rect[2], rect[3], resolution, .Bilinear, 0.125,
+        )?
+    } catch {
+        e => fail analysis_error("warping DEM to map CRS: ${landnav_raster.OpError.message(e)}"),
+    }
+    WarpedDem { raster: warped, resolution: resolution }
+}
+
+/// Count nodata/non-finite samples in a raster (returns 0 for a fully valid raster).
+pub fn count_nodata(r: landnav_raster.Raster) -> u64 {
+    let vals: Vec<f64> = landnav_raster.Raster.values_f64(r)
+    let nd: Option<f64> = r.nodata
+    let count: u64 = 0u64
+    let i: u64 = 0u64
+    while i < vals.len() {
+        let v: f64 = vals[i]
+        let bad: bool = if !std.f64.is_finite(v) {
+            true
+        } else {
+            match nd {
+                Option.Some(n) => if std.f64.is_nan(n) { std.f64.is_nan(v) } else { v == n },
+                Option.None => false,
+            }
+        }
+        if bad { count += 1u64 }
+        i += 1u64
+    }
+    count
+}
+
+// ------------------------------------------------------------------ JSON serialization
+
+priv fn push_indent(mut out: str, level: u64) {
+    let i: u64 = 0u64
+    while i < level * 2u64 {
+        out.push(" ")
+        i += 1u64
+    }
+}
+
+priv fn push_json_escaped(mut out: str, s: str) {
+    out.push("\"")
+    let i: u64 = 0u64
+    while i < s.len() {
+        let b: u8 = s.byte(i)
+        if b == 34u8 {
+            out.push("\\\"")
+        } else if b == 92u8 {
+            out.push("\\\\")
+        } else if b == 8u8 {
+            out.push("\\b")
+        } else if b == 12u8 {
+            out.push("\\f")
+        } else if b == 10u8 {
+            out.push("\\n")
+        } else if b == 13u8 {
+            out.push("\\r")
+        } else if b == 9u8 {
+            out.push("\\t")
+        } else if b < 32u8 {
+            out.push("\\u00")
+            let hi: u8 = b / 16u8
+            let lo: u8 = b % 16u8
+            out.push_scalar(hex_char(hi))
+            out.push_scalar(hex_char(lo))
+        } else {
+            out.push(s[i..i + 1u64])
+        }
+        i += 1u64
+    }
+    out.push("\"")
+}
+
+priv fn hex_char(n: u8) -> u32 {
+    if n < 10u8 { 48u32 + n.to_u32() } else { 87u32 + n.to_u32() }
+}
+
+/// Format a finite Float32/Float64 value like `serde_json`/`zmij`: shortest round-trip digits
+/// with fixed notation for decimal exponents -5..=15 and scientific notation otherwise.
+pub fn serde_float_str(x: f64) -> str {
+    if !std.f64.is_finite(x) {
+        return "null"
+    }
+    if x == 0.0 {
+        return landnav_build.py_float_str(x)
+    }
+    let raw: str = ""
+    std.text.push_f64_shortest(mut raw, x)
+    let sign: str = ""
+    let body: str = raw.clone()
+    if body.starts_with("-") {
+        sign.push("-")
+        body = body[1u64..body.len()].clone()
+    }
+    let epos: u64 = std.text.find(body, "e") ?? std.text.find(body, "E") ?? body.len()
+    let mant: str = body[0u64..epos].clone()
+    let exp: i64 = if epos < body.len() {
+        let etxt: str = body[epos + 1u64..body.len()].trim().clone()
+        try { std.num.parse_i64(etxt)? } catch {
+            std.Malformed { .. } | std.Overflow { .. } => 0i64,
+        }
+    } else {
+        0i64
+    }
+    let dot: u64 = std.text.find(mant, ".") ?? mant.len()
+    let digits: str = ""
+    let di: u64 = 0u64
+    while di < mant.len() {
+        if mant.byte(di) != 46u8 {
+            digits.push(mant[di..di + 1u64])
+        }
+        di += 1u64
+    }
+    let z: u64 = 0u64
+    while z < digits.len() && digits.byte(z) == 48u8 {
+        z += 1u64
+    }
+    if z >= digits.len() {
+        return landnav_build.py_float_str(x)
+    }
+    let sig: str = digits[z..digits.len()].clone()
+    let kk: i64 = dot.to_i64() + exp - z.to_i64()
+    let dec_exp: i64 = kk - 1i64
+    let out: str = sign.clone()
+    if dec_exp >= -5i64 && dec_exp <= 15i64 {
+        if kk <= 0i64 {
+            out.push("0.")
+            let zeros: i64 = 0i64 - kk
+            let zi: i64 = 0i64
+            while zi < zeros {
+                out.push("0")
+                zi += 1i64
+            }
+            out.push(sig)
+        } else if kk >= sig.len().to_i64() {
+            out.push(sig)
+            let pad: i64 = kk - sig.len().to_i64()
+            let pi: i64 = 0i64
+            while pi < pad {
+                out.push("0")
+                pi += 1i64
+            }
+            out.push(".0")
+        } else {
+            let split: u64 = kk.to_u64()
+            out.push(sig[0u64..split])
+            out.push(".")
+            out.push(sig[split..sig.len()])
+        }
+    } else {
+        out.push(sig[0u64..1u64])
+        if sig.len() > 1u64 {
+            out.push(".")
+            out.push(sig[1u64..sig.len()])
+        }
+        out.push("e")
+        if dec_exp >= 0i64 {
+            out.push("+")
+        } else {
+            out.push("-")
+        }
+        let ae: u64 = if dec_exp >= 0i64 { dec_exp.to_u64() } else { (0i64 - dec_exp).to_u64() }
+        if ae < 10u64 {
+            out.push("0")
+        }
+        let ascii: str = ""
+        ascii.push_i64(ae.to_i64())
+        out.push(ascii)
+    }
+    out
+}
+
+priv fn push_pretty(mut out: str, v: landnav_build.JValue, level: u64) {
+    match v {
+        .Null => out.push("null"),
+        .Bool(b) => out.push(if b { "true" } else { "false" }),
+        .Int(i) => out.push_i64(i),
+        .Float(f) => out.push(serde_float_str(f)),
+        .Str(s) => push_json_escaped(mut out, s),
+        .Arr(items) => {
+            if items.len() == 0u64 {
+                out.push("[]")
+            } else {
+                out.push("[\n")
+                let i: u64 = 0u64
+                while i < items.len() {
+                    push_indent(mut out, level + 1u64)
+                    push_pretty(mut out, items[i].clone(), level + 1u64)
+                    if i + 1u64 < items.len() { out.push(",\n") } else { out.push("\n") }
+                    i += 1u64
+                }
+                push_indent(mut out, level)
+                out.push("]")
+            }
+        },
+        .Obj(rows) => {
+            if rows.len() == 0u64 {
+                out.push("{}")
+            } else {
+                out.push("{\n")
+                let i: u64 = 0u64
+                while i < rows.len() {
+                    push_indent(mut out, level + 1u64)
+                    push_json_escaped(mut out, rows[i].0.clone())
+                    out.push(": ")
+                    push_pretty(mut out, rows[i].1.clone(), level + 1u64)
+                    if i + 1u64 < rows.len() { out.push(",\n") } else { out.push("\n") }
+                    i += 1u64
+                }
+                push_indent(mut out, level)
+                out.push("}")
+            }
+        },
+    }
+}
+
+/// Pretty-print a JSON value like `serde_json::to_string_pretty` (two-space indent, no newline).
+pub fn pretty_json(v: landnav_build.JValue) -> str {
+    let out: str = ""
+    push_pretty(mut out, v, 0u64)
+    out
+}
+
+/// Compact JSON with Python `json.dumps(..., separators=(',', ':'), ensure_ascii=True)` rules.
+pub fn compact_json(v: landnav_build.JValue) -> str {
+    landnav_build.py_json_dumps(v, false)
+}
+
+// ------------------------------------------------------------------ polygon GeoJSON
+
+priv fn ring_json(epsg: u32, ring: Vec<landnav_vector.Vec2>) -> landnav_build.JValue fails { AnalysisError } {
+    let zn: (u8, bool) = match utm_zone_north(epsg) {
+        Option.Some(z) => z,
+        Option.None => fail analysis_error("unsupported analysis CRS EPSG:$epsg (expected UTM)"),
+    };
+    let t: landnav_geo.ProjTmerc = landnav_geo.proj_tmerc_wgs84()
+    let pts: Vec<landnav_build.JValue> = Vec.with_capacity<landnav_build.JValue>(ring.len())
+    let i: u64 = 0u64
+    while i < ring.len() {
+        let pt: landnav_vector.Vec2 = ring[i]
+        if !std.f64.is_finite(pt.x) || !std.f64.is_finite(pt.y) {
+            fail analysis_error("non-finite polygon coordinate")
+        }
+        let ll: (f64, f64) = landnav_geo.proj_utm_inverse(t, zn.0, zn.1, pt.x, pt.y)
+        let pair: Vec<landnav_build.JValue> = Vec.with_capacity<landnav_build.JValue>(2u64)
+        pair.push(landnav_build.jfloat(ll.1))
+        pair.push(landnav_build.jfloat(ll.0))
+        pts.push(landnav_build.jarr(pair))
+        i += 1u64
+    }
+    landnav_build.jarr(pts)
+}
+
+/// WGS 84 Polygon geometry JSON from an exterior ring and optional holes in the target CRS.
+pub fn polygon_geometry_json(
+    epsg: u32,
+    exterior: Vec<landnav_vector.Vec2>,
+    holes: Vec<Vec<landnav_vector.Vec2>>,
+) -> landnav_build.JValue fails { AnalysisError } {
+    let rings: Vec<landnav_build.JValue> = Vec.with_capacity<landnav_build.JValue>(1u64 + holes.len())
+    rings.push(ring_json(epsg, exterior)?)
+    let h: u64 = 0u64
+    while h < holes.len() {
+        rings.push(ring_json(epsg, holes[h].clone())?)
+        h += 1u64
+    }
+    let geom: Vec<(str, landnav_build.JValue)> = Vec.with_capacity<(str, landnav_build.JValue)>(2u64)
+    geom.push(("type", landnav_build.jstr("Polygon")))
+    geom.push(("coordinates", landnav_build.jarr(rings)))
+    landnav_build.jobj(geom)
+}
+
+/// One GeoJSON Polygon feature with ordered properties.
+pub fn feature_json(
+    properties: landnav_build.JValue,
+    epsg: u32,
+    exterior: Vec<landnav_vector.Vec2>,
+    holes: Vec<Vec<landnav_vector.Vec2>>,
+) -> landnav_build.JValue fails { AnalysisError } {
+    let rows: Vec<(str, landnav_build.JValue)> = Vec.with_capacity<(str, landnav_build.JValue)>(3u64)
+    rows.push(("type", landnav_build.jstr("Feature")))
+    rows.push(("properties", properties.clone()))
+    rows.push(("geometry", polygon_geometry_json(epsg, exterior, holes)?))
+    landnav_build.jobj(rows)
+}
+
+/// Build a FeatureCollection object (type, name, features).
+pub fn feature_collection_json(
+    name: str,
+    features: Vec<landnav_build.JValue>,
+) -> landnav_build.JValue {
+    let rows: Vec<(str, landnav_build.JValue)> = Vec.with_capacity<(str, landnav_build.JValue)>(3u64)
+    rows.push(("type", landnav_build.jstr("FeatureCollection")))
+    rows.push(("name", landnav_build.jstr(name)))
+    rows.push(("features", landnav_build.jarr(features)))
+    landnav_build.jobj(rows)
+}
+
+/// Build a two-column coordinate array `[x, y]`.
+pub fn xy_json(x: f64, y: f64) -> landnav_build.JValue {
+    let pair: Vec<landnav_build.JValue> = Vec.with_capacity<landnav_build.JValue>(2u64)
+    pair.push(landnav_build.jfloat(x))
+    pair.push(landnav_build.jfloat(y))
+    landnav_build.jarr(pair)
+}

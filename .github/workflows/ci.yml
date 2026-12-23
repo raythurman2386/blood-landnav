@@ -63,6 +63,7 @@ jobs:
           blood lint landnav-vector
           blood lint landnav-osm
           blood lint landnav-hydro
+          blood lint landnav-analysis
           blood lint landnav_kit
           blood lint landnav-kit-wasm
 

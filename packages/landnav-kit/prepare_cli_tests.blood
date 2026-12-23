@@ -1,0 +1,60 @@
+//! Pure argument-parsing tests for the `prepare-*` CLI commands.
+namespace landnav_kit
+
+priv fn prep_parse_failure(args: [str]) -> bool {
+    try {
+        let _ = parse_command(args)?
+        false
+    } catch {
+        KitError { .. } => true,
+    }
+}
+
+test "parse prepare-terrain viewshed and science flag forms" {
+    match parse_command([
+        "prepare-terrain", "--root", "/maps", "stone_mountain",
+        "--data-dir", "/data", "--out-dir", "/out",
+    ])? {
+        .PrepareTerrain(spec) => {
+            assert spec.root == .Some("/maps")
+            assert spec.slug == .Some("stone_mountain")
+            assert spec.data_dir == .Some("/data")
+            assert spec.out_dir == .Some("/out")
+            assert spec.config is .None
+        },
+        _ => assert false,
+    }
+    match parse_command([
+        "prepare-viewshed", "--config", "area.json", "--in", "dem.tif", "--out-dir", "out",
+    ])? {
+        .PrepareViewshed(spec) => {
+            assert spec.config == .Some("area.json")
+            assert spec.input == .Some("dem.tif")
+            assert spec.out_dir == .Some("out")
+            assert spec.root is .None
+        },
+        _ => assert false,
+    }
+    match parse_command([
+        "prepare-science", "--config", "area.json", "--data-dir", "data", "--out", "out",
+    ])? {
+        .PrepareScience(spec) => {
+            assert spec.config == .Some("area.json")
+            assert spec.data_dir == .Some("data")
+            assert spec.out_dir == .Some("out")
+            assert spec.input is .None
+        },
+        _ => assert false,
+    }
+}
+
+test "parse prepare commands reject incomplete or conflicting options" {
+    assert prep_parse_failure(["prepare-terrain"])
+    assert prep_parse_failure(["prepare-terrain", "slade"])
+    assert prep_parse_failure(["prepare-terrain", "--root", "/maps"])
+    assert prep_parse_failure(["prepare-terrain", "--root", "/maps", "slade", "--config", "x.json"])
+    assert prep_parse_failure(["prepare-terrain", "--config", "x.json", "slade"])
+    assert prep_parse_failure(["prepare-viewshed", "--root", "/maps", "a", "b"])
+    assert prep_parse_failure(["prepare-science", "--config"])
+    assert prep_parse_failure(["prepare-science", "--bogus", "x"])
+}

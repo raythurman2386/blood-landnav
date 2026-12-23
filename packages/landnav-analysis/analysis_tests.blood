@@ -1,0 +1,379 @@
+//! Pinned synthetic cases and config/option validation for the pure-Blood analysis prep packs.
+namespace landnav_analysis
+
+priv fn near(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+priv fn test_cfg(json: str) -> landnav_build.JValue {
+    landnav_build.jparse_trusted(json)
+}
+
+priv fn geo_raster(
+    cols: u64,
+    rows: u64,
+    x0: f64,
+    y0: f64,
+    dx: f64,
+    z: f64,
+) -> landnav_raster.Raster {
+    let vals: Vec<f32> = Vec.with_capacity<f32>(cols * rows)
+    let i: u64 = 0u64
+    while i < cols * rows {
+        vals.push(z.to_f32())
+        i += 1u64
+    }
+    landnav_raster.Raster {
+        cols: cols,
+        rows: rows,
+        data: landnav_raster.RasterData.F32(vals),
+        nodata: .Some(-9999.0),
+        epsg: .Some(4326u32),
+        transform: landnav_raster.GeoTransform {
+            x0: x0,
+            dx: dx,
+            rx: 0.0,
+            y0: y0,
+            ry: 0.0,
+            dy: 0.0 - dx,
+        },
+        pixel_is_point: false,
+    }
+}
+
+priv fn geo_plane_raster() -> landnav_raster.Raster {
+    let cols = 41u64
+    let rows = 41u64
+    let vals: Vec<f32> = Vec.with_capacity<f32>(cols * rows)
+    let r: u64 = 0u64
+    while r < rows {
+        let c: u64 = 0u64
+        while c < cols {
+            vals.push((c.to_f64() * 100.0).to_f32())
+            c += 1u64
+        }
+        r += 1u64
+    }
+    landnav_raster.Raster {
+        cols: cols,
+        rows: rows,
+        data: landnav_raster.RasterData.F32(vals),
+        nodata: .Some(-9999.0),
+        epsg: .Some(4326u32),
+        transform: landnav_raster.GeoTransform {
+            x0: 2.998,
+            dx: 0.0001,
+            rx: 0.0,
+            y0: 0.002,
+            ry: 0.0,
+            dy: -0.0001,
+        },
+        pixel_is_point: false,
+    }
+}
+
+priv fn geo_bowl_raster() -> landnav_raster.Raster {
+    let cols = 41u64
+    let rows = 41u64
+    let vals: Vec<f32> = Vec.with_capacity<f32>(cols * rows)
+    let r: u64 = 0u64
+    while r < rows {
+        let c: u64 = 0u64
+        while c < cols {
+            let low: bool = r >= 15u64 && r <= 25u64 && c >= 15u64 && c <= 25u64
+            vals.push(if low { 80.0f32 } else { 100.0f32 })
+            c += 1u64
+        }
+        r += 1u64
+    }
+    landnav_raster.Raster {
+        cols: cols,
+        rows: rows,
+        data: landnav_raster.RasterData.F32(vals),
+        nodata: .Some(-9999.0),
+        epsg: .Some(4326u32),
+        transform: landnav_raster.GeoTransform {
+            x0: 2.998,
+            dx: 0.0001,
+            rx: 0.0,
+            y0: 0.002,
+            ry: 0.0,
+            dy: -0.0001,
+        },
+        pixel_is_point: false,
+    }
+}
+
+priv fn terrain_bad(json: str) -> bool {
+    try {
+        let _ = terrain_options(test_cfg(json))?
+        false
+    } catch {
+        AnalysisError { .. } => true,
+    }
+}
+
+priv fn viewshed_bad(json: str) -> bool {
+    try {
+        let _ = viewshed_options(test_cfg(json))?
+        false
+    } catch {
+        AnalysisError { .. } => true,
+    }
+}
+
+priv fn layer_bad(cfg: landnav_build.JValue, name: str, default_name: str) -> bool {
+    try {
+        let _ = layer_filename(cfg, name, default_name)?
+        false
+    } catch {
+        AnalysisError { .. } => true,
+    }
+}
+
+priv fn nodata_is_nan(r: landnav_raster.Raster) -> bool {
+    match r.nodata {
+        .Some(v) => std.f64.is_nan(v),
+        .None => false,
+    }
+}
+
+priv fn count_occ(text: str, needle: str) -> u64 {
+    std.text.split(text, needle).len() - 1u64
+}
+
+test "analysis options parse defaults, overrides and validation errors" {
+    let cfg = test_cfg("{\"prep\":{\"terrain\":true}}")
+    let topt: TerrainPrepOptions = match terrain_options(cfg)? {
+        Option.Some(o) => o,
+        Option.None => fail analysis_error("expected terrain options"),
+    }
+    assert topt.cliff_deg == 25.0
+    assert topt.resolution_m is .None
+    assert topt.gradient == .Horn
+    let cfg2 = test_cfg("{\"prep\":{\"terrain\":false,\"viewshed\":null}}")
+    assert terrain_options(cfg2)? is .None
+    assert viewshed_options(cfg2)? is .None
+    let cfg3 = test_cfg("{\"prep\":{\"terrain\":{\"cliff_deg\":30,\"resolution_m\":5,\"gradient\":\"Zevenbergen_Thorne\"}}}")
+    let t3: TerrainPrepOptions = match terrain_options(cfg3)? {
+        Option.Some(o) => o,
+        Option.None => fail analysis_error("expected terrain options"),
+    }
+    assert t3.cliff_deg == 30.0 && t3.resolution_m == .Some(5.0)
+    assert t3.gradient == .ZevenbergenThorne
+    assert terrain_bad("{\"prep\":{\"terrain\":{\"cliff_deg\":0}}}")
+    assert terrain_bad("{\"prep\":{\"terrain\":{\"cliff_deg\":90}}}")
+    assert terrain_bad("{\"prep\":{\"terrain\":{\"cliff_deg\":\"x\"}}}")
+    assert terrain_bad("{\"prep\":{\"terrain\":{\"resolution_m\":0}}}")
+    assert terrain_bad("{\"prep\":{\"terrain\":{\"gradient\":\"bogus\"}}}")
+    assert terrain_bad("{\"prep\":{\"terrain\":{\"other\":1}}}")
+    assert terrain_bad("{\"prep\":{\"terrain\":1}}")
+
+    let vcfg = test_cfg("{\"prep\":{\"viewshed\":{\"observer_e\":500000,\"observer_n\":0,\"observer_height\":3,\"max_distance_m\":20,\"resolution_m\":5,\"mode\":\"dem\",\"curvature_coefficient\":0.8}}}")
+    let vo: ViewshedPrepOptions = match viewshed_options(vcfg)? {
+        Option.Some(o) => o,
+        Option.None => fail analysis_error("expected viewshed options"),
+    }
+    assert vo.observer_e == .Some(500000.0) && vo.observer_n == .Some(0.0)
+    assert vo.observer_height == 3.0 && vo.max_distance_m == 20.0
+    assert vo.resolution_m == .Some(5.0) && vo.mode == .Dem
+    assert vo.curvature_coefficient == .Some(0.8)
+    let vcfg2 = test_cfg("{\"prep\":{\"viewshed\":{\"mode\":\"accum\",\"observer_spacing\":25}}}")
+    let vo2: ViewshedPrepOptions = match viewshed_options(vcfg2)? {
+        Option.Some(o) => o,
+        Option.None => fail analysis_error("expected viewshed options"),
+    }
+    assert vo2.mode == .Cumulative && vo2.observer_spacing == 25u64
+    assert viewshed_bad("{\"prep\":{\"viewshed\":{\"observer_e\":1}}}")
+    assert viewshed_bad("{\"prep\":{\"viewshed\":{\"mode\":\"bogus\"}}}")
+    assert viewshed_bad("{\"prep\":{\"viewshed\":{\"mode\":\"cumulative\",\"max_distance_m\":10}}}")
+    assert viewshed_bad("{\"prep\":{\"viewshed\":{\"mode\":\"cumulative\",\"observer_e\":1,\"observer_n\":2}}}")
+    assert viewshed_bad("{\"prep\":{\"viewshed\":{\"observer_spacing\":0}}}")
+    assert viewshed_bad("{\"prep\":{\"viewshed\":{\"observer_height\":-1}}}")
+    assert viewshed_bad("{\"prep\":{\"viewshed\":{\"curvature_coefficient\":-1}}}")
+    assert viewshed_bad("{\"prep\":{\"viewshed\":{\"other\":1}}}")
+    assert viewshed_bad("{\"prep\":{\"viewshed\":1}}")
+}
+
+test "frame, layer filename, EPSG and resolution helpers validate config" {
+    let cfg = test_cfg("{\"crs\":\"EPSG:32631\",\"center\":{\"e\":500000,\"n\":0,\"lon\":3,\"lat\":0},\"scale\":500,\"layers\":[[\"Cliffs\",\"custom_cliffs.geojson\"]]}")
+    let r = frame_rect(cfg)?
+    assert r[0] == 499950.0 && r[1] == -60.0 && r[2] == 500050.0 && r[3] == 60.0
+    assert layer_filename(cfg, "Cliffs", "terrain_cliffs.geojson")? == "custom_cliffs.geojson"
+    assert layer_bad(cfg, "Viewshed", "viewshed_visible.geojson")
+    assert layer_bad(test_cfg("{\"center\":{\"e\":0,\"n\":0}}"), "Cliffs", "terrain_cliffs.geojson")
+    assert config_epsg(cfg)? == 32631u32
+    assert parse_epsg("EPSG:32712")? == 32712u32
+    assert parse_epsg("32616")? == 32616u32
+    let rdom = geo_plane_raster()
+    let res = source_resolution_m(rdom, 0.0)
+    assert near(res, 10.0, 1e-9)
+    let rsmall = geo_raster(5u64, 5u64, 0.0, 0.0, 0.0001, 0.0)
+    assert near(source_resolution_m(rsmall, 0.0), 10.0, 1e-9)
+}
+
+test "prepare_terrain flat and steep synthetic cases" {
+    let cfg = test_cfg("{\"crs\":\"EPSG:32631\",\"center\":{\"e\":500000,\"n\":0,\"lon\":3,\"lat\":0},\"scale\":500,\"layers\":[[\"Cliffs\",\"terrain_cliffs.geojson\"]],\"prep\":{\"terrain\":true}}")
+    let flat_src = geo_raster(41u64, 41u64, 2.998, 0.002, 0.0001, 100.0)
+    let res: TerrainPrepResult = match prepare_terrain(cfg, flat_src)? {
+        Option.Some(r) => r,
+        Option.None => fail analysis_error("expected terrain result"),
+    }
+    assert res.cols == 10u64 && res.rows == 12u64
+    assert res.resolution_m == 10.0
+    assert res.steep_cells == 0u64 && res.cliff_features == 0u64
+    assert res.cliff_deg == 25.0
+    assert res.slope.nodata == .Some(-9999.0)
+    assert res.aspect.nodata == .Some(-9999.0)
+    assert res.tri.nodata == .Some(-9999.0)
+    assert res.slope.epsg == .Some(32631u32)
+    assert res.slope.transform.dx == 10.0 && res.slope.transform.dy == -10.0
+    assert res.slope.transform.x0 == 499950.0 && res.slope.transform.y0 == 60.0
+    assert res.cliffs_geojson == "{\"type\":\"FeatureCollection\",\"name\":\"Cliffs\",\"features\":[]}"
+    assert res.stats_json.contains("\"steep_cells\": 0")
+    assert res.stats_json.contains("\"steep_area_km2\": 0.0")
+    assert res.stats_json.contains("\"max\": 0.0")
+
+    let cfg2 = test_cfg("{\"crs\":\"EPSG:32631\",\"center\":{\"e\":500000,\"n\":0,\"lon\":3,\"lat\":0},\"scale\":500,\"layers\":[[\"Cliffs\",\"cliffs_custom.geojson\"]],\"prep\":{\"terrain\":{\"cliff_deg\":30,\"gradient\":\"horn\"}}}")
+    let plane_src = geo_plane_raster()
+    let res2: TerrainPrepResult = match prepare_terrain(cfg2, plane_src)? {
+        Option.Some(r) => r,
+        Option.None => fail analysis_error("expected terrain result"),
+    }
+    assert res2.cols == 10u64 && res2.rows == 12u64
+    assert res2.steep_cells == 120u64
+    assert res2.cliff_features == 1u64
+    assert res2.cliff_deg == 30.0
+    assert res2.cliffs_filename == "cliffs_custom.geojson"
+    assert res2.cliffs_geojson.contains("\"CLIFF\":1,\"SLOPE_MIN_DEG\":30.0")
+    assert res2.cliffs_geojson.contains("\"name\":\"Cliffs\"")
+    assert res2.stats_json.contains("\"cliff_features\": 1")
+    assert res2.stats_json.contains("\"steep_cells\": 120")
+    assert res2.stats_json.contains("\"cliff_deg\": 30.0")
+
+    let cfg3 = test_cfg("{\"crs\":\"EPSG:32631\",\"center\":{\"e\":500000,\"n\":0,\"lon\":3,\"lat\":0},\"scale\":500,\"layers\":[[\"Cliffs\",\"terrain_cliffs.geojson\"]],\"prep\":{\"terrain\":{\"gradient\":\"zevenbergen_thorne\"}}}")
+    let zt = prepare_terrain_force(cfg3, geo_plane_raster())?
+    assert zt.steep_cells == 120u64
+}
+
+test "prepare_viewshed modes, peak selection, crop and stats" {
+    let flat = geo_raster(41u64, 41u64, 2.998, 0.002, 0.0001, 100.0)
+    let cfg = test_cfg("{\"crs\":\"EPSG:32631\",\"center\":{\"e\":500000,\"n\":0,\"lon\":3,\"lat\":0},\"scale\":500,\"layers\":[[\"Viewshed\",\"viewshed_visible.geojson\"]],\"prep\":{\"viewshed\":{\"observer_e\":500000,\"observer_n\":0}}}")
+    let res: ViewshedPrepResult = match prepare_viewshed(cfg, flat, .None)? {
+        Option.Some(r) => r,
+        Option.None => fail analysis_error("expected viewshed result"),
+    }
+    assert res.cols == 10u64 && res.rows == 12u64
+    assert res.frame_cells == 120u64 && res.analyzed_cells == 120u64
+    assert res.mode == "normal" && res.visible_cells == 120u64
+    assert !nodata_is_nan(res.viewshed)
+    assert res.viewshed.nodata == .Some(0.0)
+    assert res.viewshed.epsg == .Some(32631u32)
+    assert res.stats_json.contains("\"observer_label\": \"configured\"")
+    assert res.stats_json.contains("\"visible_cells\": 120")
+    assert res.stats_json.contains("\"visible_percent\": 100.0")
+    assert res.stats_json.contains("\"visible_area_km2\": 0.012")
+    assert res.stats_json.contains("\"mode\": \"normal\"")
+    assert res.viewshed_visible_count_helper()
+}
+
+priv fn ViewshedPrepResult.viewshed_visible_count_helper(r: ViewshedPrepResult) -> bool {
+    r.visible_geojson.contains("\"name\":\"Viewshed\"")
+        && r.visible_geojson.contains("\"VISIBLE\":1")
+        && r.visible_geojson.contains("\"AREA_KM2\":0.012")
+        && r.visible_geojson.contains("\"OBSERVER_LON\"")
+}
+
+test "prepare_viewshed selects highest peak and falls back to map center" {
+    let flat = geo_raster(41u64, 41u64, 2.998, 0.002, 0.0001, 100.0)
+    let cfg = test_cfg("{\"crs\":\"EPSG:32631\",\"center\":{\"e\":500000,\"n\":0,\"lon\":3,\"lat\":0},\"scale\":500,\"layers\":[[\"Viewshed\",\"viewshed_visible.geojson\"]],\"prep\":{\"viewshed\":true}}")
+    let peaks = "{\"type\":\"FeatureCollection\",\"features\":[{\"type\":\"Feature\",\"properties\":{\"ele\":\"500\",\"name\":\"High\"},\"geometry\":{\"type\":\"Point\",\"coordinates\":[3.0,0.0]}},{\"type\":\"Feature\",\"properties\":{\"ELEV\":400,\"name\":\"Low\"},\"geometry\":{\"type\":\"Point\",\"coordinates\":[3.0002,0.0002]}},{\"type\":\"Feature\",\"properties\":{\"ele\":\"9999\",\"name\":\"Outside\"},\"geometry\":{\"type\":\"Point\",\"coordinates\":[3.02,0.02]}},{\"type\":\"Feature\",\"properties\":{\"ele\":\"NaN\",\"name\":\"Bogus\"},\"geometry\":{\"type\":\"Point\",\"coordinates\":[3.0,0.0]}}]}"
+    let res: ViewshedPrepResult = match prepare_viewshed(cfg, flat, Option.Some(peaks))? {
+        Option.Some(r) => r,
+        Option.None => fail analysis_error("expected viewshed result"),
+    }
+    assert res.observer_label == "highest peak: High"
+    assert near(res.observer_e, 500000.0, 1e-3)
+    assert near(res.observer_n, 0.0, 1e-3)
+    assert res.stats_json.contains("\"observer_label\": \"highest peak: High\"")
+    assert res.visible_geojson.contains("\"OBSERVER_LAT\"")
+
+    let res_center: ViewshedPrepResult = match prepare_viewshed(cfg, flat, .None)? {
+        Option.Some(r) => r,
+        Option.None => fail analysis_error("expected viewshed result"),
+    }
+    assert res_center.observer_label == "map center"
+    assert res_center.observer_e == 500000.0 && res_center.observer_n == 0.0
+}
+
+test "prepare_viewshed crops to max distance and masks DEM mode" {
+    let flat = geo_raster(41u64, 41u64, 2.998, 0.002, 0.0001, 100.0)
+    let cfg = test_cfg("{\"crs\":\"EPSG:32631\",\"center\":{\"e\":500000,\"n\":0,\"lon\":3,\"lat\":0},\"scale\":500,\"layers\":[[\"Viewshed\",\"viewshed_visible.geojson\"]],\"prep\":{\"viewshed\":{\"observer_e\":500000,\"observer_n\":0,\"max_distance_m\":15}}}")
+    let res: ViewshedPrepResult = match prepare_viewshed(cfg, flat, .None)? {
+        Option.Some(r) => r,
+        Option.None => fail analysis_error("expected viewshed result"),
+    }
+    assert res.frame_cells == 120u64
+    assert res.cols == 5u64 && res.rows == 5u64 && res.analyzed_cells == 25u64
+    assert res.visible_cells == 9u64
+    assert res.visible_geojson.contains("\"AREA_KM2\":0.0009")
+    assert res.stats_json.contains("\"analyzed_cells\": 25")
+    assert res.stats_json.contains("\"visible_cells\": 9")
+    assert res.stats_json.contains("\"visible_percent\": 7.5")
+
+    let cfg_dem = test_cfg("{\"crs\":\"EPSG:32631\",\"center\":{\"e\":500000,\"n\":0,\"lon\":3,\"lat\":0},\"scale\":500,\"layers\":[[\"Viewshed\",\"viewshed_visible.geojson\"]],\"prep\":{\"viewshed\":{\"observer_e\":500000,\"observer_n\":0,\"max_distance_m\":15,\"mode\":\"dem\"}}}")
+    let res_dem: ViewshedPrepResult = match prepare_viewshed(cfg_dem, flat, .None)? {
+        Option.Some(r) => r,
+        Option.None => fail analysis_error("expected viewshed result"),
+    }
+    assert res_dem.cols == 5u64 && res_dem.rows == 5u64
+    assert res_dem.visible_cells == 9u64
+    assert res_dem.mode == "dem"
+    assert nodata_is_nan(res_dem.viewshed)
+    assert res_dem.stats_json.contains("\"curvature_coefficient\": null")
+
+    let cfg_cum = test_cfg("{\"crs\":\"EPSG:32631\",\"center\":{\"e\":500000,\"n\":0,\"lon\":3,\"lat\":0},\"scale\":500,\"layers\":[[\"Viewshed\",\"viewshed_visible.geojson\"]],\"prep\":{\"viewshed\":{\"mode\":\"cumulative\",\"observer_spacing\":10}}}")
+    let res_cum: ViewshedPrepResult = match prepare_viewshed(cfg_cum, flat, .None)? {
+        Option.Some(r) => r,
+        Option.None => fail analysis_error("expected viewshed result"),
+    }
+    assert res_cum.mode == "cumulative"
+    assert res_cum.stats_json.contains("\"observer_spacing\": 10")
+    assert !res_cum.stats_json.contains("observer_label")
+    assert res_cum.viewshed_visible_count_helper_cum()
+}
+
+priv fn ViewshedPrepResult.viewshed_visible_count_helper_cum(r: ViewshedPrepResult) -> bool {
+    !r.visible_geojson.contains("OBSERVER_LON")
+}
+
+test "prepare_science produces six rasters, depression polygons and ordered stats" {
+    let cfg = test_cfg("{\"crs\":\"EPSG:32631\",\"center\":{\"e\":500000,\"n\":0,\"lon\":3,\"lat\":0},\"scale\":1000,\"layers\":[[\"Relief\",\"dem_wgs84.tif\"]],\"prep\":{}}")
+    let bowl = geo_bowl_raster()
+    let res: SciencePrepResult = prepare_science(cfg, bowl)?
+    assert res.cols == 20u64 && res.rows == 24u64
+    assert res.resolution_m == 10.0 && res.cell_area_m2 == 100.0
+    assert res.depression_count >= 1u64
+    assert res.total_area_km2 > 0.0 && res.total_volume_m3 > 0.0
+    assert res.hillshade.data_type() == .F32
+    assert res.curvature.data_type() == .F32
+    assert res.tpi.data_type() == .F32
+    assert res.spi.data_type() == .F32
+    assert res.cti.data_type() == .F32
+    assert res.fill_depth.data_type() == .F32
+    assert res.hillshade.nodata == .Some(-9999.0)
+    assert res.hillshade.epsg == .Some(32631u32)
+    assert res.hillshade.transform.x0 == 499900.0
+    assert res.hillshade.transform.y0 == 120.0
+    assert res.stats_json.contains("\"tpi_radius_cells\": 5")
+    assert res.stats_json.contains("\"hillshade_azimuth_deg\": 315.0")
+    assert res.stats_json.contains("\"depressions\": {")
+    assert res.stats_json.contains("\"min_depth_m\": 0.05")
+    assert res.stats_json.contains("\"min_cells\": 25")
+    assert res.stats_json.contains("\"top10\": [")
+    assert res.depressions_geojson.starts_with("{\"type\":\"FeatureCollection\",\"name\":\"Depression Basins\",\"features\":[")
+    assert res.depressions_geojson.contains("\"DEP_ID\":1")
+    assert res.depressions_geojson.contains("\"CENTROID_LON\"")
+    assert res.depressions_geojson.contains("\"CENTROID_LAT\"")
+    assert count_occ(res.depressions_geojson, "\"type\":\"Feature\"") == res.depression_count
+}

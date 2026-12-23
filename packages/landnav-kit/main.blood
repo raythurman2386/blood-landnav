@@ -355,6 +355,18 @@ priv fn execute(cmd: Command) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.E
             }
             0u8
         },
+        .PrepareTerrain(spec) => {
+            run_prepare_terrain(spec)?
+            0u8
+        },
+        .PrepareViewshed(spec) => {
+            run_prepare_viewshed(spec)?
+            0u8
+        },
+        .PrepareScience(spec) => {
+            run_prepare_science(spec)?
+            0u8
+        },
         .Geo(g) => {
             let text = match g {
                 .Utm { lat, lon } => geo_utm_json(lat, lon)?,

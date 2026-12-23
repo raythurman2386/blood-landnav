@@ -9,6 +9,7 @@ Workspace {
         "packages/landnav-viewshed",
         "packages/landnav-vector",
         "packages/landnav-hydro",
+        "packages/landnav-analysis",
         "packages/landnav-osm",
         "packages/landnav-kit",
         "packages/landnav-kit-wasm",

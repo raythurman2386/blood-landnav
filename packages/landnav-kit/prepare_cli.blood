@@ -1,0 +1,273 @@
+//! Host-side `prepare-terrain`, `prepare-viewshed` and `prepare-science` commands. Pure
+//! computation lives in `landnav-analysis`; this module owns config/DEM reads and file writes.
+namespace landnav_kit
+
+/// Resolved inputs/outputs for an analysis preparation command.
+pub struct PrepResolved {
+    pub cfg: landnav_build.JValue
+    pub data_dir: str
+    pub dem_path: str
+    pub out_dir: str
+    pub peaks_text: Option<str>
+}
+
+priv fn prep_read_text(path: str) -> str needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let bytes = std.sys.Fs.read(path)?
+    try {
+        std.bytes.to_str(bytes.view_of())?
+    } catch {
+        std.Malformed { .. } => fail KitError { message: "file '$path' is not valid UTF-8" },
+    }
+}
+
+priv fn prep_read_optional_text(path: str) -> Option<str> needs { std.sys.Fs } {
+    let exists: bool = try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+    if !exists { return Option.None }
+    try {
+        Option.Some(std.sys.Fs.read_text(path)?)
+    } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => Option.None,
+    }
+}
+
+priv fn prep_write_text(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+priv fn prep_read_raster(path: str) -> landnav_raster.Raster needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let bytes = std.sys.Fs.read(path)?
+    let r = try {
+        landnav_raster.parse_geotiff(bytes.view_of())?
+    } catch {
+        e => fail KitError { message: "cannot read TIFF '$path': ${landnav_raster.RasterError.message(e)}" },
+    }
+    r
+}
+
+priv fn prep_write_raster(path: str, r: landnav_raster.Raster) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes: Vec<u8> = landnav_raster.write_geotiff_deflate(r)
+    std.sys.Fs.write(path, bytes)?
+}
+
+priv fn prep_join(dir: str, name: str) -> str {
+    let out: str = dir.clone()
+    if out.len() == 0u64 || !out.ends_with("/") {
+        out.push("/")
+    }
+    out.push(name)
+    out
+}
+
+priv fn prep_dir_of(path: str) -> str {
+    let idx: u64 = try {
+        std.text.rfind(path, "/")?
+    } catch {
+        NotFound { .. } => return ".",
+    }
+    if idx == 0u64 { "/" } else { path[0u64..idx].clone() }
+}
+
+priv fn prep_load_raw_config(path: str, depth: u64) -> landnav_build.JValue needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    if depth > 32u64 {
+        fail KitError { message: "config extends cycle at '$path'" }
+    }
+    let text: str = prep_read_text(path)?
+    let cfg: landnav_build.JValue = try {
+        landnav_build.jparse(text)?
+    } catch {
+        landnav_build.BuildError { message } => fail KitError { message: "cannot parse $path: $message" },
+    }
+    match landnav_build.obj_get(cfg, "extends") {
+        Option.Some(v) => match landnav_build.as_str_opt(v) {
+            Option.Some(ext) => {
+                let parent_path: str = prep_join(prep_dir_of(path), "$ext.json")
+                let parent: landnav_build.JValue = prep_load_raw_config(parent_path, depth + 1u64)?
+                landnav_build.deep_merge(parent, cfg)
+            },
+            Option.None => cfg,
+        },
+        Option.None => cfg,
+    }
+}
+
+priv fn prep_load_config_file(path: str) -> landnav_build.JValue needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let raw: landnav_build.JValue = prep_load_raw_config(path, 0u64)?
+    landnav_build.deep_merge(landnav_build.config_defaults(), raw)
+}
+
+priv fn prep_load_root_config(root: str, slug: str) -> landnav_build.JValue needs { std.sys.Fs } fails { KitError } {
+    let areas_dir: str = landnav_build.areas_dir_for(root)
+    let entries: Vec<std.sys.DirEntry> = try {
+        std.sys.Fs.list(areas_dir)?
+    } catch {
+        std.sys.IoError { kind, path: _ } => fail KitError { message: "cannot list areas directory '$areas_dir': $kind" },
+    }
+    let out: Vec<landnav_build.AreaSource> = Vec.new<landnav_build.AreaSource>()
+    for e in entries {
+        if e.name.ends_with(".json") {
+            let path: str = std.path.join(areas_dir, e.name)
+            let text: str = try {
+                std.sys.Fs.read_text(path)?
+            } catch {
+                std.sys.IoError { kind, path: _ } => fail KitError { message: "cannot read area config '$path': $kind" },
+                std.Malformed { .. } => fail KitError { message: "area config '$path' is not valid UTF-8" },
+            }
+            let cut: u64 = e.name.len() - 5u64
+            let name: str = e.name[0u64..cut].clone()
+            out.push(landnav_build.AreaSource { slug: name, text: text })
+        }
+    }
+    try {
+        landnav_build.load(slug, out, areas_dir)?
+    } catch {
+        landnav_build.BuildError { message } => fail KitError { message },
+    }
+}
+
+priv fn prep_resolve(spec: PrepSpec, command: str) -> PrepResolved needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    match (spec.root, spec.slug, spec.config) {
+        (Option.Some(root), Option.Some(slug), Option.None) => {
+            let cfg: landnav_build.JValue = prep_load_root_config(root, slug)?
+            let data_dir: str = landnav_build.data_dir(cfg, root, spec.data_dir)
+            let dem_path: str = prep_join(data_dir, "dem_wgs84.tif")
+            let out_dir: str = match spec.out_dir {
+                Option.Some(p) => p.clone(),
+                Option.None => data_dir.clone(),
+            }
+            let peaks: Option<str> = prep_read_optional_text(prep_join(data_dir, "peaks.geojson"))
+            PrepResolved { cfg: cfg, data_dir: data_dir, dem_path: dem_path, out_dir: out_dir, peaks_text: peaks }
+        },
+        (Option.Some(_), Option.None, _) => {
+            fail KitError { message: "$command --root requires a <slug>" }
+        },
+        (Option.None, Option.Some(_), _) => {
+            fail KitError { message: "$command <slug> requires --root <landnav-maps>" }
+        },
+        (Option.None, Option.None, Option.Some(config_path)) => {
+            let cfg: landnav_build.JValue = prep_load_config_file(config_path)?
+            let data_dir: str = ""
+            let dem_path: str = ""
+            match (spec.input, spec.data_dir) {
+                (Option.Some(inp), Option.Some(dd)) => {
+                    data_dir = dd.clone()
+                    dem_path = inp.clone()
+                },
+                (Option.Some(inp), Option.None) => {
+                    data_dir = prep_dir_of(inp)
+                    dem_path = inp.clone()
+                },
+                (Option.None, Option.Some(dd)) => {
+                    data_dir = dd.clone()
+                    dem_path = prep_join(data_dir, "dem_wgs84.tif")
+                },
+                (Option.None, Option.None) => {
+                    fail KitError { message: "$command --config requires --in <dem.tif> or --data-dir <dir>" }
+                },
+            }
+            let out_dir: str = match spec.out_dir {
+                Option.Some(p) => p.clone(),
+                Option.None => data_dir.clone(),
+            }
+            let peaks: Option<str> = prep_read_optional_text(prep_join(data_dir, "peaks.geojson"))
+            PrepResolved { cfg: cfg, data_dir: data_dir, dem_path: dem_path, out_dir: out_dir, peaks_text: peaks }
+        },
+        _ => {
+            fail KitError {
+                message: "$command requires --root <landnav-maps> <slug> or --config <area.json> --in <dem.tif> --out-dir <dir>"
+            }
+        },
+    }
+}
+
+priv fn prep_num_str(x: f64) -> str {
+    let out: str = ""
+    out.push_f64_shortest(x)
+    out
+}
+
+/// Run `prepare-terrain`.
+pub fn run_prepare_terrain(spec: PrepSpec) needs { std.sys.Fs, std.sys.Stdio } fails { KitError, std.sys.IoError } {
+    let r: PrepResolved = prep_resolve(spec, "prepare-terrain")?
+    let raster: landnav_raster.Raster = prep_read_raster(r.dem_path)?
+    let out: landnav_analysis.TerrainPrepResult = try {
+        landnav_analysis.prepare_terrain_force(r.cfg, raster)?
+    } catch {
+        e => fail KitError { message: e.message },
+    }
+    std.sys.Fs.make_dir_all(r.out_dir)?
+    prep_write_raster(prep_join(r.out_dir, "terrain_slope.tif"), out.slope)?
+    prep_write_raster(prep_join(r.out_dir, "terrain_aspect.tif"), out.aspect)?
+    prep_write_raster(prep_join(r.out_dir, "terrain_tri.tif"), out.tri)?
+    prep_write_text(prep_join(r.out_dir, out.cliffs_filename), out.cliffs_geojson)?
+    prep_write_text(prep_join(r.out_dir, "terrain_stats.json"), out.stats_json)?
+    let msg: str = "terrain: "
+    msg.push_i64(out.cols.to_i64())
+    msg.push("x")
+    msg.push_i64(out.rows.to_i64())
+    msg.push(" at ")
+    msg.push(prep_num_str(out.resolution_m))
+    msg.push(" m; ")
+    msg.push_i64(out.steep_cells.to_i64())
+    msg.push(" steep cells (")
+    msg.push_i64(out.cliff_features.to_i64())
+    msg.push(" cliffs) at >= ")
+    msg.push(prep_num_str(out.cliff_deg))
+    msg.push(" deg -> terrain_*.tif, ")
+    msg.push(out.cliffs_filename)
+    write_line(msg)?
+}
+
+/// Run `prepare-viewshed`.
+pub fn run_prepare_viewshed(spec: PrepSpec) needs { std.sys.Fs, std.sys.Stdio } fails { KitError, std.sys.IoError } {
+    let r: PrepResolved = prep_resolve(spec, "prepare-viewshed")?
+    let raster: landnav_raster.Raster = prep_read_raster(r.dem_path)?
+    let out: landnav_analysis.ViewshedPrepResult = try {
+        landnav_analysis.prepare_viewshed_force(r.cfg, raster, r.peaks_text)?
+    } catch {
+        e => fail KitError { message: e.message },
+    }
+    std.sys.Fs.make_dir_all(r.out_dir)?
+    prep_write_raster(prep_join(r.out_dir, "viewshed.tif"), out.viewshed)?
+    prep_write_text(prep_join(r.out_dir, out.filename), out.visible_geojson)?
+    prep_write_text(prep_join(r.out_dir, "viewshed_stats.json"), out.stats_json)?
+    let msg: str = "viewshed ("
+    msg.push(out.mode)
+    msg.push("): ")
+    msg.push(out.observer_label)
+    msg.push("; ")
+    msg.push_i64(out.visible_cells.to_i64())
+    msg.push(" visible cells -> viewshed.tif, ")
+    msg.push(out.filename)
+    write_line(msg)?
+}
+
+/// Run `prepare-science`.
+pub fn run_prepare_science(spec: PrepSpec) needs { std.sys.Fs, std.sys.Stdio } fails { KitError, std.sys.IoError } {
+    let r: PrepResolved = prep_resolve(spec, "prepare-science")?
+    let raster: landnav_raster.Raster = prep_read_raster(r.dem_path)?
+    let out: landnav_analysis.SciencePrepResult = try {
+        landnav_analysis.prepare_science(r.cfg, raster)?
+    } catch {
+        e => fail KitError { message: e.message },
+    }
+    std.sys.Fs.make_dir_all(r.out_dir)?
+    prep_write_raster(prep_join(r.out_dir, "science_hillshade.tif"), out.hillshade)?
+    prep_write_raster(prep_join(r.out_dir, "science_curvature.tif"), out.curvature)?
+    prep_write_raster(prep_join(r.out_dir, "science_tpi.tif"), out.tpi)?
+    prep_write_raster(prep_join(r.out_dir, "science_spi.tif"), out.spi)?
+    prep_write_raster(prep_join(r.out_dir, "science_cti.tif"), out.cti)?
+    prep_write_raster(prep_join(r.out_dir, "science_fill_depth.tif"), out.fill_depth)?
+    prep_write_text(prep_join(r.out_dir, landnav_analysis.DEPRESSIONS_FILENAME), out.depressions_geojson)?
+    prep_write_text(prep_join(r.out_dir, landnav_analysis.STATS_FILENAME), out.stats_json)?
+    let msg: str = "science: "
+    msg.push_i64(out.cols.to_i64())
+    msg.push("x")
+    msg.push_i64(out.rows.to_i64())
+    msg.push(" at ")
+    msg.push(prep_num_str(out.resolution_m))
+    msg.push(" m; ")
+    msg.push_i64(out.depression_count.to_i64())
+    msg.push(" depressions -> science_*.tif, ")
+    msg.push(landnav_analysis.DEPRESSIONS_FILENAME)
+    write_line(msg)?
+}

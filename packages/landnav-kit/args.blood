@@ -325,6 +325,28 @@ pub enum OsmCommand {
     ImportCache(OsmSpec)
 }
 
+/// Inputs/outputs accepted by `prepare-terrain`, `prepare-viewshed` and `prepare-science`.
+@derive(Eq, Show)
+pub struct PrepSpec {
+    pub root: Option<str> = .None
+    pub config: Option<str> = .None
+    pub input: Option<str> = .None
+    pub data_dir: Option<str> = .None
+    pub out_dir: Option<str> = .None
+    pub slug: Option<str> = .None
+}
+
+pub fn PrepSpec.default() -> PrepSpec {
+    PrepSpec {
+        root: .None,
+        config: .None,
+        input: .None,
+        data_dir: .None,
+        out_dir: .None,
+        slug: .None,
+    }
+}
+
 /// Flat four-number window/extent arguments.
 @derive(Copy)
 pub struct Win4 {
@@ -382,6 +404,9 @@ pub enum Command {
     Build(BuildSpec)
     Osm(OsmCommand)
     Hydro(HydroSpec)
+    PrepareTerrain(PrepSpec)
+    PrepareViewshed(PrepSpec)
+    PrepareScience(PrepSpec)
     DeclinationSvg { decl: f64, conv: f64, gm: f64, year: str, output_path: str }
     ClampSea { input_path: str, output_path: str }
     Feet { input_path: str, output_path: str }
@@ -693,6 +718,15 @@ pub fn parse_command(args: [str]) -> Command fails { KitError } {
     if first == "hydro" {
         return Command.Hydro(parse_hydro(args)?)
     }
+    if first == "prepare-terrain" {
+        return Command.PrepareTerrain(parse_prepare(args, first)?)
+    }
+    if first == "prepare-viewshed" {
+        return Command.PrepareViewshed(parse_prepare(args, first)?)
+    }
+    if first == "prepare-science" {
+        return Command.PrepareScience(parse_prepare(args, first)?)
+    }
     if first == "declination-svg" {
         if args.len() != 6u64 {
             fail KitError { message: "usage: landnav-kit declination-svg <decl> <conv> <gm> <year> <out.svg>" }
@@ -762,6 +796,49 @@ pub fn parse_command(args: [str]) -> Command fails { KitError } {
         return Command.PlanDem(parse_plan_dem(args)?)
     }
     fail KitError { message: "unknown command '$first' (try 'landnav-kit --help')" }
+}
+
+priv fn parse_prepare(args: [str], command: str) -> PrepSpec fails { KitError } {
+    let spec: PrepSpec = PrepSpec.default()
+    let i: u64 = 1u64
+    while i < args.len() {
+        let tok = args[i]
+        if tok == "--root" {
+            spec.root = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--config" {
+            spec.config = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--in" || tok == "--dem" {
+            spec.input = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--data-dir" || tok == "--area" {
+            spec.data_dir = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--out-dir" || tok == "--out" {
+            spec.out_dir = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "-h" || tok == "--help" {
+            fail KitError { message: "run 'landnav-kit --help' for usage" }
+        } else if tok.starts_with("-") {
+            fail KitError { message: "unknown $command option '$tok'" }
+        } else if spec.slug is .None {
+            spec.slug = .Some(tok.clone())
+            i += 1u64
+        } else {
+            fail KitError { message: "unexpected $command argument '$tok'" }
+        }
+    }
+    match (spec.root, spec.slug, spec.config) {
+        (Option.Some(_), Option.Some(_), Option.None) => {},
+        (Option.None, Option.None, Option.Some(_)) => {},
+        (Option.Some(_), Option.None, _) => fail KitError { message: "$command --root requires a <slug>" },
+        (Option.None, Option.Some(_), _) => fail KitError { message: "$command <slug> requires --root <landnav-maps>" },
+        _ => fail KitError {
+            message: "$command requires --root <landnav-maps> <slug> or --config <area.json> --in <dem.tif> --out-dir <dir>"
+        },
+    }
+    spec
 }
 
 priv fn parse_build(args: [str]) -> BuildSpec fails { KitError } {
@@ -1156,6 +1233,12 @@ pub fn usage_text() -> str {
     s.push("  landnav-kit hydro --in <projected-dem.tif> --out-dir <dir> [--crs EPSG:32616]\n")
     s.push("      [--center-e E --center-n N] [--stream-threshold-km2 K] [--min-basin-km2 K]\n")
     s.push("      [--resolution-m M]\n")
+    s.push("  landnav-kit prepare-terrain --root <landnav-maps> <slug> [--out-dir <dir>]\n")
+    s.push("  landnav-kit prepare-terrain --config <area.json> --in <dem.tif> --out-dir <dir>\n")
+    s.push("  landnav-kit prepare-viewshed --root <landnav-maps> <slug> [--out-dir <dir>]\n")
+    s.push("  landnav-kit prepare-viewshed --config <area.json> --in <dem.tif> --out-dir <dir>\n")
+    s.push("  landnav-kit prepare-science --root <landnav-maps> <slug> [--out-dir <dir>]\n")
+    s.push("  landnav-kit prepare-science --config <area.json> --in <dem.tif> --out-dir <dir>\n")
     s.push("  landnav-kit declination-svg <decl> <conv> <gm> <year> <out.svg>\n")
     s.push("  landnav-kit clamp-sea <in.tif> <out.tif>\n")
     s.push("  landnav-kit feet <in.tif> <out.tif>\n")

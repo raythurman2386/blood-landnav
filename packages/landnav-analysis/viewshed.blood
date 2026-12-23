@@ -1,0 +1,603 @@
+//! `prep.viewshed`: observer selection, UTM-frame viewshed rasters, visible polygons and stats.
+namespace landnav_analysis
+
+/// Prepared viewshed products (pure values; the host writes the files).
+@derive(Eq, Show)
+pub struct ViewshedPrepResult {
+    pub viewshed: landnav_raster.Raster
+    pub visible_geojson: str
+    pub filename: str
+    pub stats_json: str
+    pub cols: u64
+    pub rows: u64
+    pub frame_cells: u64
+    pub analyzed_cells: u64
+    pub mode: str
+    pub visible_cells: u64
+    pub observer_label: str
+    pub observer_e: f64
+    pub observer_n: f64
+}
+
+@derive(Copy, Eq, Show)
+priv struct CropRect {
+    pub x0: u64
+    pub y0: u64
+    pub x1: u64
+    pub y1: u64
+}
+
+priv struct PeakBest {
+    pub ele: f64
+    pub e: f64
+    pub n: f64
+    pub name: Option<str>
+}
+
+priv fn mode_name(mode: landnav_viewshed.ViewshedMode) -> str {
+    match mode {
+        .Normal => "normal",
+        .Cumulative => "cumulative",
+        .Ground => "ground",
+        .Dem => "dem",
+    }
+}
+
+priv fn number_prop(v: landnav_build.JValue) -> Option<f64> {
+    match v {
+        .Int(i) => {
+            let x: f64 = i.to_f64()
+            if std.f64.is_finite(x) { Option.Some(x) } else { Option.None }
+        },
+        .Float(f) => if std.f64.is_finite(f) { Option.Some(f) } else { Option.None },
+        .Str(s) => {
+            let t: str = s.trim().clone()
+            let parsed: Option<f64> = try {
+                let x: f64 = std.num.parse_f64(t)?
+                if std.f64.is_finite(x) { Option.Some(x) } else { Option.None }
+            } catch {
+                std.Malformed { .. } => Option.None,
+            }
+            parsed
+        },
+        _ => Option.None,
+    }
+}
+
+priv fn highest_peak(
+    peaks_text: Option<str>,
+    target_epsg: u32,
+    bounds: [f64; 4],
+) -> Option<PeakBest> {
+    let text: str = match peaks_text {
+        Option.Some(t) => t,
+        Option.None => return Option.None,
+    }
+    let root: landnav_build.JValue = try {
+        landnav_build.jparse(text)?
+    } catch {
+        landnav_build.BuildError { .. } => return Option.None,
+    }
+    let features_v: landnav_build.JValue = match landnav_build.obj_get(root, "features") {
+        Option.Some(v) => v,
+        Option.None => return Option.None,
+    }
+    let features: Vec<landnav_build.JValue> = match landnav_build.as_arr_opt(features_v) {
+        Option.Some(a) => a,
+        Option.None => return Option.None,
+    }
+    let best: Option<PeakBest> = Option.None
+    let i: u64 = 0u64
+    while i < features.len() {
+        let f: landnav_build.JValue = features[i].clone()
+        let geom: landnav_build.JValue = match landnav_build.obj_get(f, "geometry") {
+            Option.Some(g) => g,
+            Option.None => { i += 1u64; continue },
+        }
+        let gtype: str = match landnav_build.obj_get(geom, "type") {
+            Option.Some(v) => match landnav_build.as_str_opt(v) {
+                Option.Some(s) => s,
+                Option.None => { i += 1u64; continue },
+            },
+            Option.None => { i += 1u64; continue },
+        }
+        if gtype != "Point" { i += 1u64; continue }
+        let coords: Vec<landnav_build.JValue> = match landnav_build.obj_get(geom, "coordinates") {
+            Option.Some(v) => match landnav_build.as_arr_opt(v) {
+                Option.Some(a) => a,
+                Option.None => { i += 1u64; continue },
+            },
+            Option.None => { i += 1u64; continue },
+        }
+        if coords.len() < 2u64 { i += 1u64; continue }
+        let lon: Option<f64> = landnav_build.as_f64_opt(coords[0].clone())
+        let lat: Option<f64> = landnav_build.as_f64_opt(coords[1].clone())
+        if lon is .None || lat is .None { i += 1u64; continue }
+        let lon_v: f64 = match lon { Option.Some(x) => x, Option.None => 0.0 }
+        let lat_v: f64 = match lat { Option.Some(x) => x, Option.None => 0.0 }
+        let mut_ele: Option<f64> = Option.None
+        let mut_name: Option<str> = Option.None
+        match landnav_build.obj_get(f, "properties") {
+            Option.Some(props) => {
+                let raw_opt: Option<landnav_build.JValue> = match landnav_build.obj_get(props, "ele") {
+                    Option.Some(v) => Option.Some(v),
+                    Option.None => landnav_build.obj_get(props, "ELEV"),
+                }
+                match raw_opt {
+                    Option.Some(v) => mut_ele = number_prop(v),
+                    Option.None => {},
+                }
+                match landnav_build.obj_get(props, "name") {
+                    Option.Some(v) => mut_name = landnav_build.as_str_opt(v),
+                    Option.None => {},
+                }
+            },
+            Option.None => {},
+        }
+        let en: (f64, f64) = try {
+            reproject_from_wgs84(target_epsg, lon_v, lat_v)?
+        } catch {
+            AnalysisError { .. } => { i += 1u64; continue },
+        }
+        let e: f64 = en.0
+        let n: f64 = en.1
+        if e < bounds[0] || e > bounds[2] || n < bounds[1] || n > bounds[3] {
+            i += 1u64
+            continue
+        }
+        let ele_val: f64 = match mut_ele { Option.Some(x) => x, Option.None => -1e9 }
+        let replace: bool = match best {
+            Option.None => true,
+            Option.Some(b) => ele_val > b.ele,
+        }
+        if replace {
+            best = Option.Some(PeakBest { ele: ele_val, e: e, n: n, name: mut_name })
+        }
+        i += 1u64
+    }
+    best
+}
+
+priv fn viewshed_in_range_mask(
+    gt: landnav_raster.GeoTransform,
+    out_cols: u64,
+    out_rows: u64,
+    out_gt: landnav_raster.GeoTransform,
+    observer_e: f64,
+    observer_n: f64,
+    max_distance_m: f64,
+) -> Vec<bool> {
+    let mask: Vec<bool> = Vec.filled<bool>(out_cols * out_rows, true)
+    if max_distance_m <= 0.0 { return mask }
+    let ox: i64 = ((observer_e - gt.x0) / gt.dx).to_i64()
+    let oy: i64 = ((observer_n - gt.y0) / gt.dy).to_i64()
+    let x0: i64 = std.f64.round((out_gt.x0 - gt.x0) / gt.dx).to_i64()
+    let y0: i64 = std.f64.round((out_gt.y0 - gt.y0) / gt.dy).to_i64()
+    let limit: f64 = max_distance_m * max_distance_m
+    let r: u64 = 0u64
+    while r < out_rows {
+        let c: u64 = 0u64
+        while c < out_cols {
+            let dx: f64 = (x0 + c.to_i64() - ox).to_f64() * gt.dx
+            let dy: f64 = (y0 + r.to_i64() - oy).to_f64() * gt.dy
+            mask[r * out_cols + c] = dx * dx + dy * dy <= limit
+            c += 1u64
+        }
+        r += 1u64
+    }
+    mask
+}
+
+priv fn viewshed_crop(
+    cols: u64,
+    rows: u64,
+    ox: i64,
+    oy: i64,
+    max_distance: f64,
+    dx: f64,
+    dy: f64,
+) -> CropRect fails { AnalysisError } {
+    if !std.f64.is_finite(max_distance) || max_distance < 0.0 {
+        fail analysis_error("viewshed maximum distance must be finite and nonnegative")
+    }
+    if max_distance == 0.0 {
+        return CropRect { x0: 0u64, y0: 0u64, x1: cols, y1: rows }
+    }
+    let rx: f64 = max_distance / dx
+    let ry: f64 = max_distance / (0.0 - dy)
+    let ox_f: f64 = ox.to_f64()
+    let oy_f: f64 = oy.to_f64()
+    let cf: f64 = cols.to_f64()
+    let rf: f64 = rows.to_f64()
+    let x0_f: f64 = std.f64.min(std.f64.max(std.f64.floor(ox_f - rx + 1e-8), 0.0), cf)
+    let x1_f: f64 = std.f64.min(std.f64.max(std.f64.ceil(ox_f + rx - 1e-8) + 1.0, 0.0), cf)
+    let y0_f: f64 = std.f64.min(std.f64.max(std.f64.floor(oy_f - ry + 1e-8), 0.0), rf)
+    let y1_f: f64 = std.f64.min(std.f64.max(std.f64.ceil(oy_f + ry - 1e-8) + 1.0, 0.0), rf)
+    let x0: u64 = x0_f.to_u64()
+    let x1: u64 = x1_f.to_u64()
+    let y0: u64 = y0_f.to_u64()
+    let y1: u64 = y1_f.to_u64()
+    if x1 <= x0 || y1 <= y0 {
+        fail analysis_error("viewshed maximum distance does not intersect the DEM")
+    }
+    CropRect { x0: x0, y0: y0, x1: x1, y1: y1 }
+}
+
+/// Compute a viewshed when `prep.viewshed` is enabled; None when absent/false.
+pub fn prepare_viewshed(
+    cfg: landnav_build.JValue,
+    src: landnav_raster.Raster,
+    peaks_text: Option<str>,
+) -> Option<ViewshedPrepResult> fails { AnalysisError } {
+    match viewshed_options(cfg)? {
+        Option.Some(opts) => Option.Some(prepare_viewshed_with_options(cfg, src, peaks_text, opts)?),
+        Option.None => Option.None,
+    }
+}
+
+/// Standalone viewshed command: uses `prep.viewshed` options or defaults when unset/false.
+pub fn prepare_viewshed_force(
+    cfg: landnav_build.JValue,
+    src: landnav_raster.Raster,
+    peaks_text: Option<str>,
+) -> ViewshedPrepResult fails { AnalysisError } {
+    let opts: ViewshedPrepOptions = match viewshed_options(cfg)? {
+        Option.Some(o) => o,
+        Option.None => ViewshedPrepOptions.default(),
+    }
+    prepare_viewshed_with_options(cfg, src, peaks_text, opts)?
+}
+
+/// Compute a viewshed with explicit options and optional `peaks.geojson` text.
+pub fn prepare_viewshed_with_options(
+    cfg: landnav_build.JValue,
+    src: landnav_raster.Raster,
+    peaks_text: Option<str>,
+    opts: ViewshedPrepOptions,
+) -> ViewshedPrepResult fails { AnalysisError } {
+    let filename: str = layer_filename(cfg, VIEWSHED_LAYER, VIEWSHED_FILENAME)?
+    let wd: WarpedDem = warp_dem_for_analysis(cfg, src, opts.resolution_m)?
+    let warped: landnav_raster.Raster = wd.raster.clone()
+    let cols: u64 = warped.cols
+    let rows: u64 = warped.rows
+    let frame_cells: u64 = cols * rows
+    if frame_cells == 0u64 {
+        fail analysis_error("viewshed: warped DEM is empty")
+    }
+    let gt: landnav_raster.GeoTransform = warped.transform
+    let cell_area: f64 = gt.dx * std.f64.abs(gt.dy)
+    let target_epsg: u32 = config_epsg(cfg)?
+    let epsg_opt: Option<u32> = warped.epsg
+    let center_v: landnav_build.JValue = match landnav_build.obj_get(cfg, "center") {
+        Option.Some(v) => v,
+        Option.None => fail analysis_error("config missing center"),
+    };
+    let ce: f64 = match landnav_build.obj_get(center_v, "e") {
+        Option.Some(v) => match landnav_build.as_f64_opt(v) {
+            Option.Some(x) => x,
+            Option.None => 0.0,
+        },
+        Option.None => 0.0,
+    };
+    let cn: f64 = match landnav_build.obj_get(center_v, "n") {
+        Option.Some(v) => match landnav_build.as_f64_opt(v) {
+            Option.Some(x) => x,
+            Option.None => 0.0,
+        },
+        Option.None => 0.0,
+    };
+    let cumulative: bool = opts.mode == .Cumulative
+    let observer_e: f64 = 0.0
+    let observer_n: f64 = 0.0
+    let observer_label: str = ""
+    if cumulative {
+        observer_e = ce
+        observer_n = cn
+        observer_label = "cumulative observer grid"
+    } else {
+        match (opts.observer_e, opts.observer_n) {
+            (Option.Some(e), Option.Some(n)) => {
+                observer_e = e
+                observer_n = n
+                observer_label = "configured"
+            },
+            _ => {
+                let bounds: [f64; 4] = frame_rect(cfg)?
+                match highest_peak(peaks_text, target_epsg, bounds) {
+                    Option.Some(p) => {
+                        observer_e = p.e
+                        observer_n = p.n
+                        match p.name {
+                            Option.Some(nm) => observer_label = "highest peak: $nm",
+                            Option.None => observer_label = "highest peak",
+                        }
+                    },
+                    Option.None => {
+                        observer_e = ce
+                        observer_n = cn
+                        observer_label = "map center"
+                    },
+                }
+            },
+        }
+    }
+    let nodata_count: u64 = count_nodata(warped)
+    if nodata_count > 0u64 {
+        fail analysis_error("viewshed: DEM has nodata cells inside the map frame; fill or crop first")
+    }
+    let elev: Vec<f64> = landnav_raster.Raster.values_f64(warped)
+    let cell_y: f64 = 0.0 - gt.dy
+    let out_cols: u64 = 0u64
+    let out_rows: u64 = 0u64
+    let out_gt: landnav_raster.GeoTransform = gt
+    let raw: Vec<f64> = Vec.new<f64>()
+
+    if cumulative {
+        let full_grid: landnav_viewshed.DemGrid = landnav_viewshed.DemGrid {
+            cols: cols,
+            rows: rows,
+            cell_x: gt.dx,
+            cell_y: cell_y,
+            values: elev.clone(),
+            nodata: .None,
+        }
+        let vopts: landnav_viewshed.ViewshedOptions = landnav_viewshed.ViewshedOptions {
+            observer_x: observer_e - gt.x0,
+            observer_y: observer_n - gt.y0,
+            observer_height: opts.observer_height,
+            target_height: 0.0,
+            max_distance: opts.max_distance_m,
+            curvature_coefficient: opts.curvature_coefficient,
+            out_of_range: 0u8,
+        }
+        let out: landnav_viewshed.DemGrid = try {
+            landnav_viewshed.viewshed_cumulative(full_grid, vopts, opts.observer_spacing)?
+        } catch {
+            e => fail analysis_error("viewshed: ${landnav_viewshed.TerrainError.message(e)}"),
+        }
+        out_cols = cols
+        out_rows = rows
+        out_gt = gt
+        raw = out.values.clone()
+    } else {
+        let px_f: f64 = (observer_e - gt.x0) / gt.dx
+        let py_f: f64 = (observer_n - gt.y0) / gt.dy
+        if !std.f64.is_finite(px_f) || !std.f64.is_finite(py_f)
+            || std.f64.abs(px_f) > 2147483647.0 || std.f64.abs(py_f) > 2147483647.0
+        {
+            fail analysis_error("viewshed: observer pixel coordinates are out of range")
+        }
+        let ox_px: i64 = px_f.to_i64()
+        let oy_px: i64 = py_f.to_i64()
+        let crop: CropRect = viewshed_crop(cols, rows, ox_px, oy_px, opts.max_distance_m, gt.dx, gt.dy)?
+        let nw: u64 = crop.x1 - crop.x0
+        let nh: u64 = crop.y1 - crop.y0
+        let cropped: Vec<f64> = Vec.with_capacity<f64>(nw * nh)
+        let yy: u64 = crop.y0
+        while yy < crop.y1 {
+            let xx: u64 = crop.x0
+            while xx < crop.x1 {
+                cropped.push(elev[yy * cols + xx])
+                xx += 1u64
+            }
+            yy += 1u64
+        }
+        let new_x0: f64 = gt.x0 + crop.x0.to_f64() * gt.dx + crop.y0.to_f64() * gt.rx
+        let new_y0: f64 = gt.y0 + crop.x0.to_f64() * gt.ry + crop.y0.to_f64() * gt.dy
+        let new_gt: landnav_raster.GeoTransform = landnav_raster.GeoTransform {
+            x0: new_x0,
+            dx: gt.dx,
+            rx: gt.rx,
+            y0: new_y0,
+            ry: gt.ry,
+            dy: gt.dy,
+        }
+        let target_ix: i64 = ox_px - crop.x0.to_i64()
+        let target_iy: i64 = oy_px - crop.y0.to_i64()
+        let px_loc: f64 = if target_ix >= 0i64 { target_ix.to_f64() + 0.5 } else { target_ix.to_f64() - 0.5 }
+        let py_loc: f64 = if target_iy >= 0i64 { target_iy.to_f64() + 0.5 } else { target_iy.to_f64() - 0.5 }
+        let local_grid: landnav_viewshed.DemGrid = landnav_viewshed.DemGrid {
+            cols: nw,
+            rows: nh,
+            cell_x: gt.dx,
+            cell_y: cell_y,
+            values: cropped,
+            nodata: .None,
+        }
+        let vopts: landnav_viewshed.ViewshedOptions = landnav_viewshed.ViewshedOptions {
+            observer_x: px_loc * gt.dx,
+            observer_y: (0.0 - py_loc) * cell_y,
+            observer_height: opts.observer_height,
+            target_height: 0.0,
+            max_distance: opts.max_distance_m,
+            curvature_coefficient: opts.curvature_coefficient,
+            out_of_range: 0u8,
+        }
+        let out: landnav_viewshed.DemGrid = try {
+            landnav_viewshed.viewshed_mode(local_grid, vopts, opts.mode)?
+        } catch {
+            e => fail analysis_error("viewshed: ${landnav_viewshed.TerrainError.message(e)}"),
+        }
+        out_cols = nw
+        out_rows = nh
+        out_gt = new_gt
+        raw = out.values.clone()
+    }
+
+    let out_cells: u64 = out_cols * out_rows
+    // Raster output.
+    let output_raster: landnav_raster.Raster = match opts.mode {
+        .Normal | .Cumulative => {
+            let bytes: Vec<u8> = Vec.with_capacity<u8>(out_cells)
+            let i: u64 = 0u64
+            while i < out_cells {
+                let clipped: f64 = std.f64.clamp(std.f64.floor(raw[i] + 0.5), 0.0, 255.0)
+                bytes.push(clipped.to_u8())
+                i += 1u64
+            }
+            landnav_raster.Raster {
+                cols: out_cols,
+                rows: out_rows,
+                data: landnav_raster.RasterData.U8(bytes),
+                nodata: .Some(0.0),
+                epsg: epsg_opt,
+                transform: out_gt,
+                pixel_is_point: false,
+            }
+        },
+        .Ground | .Dem => {
+            let mask: Vec<bool> = viewshed_in_range_mask(
+                gt, out_cols, out_rows, out_gt, observer_e, observer_n, opts.max_distance_m,
+            )
+            let masked: Vec<f64> = Vec.with_capacity<f64>(out_cells)
+            let i: u64 = 0u64
+            while i < out_cells {
+                if mask[i] { masked.push(raw[i]) } else { masked.push(std.f64.NAN) }
+                i += 1u64
+            }
+            landnav_raster.Raster {
+                cols: out_cols,
+                rows: out_rows,
+                data: landnav_raster.RasterData.F64(masked),
+                nodata: .Some(std.f64.NAN),
+                epsg: epsg_opt,
+                transform: out_gt,
+                pixel_is_point: false,
+            }
+        },
+    }
+
+    // Visible classification and polygons.
+    let x0: i64 = std.f64.round((out_gt.x0 - gt.x0) / gt.dx).to_i64()
+    let y0: i64 = std.f64.round((out_gt.y0 - gt.y0) / gt.dy).to_i64()
+    let in_range: Vec<bool> = viewshed_in_range_mask(
+        gt, out_cols, out_rows, out_gt, observer_e, observer_n, opts.max_distance_m,
+    )
+    let labels: Vec<i32> = Vec.with_capacity<i32>(out_cells)
+    let visible_cells: u64 = 0u64
+    let r: u64 = 0u64
+    while r < out_rows {
+        let c: u64 = 0u64
+        while c < out_cols {
+            let i: u64 = r * out_cols + c
+            let ok_range: bool = in_range[i]
+            let visible: bool = match opts.mode {
+                .Normal => raw[i] > 0.5,
+                .Cumulative => raw[i] > 0.5,
+                .Ground => ok_range && raw[i] <= 1e-9,
+                .Dem => {
+                    if !ok_range {
+                        false
+                    } else {
+                        let fr: i64 = y0 + r.to_i64()
+                        let fc: i64 = x0 + c.to_i64()
+                        if fr >= 0i64 && fc >= 0i64 && fr < rows.to_i64() && fc < cols.to_i64() {
+                            let orig: f64 = elev[fr.to_u64() * cols + fc.to_u64()]
+                            raw[i] <= orig + 1e-6
+                        } else {
+                            false
+                        }
+                    }
+                },
+            }
+            if visible {
+                labels.push(1i32)
+                visible_cells += 1u64
+            } else {
+                labels.push(0i32)
+            }
+            c += 1u64
+        }
+        r += 1u64
+    }
+    let label_raster: landnav_raster.Raster = landnav_raster.Raster {
+        cols: out_cols,
+        rows: out_rows,
+        data: landnav_raster.RasterData.I32(labels),
+        nodata: .Some(0.0),
+        epsg: epsg_opt,
+        transform: out_gt,
+        pixel_is_point: false,
+    }
+    let poly: landnav_vector.PolygonLayer = try {
+        landnav_vector.polygonize_raster(label_raster, landnav_vector.PolygonizeOptions {
+            field_name: "VISIBLE",
+            layer_name: VIEWSHED_LAYER,
+            connectedness8: true,
+            ignore_nodata: false,
+        })?
+    } catch {
+        e => fail analysis_error("viewshed: polygonizing visible area: ${landnav_vector.VectorError.message(e)}"),
+    }
+    let has_observer_ll: bool = !cumulative
+    let obs_lon: f64 = 0.0
+    let obs_lat: f64 = 0.0
+    if has_observer_ll {
+        let ll: (f64, f64) = reproject_to_wgs84(target_epsg, observer_e, observer_n)?
+        obs_lon = ll.0
+        obs_lat = ll.1
+    }
+    let area_km2: f64 = visible_cells.to_f64() * cell_area / 1e6
+    let features: Vec<landnav_build.JValue> = Vec.with_capacity<landnav_build.JValue>(poly.features.len())
+    let fi: u64 = 0u64
+    while fi < poly.features.len() {
+        let f: landnav_vector.PolygonFeature = poly.features[fi]
+        let props: Vec<(str, landnav_build.JValue)> = Vec.with_capacity<(str, landnav_build.JValue)>(4u64)
+        props.push(("VISIBLE", landnav_build.jint(1i64)))
+        props.push(("AREA_KM2", landnav_build.jfloat(area_km2)))
+        if has_observer_ll {
+            props.push(("OBSERVER_LON", landnav_build.jfloat(obs_lon)))
+            props.push(("OBSERVER_LAT", landnav_build.jfloat(obs_lat)))
+        }
+        let feat_json: landnav_build.JValue = feature_json(
+            landnav_build.jobj(props), target_epsg, f.exterior, f.holes,
+        )?
+        features.push(feat_json)
+        fi += 1u64
+    }
+    let root: landnav_build.JValue = feature_collection_json(VIEWSHED_LAYER, features)
+    let visible_geojson: str = compact_json(root)
+
+    let stats_rows: Vec<(str, landnav_build.JValue)> = Vec.with_capacity<(str, landnav_build.JValue)>(16u64)
+    stats_rows.push(("resolution_m", landnav_build.jfloat(wd.resolution)))
+    stats_rows.push(("cols", landnav_build.jint(out_cols.to_i64())))
+    stats_rows.push(("rows", landnav_build.jint(out_rows.to_i64())))
+    stats_rows.push(("frame_cells", landnav_build.jint(frame_cells.to_i64())))
+    stats_rows.push(("analyzed_cells", landnav_build.jint(out_cells.to_i64())))
+    stats_rows.push(("mode", landnav_build.jstr(mode_name(opts.mode))))
+    match opts.curvature_coefficient {
+        Option.Some(c) => stats_rows.push(("curvature_coefficient", landnav_build.jfloat(c))),
+        Option.None => stats_rows.push(("curvature_coefficient", landnav_build.jnull())),
+    }
+    if cumulative {
+        stats_rows.push(("observer_spacing", landnav_build.jint(opts.observer_spacing.to_i64())))
+    } else {
+        stats_rows.push(("observer_label", landnav_build.jstr(observer_label)))
+        stats_rows.push(("observer_e", landnav_build.jfloat(observer_e)))
+        stats_rows.push(("observer_n", landnav_build.jfloat(observer_n)))
+        stats_rows.push(("observer_lon", landnav_build.jfloat(obs_lon)))
+        stats_rows.push(("observer_lat", landnav_build.jfloat(obs_lat)))
+        stats_rows.push(("observer_height_m", landnav_build.jfloat(opts.observer_height)))
+    }
+    stats_rows.push(("visible_cells", landnav_build.jint(visible_cells.to_i64())))
+    stats_rows.push(("visible_percent", landnav_build.jfloat(visible_cells.to_f64() / frame_cells.to_f64() * 100.0)))
+    stats_rows.push(("visible_area_km2", landnav_build.jfloat(visible_cells.to_f64() * cell_area / 1e6)))
+    let stats_text: str = pretty_json(landnav_build.jobj(stats_rows))
+    let stats_json: str = "$stats_text\n"
+
+    ViewshedPrepResult {
+        viewshed: output_raster,
+        visible_geojson: visible_geojson,
+        filename: filename,
+        stats_json: stats_json,
+        cols: out_cols,
+        rows: out_rows,
+        frame_cells: frame_cells,
+        analyzed_cells: out_cells,
+        mode: mode_name(opts.mode),
+        visible_cells: visible_cells,
+        observer_label: observer_label,
+        observer_e: observer_e,
+        observer_n: observer_n,
+    }
+}

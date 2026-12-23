@@ -1,0 +1,256 @@
+//! `landnav science`: UTM-frame terrain science pack (six rasters, depression polygons, stats).
+namespace landnav_analysis
+
+/// Prepared science-pack products (pure values; the host writes the files).
+@derive(Eq, Show)
+pub struct SciencePrepResult {
+    pub hillshade: landnav_raster.Raster
+    pub curvature: landnav_raster.Raster
+    pub tpi: landnav_raster.Raster
+    pub spi: landnav_raster.Raster
+    pub cti: landnav_raster.Raster
+    pub fill_depth: landnav_raster.Raster
+    pub depressions_geojson: str
+    pub stats_json: str
+    pub cols: u64
+    pub rows: u64
+    pub resolution_m: f64
+    pub cell_area_m2: f64
+    pub depression_count: u64
+    pub total_area_km2: f64
+    pub total_volume_m3: f64
+    pub deepest_m: f64
+    pub max_fill_m: f64
+    pub cells_filled: u64
+}
+
+priv fn sci_summary_json(s: landnav_terrain.RasterSummary) -> landnav_build.JValue {
+    let rows: Vec<(str, landnav_build.JValue)> = Vec.with_capacity<(str, landnav_build.JValue)>(5u64)
+    if std.f64.is_finite(s.p50) { rows.push(("p50", landnav_build.jfloat(s.p50))) }
+    if std.f64.is_finite(s.p90) { rows.push(("p90", landnav_build.jfloat(s.p90))) }
+    if std.f64.is_finite(s.p99) { rows.push(("p99", landnav_build.jfloat(s.p99))) }
+    if std.f64.is_finite(s.min) { rows.push(("min", landnav_build.jfloat(s.min))) }
+    if std.f64.is_finite(s.max) { rows.push(("max", landnav_build.jfloat(s.max))) }
+    landnav_build.jobj(rows)
+}
+
+priv fn dep_json(d: landnav_terrain.Depression, lon: f64, lat: f64) -> landnav_build.JValue {
+    let rows: Vec<(str, landnav_build.JValue)> = Vec.with_capacity<(str, landnav_build.JValue)>(12u64)
+    rows.push(("DEP_ID", landnav_build.jint(d.id.to_i64())))
+    rows.push(("AREA_KM2", landnav_build.jfloat(d.area_km2)))
+    rows.push(("CELLS", landnav_build.jint(d.cells.to_i64())))
+    rows.push(("MAX_DEPTH_M", landnav_build.jfloat(d.max_depth_m)))
+    rows.push(("MEAN_DEPTH_M", landnav_build.jfloat(d.mean_depth_m)))
+    rows.push(("VOLUME_M3", landnav_build.jfloat(d.volume_m3)))
+    rows.push(("SPILL_ELEV_M", landnav_build.jfloat(d.spill_elev_m)))
+    rows.push(("LOWEST_ELEV_M", landnav_build.jfloat(d.lowest_elev_m)))
+    rows.push(("CENTROID_E", landnav_build.jfloat(d.centroid_e)))
+    rows.push(("CENTROID_N", landnav_build.jfloat(d.centroid_n)))
+    rows.push(("CENTROID_LON", landnav_build.jfloat(lon)))
+    rows.push(("CENTROID_LAT", landnav_build.jfloat(lat)))
+    landnav_build.jobj(rows)
+}
+
+priv fn raster_from_science_grid(
+    g: landnav_terrain.DemGrid,
+    epsg: Option<u32>,
+    gt: landnav_raster.GeoTransform,
+) -> landnav_raster.Raster {
+    let vals: Vec<f32> = Vec.with_capacity<f32>(g.values.len())
+    let i: u64 = 0u64
+    while i < g.values.len() {
+        vals.push(g.values[i].to_f32())
+        i += 1u64
+    }
+    landnav_raster.Raster {
+        cols: g.cols,
+        rows: g.rows,
+        data: landnav_raster.RasterData.F32(vals),
+        nodata: .Some(-9999.0),
+        epsg: epsg,
+        transform: gt,
+        pixel_is_point: false,
+    }
+}
+
+/// Compute the full terrain-science pack at the source-derived UTM frame resolution.
+pub fn prepare_science(
+    cfg: landnav_build.JValue,
+    src: landnav_raster.Raster,
+) -> SciencePrepResult fails { AnalysisError } {
+    let wd: WarpedDem = warp_dem_for_analysis(cfg, src, .None)?
+    let warped: landnav_raster.Raster = wd.raster.clone()
+    let cols: u64 = warped.cols
+    let rows: u64 = warped.rows
+    if cols == 0u64 || rows == 0u64 {
+        fail analysis_error("science: warped DEM is empty")
+    }
+    let gt: landnav_raster.GeoTransform = warped.transform
+    let resolution: f64 = wd.resolution
+    let cell_area: f64 = gt.dx * std.f64.abs(gt.dy)
+    let target_epsg: u32 = config_epsg(cfg)?
+    let epsg_opt: Option<u32> = warped.epsg
+    let nodata_count: u64 = count_nodata(warped)
+    if nodata_count > 0u64 {
+        fail analysis_error("science: DEM has $nodata_count nodata cells inside the map frame; fill or crop the DEM first")
+    }
+    let elev: Vec<f64> = landnav_raster.Raster.values_f64(warped)
+    let grid: landnav_terrain.DemGrid = try {
+        landnav_terrain.grid(cols, rows, resolution, resolution, elev, warped.nodata)?
+    } catch {
+        e => fail analysis_error("science: ${landnav_terrain.TerrainError.message(e)}"),
+    }
+    let dep_opts: landnav_terrain.DepressionOptions = landnav_terrain.DepressionOptions {
+        min_depth_m: DEFAULT_DEPRESSION_MIN_DEPTH_M,
+        min_cells: DEFAULT_MIN_DEPRESSION_CELLS,
+        origin_x: gt.x0,
+        origin_y: gt.y0,
+    }
+    let res: landnav_terrain.ScienceResult = try {
+        landnav_terrain.science_pack(grid, dep_opts)?
+    } catch {
+        e => fail analysis_error("science: ${landnav_terrain.TerrainError.message(e)}"),
+    }
+
+    // ---- depression polygons (WGS 84) ----
+    let labels_i32: Vec<i32> = Vec.with_capacity<i32>(res.labels.len())
+    let li: u64 = 0u64
+    while li < res.labels.len() {
+        labels_i32.push(res.labels[li].to_i32())
+        li += 1u64
+    }
+    let label_raster: landnav_raster.Raster = landnav_raster.Raster {
+        cols: cols,
+        rows: rows,
+        data: landnav_raster.RasterData.I32(labels_i32),
+        nodata: .Some(0.0),
+        epsg: epsg_opt,
+        transform: gt,
+        pixel_is_point: false,
+    }
+    let poly: landnav_vector.PolygonLayer = try {
+        landnav_vector.polygonize_raster(label_raster, landnav_vector.PolygonizeOptions {
+            field_name: "DEP_ID",
+            layer_name: DEPRESSIONS_LAYER,
+            connectedness8: true,
+            ignore_nodata: false,
+        })?
+    } catch {
+        e => fail analysis_error("science: polygonizing depressions: ${landnav_vector.VectorError.message(e)}"),
+    }
+    let feats: Vec<landnav_vector.PolygonFeature> = poly.features.clone()
+    feats.sort_unstable_by(|a: landnav_vector.PolygonFeature, b: landnav_vector.PolygonFeature| -> std.Ordering {
+        if a.value < b.value { std.Ordering.Less }
+        else if a.value > b.value { std.Ordering.Greater }
+        else { std.Ordering.Equal }
+    })
+    let dep_count: u64 = res.depressions.len()
+    let geo_features: Vec<landnav_build.JValue> = Vec.with_capacity<landnav_build.JValue>(dep_count)
+    let fi: u64 = 0u64
+    while fi < feats.len() {
+        let f: landnav_vector.PolygonFeature = feats[fi]
+        let id: i64 = f.value.to_i64()
+        if id > 0i64 && id.to_u64() <= dep_count {
+            let dep: landnav_terrain.Depression = res.depressions[(id - 1i64).to_u64()]
+            if dep.id.to_i64() == id {
+                let ll: (f64, f64) = reproject_to_wgs84(target_epsg, dep.centroid_e, dep.centroid_n)?
+                let props: landnav_build.JValue = dep_json(dep, ll.0, ll.1)
+                let feat_json: landnav_build.JValue = feature_json(
+                    props, target_epsg, f.exterior, f.holes,
+                )?
+                geo_features.push(feat_json)
+            }
+        }
+        fi += 1u64
+    }
+    let root: landnav_build.JValue = feature_collection_json(DEPRESSIONS_LAYER, geo_features)
+    let depressions_geojson: str = compact_json(root)
+
+    // ---- stats JSON ----
+    let dstats: landnav_terrain.DepressionStats = res.depression_stats
+    let fstats: landnav_terrain.FillDepthStats = res.fill_depth_stats
+    let top_json: Vec<landnav_build.JValue> = Vec.with_capacity<landnav_build.JValue>(dstats.top10.len())
+    let ti: u64 = 0u64
+    while ti < dstats.top10.len() {
+        let d: landnav_terrain.Depression = dstats.top10[ti]
+        let ll: (f64, f64) = reproject_to_wgs84(target_epsg, d.centroid_e, d.centroid_n)?
+        top_json.push(dep_json(d, ll.0, ll.1))
+        ti += 1u64
+    }
+    let units: Vec<(str, landnav_build.JValue)> = Vec.with_capacity<(str, landnav_build.JValue)>(6u64)
+    units.push(("hillshade", landnav_build.jstr("0-255 illumination")))
+    units.push(("curvature", landnav_build.jstr("1/m")))
+    units.push(("tpi", landnav_build.jstr("m")))
+    units.push(("spi", landnav_build.jstr("ln(m * tan_slope)")))
+    units.push(("cti", landnav_build.jstr("ln(m / tan_slope)")))
+    units.push(("fill_depth", landnav_build.jstr("m")))
+
+    let fill_rows: Vec<(str, landnav_build.JValue)> = Vec.with_capacity<(str, landnav_build.JValue)>(8u64)
+    if std.f64.is_finite(fstats.min_m) { fill_rows.push(("min_m", landnav_build.jfloat(fstats.min_m))) }
+    if std.f64.is_finite(fstats.max_m) { fill_rows.push(("max_m", landnav_build.jfloat(fstats.max_m))) }
+    if std.f64.is_finite(fstats.p50_m) { fill_rows.push(("p50_m", landnav_build.jfloat(fstats.p50_m))) }
+    if std.f64.is_finite(fstats.p90_m) { fill_rows.push(("p90_m", landnav_build.jfloat(fstats.p90_m))) }
+    if std.f64.is_finite(fstats.p99_m) { fill_rows.push(("p99_m", landnav_build.jfloat(fstats.p99_m))) }
+    fill_rows.push(("cells_filled", landnav_build.jint(fstats.cells_filled.to_i64())))
+    fill_rows.push(("cells_ge_min_depth", landnav_build.jint(fstats.cells_ge_min_depth.to_i64())))
+    fill_rows.push(("total_volume_m3", landnav_build.jfloat(fstats.total_volume_m3)))
+
+    let dep_rows: Vec<(str, landnav_build.JValue)> = Vec.with_capacity<(str, landnav_build.JValue)>(8u64)
+    dep_rows.push(("min_depth_m", landnav_build.jfloat(dstats.min_depth_m)))
+    dep_rows.push(("min_cells", landnav_build.jint(dstats.min_cells.to_i64())))
+    dep_rows.push(("count", landnav_build.jint(dstats.count.to_i64())))
+    dep_rows.push(("total_area_km2", landnav_build.jfloat(dstats.total_area_km2)))
+    dep_rows.push(("total_volume_m3", landnav_build.jfloat(dstats.total_volume_m3)))
+    dep_rows.push(("deepest_m", landnav_build.jfloat(dstats.deepest_m)))
+    dep_rows.push(("largest_area_km2", landnav_build.jfloat(dstats.largest_area_km2)))
+    dep_rows.push(("top10", landnav_build.jarr(top_json)))
+
+    let stats_rows: Vec<(str, landnav_build.JValue)> = Vec.with_capacity<(str, landnav_build.JValue)>(15u64)
+    stats_rows.push(("resolution_m", landnav_build.jfloat(resolution)))
+    stats_rows.push(("cols", landnav_build.jint(cols.to_i64())))
+    stats_rows.push(("rows", landnav_build.jint(rows.to_i64())))
+    stats_rows.push(("cell_area_m2", landnav_build.jfloat(cell_area)))
+    stats_rows.push(("tpi_radius_cells", landnav_build.jint(landnav_terrain.TPI_RADIUS_CELLS.to_i64())))
+    stats_rows.push(("hillshade_azimuth_deg", landnav_build.jfloat(landnav_terrain.HILLSHADE_AZIMUTH_DEG)))
+    stats_rows.push(("hillshade_altitude_deg", landnav_build.jfloat(landnav_terrain.HILLSHADE_ALTITUDE_DEG)))
+    stats_rows.push(("units", landnav_build.jobj(units)))
+    stats_rows.push(("hillshade", sci_summary_json(res.hillshade_summary)))
+    stats_rows.push(("curvature", sci_summary_json(res.curvature_summary)))
+    stats_rows.push(("tpi", sci_summary_json(res.tpi_summary)))
+    stats_rows.push(("spi", sci_summary_json(res.spi_summary)))
+    stats_rows.push(("cti", sci_summary_json(res.cti_summary)))
+    stats_rows.push(("fill_depth", landnav_build.jobj(fill_rows)))
+    stats_rows.push(("depressions", landnav_build.jobj(dep_rows)))
+    let stats_text: str = pretty_json(landnav_build.jobj(stats_rows))
+    let stats_json: str = "$stats_text\n"
+
+    // ---- six Float32 rasters ----
+    let hillshade: landnav_raster.Raster = raster_from_science_grid(res.hillshade, epsg_opt, gt)
+    let curvature: landnav_raster.Raster = raster_from_science_grid(res.curvature, epsg_opt, gt)
+    let tpi: landnav_raster.Raster = raster_from_science_grid(res.tpi, epsg_opt, gt)
+    let spi: landnav_raster.Raster = raster_from_science_grid(res.spi, epsg_opt, gt)
+    let cti: landnav_raster.Raster = raster_from_science_grid(res.cti, epsg_opt, gt)
+    let fill_depth: landnav_raster.Raster = raster_from_science_grid(res.fill_depth, epsg_opt, gt)
+    let max_fill: f64 = fstats.max_m
+
+    SciencePrepResult {
+        hillshade: hillshade,
+        curvature: curvature,
+        tpi: tpi,
+        spi: spi,
+        cti: cti,
+        fill_depth: fill_depth,
+        depressions_geojson: depressions_geojson,
+        stats_json: stats_json,
+        cols: cols,
+        rows: rows,
+        resolution_m: resolution,
+        cell_area_m2: cell_area,
+        depression_count: dep_count,
+        total_area_km2: dstats.total_area_km2,
+        total_volume_m3: dstats.total_volume_m3,
+        deepest_m: dstats.deepest_m,
+        max_fill_m: max_fill,
+        cells_filled: fstats.cells_filled,
+    }
+}

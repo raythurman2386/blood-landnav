@@ -2,7 +2,7 @@
 
 Native command-line host for the pure-Blood LandNav field kernel (`landnav-geo`,
 `landnav-raster`, `landnav-terrain`, `landnav-viewshed`, `landnav-build`, `landnav-vector`,
-`landnav-osm`, `landnav-hydro`). This package is the only layer with filesystem/stdio/env capabilities; the
+`landnav-osm`, `landnav-hydro`, `landnav-analysis`). This package is the only layer with filesystem/stdio/env capabilities; the
 core packages stay `caps: []` and FFI-free.
 
 ## Layout
@@ -13,6 +13,8 @@ core packages stay `caps: []` and FFI-free.
 - `report.blood` — `dump`/`info` JSON and `geo` helper JSON renderers
 - `prep.blood` — offline DEM source planning (`plan-dem`) and `dem_source.json` rendering
 - `osm_cli.blood` — `osm` host commands over the pure `landnav-osm` package
+- `prepare_cli.blood` — `prepare-terrain`/`prepare-viewshed`/`prepare-science` host commands over
+  the pure `landnav-analysis` package
 - `main.blood` — CLI dispatch, filesystem I/O (`build` config/asset loading, raster/vector
   writers), error reporting
 - `kit_tests.blood`, `prep_tests.blood`, `osm_cli_tests.blood` — pure unit tests
@@ -41,6 +43,12 @@ landnav-kit osm import-cache --root <landnav-maps> <slug> [--out <dir>]
 landnav-kit hydro --in <projected-dem.tif> --out-dir <dir> \
   [--crs EPSG:32616] [--center-e E] [--center-n N] \
   [--stream-threshold-km2 0.2] [--min-basin-km2 1.0] [--resolution-m 10]
+landnav-kit prepare-terrain  --root <landnav-maps> <slug> [--out-dir <dir>]
+landnav-kit prepare-terrain  --config <area.json> --in <dem.tif> --out-dir <dir>
+landnav-kit prepare-viewshed --root <landnav-maps> <slug> [--out-dir <dir>]
+landnav-kit prepare-viewshed --config <area.json> --in <dem.tif> --out-dir <dir>
+landnav-kit prepare-science  --root <landnav-maps> <slug> [--out-dir <dir>]
+landnav-kit prepare-science  --config <area.json> --in <dem.tif> --out-dir <dir>
 landnav-kit clamp-sea <in.tif> <out.tif>
 landnav-kit feet <in.tif> <out.tif>
 landnav-kit translate-projwin <in.tif> <out.tif> ULX ULY LRX LRY
@@ -198,11 +206,11 @@ With the workspace including this package:
 
 ```sh
 blood check
-blood test .          # workspace: 174 tests
+blood test .          # workspace: 183 tests
 blood lint landnav_kit
 ```
 
-Results in this environment: `blood check` ok; workspace `blood test .` 174/174 passed;
+Results in this environment: `blood check` ok; workspace `blood test .` 183/183 passed;
 `blood lint landnav_kit` 0 findings.
 
 ## Terrio parity
