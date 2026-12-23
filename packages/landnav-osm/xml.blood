@@ -1,0 +1,343 @@
+/// Pure-Blood OSM XML scanner: nodes, ways, nd refs and tags in document order (first-insertion
+/// ordered, duplicate ids updated in place), with XML attribute entity decoding.
+namespace landnav_osm
+
+/// Parsed node data (not yet converted to a JSON element).
+pub struct XmlNodeData {
+    pub lon: f64
+    pub lat: f64
+    pub tags: Vec<JField>
+}
+
+/// Parsed way data (not yet converted to a JSON element).
+pub struct XmlWayData {
+    pub refs: Vec<i64>
+    pub tags: Vec<JField>
+}
+
+/// Nodes and ways in first-insertion order, matching `landnav-maps/src/osm.rs` `ParsedXml`.
+pub struct ParsedXml {
+    pub nodes: Vec<(i64, XmlNodeData)>
+    pub ways: Vec<(i64, XmlWayData)>
+}
+
+priv fn is_xml_ws(c: u8) -> bool {
+    c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8
+}
+
+priv fn skip_xml_ws(b: [u8], mut at: u64, n: u64) -> u64 {
+    while at < n && is_xml_ws(b[at]) { at += 1u64 }
+    at
+}
+
+priv fn find_seq(b: [u8], from: u64, to: u64, p0: u8, p1: u8) -> u64 {
+    let i: u64 = from
+    while i + 1u64 <= to {
+        if b[i] == p0 && b[i + 1u64] == p1 { return i }
+        i += 1u64
+    }
+    to
+}
+
+priv fn find_seq3(b: [u8], from: u64, to: u64, p0: u8, p1: u8, p2: u8) -> u64 {
+    let i: u64 = from
+    while i + 2u64 <= to {
+        if b[i] == p0 && b[i + 1u64] == p1 && b[i + 2u64] == p2 { return i }
+        i += 1u64
+    }
+    to
+}
+
+priv fn xml_char_ok(cp: u32) -> bool {
+    if cp > 0x10ffffu32 { return false }
+    if cp >= 0xd800u32 && cp <= 0xdfffu32 { return false }
+    true
+}
+
+priv fn decode_entities(src: str, from: u64, to: u64) -> str fails { OsmError } {
+    let b: [u8] = src
+    let out: str = ""
+    let chunk: u64 = from
+    let i: u64 = from
+    while i < to {
+        if b[i] == 38u8 {
+            if i > chunk { out.push(src[chunk..i].clone()) }
+            let semi: u64 = std.bytes.find_byte(b, i + 1u64, to, 59u8)
+            if semi >= to { fail OsmError.InvalidXml }
+            let ent: str = src[i + 1u64..semi].clone()
+            if ent == "amp" { out.push_byte(38u8) }
+            else if ent == "lt" { out.push_byte(60u8) }
+            else if ent == "gt" { out.push_byte(62u8) }
+            else if ent == "quot" { out.push_byte(34u8) }
+            else if ent == "apos" { out.push_byte(39u8) }
+            else if ent.starts_with("#x") || ent.starts_with("#X") {
+                if ent.len() <= 2u64 { fail OsmError.InvalidXml }
+                let digits: str = ent[2u64..ent.len()].clone()
+                let radix_ok: bool = true
+                for cp: u32 in digits.chars() {
+                    if !((cp >= 48u32 && cp <= 57u32) || (cp >= 65u32 && cp <= 70u32) || (cp >= 97u32 && cp <= 102u32)) {
+                        radix_ok = false
+                    }
+                }
+                if !radix_ok { fail OsmError.InvalidXml }
+                let v = try { std.num.parse_u64_radix(digits, 16u8)? } catch {
+                    std.Malformed { .. } | std.Overflow { .. } => fail OsmError.InvalidXml,
+                }
+                if v > 0x10ffffu64 || !xml_char_ok(v.to_u32()) { fail OsmError.InvalidXml }
+                out.push_scalar(v.to_u32())
+            } else if ent.starts_with("#") {
+                if ent.len() <= 1u64 { fail OsmError.InvalidXml }
+                let digits: str = ent[1u64..ent.len()].clone()
+                let radix_ok: bool = true
+                for cp: u32 in digits.chars() {
+                    if !(cp >= 48u32 && cp <= 57u32) { radix_ok = false }
+                }
+                if !radix_ok { fail OsmError.InvalidXml }
+                let v = try { std.num.parse_u64_radix(digits, 10u8)? } catch {
+                    std.Malformed { .. } | std.Overflow { .. } => fail OsmError.InvalidXml,
+                }
+                if v > 0x10ffffu64 || !xml_char_ok(v.to_u32()) { fail OsmError.InvalidXml }
+                out.push_scalar(v.to_u32())
+            } else {
+                fail OsmError.InvalidXml
+            }
+            i = semi + 1u64
+            chunk = i
+        } else {
+            i += 1u64
+        }
+    }
+    if to > chunk { out.push(src[chunk..to].clone()) }
+    out
+}
+
+priv fn attr_get(attrs: Vec<(str, str)>, key: str) -> Option<str> {
+    let i: u64 = attrs.len()
+    while i > 0u64 {
+        i -= 1u64
+        if attrs[i].0 == key { return .Some(attrs[i].1.clone()) }
+    }
+    .None
+}
+
+priv fn insert_tag(mut tags: Vec<JField>, key: str, val: JVal) {
+    let replaced: bool = for f in mut tags {
+        if f.key == key {
+            f.val = val.clone()
+            break true
+        }
+    } else { false }
+    if !replaced {
+        tags.push(JField { key: key.clone(), val: val.clone() })
+    }
+}
+
+priv fn parse_i64_opt(text: str) -> Option<i64> {
+    try {
+        .Some(std.num.parse_i64(text)?)
+    } catch {
+        std.Malformed { .. } | std.Overflow { .. } => .None,
+    }
+}
+
+priv fn parse_i64_attr(text: str, missing: OsmError, invalid: OsmError) -> i64 fails { OsmError } {
+    let _ = missing
+    try { std.num.parse_i64(text)? } catch {
+        std.Malformed { .. } | std.Overflow { .. } => fail invalid,
+    }
+}
+
+priv fn parse_f64_attr(text: str, missing: OsmError, invalid: OsmError) -> f64 fails { OsmError } {
+    let _ = missing
+    try { std.num.parse_f64(text)? } catch {
+        std.Malformed { .. } => fail invalid,
+    }
+}
+
+/// Parse one OSM API XML document (node/way subset) into nodes and ways preserving first
+/// insertion order, duplicate-id replacement and tag order.
+pub fn parse_osm_xml(src: str) -> ParsedXml fails { OsmError } {
+    let b: [u8] = src
+    let n: u64 = b.len()
+    let nodes = std.OrderedMap.new<i64, XmlNodeData>()
+    let ways = std.OrderedMap.new<i64, XmlWayData>()
+    let stack: Vec<str> = []
+    let cur_kind: u8 = 0u8 // 0 none, 1 node, 2 way
+    let cur_id: i64 = 0i64
+    let cur_lon: f64 = 0.0
+    let cur_lat: f64 = 0.0
+    let cur_refs: Vec<i64> = []
+    let cur_tags: Vec<JField> = []
+    let at: u64 = 0u64
+    if n >= 3u64 && b[0] == 0xefu8 && b[1] == 0xbbu8 && b[2] == 0xbfu8 { at = 3u64 }
+    while at < n {
+        let lt: u64 = std.bytes.find_byte(b, at, n, 60u8)
+        if lt >= n { break }
+        at = lt + 1u64
+        if at >= n { fail OsmError.InvalidXml }
+        let c: u8 = b[at]
+        if c == 63u8 { // <? ... ?>
+            let endpi: u64 = find_seq(b, at + 1u64, n, 63u8, 62u8)
+            if endpi >= n { fail OsmError.InvalidXml }
+            at = endpi + 2u64
+            continue
+        }
+        if c == 33u8 { // <! ... >
+            if at + 3u64 < n && b[at + 1u64] == 45u8 && b[at + 2u64] == 45u8 {
+                let endc: u64 = find_seq3(b, at + 3u64, n, 45u8, 45u8, 62u8)
+                if endc >= n { fail OsmError.InvalidXml }
+                at = endc + 3u64
+            } else if at + 8u64 < n && b[at + 1u64] == 91u8 && b[at + 2u64] == 67u8 && b[at + 3u64] == 68u8
+                && b[at + 4u64] == 65u8 && b[at + 5u64] == 84u8 && b[at + 6u64] == 65u8 && b[at + 7u64] == 91u8 {
+                let endc: u64 = find_seq3(b, at + 8u64, n, 93u8, 93u8, 62u8)
+                if endc >= n { fail OsmError.InvalidXml }
+                at = endc + 3u64
+            } else {
+                let gt: u64 = std.bytes.find_byte(b, at + 1u64, n, 62u8)
+                if gt >= n { fail OsmError.InvalidXml }
+                at = gt + 1u64
+            }
+            continue
+        }
+        if c == 47u8 { // closing tag
+            at += 1u64
+            let ns: u64 = at
+            while at < n && !is_xml_ws(b[at]) && b[at] != 62u8 && b[at] != 47u8 { at += 1u64 }
+            let name: str = src[ns..at].clone()
+            let gt: u64 = std.bytes.find_byte(b, at, n, 62u8)
+            if gt >= n { fail OsmError.InvalidXml }
+            at = gt + 1u64
+            if stack.len() == 0u64 { fail OsmError.InvalidXml }
+            if stack[stack.len() - 1u64] != name { fail OsmError.InvalidXml }
+            let _ = stack.try_pop()
+            if name == "node" {
+                if cur_kind == 1u8 {
+                    nodes.insert(cur_id, XmlNodeData { lon: cur_lon, lat: cur_lat, tags: cur_tags.clone() })
+                    cur_kind = 0u8
+                    cur_tags.clear()
+                } else if cur_kind != 0u8 {
+                    cur_kind = 0u8
+                    cur_tags.clear()
+                    cur_refs.clear()
+                }
+            } else if name == "way" {
+                if cur_kind == 2u8 {
+                    ways.insert(cur_id, XmlWayData { refs: cur_refs.clone(), tags: cur_tags.clone() })
+                    cur_kind = 0u8
+                    cur_tags.clear()
+                    cur_refs.clear()
+                } else if cur_kind != 0u8 {
+                    cur_kind = 0u8
+                    cur_tags.clear()
+                    cur_refs.clear()
+                }
+            }
+            continue
+        }
+        // start or empty tag
+        let ns: u64 = at
+        while at < n && !is_xml_ws(b[at]) && b[at] != 62u8 && b[at] != 47u8 { at += 1u64 }
+        let name: str = src[ns..at].clone()
+        let attrs: Vec<(str, str)> = []
+        let empty: bool = false
+        loop {
+            at = skip_xml_ws(b, mut at, n)
+            if at >= n { fail OsmError.InvalidXml }
+            if b[at] == 62u8 { at += 1u64; break }
+            if b[at] == 47u8 {
+                if at + 1u64 >= n || b[at + 1u64] != 62u8 { fail OsmError.InvalidXml }
+                empty = true
+                at += 2u64
+                break
+            }
+            let as_: u64 = at
+            while at < n && !is_xml_ws(b[at]) && b[at] != 61u8 && b[at] != 62u8 && b[at] != 47u8 { at += 1u64 }
+            if at == as_ { fail OsmError.InvalidXml }
+            let akey: str = src[as_..at].clone()
+            at = skip_xml_ws(b, mut at, n)
+            if at >= n || b[at] != 61u8 { fail OsmError.InvalidXml }
+            at += 1u64
+            at = skip_xml_ws(b, mut at, n)
+            if at >= n || (b[at] != 34u8 && b[at] != 39u8) { fail OsmError.InvalidXml }
+            let quote: u8 = b[at]
+            at += 1u64
+            let vs: u64 = at
+            while at < n && b[at] != quote { at += 1u64 }
+            if at >= n { fail OsmError.InvalidXml }
+            let raw_val: str = if std.bytes.find_byte(b, vs, at, 38u8) < at {
+                decode_entities(src, vs, at)?
+            } else {
+                src[vs..at].clone()
+            }
+            at += 1u64
+            attrs.push((akey, raw_val))
+        }
+        if !empty { stack.push(name.clone()) }
+        if name == "node" {
+            let id_text = match attr_get(attrs, "id") {
+                .Some(v) => v,
+                .None => fail OsmError.NodeMissingId,
+            }
+            let id: i64 = parse_i64_attr(id_text, OsmError.NodeMissingId, OsmError.InvalidNodeId)?
+            let lon_text = match attr_get(attrs, "lon") {
+                .Some(v) => v,
+                .None => fail OsmError.NodeMissingLon,
+            }
+            let lon: f64 = parse_f64_attr(lon_text, OsmError.NodeMissingLon, OsmError.InvalidNodeLon)?
+            let lat_text = match attr_get(attrs, "lat") {
+                .Some(v) => v,
+                .None => fail OsmError.NodeMissingLat,
+            }
+            let lat: f64 = parse_f64_attr(lat_text, OsmError.NodeMissingLat, OsmError.InvalidNodeLat)?
+            if empty {
+                nodes.insert(id, XmlNodeData { lon, lat, tags: Vec.new<JField>() })
+            } else {
+                cur_kind = 1u8
+                cur_id = id
+                cur_lon = lon
+                cur_lat = lat
+                cur_tags.clear()
+                cur_tags = Vec.new<JField>()
+                cur_refs.clear()
+            }
+        } else if name == "way" {
+            let id_text = match attr_get(attrs, "id") {
+                .Some(v) => v,
+                .None => fail OsmError.WayMissingId,
+            }
+            let id: i64 = parse_i64_attr(id_text, OsmError.WayMissingId, OsmError.InvalidWayId)?
+            if empty {
+                ways.insert(id, XmlWayData { refs: Vec.new<i64>(), tags: Vec.new<JField>() })
+            } else {
+                cur_kind = 2u8
+                cur_id = id
+                cur_tags = Vec.new<JField>()
+                cur_refs = Vec.new<i64>()
+            }
+        } else if name == "tag" {
+            if cur_kind != 0u8 {
+                let k: str = match attr_get(attrs, "k") {
+                    .Some(v) => v,
+                    .None => "",
+                }
+                let val: JVal = match attr_get(attrs, "v") {
+                    .Some(v) => JVal.Str(v),
+                    .None => JVal.Null,
+                }
+                insert_tag(mut cur_tags, k, val)
+            }
+        } else if name == "nd" {
+            if cur_kind == 2u8 {
+                let ref_text = attr_get(attrs, "ref")
+                match ref_text {
+                    .Some(t) => match parse_i64_opt(t) {
+                        .Some(r) => cur_refs.push(r),
+                        .None => {},
+                    },
+                    .None => {},
+                }
+            }
+        }
+    }
+    ParsedXml { nodes: nodes.into_entries(), ways: ways.into_entries() }
+}

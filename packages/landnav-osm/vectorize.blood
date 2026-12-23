@@ -1,0 +1,313 @@
+/// OSM cache -> GeoJSON layer vectorization matching `landnav-maps/src/prep.rs`.
+namespace landnav_osm
+
+/// One serialized GeoJSON FeatureCollection layer.
+pub struct GeoLayer {
+    pub name: str
+    pub content: str
+}
+
+priv fn tags_map(e: JVal) -> Vec<JField> {
+    match jget(e, "tags") {
+        .Some(JVal.Obj(fields)) => fields,
+        _ => Vec.new<JField>(),
+    }
+}
+
+/// True when any tag key starts with `military`, or any tag value (stringified like Python
+/// `str`) lowercases to contain `barracks` or any `military_extra` substring.
+pub fn is_military(tags: Vec<JField>, extra: Vec<str>) -> bool {
+    for f in tags {
+        if f.key.starts_with("military") { return true }
+        let s: str = std.text.lower(jpy_str(f.val))
+        if s.contains("barracks") { return true }
+        let i: u64 = 0u64
+        while i < extra.len() {
+            if s.contains(extra[i]) { return true }
+            i += 1u64
+        }
+    }
+    false
+}
+
+priv fn field_get(e: JVal, key: str) -> Option<JVal> { jget(e, key) }
+
+priv fn geometry_truthy(e: JVal) -> bool {
+    match jget(e, "geometry") {
+        .Some(g) => jtruthy(g),
+        .None => false,
+    }
+}
+
+priv fn is_type(e: JVal, want: str) -> bool {
+    match jget(e, "type") {
+        .Some(JVal.Str(s)) => s == want,
+        _ => false,
+    }
+}
+
+priv fn ways_filtered(elements: Vec<JVal>, extra: Vec<str>) -> Vec<JVal> {
+    let out: Vec<JVal> = []
+    for e in elements {
+        if is_type(e, "way") && geometry_truthy(e) && !is_military(tags_map(e), extra) {
+            out.push(e.clone())
+        }
+    }
+    out
+}
+
+priv fn py_tags(e: JVal) -> JVal {
+    let t: JVal = JVal.Obj(tags_map(e))
+    let id: JVal = field_get(e, "id") ?? JVal.Null
+    jset(t, "osm_id", id)
+}
+
+priv fn make_feature(geom: str, coords: JVal, props: JVal) -> JVal {
+    let geometry: Vec<JField> = Vec.with_capacity(2u64)
+    geometry.push(JField { key: "type", val: JVal.Str(geom.clone()) })
+    geometry.push(JField { key: "coordinates", val: coords.clone() })
+    let feature: Vec<JField> = Vec.with_capacity(3u64)
+    feature.push(JField { key: "type", val: JVal.Str("Feature") })
+    feature.push(JField { key: "properties", val: props.clone() })
+    feature.push(JField { key: "geometry", val: JVal.Obj(geometry) })
+    JVal.Obj(feature)
+}
+
+priv fn coord_pair(q: JVal) -> JVal {
+    let lon: JVal = jget(q, "lon") ?? JVal.Null
+    let lat: JVal = jget(q, "lat") ?? JVal.Null
+    let pair: Vec<JVal> = Vec.with_capacity(2u64)
+    pair.push(lon)
+    pair.push(lat)
+    JVal.Arr(pair)
+}
+
+priv fn line_feature(e: JVal) -> JVal {
+    let coords: Vec<JVal> = []
+    match jget(e, "geometry") {
+        .Some(JVal.Arr(items)) => {
+            for q in items {
+                coords.push(coord_pair(q))
+            }
+        },
+        _ => {},
+    }
+    make_feature("LineString", JVal.Arr(coords), py_tags(e))
+}
+
+priv fn poly_feature(e: JVal) -> JVal {
+    let coords: Vec<JVal> = []
+    match jget(e, "geometry") {
+        .Some(JVal.Arr(items)) => {
+            for q in items {
+                coords.push(coord_pair(q))
+            }
+        },
+        _ => {},
+    }
+    if coords.len() != 0u64 {
+        if !jvalue_eq(coords[0].clone(), coords[coords.len() - 1u64].clone()) {
+            coords.push(coords[0].clone())
+        }
+    }
+    let ring: Vec<JVal> = Vec.with_capacity(1u64)
+    ring.push(JVal.Arr(coords))
+    make_feature("Polygon", JVal.Arr(ring), py_tags(e))
+}
+
+priv fn is_not_null(v: JVal) -> bool {
+    match v {
+        .Null => false,
+        _ => true,
+    }
+}
+
+priv fn center_get(center: Option<JVal>, key: str) -> JVal {
+    match center {
+        .Some(c) => jget(c, key) ?? JVal.Null,
+        .None => JVal.Null,
+    }
+}
+
+priv fn point_feature(e: JVal) -> JVal {
+    if geometry_truthy(e) {
+        let pts: Vec<JVal> = match jget(e, "geometry") {
+            .Some(JVal.Arr(items)) => items,
+            _ => Vec.new<JVal>(),
+        }
+        let n: f64 = pts.len().to_f64()
+        let sx: f64 = 0.0
+        let sy: f64 = 0.0
+        for q in pts {
+            sx = sx + (jget_f64(q, "lon") ?? 0.0)
+            sy = sy + (jget_f64(q, "lat") ?? 0.0)
+        }
+        let pair: Vec<JVal> = Vec.with_capacity(2u64)
+        pair.push(jnum(sx / n))
+        pair.push(jnum(sy / n))
+        return make_feature("Point", JVal.Arr(pair), py_tags(e))
+    }
+    let center: Option<JVal> = match jget(e, "center") {
+        .Some(JVal.Obj(fields)) => if fields.len() != 0u64 { .Some(JVal.Obj(fields)) } else { .None },
+        _ => .None,
+    }
+    let lon: JVal = match jget(e, "lon") {
+        .Some(v) => if is_not_null(v) { v } else { center_get(center, "lon") },
+        .None => center_get(center, "lon"),
+    }
+    let lat: JVal = match jget(e, "lat") {
+        .Some(v) => if is_not_null(v) { v } else { center_get(center, "lat") },
+        .None => center_get(center, "lat"),
+    }
+    let pair: Vec<JVal> = Vec.with_capacity(2u64)
+    pair.push(lon)
+    pair.push(lat)
+    make_feature("Point", JVal.Arr(pair), py_tags(e))
+}
+
+priv fn save_layer(name: str, feats: Vec<JVal>) -> GeoLayer {
+    let root: Vec<JField> = Vec.with_capacity(3u64)
+    root.push(JField { key: "type", val: JVal.Str("FeatureCollection") })
+    root.push(JField { key: "name", val: JVal.Str(name.clone()) })
+    root.push(JField { key: "features", val: JVal.Arr(feats.clone()) })
+    GeoLayer { name: name.clone(), content: py_dumps(JVal.Obj(root), false) }
+}
+
+priv fn tag_string(e: JVal, key: str) -> Option<str> {
+    for f in tags_map(e) {
+        if f.key == key {
+            return match f.val {
+                .Str(s) => .Some(s.clone()),
+                _ => .None,
+            }
+        }
+    }
+    .None
+}
+
+priv fn in_str_set(v: str, set: Vec<str>) -> bool {
+    for s in set {
+        if s == v { return true }
+    }
+    false
+}
+
+fn highway_in(e: JVal, set: Vec<str>) -> bool {
+    match tag_string(e, "highway") {
+        .Some(v) => in_str_set(v, set),
+        .None => false,
+    }
+}
+
+fn tag_truthy(e: JVal, key: str) -> bool {
+    for f in tags_map(e) {
+        if f.key == key { return jtruthy(f.val) }
+    }
+    false
+}
+
+/// Build the five line layers from an `os_lines.json` element array:
+/// roads_major, roads_local, trails, streams, railway.
+pub fn build_lines_layers(elements: Vec<JVal>, extra: Vec<str>) -> Vec<GeoLayer> {
+    let hw = ways_filtered(elements, extra)
+    let out: Vec<GeoLayer> = Vec.with_capacity(5u64)
+    let major: Vec<str> = ["motorway", "trunk", "primary", "secondary"]
+    let major_feats: Vec<JVal> = []
+    for e in hw.clone() {
+        if highway_in(e, major) { major_feats.push(line_feature(e)) }
+    }
+    out.push(save_layer("roads_major", major_feats))
+    let local: Vec<str> = ["tertiary", "residential", "unclassified", "living_street", "service"]
+    let local_feats: Vec<JVal> = []
+    for e in hw.clone() {
+        if highway_in(e, local) { local_feats.push(line_feature(e)) }
+    }
+    out.push(save_layer("roads_local", local_feats))
+    let trails: Vec<str> = ["path", "footway", "bridleway", "track", "steps"]
+    let trail_feats: Vec<JVal> = []
+    for e in hw.clone() {
+        if highway_in(e, trails) { trail_feats.push(line_feature(e)) }
+    }
+    out.push(save_layer("trails", trail_feats))
+    let stream_feats: Vec<JVal> = []
+    for e in hw.clone() {
+        if tag_truthy(e, "waterway") { stream_feats.push(line_feature(e)) }
+    }
+    out.push(save_layer("streams", stream_feats))
+    let rail_feats: Vec<JVal> = []
+    for e in hw {
+        if tag_truthy(e, "railway") { rail_feats.push(line_feature(e)) }
+    }
+    out.push(save_layer("railway", rail_feats))
+    out
+}
+
+/// Build one area layer (`veg` -> forest, water, buildings, places, peaks, sites) from its
+/// `os_<cache>.json` element array.
+pub fn build_area_layer(cache_name: str, elements: Vec<JVal>, extra: Vec<str>) -> GeoLayer {
+    let els: Vec<JVal> = []
+    for e in elements {
+        let keep: bool = (geometry_truthy(e) || is_type(e, "node"))
+            && !is_military(tags_map(e), extra)
+        if keep { els.push(e.clone()) }
+    }
+    let use_point: bool = cache_name == "places" || cache_name == "peaks" || cache_name == "sites"
+    if cache_name == "places" || cache_name == "peaks" {
+        let only_nodes: Vec<JVal> = []
+        for e in els {
+            if is_type(e, "node") { only_nodes.push(e.clone()) }
+        }
+        els = only_nodes
+    }
+    let feats: Vec<JVal> = []
+    for e in els {
+        if use_point {
+            feats.push(point_feature(e))
+        } else {
+            feats.push(poly_feature(e))
+        }
+    }
+    let fn_name: str = if cache_name == "veg" { "forest" } else { cache_name.clone() }
+    save_layer(fn_name, feats)
+}
+
+/// Vectorize all provided caches (present cache names determine which optional layers exist).
+/// `lines` is always emitted (five empty or populated line layers); area layers are emitted only
+/// when their cache name appears in `caches`, in official order veg, water, buildings, places,
+/// peaks, sites.
+pub fn vectorize_caches(caches: Vec<(str, Vec<JVal>)>, cfg: JVal) -> Vec<GeoLayer> fails { OsmError } {
+    let extra: Vec<str> = config_military_extra(cfg)?
+    let lines: Vec<JVal> = match cache_elements_named(caches, "lines") {
+        .Some(v) => v,
+        .None => Vec.new<JVal>(),
+    }
+    let out: Vec<GeoLayer> = build_lines_layers(lines, extra)
+    let names: Vec<str> = ["veg", "water", "buildings", "places", "peaks", "sites"]
+    for name in names {
+        match cache_elements_named(caches, name) {
+            .Some(els) => out.push(build_area_layer(name, els, extra)),
+            .None => {},
+        }
+    }
+    out
+}
+
+priv fn cache_elements_named(caches: Vec<(str, Vec<JVal>)>, name: str) -> Option<Vec<JVal>> {
+    for c in caches {
+        if c.0 == name { return .Some(c.1.clone()) }
+    }
+    .None
+}
+
+/// Vectorize a single cache by name; `lines` returns all five line layers, area caches return
+/// one layer.
+pub fn vectorize_single(cfg: JVal, cache_name: str, elements: Vec<JVal>) -> Vec<GeoLayer> fails { OsmError } {
+    let extra: Vec<str> = config_military_extra(cfg)?
+    if cache_name == "lines" {
+        build_lines_layers(elements, extra)
+    } else {
+        let one: Vec<GeoLayer> = Vec.with_capacity(1u64)
+        one.push(build_area_layer(cache_name, elements, extra))
+        one
+    }
+}

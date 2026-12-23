@@ -1,0 +1,10 @@
+/// `landnav-osm`: pure-Blood OSM XML parsing, Overpass/core-API cache planning, cache
+/// merge/filtering, military filtering and GeoJSON vectorization matching the canonical
+/// `landnav-maps` Rust pipeline. No I/O, no FFI, `caps: []`.
+Package {
+    name: "landnav-osm"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

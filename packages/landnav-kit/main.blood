@@ -240,6 +240,13 @@ priv fn execute(cmd: Command) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.E
             write_line(dump_json(r, true))?
             0u8
         },
+        .Osm(oscmd) => {
+            match oscmd {
+                .Vectorize(spec) => run_osm_vectorize(spec)?,
+                .ImportCache(spec) => run_osm_import_cache(spec)?,
+            }
+            0u8
+        },
         .Geo(g) => {
             let text = match g {
                 .Utm { lat, lon } => geo_utm_json(lat, lon)?,

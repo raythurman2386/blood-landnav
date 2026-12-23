@@ -136,6 +136,7 @@ Emits the official `landnav-maps` build command stream for one area config
 
 ```sh
 landnav-kit contours data/rapa_nui/dem_wgs84.tif --interval 20 --out contours20.gpkg
+landnav-kit osm vectorize --root /mnt/development/landnav-maps rapa_nui --out /tmp/osm-rapa
 landnav-kit build slade --root /mnt/development/landnav-maps --dry-run \
   --cmds-out /tmp/slade_commands.txt
 # equivalently: LANDNAV_REPO_ROOT=/mnt/development/landnav-maps landnav-kit build slade --dry-run

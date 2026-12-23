@@ -1,0 +1,55 @@
+/// Argument-parser tests for the `osm` CLI subcommands.
+namespace landnav_kit
+
+priv fn osm_parse_failure(args: [str]) -> bool {
+    try {
+        let _ = parse_command(args)?
+        false
+    } catch {
+        KitError { .. } => true,
+    }
+}
+
+test "parse osm vectorize and import-cache options" {
+    match parse_command(["osm", "vectorize", "--area", "data/x", "--config", "areas/x.json", "--out", "out"])? {
+        .Osm(cmd) => match cmd {
+            .Vectorize(spec) => {
+                assert spec.area == .Some("data/x")
+                assert spec.config == .Some("areas/x.json")
+                assert spec.out == .Some("out")
+                assert spec.root is .None && spec.slug is .None
+            },
+            _ => assert false,
+        },
+        _ => assert false,
+    }
+    match parse_command(["osm", "vectorize", "--root", "/maps", "slade"])? {
+        .Osm(cmd) => match cmd {
+            .Vectorize(spec) => {
+                assert spec.root == .Some("/maps")
+                assert spec.slug == .Some("slade")
+                assert spec.out is .None && spec.area is .None
+            },
+            _ => assert false,
+        },
+        _ => assert false,
+    }
+    match parse_command(["osm", "import-cache", "--root", "/maps", "slade", "--out", "/tmp/o"])? {
+        .Osm(cmd) => match cmd {
+            .ImportCache(spec) => {
+                assert spec.root == .Some("/maps") && spec.slug == .Some("slade")
+                assert spec.out == .Some("/tmp/o")
+            },
+            _ => assert false,
+        },
+        _ => assert false,
+    }
+    assert osm_parse_failure(["osm"])
+    assert osm_parse_failure(["osm", "bogus"])
+    assert osm_parse_failure(["osm", "vectorize"])
+    assert osm_parse_failure(["osm", "vectorize", "--root", "/maps"])
+    assert osm_parse_failure(["osm", "vectorize", "slade"])
+    assert osm_parse_failure(["osm", "vectorize", "--area", "d"])
+    assert osm_parse_failure(["osm", "vectorize", "--root", "/maps", "a", "b"])
+    assert osm_parse_failure(["osm", "vectorize", "--nope", "x"])
+}

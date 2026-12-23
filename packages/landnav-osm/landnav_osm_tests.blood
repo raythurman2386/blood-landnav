@@ -1,0 +1,305 @@
+/// Pinned synthetic tests for `landnav-osm`: JSON parity, XML parsing/entities, cache
+/// planning, Overpass queries, military filtering and GeoJSON vectorization.
+namespace landnav_osm
+
+priv fn find_cache(files: Vec<CacheFile>, name: str) -> CacheFile {
+    for f in files.clone() {
+        if f.name == name { return f.clone() }
+    }
+    CacheFile { name: "", json: "", elements: 0u64 }
+}
+
+test "json parser keeps order, replaces duplicates and formats Python style" {
+    let v = jval_parse("{\"b\": [1, 2.5, \"é\", true, null], \"a\": {\"x\": \"\\u0041\"}, \"b\": 3}")?
+    assert py_dumps(v, true) == "{\"b\": 3, \"a\": {\"x\": \"A\"}}"
+    assert py_dumps(v, false) == "{\"b\":3,\"a\":{\"x\":\"A\"}}"
+    let arr = jval_parse("[1, 1.0, 1e2, -2.5]")?
+    assert py_dumps(arr, false) == "[1,1.0,100.0,-2.5]"
+    let s = jval_parse("\"a\\nb\\t\\\"c\\\" \\u00e9 \\ud83d\\ude00\"")?
+    match s.clone() {
+        .Str(text) => assert text == "a\nb\t\"c\" é 😀",
+        _ => assert false,
+    }
+    assert py_dumps(s, false) == "\"a\\nb\\t\\\"c\\\" \\u00e9 \\ud83d\\ude00\""
+    assert py_dumps(jstr("é😀"), true) == "\"\\u00e9\\ud83d\\ude00\""
+    let bad = try { let _ = jval_parse("{\"a\": }")?; false } catch { OsmError.InvalidJson => true, _ => ? }
+    assert bad
+}
+
+test "Python-compatible number formatting and truthiness" {
+    assert py_float_str(0.0) == "0.0"
+    assert py_float_str(-0.0) == "-0.0"
+    assert py_float_str(1.5) == "1.5"
+    assert py_float_str(-104.764897) == "-104.764897"
+    assert py_float_str(0.0001) == "0.0001"
+    assert py_float_str(1.0e-5) == "1e-05"
+    assert py_float_str(1.0e15) == "1000000000000000.0"
+    assert py_float_str(1.0e16) == "1e+16"
+    assert py_float_str(1.2345678912345678e-101) == "1.2345678912345678e-101"
+    assert py_float_str(std.f64.NAN) == "nan"
+    assert py_float_str(std.f64.INFINITY) == "inf"
+    assert py_float_str(std.f64.NEG_INFINITY) == "-inf"
+    assert rust_f64_str(-105.0) == "-105"
+    assert rust_f64_str(39.5) == "39.5"
+    assert fixed6(-104.7592) == "-104.759200"
+    assert !jtruthy(JVal.Null) && !jtruthy(JVal.Bool(false)) && !jtruthy(JVal.Str(""))
+    assert !jtruthy(JVal.Arr(Vec.new<JVal>())) && !jtruthy(JVal.Obj(Vec.new<JField>()))
+    assert jtruthy(JVal.Arr([JVal.Int(0)])) && jtruthy(JVal.Str("x"))
+    assert py_repr(JVal.Obj([JField { key: "a", val: JVal.Arr([JVal.Bool(true), JVal.Null]) }]))
+        == "{'a': [True, None]}"
+    assert jpy_str(JVal.Str("plain")) == "plain"
+    assert jpy_str(JVal.Bool(false)) == "False"
+}
+
+test "OSM XML parser decodes entities, preserves order and replaces duplicate ids" {
+    let xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!-- comment -->\n<osm version=\"0.6\">\n <node id=\"2\" lon=\"0.0\" lat=\"0.0\"><tag k=\"place\" v=\"city\"/><tag k=\"old\" v=\"x\"/></node>\n <node id=\"1\" lon=\"1.5\" lat=\"2.5\"><tag k=\"natural\" v=\"peak\"/></node>\n <node id=\"2\" lon=\"3.0\" lat=\"4.0\"><tag k=\"place\" v=\"town\"/></node>\n <node id=\"3\" lon=\"5.0\" lat=\"6.0\"><tag v=\"no-key\"/><tag k=\"historic\" v=\"archaeological_site\"/></node>\n <node id=\"4\" lon=\"7.0\" lat=\"8.0\"><tag k=\"place\" v=\"hamlet\"/><tag k=\"name\" v='A &amp; B &quot;x&quot; &apos;q&apos; &#233; &#x1F600;'/></node>\n <way id=\"10\"><nd ref=\"1\"/><nd ref=\"2\"/><nd ref=\"999\"/><tag k=\"highway\" v=\"primary\"/><tag k=\"building\" v=\"yes\"/><tag k=\"landuse\" v=\"forest\"/><tag k=\"historic\" v=\"archaeological_site\"/><tag k=\"waterway\" v=\"river\"/><tag k=\"natural\" v=\"water\"/></way>\n <way id=\"11\"><nd ref=\"999\"/><tag k=\"highway\" v=\"residential\"/></way>\n <way id=\"12\"/>\n <relation id=\"5\"/>\n</osm>"
+    let parsed = parse_osm_xml(xml)?
+    assert parsed.nodes.len() == 4u64
+    assert parsed.ways.len() == 3u64
+    assert parsed.nodes[0].0 == 2i64
+    assert parsed.nodes[0].1.lon == 3.0 && parsed.nodes[0].1.lat == 4.0
+    assert parsed.nodes[1].0 == 1i64
+    assert parsed.ways[0].0 == 10i64 && parsed.ways[0].1.refs.len() == 3u64
+    assert parsed.ways[2].0 == 12i64 && parsed.ways[2].1.refs.len() == 0u64
+    let files = build_cache_files(parsed)
+    assert files.len() == 7u64
+    let lines = find_cache(files, "lines")
+    assert lines.elements == 1u64
+    let els = parse_cache_elements(lines.json)?
+    assert els.len() == 1u64
+    let way = els[0].clone()
+    assert way is .Obj(_)
+    let geom = jget(way, "geometry") ?? JVal.Null
+    assert jval_len(geom) == 2u64
+    let places = find_cache(files, "places")
+    assert places.elements == 2u64
+    assert places.json.starts_with("{\"elements\": [{\"type\": \"node\", \"id\": 2, \"lon\": 3.0, \"lat\": 4.0,")
+    assert places.json.contains("\"name\": \"A & B \\\"x\\\" 'q' \\u00e9 \\ud83d\\ude00\"")
+    let sites = find_cache(files, "sites")
+    assert sites.elements == 2u64
+    let vc = find_cache(files, "veg")
+    let wc = find_cache(files, "water")
+    let bc = find_cache(files, "buildings")
+    assert vc.elements == 1u64 && wc.elements == 1u64 && bc.elements == 1u64
+    let peaks = find_cache(files, "peaks")
+    assert peaks.elements == 1u64
+    let v = parse_osm_xml("<osm><node id=\"1\" lon=\"2.0\" lat=\"3.0\"><tag k=\"place\" v=\"a&quot;b\"/></node></osm>")?
+    let f2 = build_cache_files(v)
+    let p2 = find_cache(f2, "places")
+    assert p2.json.contains("\"place\": \"a\\\"b\"")
+}
+
+test "XML merge keeps first insertion order and overwrites duplicate values" {
+    let a = "<?xml version=\"1.0\"?><osm><node id=\"5\" lon=\"1.0\" lat=\"2.0\"><tag k=\"place\" v=\"city\"/></node><way id=\"9\"><nd ref=\"5\"/><tag k=\"highway\" v=\"track\"/></way></osm>"
+    let b = "<osm><node id=\"4\" lon=\"3.0\" lat=\"4.0\"><tag k=\"natural\" v=\"peak\"/></node><node id=\"5\" lon=\"5.0\" lat=\"6.0\"><tag k=\"place\" v=\"town\"/></node></osm>"
+    let merged = merge_xml_documents([a, b])?
+    assert merged.nodes.len() == 2u64
+    assert merged.nodes[0].0 == 5i64 && merged.nodes[0].1.lon == 5.0
+    assert merged.nodes[1].0 == 4i64
+    assert merged.ways.len() == 1u64 && merged.ways[0].0 == 9i64
+    let files = build_cache_files(merged)
+    let places = parse_cache_elements(find_cache(files, "places").json)?
+    assert places.len() == 1u64
+    assert jget_str(places[0].clone(), "type") == .Some("node")
+    let caches: Vec<(str, Vec<JVal>)> = [
+        ("lines", parse_cache_elements(find_cache(files, "lines").json)?),
+        ("veg", Vec.new<JVal>()),
+    ]
+    assert caches.len() == 2u64
+}
+
+test "XML parse error paths fail explicitly" {
+    let a = try { let _ = parse_osm_xml("<osm><node lon=\"1\" lat=\"2\"/></osm>")?; false } catch { OsmError.NodeMissingId => true, _ => ? }
+    assert a
+    let b = try { let _ = parse_osm_xml("<osm><node id=\"1\" lon=\"x\" lat=\"2\"/></osm>")?; false } catch { OsmError.InvalidNodeLon => true, _ => ? }
+    assert b
+    let c = try { let _ = parse_osm_xml("<osm><way><nd ref=\"1\"/></way></osm>")?; false } catch { OsmError.WayMissingId => true, _ => ? }
+    assert c
+    let d = try { let _ = parse_osm_xml("<osm><node id=\"1\" lon=\"1\" lat=\"2\"></osm>")?; false } catch { OsmError.InvalidXml => true, _ => ? }
+    assert d
+    let e = try { let _ = parse_osm_xml("<osm><node id=\"1\" lon=\"1\" lat=\"2\"><tag k=\"n\" v=\"&bogus;\"/></node></osm>")?; false } catch { OsmError.InvalidXml => true, _ => ? }
+    assert e
+}
+
+test "tile planning, API URLs and 5x5 / split order" {
+    let t = Tile { w: -104.787, s: 44.532, e: -104.7592, n: 44.5554 }
+    assert tile_key(t) == "-104.787000_44.532000_-104.759200_44.555400"
+    assert tile_filename(t) == "osm_api_-104.787000_44.532000_-104.759200_44.555400.xml"
+    let s = Tile { w: -105.0, s: 39.0, e: -104.5, n: 39.5 }
+    assert tile_api_url(s) == "https://api.openstreetmap.org/api/0.6/map?bbox=-105.0,39.0,-104.5,39.5"
+    let tiles = five_by_five_tiles(-105.0, 39.0, -104.5, 39.5)
+    assert tiles.len() == 25u64
+    assert tiles[0].w == -105.0 && tiles[0].s == 39.0
+    assert tiles[1].s > tiles[0].s && tiles[1].w == tiles[0].w
+    assert tiles[5].w > tiles[0].w && tiles[5].s == tiles[0].s
+    let kids = split_tile(Tile { w: 0.0, s: 0.0, e: 10.0, n: 10.0 })
+    assert kids.len() == 4u64
+    assert kids[0].e == 5.0 && kids[0].n == 5.0
+    assert kids[1].w == 5.0 && kids[1].s == 0.0
+    assert kids[2].w == 0.0 && kids[2].s == 5.0
+    assert kids[3].w == 5.0 && kids[3].s == 5.0
+    assert urlencode_plus("a b+c/é") == "a+b%2Bc%2F%C3%A9"
+    assert quote_with_safe("-105.0,39.5", ",-.") == "-105.0,39.5"
+    assert quote_with_safe("a b", ",-.") == "a%20b"
+    assert sha1_hex(b"abc") == "a9993e364706816aba3e25717850c26c9cd0d89d"
+}
+
+test "Overpass query planning matches canonical groups and hashes" {
+    let cfg = jval_parse("{\"prep\":{\"bbox\":[-105.0,39.0,-104.5,39.5],\"split_queries\":true,\"railway\":false,\"veg_tags\":[\"landuse=forest\",\"natural=wood\"],\"sites\":true}}")?
+    let (w, s, e, n) = config_bbox(cfg)?
+    assert w == -105.0 && s == 39.0 && e == -104.5 && n == 39.5
+    assert overpass_bbox(w, s, e, n) == "39,-105,39.5,-104.5"
+    let groups = osm_groups(cfg, "39,-105,39.5,-104.5")?
+    let names: Vec<str> = []
+    for g in groups.clone() { names.push(g.name.clone()) }
+    assert names == ["lines", "water", "veg", "buildings", "places", "peaks", "sites"]
+    assert groups[0].groups.len() == 2u64
+    assert groups[0].groups[0] == "way[\"highway\"](39,-105,39.5,-104.5)"
+    assert groups[0].groups[1] == "way[\"waterway\"](39,-105,39.5,-104.5)"
+    assert groups[2].groups.len() == 2u64
+    assert groups[2].groups[1] == "way[\"natural\"=\"wood\"](39,-105,39.5,-104.5)"
+    assert groups[6].groups.len() == 3u64
+    assert groups[6].groups[0] == "way[\"historic\"=\"archaeological_site\"](39,-105,39.5,-104.5)"
+    assert groups[6].groups[1] == "node[\"historic\"=\"archaeological_site\"](39,-105,39.5,-104.5)"
+    assert groups[6].groups[2] == "node[\"natural\"=\"cave_entrance\"](39,-105,39.5,-104.5)"
+    let q0 = overpass_query("lines", groups[0].groups[0].clone())
+    assert q0 == "[out:json][timeout:240];(way[\"highway\"](39,-105,39.5,-104.5));out geom;"
+    let qs = overpass_query("sites", groups[6].groups[0].clone())
+    assert qs == "[out:json][timeout:240];(way[\"historic\"=\"archaeological_site\"](39,-105,39.5,-104.5));out center geom;"
+    let (tag, file) = overpass_part_filename("lines", 0u64, q0)
+    assert tag == "1415f09b4d"
+    assert file == "os_lines_0_1415f09b4d.json"
+    let (stag, sfile) = overpass_part_filename("sites", 0u64, qs)
+    assert stag == "bad83285b5" && sfile == "os_sites_0_bad83285b5.json"
+    let plan = plan_overpass(cfg, ["os_lines.json", "os_lines_0_1415f09b4d.json"])?
+    assert plan.layers[0].cached && plan.layers[0].parts[0].cached
+    assert plan.layers[1].cached == false && plan.layers[1].parts[0].cached == false
+    assert plan.layers[6].parts.len() == 3u64
+    let cfg2 = jval_parse("{\"prep\":{\"bbox\":[-105.0,39.0,-104.5,39.5]}}")?
+    let g2 = osm_groups(cfg2, "39,-105,39.5,-104.5")?
+    assert g2.len() == 6u64
+    assert g2[0].groups.len() == 1u64
+    assert g2[0].groups[0] == "way[\"highway\"](39,-105,39.5,-104.5);way[\"waterway\"](39,-105,39.5,-104.5);way[\"railway\"](39,-105,39.5,-104.5)"
+    assert g2[2].groups.len() == 1u64
+    let qveg = overpass_query("veg", g2[2].groups[0].clone())
+    assert qveg == "[out:json][timeout:240];(way[\"landuse\"=\"forest\"](39,-105,39.5,-104.5);way[\"natural\"=\"wood\"](39,-105,39.5,-104.5);way[\"landuse\"=\"grass\"](39,-105,39.5,-104.5);way[\"landuse\"=\"meadow\"](39,-105,39.5,-104.5);way[\"leisure\"=\"park\"](39,-105,39.5,-104.5));out geom;"
+}
+
+test "fetch plans, core split planning and Overpass dedupe" {
+    let cfg = jval_parse("{\"prep\":{\"bbox\":[-105.0,39.0,-104.5,39.5],\"osm\":\"core_api\"}}")?
+    let none: Vec<str> = []
+    let p0 = plan_fetch(cfg, none)?
+    assert p0.mode == "core_api" && p0.core_api_tiles.len() == 25u64 && p0.overpass.len() == 0u64
+    let all = standard_cache_names()
+    let p1 = plan_fetch(cfg, all)?
+    assert p1.all_caches_present && p1.core_api_tiles.len() == 0u64
+    let cfg_hy = jval_parse("{\"prep\":{\"bbox\":[-105.0,39.0,-104.5,39.5],\"osm\":\"overpass+core_api\",\"sites\":true}}")?
+    let p2 = plan_fetch(cfg_hy, Vec.new<str>())?
+    assert p2.fallback_core_api && p2.core_api_tiles.len() == 25u64 && p2.overpass.len() == 7u64
+    let top = Tile { w: 0.0, s: 0.0, e: 10.0, n: 10.0 }
+    let kids = split_tile(top)
+    let keys: Vec<str> = [tile_key(top), tile_key(kids[0])]
+    let ck: Vec<str> = [tile_key(kids[1])]
+    let plan = plan_core_collect(top, ck, keys)
+    assert plan.error_tile is .None
+    assert plan.ops.len() == 9u64
+    match plan.ops[0].clone() {
+        .Split { tile, .. } => assert tile.e == 10.0,
+        _ => assert false,
+    }
+    match plan.ops[1].clone() {
+        .Split { tile, .. } => assert tile.e == 5.0 && tile.n == 5.0,
+        _ => assert false,
+    }
+    match plan.ops[2].clone() {
+        .Fetch { url, .. } => assert url.ends_with("bbox=0.0,0.0,2.5,2.5"),
+        _ => assert false,
+    }
+    match plan.ops[6].clone() {
+        .UseCache { filename, .. } => assert filename == "osm_api_5.000000_0.000000_10.000000_5.000000.xml",
+        _ => assert false,
+    }
+    let deep: Vec<str> = []
+    let cur = top
+    for i in 0u64..7u64 {
+        let _ = i
+        deep.push(tile_key(cur))
+        cur = split_tile(cur)[0]
+    }
+    let err_plan = plan_core_collect(top, Vec.new<str>(), deep)
+    assert err_plan.error_tile is .Some(_)
+    let r1 = jval_parse("{\"elements\":[{\"type\":\"node\",\"id\":1,\"tags\":{}},{\"type\":\"way\",\"id\":2,\"tags\":{}}]}")?
+    let r2 = jval_parse("{\"elements\":[{\"type\":\"node\",\"id\":1,\"tags\":{\"a\":\"b\"}},{\"type\":\"node\",\"id\":3,\"tags\":{}}]}")?
+    let merged = dedupe_overpass_replies([r1, r2])?
+    assert merged.len() == 3u64
+    assert merged[0] is .Obj(_)
+    assert overpass_cache_json(merged).starts_with("{\"elements\": [{\"type\": \"node\", \"id\": 1")
+    assert cache_ok_text("{\"elements\": []}") && !cache_ok_text("{\"elements\": {}}") && !cache_ok_text("bad")
+    let bad = try { let _ = dedupe_overpass_replies([jval_parse("{\"elements\":[{\"id\":1}]}")?])?; false } catch { OsmError.MissingElementType => true, _ => ? }
+    assert bad
+}
+
+test "vectorize lines filters military, missing geometry and preserves Rust point rules" {
+    let cfg = jval_parse("{\"prep\":{\"military_extra\":[\"fort sill\"]}}")?
+    let extra = config_military_extra(cfg)?
+    assert extra == ["fort sill"]
+    let json = "{\"elements\":[{\"type\":\"way\",\"id\":1,\"tags\":{\"highway\":\"primary\",\"military\":\"yes\"},\"geometry\":[{\"lon\":1.0,\"lat\":2.0},{\"lon\":3.0,\"lat\":4.0}]},{\"type\":\"way\",\"id\":2,\"tags\":{\"highway\":\"primary\",\"note\":\"Near Barracks\"},\"geometry\":[{\"lon\":1.0,\"lat\":2.0},{\"lon\":3.0,\"lat\":4.0}]},{\"type\":\"way\",\"id\":3,\"tags\":{\"highway\":\"residential\",\"name\":\"24 Fort Sill Rd\"},\"geometry\":[{\"lon\":1.0,\"lat\":2.0},{\"lon\":3.0,\"lat\":4.0}]},{\"type\":\"way\",\"id\":4,\"tags\":{\"highway\":\"residential\",\"osm_id\":999,\"name\":\"Keep\"},\"geometry\":[{\"lon\":1.0,\"lat\":2.0},{\"lon\":3.0,\"lat\":4.0}]},{\"type\":\"way\",\"id\":5,\"tags\":{\"highway\":\"track\",\"waterway\":\"\"},\"geometry\":[{\"lon\":1.0,\"lat\":2.0},{\"lon\":3.0,\"lat\":4.0}]},{\"type\":\"way\",\"id\":6,\"tags\":{\"waterway\":\"river\",\"railway\":\"rail\"},\"geometry\":[{\"lon\":1.0,\"lat\":2.0},{\"lon\":3.0,\"lat\":4.0}]},{\"type\":\"way\",\"id\":7,\"tags\":{\"highway\":\"primary\"},\"geometry\":[]},{\"type\":\"way\",\"id\":8,\"tags\":{\"highway\":\"primary\"}},{\"type\":\"way\",\"id\":10,\"tags\":{\"highway\":\"path\"},\"geometry\":[{\"lon\":5.0,\"lat\":6.0}]},{\"type\":\"node\",\"id\":11,\"lon\":1.0,\"lat\":2.0,\"tags\":{\"highway\":\"primary\"}}]}"
+    let els = parse_cache_elements(json)?
+    let layers = build_lines_layers(els, extra)
+    assert layers.len() == 5u64
+    assert layers[0].name == "roads_major"
+    assert layers[0].content == "{\"type\":\"FeatureCollection\",\"name\":\"roads_major\",\"features\":[]}"
+    assert layers[1].content == "{\"type\":\"FeatureCollection\",\"name\":\"roads_local\",\"features\":[{\"type\":\"Feature\",\"properties\":{\"highway\":\"residential\",\"osm_id\":4,\"name\":\"Keep\"},\"geometry\":{\"type\":\"LineString\",\"coordinates\":[[1.0,2.0],[3.0,4.0]]}}]}"
+    assert layers[2].content == "{\"type\":\"FeatureCollection\",\"name\":\"trails\",\"features\":[{\"type\":\"Feature\",\"properties\":{\"highway\":\"track\",\"waterway\":\"\",\"osm_id\":5},\"geometry\":{\"type\":\"LineString\",\"coordinates\":[[1.0,2.0],[3.0,4.0]]}},{\"type\":\"Feature\",\"properties\":{\"highway\":\"path\",\"osm_id\":10},\"geometry\":{\"type\":\"LineString\",\"coordinates\":[[5.0,6.0]]}}]}"
+    assert layers[3].content == "{\"type\":\"FeatureCollection\",\"name\":\"streams\",\"features\":[{\"type\":\"Feature\",\"properties\":{\"waterway\":\"river\",\"railway\":\"rail\",\"osm_id\":6},\"geometry\":{\"type\":\"LineString\",\"coordinates\":[[1.0,2.0],[3.0,4.0]]}}]}"
+    assert layers[4].content == "{\"type\":\"FeatureCollection\",\"name\":\"railway\",\"features\":[{\"type\":\"Feature\",\"properties\":{\"waterway\":\"river\",\"railway\":\"rail\",\"osm_id\":6},\"geometry\":{\"type\":\"LineString\",\"coordinates\":[[1.0,2.0],[3.0,4.0]]}}]}"
+    let mil = is_military([JField { key: "note", val: JVal.Str("FORT BARRACKS") }], Vec.new<str>())
+    assert mil
+}
+
+test "vectorize polygons close rings, keep short polygons and filter empty geometry" {
+    let extra: Vec<str> = []
+    let json = "{\"elements\":[{\"type\":\"way\",\"id\":200,\"tags\":{\"landuse\":\"forest\"},\"geometry\":[{\"lon\":1.0,\"lat\":2.0},{\"lon\":3.0,\"lat\":4.0},{\"lon\":5.0,\"lat\":6.0}]},{\"type\":\"way\",\"id\":201,\"tags\":{\"natural\":\"wood\",\"military\":\"no\"},\"geometry\":[{\"lon\":1.0,\"lat\":2.0},{\"lon\":3.0,\"lat\":4.0},{\"lon\":5.0,\"lat\":6.0}]},{\"type\":\"way\",\"id\":202,\"tags\":{\"landuse\":\"grass\"},\"geometry\":[{\"lon\":1,\"lat\":2},{\"lon\":3.0,\"lat\":4.0},{\"lon\":1.0,\"lat\":2.0}]},{\"type\":\"way\",\"id\":203,\"tags\":{\"leisure\":\"park\"},\"geometry\":[{\"lon\":7.0,\"lat\":8.0}]},{\"type\":\"way\",\"id\":204,\"tags\":{\"natural\":\"wood\"},\"geometry\":[]}]}"
+    let els = parse_cache_elements(json)?
+    let layer = build_area_layer("veg", els, extra)
+    assert layer.name == "forest"
+    assert layer.content == "{\"type\":\"FeatureCollection\",\"name\":\"forest\",\"features\":[{\"type\":\"Feature\",\"properties\":{\"landuse\":\"forest\",\"osm_id\":200},\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[[1.0,2.0],[3.0,4.0],[5.0,6.0],[1.0,2.0]]]}},{\"type\":\"Feature\",\"properties\":{\"landuse\":\"grass\",\"osm_id\":202},\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[[1,2],[3.0,4.0],[1.0,2.0]]]}},{\"type\":\"Feature\",\"properties\":{\"leisure\":\"park\",\"osm_id\":203},\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[[7.0,8.0]]]}}]}"
+}
+
+test "vectorize places/peaks node-only and sites rules with points and centers" {
+    let extra: Vec<str> = []
+    let places_json = "{\"elements\":[{\"type\":\"node\",\"id\":300,\"lon\":-105.5,\"lat\":39.5,\"tags\":{\"place\":\"city\",\"name\":\"A\"}},{\"type\":\"way\",\"id\":301,\"tags\":{\"place\":\"town\"},\"geometry\":[{\"lon\":1.0,\"lat\":2.0},{\"lon\":3.0,\"lat\":4.0}]},{\"type\":\"node\",\"id\":302,\"lon\":null,\"lat\":null,\"center\":{\"lon\":3.0,\"lat\":4.0},\"tags\":{\"place\":\"hamlet\"}},{\"type\":\"node\",\"id\":303,\"tags\":{\"place\":\"locality\"}}]}"
+    let pl = build_area_layer("places", parse_cache_elements(places_json)?, extra)
+    assert pl.name == "places"
+    assert pl.content == "{\"type\":\"FeatureCollection\",\"name\":\"places\",\"features\":[{\"type\":\"Feature\",\"properties\":{\"place\":\"city\",\"name\":\"A\",\"osm_id\":300},\"geometry\":{\"type\":\"Point\",\"coordinates\":[-105.5,39.5]}},{\"type\":\"Feature\",\"properties\":{\"place\":\"hamlet\",\"osm_id\":302},\"geometry\":{\"type\":\"Point\",\"coordinates\":[3.0,4.0]}},{\"type\":\"Feature\",\"properties\":{\"place\":\"locality\",\"osm_id\":303},\"geometry\":{\"type\":\"Point\",\"coordinates\":[null,null]}}]}"
+    let peaks_json = "{\"elements\":[{\"type\":\"node\",\"id\":310,\"lon\":1.0,\"lat\":2.0,\"tags\":{\"natural\":\"peak\"}},{\"type\":\"way\",\"id\":311,\"tags\":{\"natural\":\"peak\"},\"geometry\":[{\"lon\":1.0,\"lat\":2.0},{\"lon\":3.0,\"lat\":4.0}]}]}"
+    let pk = build_area_layer("peaks", parse_cache_elements(peaks_json)?, extra)
+    assert pk.content == "{\"type\":\"FeatureCollection\",\"name\":\"peaks\",\"features\":[{\"type\":\"Feature\",\"properties\":{\"natural\":\"peak\",\"osm_id\":310},\"geometry\":{\"type\":\"Point\",\"coordinates\":[1.0,2.0]}}]}"
+    let sites_json = "{\"elements\":[{\"type\":\"node\",\"id\":400,\"lon\":1.0,\"lat\":2.0,\"tags\":{\"historic\":\"archaeological_site\"}},{\"type\":\"way\",\"id\":401,\"tags\":{\"historic\":\"archaeological_site\"},\"geometry\":[{\"lon\":1.0,\"lat\":2.0},{\"lon\":3.0,\"lat\":4.0}]},{\"type\":\"way\",\"id\":402,\"tags\":{\"natural\":\"cave_entrance\"},\"geometry\":[{\"lon\":1.0,\"lat\":2.0},{\"lon\":2.0,\"lat\":4.0}]},{\"type\":\"way\",\"id\":403,\"tags\":{\"historic\":\"archaeological_site\"},\"center\":{\"lon\":7.0,\"lat\":8.0}},{\"type\":\"way\",\"id\":404,\"tags\":{\"historic\":\"archaeological_site\"}},{\"type\":\"way\",\"id\":405,\"tags\":{\"historic\":\"archaeological_site\",\"note\":\"fort sill\"},\"geometry\":[{\"lon\":1.0,\"lat\":2.0},{\"lon\":3.0,\"lat\":4.0}]},{\"type\":\"way\",\"id\":406,\"tags\":{\"natural\":\"cave_entrance\"},\"geometry\":[{\"lon\":9.0,\"lat\":10.0}]},{\"type\":\"node\",\"id\":407,\"lon\":1.0,\"lat\":2.0,\"tags\":{\"military\":\"yes\"}}]}"
+    let st = build_area_layer("sites", parse_cache_elements(sites_json)?, ["fort sill"])
+    assert st.name == "sites"
+    assert st.content == "{\"type\":\"FeatureCollection\",\"name\":\"sites\",\"features\":[{\"type\":\"Feature\",\"properties\":{\"historic\":\"archaeological_site\",\"osm_id\":400},\"geometry\":{\"type\":\"Point\",\"coordinates\":[1.0,2.0]}},{\"type\":\"Feature\",\"properties\":{\"historic\":\"archaeological_site\",\"osm_id\":401},\"geometry\":{\"type\":\"Point\",\"coordinates\":[2.0,3.0]}},{\"type\":\"Feature\",\"properties\":{\"natural\":\"cave_entrance\",\"osm_id\":402},\"geometry\":{\"type\":\"Point\",\"coordinates\":[1.5,3.0]}},{\"type\":\"Feature\",\"properties\":{\"natural\":\"cave_entrance\",\"osm_id\":406},\"geometry\":{\"type\":\"Point\",\"coordinates\":[9.0,10.0]}}]}"
+}
+
+test "vectorize_caches order and optional cache presence" {
+    let cfg = jval_parse("{\"prep\":{\"military_extra\":[]}}")?
+    let none: Vec<JVal> = Vec.new<JVal>()
+    let line_only = vectorize_caches([("lines", none.clone())], cfg)?
+    let names1: Vec<str> = []
+    for l in line_only { names1.push(l.name.clone()) }
+    assert names1 == ["roads_major", "roads_local", "trails", "streams", "railway"]
+    let caches: Vec<(str, Vec<JVal>)> = [
+        ("lines", none.clone()),
+        ("veg", none.clone()),
+        ("water", none.clone()),
+        ("buildings", none.clone()),
+        ("places", none.clone()),
+        ("peaks", none.clone()),
+        ("sites", none.clone()),
+    ]
+    let all = vectorize_caches(caches, cfg)?
+    let names2: Vec<str> = []
+    for l in all { names2.push(l.name.clone()) }
+    assert names2 == ["roads_major", "roads_local", "trails", "streams", "railway",
+        "forest", "water", "buildings", "places", "peaks", "sites"]
+}

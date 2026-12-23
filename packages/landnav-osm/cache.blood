@@ -1,0 +1,899 @@
+/// OSM cache planning, XML merge, Overpass/core-API queries and `os_*.json` element builders.
+namespace landnav_osm
+
+/// OpenStreetMap core API map endpoint prefix.
+pub const OSM_API: str = "https://api.openstreetmap.org/api/0.6/map?bbox="
+
+/// Overpass endpoints in canonical fallback order.
+pub const OVERPASS_ENDPOINTS: [str; 3] = [
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+]
+
+/// Default vegetation tag specs (used when config has no `prep.veg_tags`).
+pub const DEFAULT_VEG_TAGS: [str; 5] = [
+    "landuse=forest",
+    "natural=wood",
+    "landuse=grass",
+    "landuse=meadow",
+    "leisure=park",
+]
+
+/// Maximum recursive tile-split depth for oversized OSM API tiles.
+pub const MAX_SPLIT_DEPTH: u64 = 5u64
+
+/// A longitude/latitude tile rectangle.
+@derive(Copy, Eq, Show)
+pub struct Tile {
+    pub w: f64
+    pub s: f64
+    pub e: f64
+    pub n: f64
+}
+
+/// Six-decimal tile key `w_s_e_n` used in `osm_api_<key>.xml` cache names.
+pub fn tile_key(t: Tile) -> str {
+    let out: str = ""
+    out.push(fixed6(t.w))
+    out.push("_")
+    out.push(fixed6(t.s))
+    out.push("_")
+    out.push(fixed6(t.e))
+    out.push("_")
+    out.push(fixed6(t.n))
+    out
+}
+
+/// Cache filename for one tile: `osm_api_<key>.xml`.
+pub fn tile_filename(t: Tile) -> str {
+    let out: str = "osm_api_"
+    out.push(tile_key(t))
+    out.push(".xml")
+    out
+}
+
+/// Core OSM API URL for a tile (coordinates formatted with `py_float_str` and quoted with
+/// safe `, -.`).
+pub fn tile_api_url(t: Tile) -> str {
+    let coords: str = ""
+    coords.push(py_float_str(t.w))
+    coords.push(",")
+    coords.push(py_float_str(t.s))
+    coords.push(",")
+    coords.push(py_float_str(t.e))
+    coords.push(",")
+    coords.push(py_float_str(t.n))
+    let out: str = OSM_API.clone()
+    out.push(quote_with_safe(coords, ",-."))
+    out
+}
+
+/// The 5x5 tiling of a bbox in canonical order (i west-to-east outer, j south-to-north inner).
+pub fn five_by_five_tiles(w: f64, s: f64, e: f64, n: f64) -> Vec<Tile> {
+    let out: Vec<Tile> = Vec.with_capacity(25u64)
+    let nx: f64 = 5.0
+    let ny: f64 = 5.0
+    let i: u64 = 0u64
+    while i < 5u64 {
+        let tw: f64 = w + (e - w) * i.to_f64() / nx
+        let te: f64 = w + (e - w) * (i + 1u64).to_f64() / nx
+        let j: u64 = 0u64
+        while j < 5u64 {
+            let ts: f64 = s + (n - s) * j.to_f64() / ny
+            let tn: f64 = s + (n - s) * (j + 1u64).to_f64() / ny
+            out.push(Tile { w: tw, s: ts, e: te, n: tn })
+            j += 1u64
+        }
+        i += 1u64
+    }
+    out
+}
+
+/// Split one oversized tile into its four children in canonical depth-first order:
+/// SW, SE, NW, NE.
+pub fn split_tile(t: Tile) -> Vec<Tile> {
+    let wm: f64 = (t.w + t.e) / 2.0
+    let sm: f64 = (t.s + t.n) / 2.0
+    let out: Vec<Tile> = Vec.with_capacity(4u64)
+    out.push(Tile { w: t.w, s: t.s, e: wm, n: sm })
+    out.push(Tile { w: wm, s: t.s, e: t.e, n: sm })
+    out.push(Tile { w: t.w, s: sm, e: wm, n: t.n })
+    out.push(Tile { w: wm, s: sm, e: t.e, n: t.n })
+    out
+}
+
+// ------------------------------------------------------------------ URL encoding + SHA-1
+
+priv fn is_unreserved(b: u8) -> bool {
+    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8)
+        || b == 95u8 || b == 46u8 || b == 45u8 || b == 126u8
+}
+
+priv fn push_percent(mut out: str, b: u8) {
+    out.push_byte(37u8)
+    let hi: u8 = b >> 4u8
+    let lo: u8 = b & 15u8
+    out.push_byte((if hi < 10u8 { 48u8 + hi } else { 55u8 + hi }) & 127u8)
+    out.push_byte((if lo < 10u8 { 48u8 + lo } else { 55u8 + lo }) & 127u8)
+}
+
+/// `urllib.parse.quote_plus` (default safe chars).
+pub fn urlencode_plus(s: str) -> str {
+    let bs: [u8] = s
+    let out: str = ""
+    let i: u64 = 0u64
+    while i < bs.len() {
+        let b: u8 = bs[i]
+        if is_unreserved(b) {
+            out.push_byte(b & 127u8)
+        } else if b == 32u8 {
+            out.push_byte(43u8)
+        } else {
+            push_percent(mut out, b)
+        }
+        i += 1u64
+    }
+    out
+}
+
+/// `urllib.parse.quote(s, safe=safe)`.
+pub fn quote_with_safe(s: str, safe: str) -> str {
+    let bs: [u8] = s
+    let sf: [u8] = safe
+    let out: str = ""
+    let i: u64 = 0u64
+    while i < bs.len() {
+        let b: u8 = bs[i]
+        let safe_byte: bool = false
+        let k: u64 = 0u64
+        while k < sf.len() {
+            if sf[k] == b { safe_byte = true; break }
+            k += 1u64
+        }
+        if is_unreserved(b) || safe_byte {
+            out.push_byte(b & 127u8)
+        } else {
+            push_percent(mut out, b)
+        }
+        i += 1u64
+    }
+    out
+}
+
+/// Lowercase SHA-1 hex digest of bytes.
+pub fn sha1_hex(data: [u8]) -> str {
+    let digest: [u8; 20] = std.crypto.sha1(data)
+    let out: str = ""
+    let i: u64 = 0u64
+    while i < 20u64 {
+        let b: u8 = digest[i]
+        let hi: u8 = b >> 4u8
+        let lo: u8 = b & 15u8
+        out.push_byte((if hi < 10u8 { 48u8 + hi } else { 87u8 + hi }) & 127u8)
+        out.push_byte((if lo < 10u8 { 48u8 + lo } else { 87u8 + lo }) & 127u8)
+        i += 1u64
+    }
+    out
+}
+
+// ------------------------------------------------------------------ configuration helpers
+
+/// Extract `prep.bbox` as `(w, s, e, n)`.
+pub fn config_bbox(cfg: JVal) -> (f64, f64, f64, f64) fails { OsmError } {
+    let p = match jget(cfg, "prep") {
+        .Some(v) => v,
+        .None => fail OsmError.MissingConfigPrep,
+    }
+    let bb = match jget(p, "bbox") {
+        .Some(JVal.Arr(items)) => items,
+        _ => fail OsmError.MissingBbox,
+    }
+    if bb.len() != 4u64 { fail OsmError.MissingBbox }
+    let vals: [f64; 4] = [0.0; 4]
+    let i: u64 = 0u64
+    while i < 4u64 {
+        vals[i] = match jnum_f64(bb[i].clone()) {
+            .Some(x) => x,
+            .None => fail OsmError.MissingBbox,
+        }
+        i += 1u64
+    }
+    (vals[0], vals[1], vals[2], vals[3])
+}
+
+/// Config `prep.military_extra` values converted like Rust (`as_str` else `py_str`).
+pub fn config_military_extra(cfg: JVal) -> Vec<str> fails { OsmError } {
+    let p = match jget(cfg, "prep") {
+        .Some(v) => v,
+        .None => fail OsmError.MissingConfigPrep,
+    }
+    let out: Vec<str> = []
+    match jget(p, "military_extra") {
+        .Some(JVal.Arr(items)) => {
+            for item in items {
+                match item {
+                    .Str(s) => out.push(s.clone()),
+                    .Null | .Bool(_) | .Int(_) | .Uint(_) | .Float(_) | .Arr(_) | .Obj(_) => out.push(jpy_str(item)),
+                }
+            }
+        },
+        _ => {},
+    }
+    out
+}
+
+// ------------------------------------------------------------------ Overpass planning
+
+/// A named group of Overpass statements for one `os_<name>.json` cache.
+pub struct GroupSpec {
+    pub name: str
+    pub groups: Vec<str>
+}
+
+/// One Overpass query part (after `split_queries` grouping) and its cache key.
+pub struct OverpassPart {
+    pub index: u64
+    pub group: str
+    pub query: str
+    pub hash10: str
+    pub filename: str
+    pub cached: bool
+}
+
+/// Overpass plan for one layer cache.
+pub struct OverpassLayerPlan {
+    pub name: str
+    pub cached: bool
+    pub parts: Vec<OverpassPart>
+}
+
+/// Complete Overpass cache plan for a config bbox.
+pub struct OverpassPlan {
+    pub bbox: str
+    pub layers: Vec<OverpassLayerPlan>
+}
+
+/// Human-readable bbox string for Overpass `(...)`: `s,w,n,e` (Rust `Display` floats).
+pub fn overpass_bbox(w: f64, s: f64, e: f64, n: f64) -> str {
+    let out: str = ""
+    out.push(rust_f64_str(s))
+    out.push(",")
+    out.push(rust_f64_str(w))
+    out.push(",")
+    out.push(rust_f64_str(n))
+    out.push(",")
+    out.push(rust_f64_str(e))
+    out
+}
+
+priv fn split_spec(spec: str) -> (str, str) {
+    try {
+        let pair = std.text.split_once(spec, "=")?
+        (pair.before.clone(), pair.after.clone())
+    } catch {
+        NotFound { .. } => (spec.clone(), ""),
+    }
+}
+
+priv fn way_stmt(spec: str, bbox: str) -> str {
+    let (k, v) = split_spec(spec)
+    let out: str = "way[\""
+    out.push(k)
+    out.push("\"")
+    if v.len() != 0u64 {
+        out.push("=\"")
+        out.push(v)
+        out.push("\"")
+    }
+    out.push("](")
+    out.push(bbox)
+    out.push(")")
+    out
+}
+
+priv fn node_stmt(spec: str, bbox: str) -> str {
+    let (k, v) = split_spec(spec)
+    let out: str = "node[\""
+    out.push(k)
+    out.push("\"")
+    if v.len() != 0u64 {
+        out.push("=\"")
+        out.push(v)
+        out.push("\"")
+    }
+    out.push("](")
+    out.push(bbox)
+    out.push(")")
+    out
+}
+
+priv fn group_parts(move parts: Vec<str>, split: bool) -> Vec<str> {
+    if split {
+        return parts
+    }
+    let joined: str = ""
+    let i: u64 = 0u64
+    while i < parts.len() {
+        if i > 0u64 { joined.push(";") }
+        joined.push(parts[i].clone())
+        i += 1u64
+    }
+    let out: Vec<str> = Vec.with_capacity(1u64)
+    out.push(joined)
+    out
+}
+
+/// Overpass statement groups in official order: lines, water, veg, buildings, places, peaks and
+/// optional sites.
+pub fn osm_groups(cfg: JVal, bbox: str) -> Vec<GroupSpec> fails { OsmError } {
+    let p = match jget(cfg, "prep") {
+        .Some(v) => v,
+        .None => fail OsmError.MissingConfigPrep,
+    }
+    let split: bool = match jget(p, "split_queries") {
+        .Some(v) => jtruthy(v),
+        .None => false,
+    }
+    let lines: Vec<str> = Vec.with_capacity(3u64)
+    lines.push(way_stmt("highway", bbox))
+    lines.push(way_stmt("waterway", bbox))
+    let railway: bool = match jget(p, "railway") {
+        .Some(v) => jtruthy(v),
+        .None => true,
+    }
+    if railway { lines.push(way_stmt("railway", bbox)) }
+    let out: Vec<GroupSpec> = []
+    out.push(GroupSpec { name: "lines", groups: group_parts(lines, split) })
+    let water_parts: Vec<str> = Vec.with_capacity(1u64)
+    water_parts.push(way_stmt("natural=water", bbox))
+    out.push(GroupSpec { name: "water", groups: water_parts })
+    let veg_tags: Vec<str> = []
+    match jget(p, "veg_tags") {
+        .None => for t in DEFAULT_VEG_TAGS { veg_tags.push(t.clone()) },
+        .Some(JVal.Null) => for t in DEFAULT_VEG_TAGS { veg_tags.push(t.clone()) },
+        .Some(JVal.Arr(items)) => {
+            for item in items {
+                match item {
+                    .Str(s) => veg_tags.push(s.clone()),
+                    .Null | .Bool(_) | .Int(_) | .Uint(_) | .Float(_) | .Arr(_) | .Obj(_) => veg_tags.push(jpy_str(item)),
+                }
+            }
+        },
+        .Some(v) => veg_tags.push(jpy_str(v)),
+    }
+    let veg_parts: Vec<str> = Vec.with_capacity(veg_tags.len())
+    for t in veg_tags { veg_parts.push(way_stmt(t, bbox)) }
+    out.push(GroupSpec { name: "veg", groups: group_parts(veg_parts, split) })
+    let bld_parts: Vec<str> = Vec.with_capacity(1u64)
+    bld_parts.push(way_stmt("building", bbox))
+    out.push(GroupSpec { name: "buildings", groups: bld_parts })
+    let place_parts: Vec<str> = Vec.with_capacity(1u64)
+    place_parts.push(node_stmt("place", bbox))
+    out.push(GroupSpec { name: "places", groups: place_parts })
+    let peak_parts: Vec<str> = Vec.with_capacity(1u64)
+    peak_parts.push(node_stmt("natural=peak", bbox))
+    out.push(GroupSpec { name: "peaks", groups: peak_parts })
+    let sites: bool = match jget(p, "sites") {
+        .Some(v) => jtruthy(v),
+        .None => false,
+    }
+    if sites {
+        let site_parts: Vec<str> = Vec.with_capacity(3u64)
+        site_parts.push(way_stmt("historic=archaeological_site", bbox))
+        site_parts.push(node_stmt("historic=archaeological_site", bbox))
+        site_parts.push(node_stmt("natural=cave_entrance", bbox))
+        out.push(GroupSpec { name: "sites", groups: site_parts })
+    }
+    out
+}
+
+/// Full Overpass query text for one part (`out center geom;` for sites, else `out geom;`).
+pub fn overpass_query(name: str, group: str) -> str {
+    let out_mode: str = if name == "sites" { "out center geom;" } else { "out geom;" }
+    let q: str = "[out:json][timeout:240];("
+    q.push(group)
+    q.push(");")
+    q.push(out_mode)
+    q
+}
+
+/// Overpass part cache filename `os_<name>_<i>_<sha1-10>.json`.
+pub fn overpass_part_filename(name: str, index: u64, query: str) -> (str, str) {
+    let qb: [u8] = query
+    let hash = sha1_hex(qb)
+    let tag: str = hash[0u64..10u64].clone()
+    let file: str = "os_"
+    file.push(name)
+    file.push("_")
+    file.push_u64(index)
+    file.push("_")
+    file.push(tag)
+    file.push(".json")
+    (tag, file)
+}
+
+/// Complete Overpass plan without network: `valid_files` lists filenames (basenames) known to
+/// hold `{"elements": [...]}`.
+pub fn plan_overpass(cfg: JVal, valid_files: Vec<str>) -> OverpassPlan fails { OsmError } {
+    let (w, s, e, n) = config_bbox(cfg)?
+    let bbox: str = overpass_bbox(w, s, e, n)
+    let groups = osm_groups(cfg, bbox)?
+    let layers: Vec<OverpassLayerPlan> = []
+    for spec in move groups {
+        let lname: str = spec.name.clone()
+        let cache_name: str = "os_"
+        cache_name.push(lname)
+        cache_name.push(".json")
+        let cached: bool = file_in(cache_name, valid_files)
+        let parts: Vec<OverpassPart> = []
+        let i: u64 = 0u64
+        while i < spec.groups.len() {
+            let group: str = spec.groups[i].clone()
+            let query: str = overpass_query(lname, group)
+            let (tag, file) = overpass_part_filename(lname, i, query)
+            parts.push(OverpassPart {
+                index: i,
+                group,
+                query,
+                hash10: tag,
+                filename: file.clone(),
+                cached: file_in(file, valid_files),
+            })
+            i += 1u64
+        }
+        layers.push(OverpassLayerPlan { name: lname, cached, parts })
+    }
+    OverpassPlan { bbox, layers }
+}
+
+/// Fetch mode string (`prep.osm`); missing/null becomes `""`.
+pub fn config_osm_mode(cfg: JVal) -> str {
+    let prep = jget(cfg, "prep")
+    match prep {
+        .Some(p) => match jget(p, "osm") {
+            .Some(JVal.Str(s)) => s,
+            _ => "",
+        },
+        .None => "",
+    }
+}
+
+priv fn file_in(name: str, files: Vec<str>) -> bool {
+    let i: u64 = 0u64
+    while i < files.len() {
+        if files[i] == name { return true }
+        i += 1u64
+    }
+    false
+}
+
+/// All seven standard `os_*.json` cache basenames.
+pub fn standard_cache_names() -> Vec<str> {
+    let out: Vec<str> = ["os_lines.json", "os_water.json", "os_veg.json", "os_buildings.json",
+        "os_places.json", "os_peaks.json", "os_sites.json"]
+    out
+}
+
+/// True when every standard `os_*.json` name appears in `valid_files`.
+pub fn all_caches_present(valid_files: Vec<str>) -> bool {
+    for name in standard_cache_names() {
+        if !file_in(name, valid_files) { return false }
+    }
+    true
+}
+
+/// Fetch plan for the config's mode: overpass layers, 5x5 core API tiles, fallback flag.
+pub struct FetchPlan {
+    pub mode: str
+    pub all_caches_present: bool
+    pub overpass: Vec<OverpassLayerPlan>
+    pub core_api_tiles: Vec<Tile>
+    pub fallback_core_api: bool
+}
+
+/// Pure fetch/cache plan; host owns HTTP, disk and sleeps.
+pub fn plan_fetch(cfg: JVal, valid_files: Vec<str>) -> FetchPlan fails { OsmError } {
+    let mode: str = config_osm_mode(cfg)
+    let present: bool = all_caches_present(valid_files)
+    let (w, s, e, n) = config_bbox(cfg)?
+    if mode == "core_api" {
+        let tiles: Vec<Tile> = if present { Vec.new<Tile>() } else { five_by_five_tiles(w, s, e, n) }
+        return FetchPlan {
+            mode,
+            all_caches_present: present,
+            overpass: Vec.new<OverpassLayerPlan>(),
+            core_api_tiles: tiles,
+            fallback_core_api: false,
+        }
+    }
+    let op: OverpassPlan = plan_overpass(cfg, valid_files)?
+    let fallback: bool = mode == "overpass+core_api"
+    let tiles: Vec<Tile> = if fallback && !present { five_by_five_tiles(w, s, e, n) } else { Vec.new<Tile>() }
+    FetchPlan {
+        mode,
+        all_caches_present: present,
+        overpass: op.layers,
+        core_api_tiles: tiles,
+        fallback_core_api: fallback,
+    }
+}
+
+// ------------------------------------------------------------------ core API collect plan
+
+/// How the host solves one core API tile before parsing.
+@derive(Eq, Show)
+pub enum CoreOp {
+    UseCache { tile: Tile, key: str, filename: str }
+    Fetch { tile: Tile, key: str, filename: str, url: str }
+    Split { tile: Tile, key: str }
+}
+
+/// Result of a pure `collect` walk over mocked cache/oversize states.
+pub struct CorePlan {
+    pub ops: Vec<CoreOp>
+    pub error_tile: Option<Tile>
+}
+
+pub struct CorePlanState {
+    pub ops: Vec<CoreOp>
+    pub error_tile: Option<Tile>
+}
+
+priv fn plan_core_rec(
+    t: Tile,
+    depth: u64,
+    cached_keys: Vec<str>,
+    oversized_keys: Vec<str>,
+    mut state: CorePlanState,
+) {
+    if state.error_tile is .Some(_) { return }
+    let key: str = tile_key(t)
+    if file_in(key, cached_keys) {
+        state.ops.push(CoreOp.UseCache { tile: t, key: key.clone(), filename: tile_filename(t) })
+        return
+    }
+    if file_in(key, oversized_keys) {
+        if depth > MAX_SPLIT_DEPTH {
+            state.error_tile = .Some(t)
+            return
+        }
+        state.ops.push(CoreOp.Split { tile: t, key })
+        for child in split_tile(t) {
+            plan_core_rec(child, depth + 1u64, cached_keys, oversized_keys, mut state)
+            if state.error_tile is .Some(_) { return }
+        }
+        return
+    }
+    state.ops.push(CoreOp.Fetch {
+        tile: t,
+        key: key.clone(),
+        filename: tile_filename(t),
+        url: tile_api_url(t),
+    })
+}
+
+/// Plan the core API `collect` walk for one starting tile. A tile whose key is in
+/// `oversized_keys` splits into four children (erroring past depth 5); a tile in `cached_keys`
+/// is read from XML cache; any other tile is fetched. Mock-able pure planning.
+pub fn plan_core_collect(start: Tile, cached_keys: Vec<str>, oversized_keys: Vec<str>) -> CorePlan {
+    let state = CorePlanState { ops: Vec.new<CoreOp>(), error_tile: .None }
+    plan_core_rec(start, 0u64, cached_keys, oversized_keys, mut state)
+    CorePlan { ops: state.ops, error_tile: state.error_tile }
+}
+
+// ------------------------------------------------------------------ XML merge + cache build
+
+/// Accumulator merging parsed XML tiles by `(type,id)` in official order.
+pub struct OsmAccumulator {
+    pub nodes: std.OrderedMap<i64, XmlNodeData>
+    pub ways: std.OrderedMap<i64, XmlWayData>
+}
+
+/// New empty accumulator.
+pub fn OsmAccumulator.new() -> OsmAccumulator {
+    OsmAccumulator {
+        nodes: std.OrderedMap.new<i64, XmlNodeData>(),
+        ways: std.OrderedMap.new<i64, XmlWayData>(),
+    }
+}
+
+/// Merge one parsed XML document into the accumulator (updates existing ids in place, keeps
+/// first-insertion order).
+pub fn OsmAccumulator.merge(mut a: OsmAccumulator, move parsed: ParsedXml) {
+    for item in move parsed.nodes {
+        a.nodes.insert(item.0, move item.1)
+    }
+    for item in move parsed.ways {
+        a.ways.insert(item.0, move item.1)
+    }
+}
+
+/// Merge parsed XML docs in order.
+pub fn merge_parsed_documents(move parsed: Vec<ParsedXml>) -> ParsedXml {
+    let acc = OsmAccumulator.new()
+    for doc in move parsed {
+        acc.merge(move doc)
+    }
+    ParsedXml { nodes: acc.nodes.into_entries(), ways: acc.ways.into_entries() }
+}
+
+/// Parse and merge XML documents in order.
+pub fn merge_xml_documents(docs: Vec<str>) -> ParsedXml fails { OsmError } {
+    let acc = OsmAccumulator.new()
+    for doc in docs {
+        let parsed = parse_osm_xml(doc)?
+        acc.merge(move parsed)
+    }
+    ParsedXml { nodes: acc.nodes.into_entries(), ways: acc.ways.into_entries() }
+}
+
+priv fn xml_tag_has(tags: Vec<JField>, key: str) -> bool {
+    for f in tags {
+        if f.key == key { return true }
+    }
+    false
+}
+
+priv fn xml_tag_str(tags: Vec<JField>, key: str) -> Option<str> {
+    for f in tags {
+        if f.key == key {
+            return match f.val {
+                .Str(s) => .Some(s.clone()),
+                _ => .None,
+            }
+        }
+    }
+    .None
+}
+
+priv fn xml_tag_is(tags: Vec<JField>, key: str, want: str) -> bool {
+    match xml_tag_str(tags, key) {
+        .Some(s) => s == want,
+        .None => false,
+    }
+}
+
+priv fn tags_jval(tags: Vec<JField>) -> JVal {
+    JVal.Obj(tags.clone())
+}
+
+fn node_element(id: i64, lon: f64, lat: f64, tags: Vec<JField>) -> JVal {
+    let fields: Vec<JField> = Vec.with_capacity(5u64)
+    fields.push(JField { key: "type", val: JVal.Str("node") })
+    fields.push(JField { key: "id", val: JVal.Int(id) })
+    fields.push(JField { key: "lon", val: jnum(lon) })
+    fields.push(JField { key: "lat", val: jnum(lat) })
+    fields.push(JField { key: "tags", val: tags_jval(tags) })
+    JVal.Obj(fields)
+}
+
+priv fn way_element(
+    id: i64,
+    refs: Vec<i64>,
+    tags: Vec<JField>,
+    lookup: std.Map<i64, (f64, f64)>,
+) -> Option<JVal> {
+    let geom: Vec<JVal> = Vec.with_capacity(refs.len())
+    for r in refs {
+        match lookup.lookup(r) {
+            .Some((lon, lat)) => {
+                let q: Vec<JField> = Vec.with_capacity(2u64)
+                q.push(JField { key: "lon", val: jnum(lon) })
+                q.push(JField { key: "lat", val: jnum(lat) })
+                geom.push(JVal.Obj(q))
+            },
+            .None => {},
+        }
+    }
+    if geom.len() == 0u64 { return .None }
+    let fields: Vec<JField> = Vec.with_capacity(4u64)
+    fields.push(JField { key: "type", val: JVal.Str("way") })
+    fields.push(JField { key: "id", val: JVal.Int(id) })
+    fields.push(JField { key: "tags", val: tags_jval(tags) })
+    fields.push(JField { key: "geometry", val: JVal.Arr(geom) })
+    .Some(JVal.Obj(fields))
+}
+
+/// Elements filtered into the seven standard `os_*.json` caches.
+pub struct CacheSets {
+    pub lines: Vec<JVal>
+    pub water: Vec<JVal>
+    pub veg: Vec<JVal>
+    pub buildings: Vec<JVal>
+    pub places: Vec<JVal>
+    pub peaks: Vec<JVal>
+    pub sites: Vec<JVal>
+}
+
+/// Filter merged XML elements into the seven cache element lists (core API path semantics).
+pub fn filter_caches(merged: ParsedXml) -> CacheSets {
+    let lookup = std.Map.new<i64, (f64, f64)>()
+    for item in merged.nodes {
+        lookup.insert(item.0, (item.1.lon, item.1.lat))
+    }
+    let sets = CacheSets {
+        lines: Vec.new<JVal>(),
+        water: Vec.new<JVal>(),
+        veg: Vec.new<JVal>(),
+        buildings: Vec.new<JVal>(),
+        places: Vec.new<JVal>(),
+        peaks: Vec.new<JVal>(),
+        sites: Vec.new<JVal>(),
+    }
+    for item in merged.ways {
+        let wid: i64 = item.0
+        let wd = item.1
+        let el = match way_element(wid, wd.refs, wd.tags, lookup) {
+            .Some(v) => v,
+            .None => continue,
+        }
+        let tags = wd.tags.clone()
+        if xml_tag_has(tags, "highway") || xml_tag_has(tags, "waterway") || xml_tag_has(tags, "railway") {
+            sets.lines.push(el.clone())
+        }
+        if xml_tag_is(tags, "natural", "water") {
+            sets.water.push(el.clone())
+        }
+        if xml_tag_is(tags, "landuse", "forest") || xml_tag_is(tags, "landuse", "grass")
+            || xml_tag_is(tags, "landuse", "meadow") || xml_tag_is(tags, "natural", "wood")
+            || xml_tag_is(tags, "leisure", "park") {
+            sets.veg.push(el.clone())
+        }
+        if xml_tag_has(tags, "building") {
+            sets.buildings.push(el.clone())
+        }
+        if xml_tag_is(tags, "historic", "archaeological_site") || xml_tag_is(tags, "natural", "cave_entrance") {
+            sets.sites.push(el.clone())
+        }
+    }
+    for item in merged.nodes {
+        let nid: i64 = item.0
+        let nd = item.1
+        let tags = nd.tags.clone()
+        let site: bool = xml_tag_is(tags, "historic", "archaeological_site")
+            || xml_tag_is(tags, "natural", "cave_entrance")
+        if xml_tag_has(tags, "place") {
+            sets.places.push(node_element(nid, nd.lon, nd.lat, tags))
+        }
+        if xml_tag_is(tags, "natural", "peak") {
+            sets.peaks.push(node_element(nid, nd.lon, nd.lat, tags))
+        }
+        if site {
+            sets.sites.push(node_element(nid, nd.lon, nd.lat, tags))
+        }
+    }
+    sets
+}
+
+/// One serialized `os_<name>.json` cache.
+pub struct CacheFile {
+    pub name: str
+    pub json: str
+    pub elements: u64
+}
+
+priv fn cache_file(name: str, elements: Vec<JVal>) -> CacheFile {
+    let root: Vec<JField> = Vec.with_capacity(1u64)
+    root.push(JField { key: "elements", val: JVal.Arr(elements.clone()) })
+    CacheFile { name: name.clone(), json: py_dumps(JVal.Obj(root), true), elements: elements.len() }
+}
+
+/// Build all seven `os_*.json` texts (`py_json_dumps(root, true)`, spaces + ensure_ascii).
+pub fn build_cache_files(merged: ParsedXml) -> Vec<CacheFile> {
+    let sets = filter_caches(merged)
+    let out: Vec<CacheFile> = Vec.with_capacity(7u64)
+    out.push(cache_file("lines", sets.lines))
+    out.push(cache_file("water", sets.water))
+    out.push(cache_file("veg", sets.veg))
+    out.push(cache_file("buildings", sets.buildings))
+    out.push(cache_file("places", sets.places))
+    out.push(cache_file("peaks", sets.peaks))
+    out.push(cache_file("sites", sets.sites))
+    out
+}
+
+// ------------------------------------------------------------------ cache parsing + Overpass merge
+
+/// `cache_ok`: parsed JSON is an object whose `elements` member is an array.
+pub fn cache_ok_value(v: JVal) -> bool {
+    match jget(v, "elements") {
+        .Some(JVal.Arr(_)) => true,
+        _ => false,
+    }
+}
+
+/// `cache_ok` on JSON text; malformed JSON is not a valid cache.
+pub fn cache_ok_text(text: str) -> bool {
+    try {
+        let v = jval_parse(text)?
+        cache_ok_value(v)
+    } catch {
+        OsmError.InvalidJson
+        | OsmError.InvalidXml
+        | OsmError.MissingConfigPrep
+        | OsmError.MissingBbox
+        | OsmError.MissingElementType
+        | OsmError.MissingElementId
+        | OsmError.NodeMissingId
+        | OsmError.NodeMissingLon
+        | OsmError.NodeMissingLat
+        | OsmError.InvalidNodeId
+        | OsmError.InvalidNodeLon
+        | OsmError.InvalidNodeLat
+        | OsmError.WayMissingId
+        | OsmError.InvalidWayId
+        | OsmError.OverpassFailed => false,
+    }
+}
+
+/// Parse an `os_*.json` cache and return its `elements` array (`[]` when missing/non-array).
+pub fn parse_cache_elements(text: str) -> Vec<JVal> fails { OsmError } {
+    let v = jval_parse(text)?
+    match jget(v, "elements") {
+        .Some(JVal.Arr(items)) => items,
+        _ => Vec.new<JVal>(),
+    }
+}
+
+/// Seen-key string for Overpass `(type,id)` dedupe.
+priv fn overpass_id_key(id: JVal) -> str {
+    match id {
+        .Int(x) => {
+            let s: str = ""
+            s.push_i64(x)
+            s
+        },
+        .Uint(x) => {
+            let s: str = ""
+            s.push_u64(x)
+            s
+        },
+        .Float(x) => py_float_str(x),
+        other => py_dumps(other, false),
+    }
+}
+
+/// Merge Overpass reply element arrays in group order, deduping by `(type,id)` and preserving
+/// first occurrence order.
+pub fn dedupe_overpass_replies(replies: Vec<JVal>) -> Vec<JVal> fails { OsmError } {
+    let elements: Vec<JVal> = []
+    let seen: std.Set<str> = std.Set.new<str>()
+    for reply in replies {
+        let els = match jget(reply, "elements") {
+            .Some(JVal.Arr(items)) => items,
+            _ => fail OsmError.OverpassFailed,
+        }
+        for el in els {
+            let typ: str = match jget(el, "type") {
+                .Some(JVal.Str(s)) => s,
+                _ => fail OsmError.MissingElementType,
+            }
+            let id = match jget(el, "id") {
+                .Some(v) => v,
+                .None => fail OsmError.MissingElementId,
+            }
+            let idkey: str = overpass_id_key(id)
+            let key: str = typ.clone()
+            key.push("\u{0}")
+            key.push(idkey)
+            if !seen.contains(key.clone()) {
+                let _ = seen.insert(key)
+                elements.push(el.clone())
+            }
+        }
+    }
+    elements
+}
+
+/// Serialize an Overpass part response as stored in `os_<name>_<i>_<hash>.json`.
+pub fn overpass_part_json(reply: JVal) -> str {
+    py_dumps(reply, true)
+}
+
+/// Serialize a merged Overpass cache root `{"elements": [...]}` (`os_<name>.json`).
+pub fn overpass_cache_json(elements: Vec<JVal>) -> str {
+    let root: Vec<JField> = Vec.with_capacity(1u64)
+    root.push(JField { key: "elements", val: JVal.Arr(elements.clone()) })
+    py_dumps(JVal.Obj(root), true)
+}

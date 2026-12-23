@@ -1,0 +1,43 @@
+/// Shared error type for `landnav-osm`.
+namespace landnav_osm
+
+/// Why an OSM parse, cache plan or vectorization request was refused.
+@derive(Copy, Eq, Show)
+pub enum OsmError {
+    InvalidJson
+    InvalidXml
+    MissingConfigPrep
+    MissingBbox
+    MissingElementType
+    MissingElementId
+    NodeMissingId
+    NodeMissingLon
+    NodeMissingLat
+    InvalidNodeId
+    InvalidNodeLon
+    InvalidNodeLat
+    WayMissingId
+    InvalidWayId
+    OverpassFailed
+}
+
+/// Human-readable explanation for an [[OsmError]].
+pub fn OsmError.message(e: OsmError) -> str {
+    match e {
+        OsmError.InvalidJson => "invalid JSON",
+        OsmError.InvalidXml => "invalid OSM XML",
+        OsmError.MissingConfigPrep => "config missing prep",
+        OsmError.MissingBbox => "prep.bbox missing",
+        OsmError.MissingElementType => "element missing type",
+        OsmError.MissingElementId => "element missing id",
+        OsmError.NodeMissingId => "node missing id",
+        OsmError.NodeMissingLon => "node missing lon",
+        OsmError.NodeMissingLat => "node missing lat",
+        OsmError.InvalidNodeId => "invalid node id",
+        OsmError.InvalidNodeLon => "invalid node lon",
+        OsmError.InvalidNodeLat => "invalid node lat",
+        OsmError.WayMissingId => "way missing id",
+        OsmError.InvalidWayId => "invalid way id",
+        OsmError.OverpassFailed => "Overpass failed",
+    }
+}

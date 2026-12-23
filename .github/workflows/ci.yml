@@ -61,6 +61,7 @@ jobs:
           blood lint landnav-viewshed
           blood lint landnav-build
           blood lint landnav-vector
+          blood lint landnav-osm
           blood lint landnav_kit
           blood lint landnav-kit-wasm
 
