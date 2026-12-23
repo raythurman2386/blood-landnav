@@ -116,13 +116,17 @@ caches are preserved.
 ```text
 landnav-kit hydro --in <projected-dem.tif> --out-dir <dir> \
   [--crs EPSG:32616] [--center-e E] [--center-n N] \
-  [--stream-threshold-km2 0.2] [--min-basin-km2 1.0] [--resolution-m M]
+  [--stream-threshold-km2 0.2] [--min-basin-km2 1.0] [--resolution-m M] \
+  [--intermediates]
 ```
 
 Aliases `-i`/`--in`, `-o`/`--out-dir`. Requires `--in` and `--out-dir`. `--crs` required if
 the raster has no EPSG code; must be `EPSG:<code>` form. Thresholds/resolution must be
 positive. Input must already be a projected north-up DEM; `--resolution-m` must match its
-pixel size. Writes the six outputs listed in [`TERRAIN.md`](TERRAIN.md#hydrology-landnav-hydro).
+pixel size. Writes the six outputs listed in [`TERRAIN.md`](TERRAIN.md#hydrology-landnav-hydro);
+`--intermediates` adds `hydro_filled.tif`, `hydro_fdir.tif`, `hydro_stream_order.tif` and
+`hydro_basin_label.tif`. `prep.hydro.buffer_km` (config-driven `prep` only) warps a margin
+around the map frame, computes there, then crops outputs to the frame.
 
 ## `prepare-terrain`, `prepare-viewshed`, `prepare-science`
 
@@ -268,8 +272,10 @@ for `units == "feet"`); contours (intermediate + index GeoPackages using layer f
 `Intermediate Contours`/`Index Contours`); OSM (cached XML/Overpass replay + GeoJSON layers);
 census (copies cached `census_housing.geojson` only when `prep.census_grid` is enabled);
 hydro (`hydro_flow_accum.tif`, `hydro_twi.tif`, `hydro_hand.tif`, configured streams/basins
-GeoJSON, `hydro_stats.json`); terrain/viewshed/science outputs as in the
-`prepare-*` sections. See [`PREP.md`](PREP.md) for details and limits.
+GeoJSON, `hydro_stats.json`; optional `prep.hydro.intermediates` adds
+`hydro_filled.tif`, `hydro_fdir.tif`, `hydro_stream_order.tif`, `hydro_basin_label.tif`);
+terrain/viewshed/science outputs as in the `prepare-*` sections. See [`PREP.md`](PREP.md) for
+details and limits.
 
 ## `verify` / `summarize` / `portabilize` / `verify-pipeline` / `fixture`
 

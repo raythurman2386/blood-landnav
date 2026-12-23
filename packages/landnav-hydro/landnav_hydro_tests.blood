@@ -68,17 +68,19 @@ test "options parse boolean, object, defaults and validation errors" {
             assert o.stream_threshold_km2 == DEFAULT_STREAM_THRESHOLD_KM2
             assert o.min_basin_km2 == DEFAULT_MIN_BASIN_KM2
             assert o.resolution_m is .None
+            assert o.buffer_km == 0.0 && !o.intermediates
         },
         Option.None => assert false,
     }
     let custom = options(landnav_build.jparse_trusted(
-        "{\"prep\":{\"hydro\":{\"stream_threshold_km2\":0.5,\"min_basin_km2\":2.0,\"resolution_m\":5}}}"
+        "{\"prep\":{\"hydro\":{\"stream_threshold_km2\":0.5,\"min_basin_km2\":2.0,\"resolution_m\":5,\"buffer_km\":2.5,\"intermediates\":true}}}"
     ))?
     match custom {
         Option.Some(o) => {
             assert o.stream_threshold_km2 == 0.5
             assert o.min_basin_km2 == 2.0
             assert o.resolution_m == .Some(5.0)
+            assert o.buffer_km == 2.5 && o.intermediates
         },
         Option.None => assert false,
     }
@@ -106,6 +108,14 @@ test "options parse boolean, object, defaults and validation errors" {
     }
     match opts_error("{\"prep\":{\"hydro\":{\"resolution_m\":null}}}") {
         Option.Some(e) => assert HydroError.message(e) == "prep.hydro.resolution_m must be a number",
+        Option.None => assert false,
+    }
+    match opts_error("{\"prep\":{\"hydro\":{\"buffer_km\":-1}}}") {
+        Option.Some(e) => assert HydroError.message(e) == "prep.hydro.buffer_km must be nonnegative",
+        Option.None => assert false,
+    }
+    match opts_error("{\"prep\":{\"hydro\":{\"intermediates\":1}}}") {
+        Option.Some(e) => assert HydroError.message(e) == "prep.hydro.intermediates must be true or false",
         Option.None => assert false,
     }
 }
@@ -313,7 +323,7 @@ test "compute builds rasters, stats, geojson and reports errors" {
     }
     let tref = landnav_raster.GeoTransform { x0: 500000.0, dx: 10.0, rx: 0.0, y0: 4000060.0, ry: 0.0, dy: -10.0 }
     let raster = test_raster(cols, rows, elev, .Some(-9999.0), tref)
-    let opts = HydroOptions { stream_threshold_km2: 0.0001, min_basin_km2: 0.0001, resolution_m: .None }
+    let opts = HydroOptions { stream_threshold_km2: 0.0001, min_basin_km2: 0.0001, resolution_m: .None, buffer_km: 0.0, intermediates: false }
     let res = compute(raster, opts)?
     assert res.stats.cols == 6u64 && res.stats.rows == 6u64
     assert res.stats.cell_area_m2 == 100.0 && res.stats.resolution_m == 10.0
@@ -329,6 +339,29 @@ test "compute builds rasters, stats, geojson and reports errors" {
     let hand = hand_raster(res)
     assert twi.data is landnav_raster.RasterData.F32(_)
     assert hand.data is landnav_raster.RasterData.F32(_)
+    let filled = filled_raster(res)
+    assert filled.data is landnav_raster.RasterData.F32(_)
+    let fdir = fdir_raster(res)
+    assert fdir.data is landnav_raster.RasterData.U8(_)
+    assert fdir.nodata == .Some(0.0)
+    let fdir_vals: Vec<f64> = landnav_raster.Raster.values_f64(fdir.clone())
+    let k: u64 = 0u64
+    let nonzero: u64 = 0u64
+    while k < fdir_vals.len() {
+        let code = fdir_vals[k].to_i64()
+        assert code == 0i64 || code == 1i64 || code == 2i64 || code == 4i64 || code == 8i64
+            || code == 16i64 || code == 32i64 || code == 64i64 || code == 128i64
+        if code != 0i64 { nonzero += 1u64 }
+        k += 1u64
+    }
+    assert nonzero > 0u64
+    let order_grid = stream_order_raster(res)
+    assert order_grid.data is landnav_raster.RasterData.U8(_)
+    let labels = basin_label_raster(res)
+    assert labels.data is landnav_raster.RasterData.I32(_)
+    let fdir_crop = crop_raster_pixels(fdir, 1u64, 1u64, 2u64, 2u64)?
+    assert fdir_crop.cols == 2u64 && fdir_crop.rows == 2u64
+    assert fdir_crop.transform.x0 == 500010.0 && fdir_crop.transform.y0 == 4000050.0
 
     let streams = streams_geojson(res)?
     assert streams.starts_with("{\"type\":\"FeatureCollection\",\"name\":\"Derived Streams\",\"features\":[")
@@ -351,7 +384,7 @@ test "compute builds rasters, stats, geojson and reports errors" {
     assert nodata_msg == "hydro: DEM has 1 nodata cells inside the map frame; fill or crop the DEM first"
 
     // Impossible stream threshold is refused.
-    let high = HydroOptions { stream_threshold_km2: 1000.0, min_basin_km2: 1.0, resolution_m: .None }
+    let high = HydroOptions { stream_threshold_km2: 1000.0, min_basin_km2: 1.0, resolution_m: .None, buffer_km: 0.0, intermediates: false }
     let thr_msg = try {
         let _ = compute(test_raster(cols, rows, elev, .Some(-9999.0), tref), high)?
         ""

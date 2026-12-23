@@ -209,6 +209,213 @@ pub fn hand_raster(res: HydroResult) -> landnav_raster.Raster {
     }
 }
 
+/// Conditioned/filled DEM as a Float32 raster (nodata -9999, map CRS).
+pub fn filled_raster(res: HydroResult) -> landnav_raster.Raster {
+    let vals: Vec<f32> = Vec.with_capacity<f32>(res.filled.len())
+    let i: u64 = 0u64
+    while i < res.filled.len() {
+        vals.push(res.filled[i].to_f32())
+        i += 1u64
+    }
+    landnav_raster.Raster {
+        cols: res.cols,
+        rows: res.rows,
+        data: landnav_raster.RasterData.F32(vals),
+        nodata: .Some(-9999.0),
+        epsg: res.epsg,
+        transform: res.transform,
+        pixel_is_point: false,
+    }
+}
+
+priv fn d8_code_for_cell(res: HydroResult, i: u64) -> u8 {
+    let receiver: u64 = res.receivers[i]
+    if receiver == NO_RECEIVER || receiver >= res.receivers.len() { return 0u8 }
+    let cols = res.cols
+    let r0: i64 = (i / cols).to_i64()
+    let c0: i64 = (i % cols).to_i64()
+    let r1: i64 = (receiver / cols).to_i64()
+    let c1: i64 = (receiver % cols).to_i64()
+    let dr: i64 = r1 - r0
+    let dc: i64 = c1 - c0
+    if dr == 0i64 && dc == 1i64 { 1u8 }
+    else if dr == 1i64 && dc == 1i64 { 2u8 }
+    else if dr == 1i64 && dc == 0i64 { 4u8 }
+    else if dr == 1i64 && dc == -1i64 { 8u8 }
+    else if dr == 0i64 && dc == -1i64 { 16u8 }
+    else if dr == -1i64 && dc == -1i64 { 32u8 }
+    else if dr == -1i64 && dc == 0i64 { 64u8 }
+    else if dr == -1i64 && dc == 1i64 { 128u8 }
+    else { 0u8 }
+}
+
+/// D8 flow direction codes as a UInt8 raster (ESRI convention: E=1, SE=2, S=4, SW=8,
+/// W=16, NW=32, N=64, NE=128; nodata/outlet 0; map CRS).
+pub fn fdir_raster(res: HydroResult) -> landnav_raster.Raster {
+    let vals: Vec<u8> = Vec.with_capacity<u8>(res.receivers.len())
+    let i: u64 = 0u64
+    while i < res.receivers.len() {
+        vals.push(d8_code_for_cell(res, i))
+        i += 1u64
+    }
+    landnav_raster.Raster {
+        cols: res.cols,
+        rows: res.rows,
+        data: landnav_raster.RasterData.U8(vals),
+        nodata: .Some(0.0),
+        epsg: res.epsg,
+        transform: res.transform,
+        pixel_is_point: false,
+    }
+}
+
+/// Strahler stream order as a UInt8 raster (0 = non-stream; nodata 0; map CRS).
+pub fn stream_order_raster(res: HydroResult) -> landnav_raster.Raster {
+    landnav_raster.Raster {
+        cols: res.cols,
+        rows: res.rows,
+        data: landnav_raster.RasterData.U8(res.stream_order.clone()),
+        nodata: .Some(0.0),
+        epsg: res.epsg,
+        transform: res.transform,
+        pixel_is_point: false,
+    }
+}
+
+/// Major watershed label raster as Int32 (0 = unassigned; nodata 0; map CRS).
+pub fn basin_label_raster(res: HydroResult) -> landnav_raster.Raster {
+    landnav_raster.Raster {
+        cols: res.cols,
+        rows: res.rows,
+        data: landnav_raster.RasterData.I32(res.final_label.clone()),
+        nodata: .Some(0.0),
+        epsg: res.epsg,
+        transform: res.transform,
+        pixel_is_point: false,
+    }
+}
+
+/// Crop a raster to a pixel window, preserving dtype, nodata, CRS and pixel size.
+pub fn crop_raster_pixels(
+    r: landnav_raster.Raster, col0: u64, row0: u64, out_cols: u64, out_rows: u64,
+) -> landnav_raster.Raster fails { HydroError } {
+    if out_cols == 0u64 || out_rows == 0u64 || col0 + out_cols > r.cols || row0 + out_rows > r.rows {
+        fail HydroError { message: "hydro: crop window outside raster bounds" }
+    }
+    let stride: u64 = r.cols
+    let data: landnav_raster.RasterData = match r.data {
+        landnav_raster.RasterData.U8(v) => {
+            let out: Vec<u8> = Vec.with_capacity<u8>(out_cols * out_rows)
+            let rr: u64 = 0u64
+            while rr < out_rows {
+                let cc: u64 = 0u64
+                while cc < out_cols {
+                    out.push(v[(row0 + rr) * stride + col0 + cc])
+                    cc += 1u64
+                }
+                rr += 1u64
+            }
+            landnav_raster.RasterData.U8(out)
+        },
+        landnav_raster.RasterData.U16(v) => {
+            let out: Vec<u16> = Vec.with_capacity<u16>(out_cols * out_rows)
+            let rr: u64 = 0u64
+            while rr < out_rows {
+                let cc: u64 = 0u64
+                while cc < out_cols {
+                    out.push(v[(row0 + rr) * stride + col0 + cc])
+                    cc += 1u64
+                }
+                rr += 1u64
+            }
+            landnav_raster.RasterData.U16(out)
+        },
+        landnav_raster.RasterData.I16(v) => {
+            let out: Vec<i16> = Vec.with_capacity<i16>(out_cols * out_rows)
+            let rr: u64 = 0u64
+            while rr < out_rows {
+                let cc: u64 = 0u64
+                while cc < out_cols {
+                    out.push(v[(row0 + rr) * stride + col0 + cc])
+                    cc += 1u64
+                }
+                rr += 1u64
+            }
+            landnav_raster.RasterData.I16(out)
+        },
+        landnav_raster.RasterData.U32(v) => {
+            let out: Vec<u32> = Vec.with_capacity<u32>(out_cols * out_rows)
+            let rr: u64 = 0u64
+            while rr < out_rows {
+                let cc: u64 = 0u64
+                while cc < out_cols {
+                    out.push(v[(row0 + rr) * stride + col0 + cc])
+                    cc += 1u64
+                }
+                rr += 1u64
+            }
+            landnav_raster.RasterData.U32(out)
+        },
+        landnav_raster.RasterData.I32(v) => {
+            let out: Vec<i32> = Vec.with_capacity<i32>(out_cols * out_rows)
+            let rr: u64 = 0u64
+            while rr < out_rows {
+                let cc: u64 = 0u64
+                while cc < out_cols {
+                    out.push(v[(row0 + rr) * stride + col0 + cc])
+                    cc += 1u64
+                }
+                rr += 1u64
+            }
+            landnav_raster.RasterData.I32(out)
+        },
+        landnav_raster.RasterData.F32(v) => {
+            let out: Vec<f32> = Vec.with_capacity<f32>(out_cols * out_rows)
+            let rr: u64 = 0u64
+            while rr < out_rows {
+                let cc: u64 = 0u64
+                while cc < out_cols {
+                    out.push(v[(row0 + rr) * stride + col0 + cc])
+                    cc += 1u64
+                }
+                rr += 1u64
+            }
+            landnav_raster.RasterData.F32(out)
+        },
+        landnav_raster.RasterData.F64(v) => {
+            let out: Vec<f64> = Vec.with_capacity<f64>(out_cols * out_rows)
+            let rr: u64 = 0u64
+            while rr < out_rows {
+                let cc: u64 = 0u64
+                while cc < out_cols {
+                    out.push(v[(row0 + rr) * stride + col0 + cc])
+                    cc += 1u64
+                }
+                rr += 1u64
+            }
+            landnav_raster.RasterData.F64(out)
+        },
+    }
+    let t = r.transform
+    let nt = landnav_raster.GeoTransform {
+        x0: t.x0 + col0.to_f64() * t.dx,
+        dx: t.dx,
+        rx: t.rx,
+        y0: t.y0 + row0.to_f64() * t.dy,
+        ry: t.ry,
+        dy: t.dy,
+    }
+    landnav_raster.Raster {
+        cols: out_cols,
+        rows: out_rows,
+        data: data,
+        nodata: r.nodata,
+        epsg: r.epsg,
+        transform: nt,
+        pixel_is_point: r.pixel_is_point,
+    }
+}
+
 priv fn push_quantile_block(mut out: str, key: str, q: HydroQuantiles, last: bool) {
     let entries: Vec<(str, f64)> = Vec.new<(str, f64)>()
     match q.p50 {
@@ -248,6 +455,228 @@ priv fn push_quantile_block(mut out: str, key: str, q: HydroQuantiles, last: boo
         out.push(",")
     }
     out.push("\n")
+}
+
+/// Pretty JSON text for `hydro_stats.json` when a buffered prep warp was used:
+/// same schema plus buffer/frame metadata. `cols`/`rows` describe the buffered analysis
+/// grid; `frame_cols`/`frame_rows` describe the cropped map-frame rasters.
+pub fn stats_json_buffered(res: HydroResult, buffer_km: f64, frame_cols: u64, frame_rows: u64) -> str {
+    let base: str = stats_json(res)
+    let out: str = "{\n"
+    out.push("  \"buffer_km\": ")
+    out.push(landnav_build.py_float_str(buffer_km))
+    out.push(",\n")
+    out.push("  \"frame_cols\": ")
+    out.push_u64(frame_cols)
+    out.push(",\n")
+    out.push("  \"frame_rows\": ")
+    out.push_u64(frame_rows)
+    out.push(",\n")
+    out.push(base[2u64..base.len()])
+    out
+}
+
+priv struct ClipSeg {
+    x0: f64
+    y0: f64
+    x1: f64
+    y1: f64
+}
+
+priv fn clip_segment_rect(
+    ax: f64, ay: f64, bx: f64, by: f64,
+    xmin: f64, ymin: f64, xmax: f64, ymax: f64,
+) -> Option<ClipSeg> {
+    let dx: f64 = bx - ax
+    let dy: f64 = by - ay
+    let t0: f64 = 0.0
+    let t1: f64 = 1.0
+    let p: [f64; 4] = [0.0 - dx, dx, 0.0 - dy, dy]
+    let q: [f64; 4] = [ax - xmin, xmax - ax, ay - ymin, ymax - ay]
+    let k: u64 = 0u64
+    while k < 4u64 {
+        if p[k] == 0.0 {
+            if q[k] < 0.0 { return Option.None }
+        } else {
+            let r: f64 = q[k] / p[k]
+            if p[k] < 0.0 {
+                if r > t1 { return Option.None }
+                if r > t0 { t0 = r }
+            } else {
+                if r < t0 { return Option.None }
+                if r < t1 { t1 = r }
+            }
+        }
+        k += 1u64
+    }
+    Option.Some(ClipSeg {
+        x0: ax + t0 * dx,
+        y0: ay + t0 * dy,
+        x1: ax + t1 * dx,
+        y1: ay + t1 * dy,
+    })
+}
+
+priv fn point_inside_edge(p: HydroCoord, edge: u64, xmin: f64, ymin: f64, xmax: f64, ymax: f64) -> bool {
+    if edge == 0u64 { p.x >= xmin }
+    else if edge == 1u64 { p.x <= xmax }
+    else if edge == 2u64 { p.y >= ymin }
+    else { p.y <= ymax }
+}
+
+priv fn edge_intersection(
+    a: HydroCoord, b: HydroCoord, edge: u64,
+    xmin: f64, ymin: f64, xmax: f64, ymax: f64,
+) -> HydroCoord {
+    if edge == 0u64 || edge == 1u64 {
+        let x: f64 = if edge == 0u64 { xmin } else { xmax }
+        let denom: f64 = b.x - a.x
+        let t: f64 = if denom == 0.0 { 0.0 } else { (x - a.x) / denom }
+        HydroCoord { x: x, y: a.y + t * (b.y - a.y) }
+    } else {
+        let y: f64 = if edge == 2u64 { ymin } else { ymax }
+        let denom: f64 = b.y - a.y
+        let t: f64 = if denom == 0.0 { 0.0 } else { (y - a.y) / denom }
+        HydroCoord { x: a.x + t * (b.x - a.x), y: y }
+    }
+}
+
+fn clip_ring_rect(ring: Vec<HydroCoord>, xmin: f64, ymin: f64, xmax: f64, ymax: f64) -> Vec<HydroCoord> {
+    let current: Vec<HydroCoord> = ring.clone()
+    let edge: u64 = 0u64
+    while edge < 4u64 {
+        let n: u64 = current.len()
+        if n < 3u64 { return Vec.new<HydroCoord>() }
+        let out: Vec<HydroCoord> = Vec.with_capacity<HydroCoord>(n + 4u64)
+        let i: u64 = 0u64
+        while i < n {
+            let prev: HydroCoord = current[(i + n - 1u64) % n]
+            let cur: HydroCoord = current[i]
+            let prev_in: bool = point_inside_edge(prev, edge, xmin, ymin, xmax, ymax)
+            let cur_in: bool = point_inside_edge(cur, edge, xmin, ymin, xmax, ymax)
+            if cur_in {
+                if !prev_in { out.push(edge_intersection(prev, cur, edge, xmin, ymin, xmax, ymax)) }
+                out.push(cur)
+            } else if prev_in {
+                out.push(edge_intersection(prev, cur, edge, xmin, ymin, xmax, ymax))
+            }
+            i += 1u64
+        }
+        current = out
+        edge += 1u64
+    }
+    current.clone()
+}
+
+priv fn stream_feature_json(seg: HydroSegment, coords: Vec<HydroCoord>, epsg: Option<u32>) -> landnav_build.JValue fails { HydroError } {
+    let props: Vec<(str, landnav_build.JValue)> = Vec.new<(str, landnav_build.JValue)>()
+    landnav_build.obj_put(mut props, "STREAM_ORDER", landnav_build.JValue.Int(seg.order.to_i64()))
+    landnav_build.obj_put(mut props, "ACC", landnav_build.JValue.Int(seg.acc.to_i64()))
+    landnav_build.obj_put(mut props, "LEN_M", landnav_build.JValue.Float(seg.len_m))
+    let coord_vals: Vec<landnav_build.JValue> = Vec.with_capacity<landnav_build.JValue>(coords.len())
+    let ci: u64 = 0u64
+    while ci < coords.len() {
+        let p = reproject_point(coords[ci].x, coords[ci].y, epsg)?
+        coord_vals.push(coord_json(p.x, p.y))
+        ci += 1u64
+    }
+    let geom: Vec<(str, landnav_build.JValue)> = Vec.new<(str, landnav_build.JValue)>()
+    landnav_build.obj_put(mut geom, "type", landnav_build.JValue.Str("LineString"))
+    landnav_build.obj_put(mut geom, "coordinates", landnav_build.JValue.Arr(coord_vals))
+    let feat: Vec<(str, landnav_build.JValue)> = Vec.new<(str, landnav_build.JValue)>()
+    landnav_build.obj_put(mut feat, "type", landnav_build.JValue.Str("Feature"))
+    landnav_build.obj_put(mut feat, "properties", landnav_build.JValue.Obj(props))
+    landnav_build.obj_put(mut feat, "geometry", landnav_build.JValue.Obj(geom))
+    landnav_build.JValue.Obj(feat)
+}
+
+/// WGS 84 GeoJSON streams clipped to a projected map-frame rectangle.
+pub fn streams_geojson_clipped(
+    res: HydroResult, xmin: f64, ymin: f64, xmax: f64, ymax: f64,
+) -> str fails { HydroError } {
+    let features: Vec<landnav_build.JValue> = Vec.with_capacity<landnav_build.JValue>(res.segments.len())
+    let si: u64 = 0u64
+    while si < res.segments.len() {
+        let seg = res.segments[si]
+        let run: Vec<HydroCoord> = Vec.new<HydroCoord>()
+        let ci: u64 = 1u64
+        while ci < seg.coords.len() {
+            let a = seg.coords[ci - 1u64]
+            let b = seg.coords[ci]
+            match clip_segment_rect(a.x, a.y, b.x, b.y, xmin, ymin, xmax, ymax) {
+                Option.Some(cs) => {
+                    if run.len() == 0u64 {
+                        run.push(HydroCoord { x: cs.x0, y: cs.y0 })
+                    }
+                    run.push(HydroCoord { x: cs.x1, y: cs.y1 })
+                },
+                Option.None => {
+                    if run.len() >= 2u64 {
+                        features.push(stream_feature_json(seg, run.clone(), res.epsg)?)
+                    }
+                    run = Vec.new<HydroCoord>()
+                },
+            }
+            ci += 1u64
+        }
+        if run.len() >= 2u64 {
+            features.push(stream_feature_json(seg, run, res.epsg)?)
+        }
+        si += 1u64
+    }
+    let root: Vec<(str, landnav_build.JValue)> = Vec.new<(str, landnav_build.JValue)>()
+    landnav_build.obj_put(mut root, "type", landnav_build.JValue.Str("FeatureCollection"))
+    landnav_build.obj_put(mut root, "name", landnav_build.JValue.Str(STREAMS_LAYER))
+    landnav_build.obj_put(mut root, "features", landnav_build.JValue.Arr(features))
+    landnav_build.py_json_dumps(landnav_build.JValue.Obj(root), false)
+}
+
+/// WGS 84 GeoJSON watersheds clipped to a projected map-frame rectangle; basin
+/// attributes (area/cells/outlet) remain the full-basin values from the buffered run.
+pub fn basins_geojson_clipped(
+    res: HydroResult, xmin: f64, ymin: f64, xmax: f64, ymax: f64,
+) -> str fails { HydroError } {
+    let features: Vec<landnav_build.JValue> = Vec.with_capacity<landnav_build.JValue>(res.basins.len())
+    let bi: u64 = 0u64
+    while bi < res.basins.len() {
+        let b = res.basins[bi]
+        let ext_clipped = clip_ring_rect(b.exterior.clone(), xmin, ymin, xmax, ymax)
+        if ext_clipped.len() >= 3u64 {
+            let outlet_ll = reproject_point(b.outlet_e, b.outlet_n, res.epsg)?
+            let props: Vec<(str, landnav_build.JValue)> = Vec.new<(str, landnav_build.JValue)>()
+            landnav_build.obj_put(mut props, "BASIN", landnav_build.JValue.Int(b.basin.to_i64()))
+            landnav_build.obj_put(mut props, "LABEL", landnav_build.JValue.Str(b.label.clone()))
+            landnav_build.obj_put(mut props, "AREA_KM2", landnav_build.JValue.Float(b.area_km2))
+            landnav_build.obj_put(mut props, "CELLS", landnav_build.JValue.Int(b.cells.to_i64()))
+            landnav_build.obj_put(mut props, "MAX_ORDER", landnav_build.JValue.Int(b.max_order.to_i64()))
+            landnav_build.obj_put(mut props, "OUTLET_E", landnav_build.JValue.Float(b.outlet_e))
+            landnav_build.obj_put(mut props, "OUTLET_N", landnav_build.JValue.Float(b.outlet_n))
+            landnav_build.obj_put(mut props, "OUTLET_LON", landnav_build.JValue.Float(outlet_ll.x))
+            landnav_build.obj_put(mut props, "OUTLET_LAT", landnav_build.JValue.Float(outlet_ll.y))
+            let rings: Vec<landnav_build.JValue> = Vec.with_capacity<landnav_build.JValue>(1u64 + b.holes.len())
+            rings.push(ring_json(ext_clipped, res.epsg)?)
+            let hi: u64 = 0u64
+            while hi < b.holes.len() {
+                let hc = clip_ring_rect(b.holes[hi].clone(), xmin, ymin, xmax, ymax)
+                if hc.len() >= 3u64 { rings.push(ring_json(hc, res.epsg)?) }
+                hi += 1u64
+            }
+            let geom: Vec<(str, landnav_build.JValue)> = Vec.new<(str, landnav_build.JValue)>()
+            landnav_build.obj_put(mut geom, "type", landnav_build.JValue.Str("Polygon"))
+            landnav_build.obj_put(mut geom, "coordinates", landnav_build.JValue.Arr(rings))
+            let feat: Vec<(str, landnav_build.JValue)> = Vec.new<(str, landnav_build.JValue)>()
+            landnav_build.obj_put(mut feat, "type", landnav_build.JValue.Str("Feature"))
+            landnav_build.obj_put(mut feat, "properties", landnav_build.JValue.Obj(props))
+            landnav_build.obj_put(mut feat, "geometry", landnav_build.JValue.Obj(geom))
+            features.push(landnav_build.JValue.Obj(feat))
+        }
+        bi += 1u64
+    }
+    let root: Vec<(str, landnav_build.JValue)> = Vec.new<(str, landnav_build.JValue)>()
+    landnav_build.obj_put(mut root, "type", landnav_build.JValue.Str("FeatureCollection"))
+    landnav_build.obj_put(mut root, "name", landnav_build.JValue.Str(BASINS_LAYER))
+    landnav_build.obj_put(mut root, "features", landnav_build.JValue.Arr(features))
+    landnav_build.py_json_dumps(landnav_build.JValue.Obj(root), false)
 }
 
 /// Pretty JSON text for `hydro_stats.json` (serde_json 2-space formatting + final newline).

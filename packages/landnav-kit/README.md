@@ -67,7 +67,8 @@ landnav-kit osm import-cache --root <landnav-maps> <slug> [--out <dir>]
 landnav-kit osm import-cache --area <data-dir> --config <area.json> [--out <dir>]
 landnav-kit hydro --in <projected-dem.tif> --out-dir <dir> \
   [--crs EPSG:32616] [--center-e E] [--center-n N] \
-  [--stream-threshold-km2 0.2] [--min-basin-km2 1.0] [--resolution-m 10]
+  [--stream-threshold-km2 0.2] [--min-basin-km2 1.0] [--resolution-m 10] \
+  [--intermediates]
 landnav-kit prepare-terrain  --root <landnav-maps> <slug> [--out-dir <dir>]
 landnav-kit prepare-terrain  --config <area.json> --in <dem.tif> --out-dir <dir>
 landnav-kit prepare-viewshed --root <landnav-maps> <slug> [--out-dir <dir>]
@@ -303,11 +304,11 @@ With the workspace including this package:
 
 ```sh
 blood check
-blood test .          # workspace: 248 tests (this package: 32)
+blood test .          # workspace: 249 tests (this package: 32)
 blood lint landnav_kit
 ```
 
-Results in this environment: `blood check` ok; workspace `blood test .` 248/248 passed;
+Results in this environment: `blood check` ok; workspace `blood test .` 249/249 passed;
 `blood lint landnav_kit` 0 findings.
 
 > Note: both CI and `tools/verify_all.sh` lint all 17 targets, including

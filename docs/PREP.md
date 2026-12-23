@@ -42,7 +42,11 @@ Options and semantics (verified in `args.blood`/`prep_run.blood`):
   when enabled or `--science`/`--with-science` is passed, and `census` runs only when
   `prep.census_grid` is truthy. With an explicit `--only` subset, selected analysis stages
   run with defaults even if disabled in config; `--science` only forces science when the
-  science stage is in the mask.
+  science stage is in the mask. `prep.hydro` accepts the official
+  `stream_threshold_km2`/`min_basin_km2`/`resolution_m` plus Blood extensions `buffer_km`
+  (default 0; DEM margin around the map frame, requires a DEM covering that margin) and
+  `intermediates` (default false; writes `hydro_filled.tif`, `hydro_fdir.tif`,
+  `hydro_stream_order.tif`, `hydro_basin_label.tif`).
 - `--skip-existing` skips writing outputs that already exist; `--force` is mutually
   exclusive with it (normal runs overwrite/refresh outputs); `--skip-osm` requires the full
   cached `os_*.json` set in the input (otherwise fails with missing cache names).
@@ -97,9 +101,14 @@ Options and semantics (verified in `args.blood`/`prep_run.blood`):
    [`CLI.md`](CLI.md)), which supports all six 2026 regional Albers WKT1 grids (AS, GUCNMI,
    HIMOI, PRUSVI, AK, CONUS) with WGS 84 UTM targets; non-Albers source CRS and non-UTM
    targets are refused.
-5. **hydro**: warps the prepared DEM to the UTM map frame and writes
+5. **hydro**: warps the prepared DEM to the UTM map frame (optionally buffered by
+   `prep.hydro.buffer_km`, rounded up to whole pixels) and writes
    `hydro_flow_accum.tif`, `hydro_twi.tif`, `hydro_hand.tif`, configured streams/basins
-   GeoJSON filenames, and `hydro_stats.json`.
+   GeoJSON filenames, and `hydro_stats.json`; with buffering, rasters are cropped to the
+   frame, vectors are clipped to the frame, and stats include `buffer_km`, `frame_cols`,
+   `frame_rows` (`cols`/`rows` describe the buffered analysis grid). With
+   `prep.hydro.intermediates: true`, also writes `hydro_filled.tif`, `hydro_fdir.tif`,
+   `hydro_stream_order.tif`, `hydro_basin_label.tif`.
 6. **terrain**: writes `terrain_slope.tif`, `terrain_aspect.tif`, `terrain_tri.tif`, cliff
    GeoJSON, `terrain_stats.json`.
 7. **viewshed**: writes `viewshed.tif`, visible GeoJSON, `viewshed_stats.json` using

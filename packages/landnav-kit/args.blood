@@ -352,6 +352,7 @@ pub struct HydroSpec {
     pub stream_threshold_km2: f64 = 0.2
     pub min_basin_km2: f64 = 1.0
     pub resolution_m: Option<f64> = .None
+    pub write_intermediates: bool = false
 }
 
 pub fn HydroSpec.default() -> HydroSpec {
@@ -364,6 +365,7 @@ pub fn HydroSpec.default() -> HydroSpec {
         stream_threshold_km2: 0.2,
         min_basin_km2: 1.0,
         resolution_m: .None,
+        write_intermediates: false,
     }
 }
 
@@ -1554,6 +1556,9 @@ priv fn parse_hydro(args: [str]) -> HydroSpec fails { KitError } {
             if v <= 0.0 { fail KitError { message: "--resolution-m must be positive" } }
             spec.resolution_m = .Some(v)
             i += 2u64
+        } else if tok == "--intermediates" {
+            spec.write_intermediates = true
+            i += 1u64
         } else if tok == "-h" || tok == "--help" {
             fail KitError { message: "run 'landnav-kit --help' for usage" }
         } else if tok.starts_with("-") {
@@ -2192,7 +2197,7 @@ pub fn usage_text() -> str {
     s.push("  landnav-kit osm import-cache --root <landnav-maps> <slug> [--out <dir>]\n")
     s.push("  landnav-kit hydro --in <projected-dem.tif> --out-dir <dir> [--crs EPSG:32616]\n")
     s.push("      [--center-e E --center-n N] [--stream-threshold-km2 K] [--min-basin-km2 K]\n")
-    s.push("      [--resolution-m M]\n")
+    s.push("      [--resolution-m M] [--intermediates]\n")
     s.push("  landnav-kit prepare-terrain --root <landnav-maps> <slug> [--out-dir <dir>]\n")
     s.push("  landnav-kit prepare-terrain --config <area.json> --in <dem.tif> --out-dir <dir>\n")
     s.push("  landnav-kit prepare-viewshed --root <landnav-maps> <slug> [--out-dir <dir>]\n")

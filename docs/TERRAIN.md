@@ -117,21 +117,46 @@ cartography output is produced here.
   default 0.2, `min_basin_km2` default 1.0, `resolution_m`), derives frame rect, layer
   filenames and source resolution;
 - `output.blood`: `flow_accum_raster`/`twi_raster`/`hand_raster` Float32 nodata -9999;
-  `streams_geojson`/`basins_geojson` WGS 84 Python-style formatting; `stats_json` pretty JSON.
+  optional `filled_raster` (Float32), `fdir_raster` (UInt8 ESRI D8 codes: E=1, SE=2, S=4,
+  SW=8, W=16, NW=32, N=64, NE=128; outlet 0), `stream_order_raster` (UInt8, 0 non-stream),
+  `basin_label_raster` (Int32, 0 unassigned); `streams_geojson`/`basins_geojson` WGS 84
+  Python-style formatting plus clipped variants; `crop_raster_pixels`; `stats_json` pretty
+  JSON (and `stats_json_buffered` adding `buffer_km`/`frame_cols`/`frame_rows`).
 
 CLI:
 
 ```sh
 landnav-kit hydro --in <projected-dem.tif> --out-dir <dir> \
   [--crs EPSG:32616] [--center-e E] [--center-n N] \
-  [--stream-threshold-km2 0.2] [--min-basin-km2 1.0] [--resolution-m M]
+  [--stream-threshold-km2 0.2] [--min-basin-km2 1.0] [--resolution-m M] \
+  [--intermediates]
 ```
 
 Writes six files: `hydro_streams.geojson`, `hydro_basins.geojson`, `hydro_flow_accum.tif`,
-`hydro_twi.tif`, `hydro_hand.tif`, `hydro_stats.json`. `--crs` is required if the input
-raster has no EPSG code; `--resolution-m` must match the projected pixel size (no automatic
-warp). `compute()` does not warp; `landnav-raster.warp_geographic_to_utm` /
-`landnav-terrain.warp_dem_to_utm` are available for preparing projected DEMs.
+`hydro_twi.tif`, `hydro_hand.tif`, `hydro_stats.json`; `--intermediates` adds
+`hydro_filled.tif`, `hydro_fdir.tif`, `hydro_stream_order.tif`, `hydro_basin_label.tif`.
+`--crs` is required if the input raster has no EPSG code; `--resolution-m` must match the
+projected pixel size (no automatic warp). `compute()` does not warp; for config-driven
+`prep.hydro`, `landnav-analysis.warp_dem_for_analysis_buffered` expands the frame by
+`prep.hydro.buffer_km` (rounded up to whole pixels), `prepare_hydro` runs conditioning on
+that grid, crops rasters back to the map frame, clips vectors to the frame, and records
+buffer/frame metadata in `hydro_stats.json`. The prepared DEM must cover the buffered
+extent.
+
+### Threshold and buffer choices (stone_mountain reference)
+
+- `stone_mountain` is the reference sheet for hydro parity: `prep.hydro: true`, 10 m
+  processing resolution, default `stream_threshold_km2: 0.2`, `min_basin_km2: 1.0`, and
+  `buffer_km: 0` (no buffer). That path remains byte-identical to the official Rust hydro
+  outputs and is the only mode in the committed parity gate.
+- `0.2 km²` is the canonical default and works for saturated/detailed maps, but can produce
+  dense linework; for a cleaner 1:50,000 or 1:100,000 printed network, evaluate `0.5` or
+  `1.0 km²` against authoritative OSM/NHD hydrography and keep the chosen value in
+  `hydro_stats.json`.
+- Use `buffer_km: 2`–`5` when accumulation/stream thresholds near the neatline matter, after
+  preparing the DEM with matching margin; buffering runs on the larger grid, so stats
+  `cols`/`rows` refer to the buffered grid while `frame_cols`/`frame_rows` report the
+  cropped outputs. Keep `buffer_km: 0` for parity and smallest memory/time footprint.
 
 ## Parity status and limitations
 
@@ -155,8 +180,10 @@ Verified evidence in this tree:
   (including embedded `hydro_richdem_reference.json` invariants).
 
 Limits: GDAL 3.12 arithmetic only (no 3.13 kernel/multidirectional/igor); projected north-up
-single-band DEMs for viewshed/hydro; prep inputs require no nodata inside the map frame;
-UTM EPSG 326xx/327xx only for analysis reprojection; hydrology prototype is not wired to
-automatic config warp or `.rgis` cartography. `parity/analyses.py` and `parity/prep.py` are
-wired into `tools/verify_all.sh` when a `landnav-maps` checkout and official Rust binary are
-present (optional gates skip cleanly when absent).
+single-band DEMs for viewshed/hydro; analysis inputs require no nodata inside the map frame
+(or the buffered `prep.hydro` extent); UTM EPSG 326xx/327xx only for analysis reprojection;
+`prep.hydro` includes config-driven UTM warp (and optional `buffer_km`), while
+`landnav-kit hydro` expects a pre-warped DEM and there is no `.rgis`/cartography output.
+`parity/analyses.py` and `parity/prep.py` are wired into `tools/verify_all.sh` when a
+`landnav-maps` checkout and official Rust binary are present (optional gates skip cleanly
+when absent).

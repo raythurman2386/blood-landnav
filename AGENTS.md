@@ -152,7 +152,10 @@ smoke; it has no `landnav-maps` checkout.
   points).
 - **`packages/landnav-hydro`**: official hydrology prototype on projected DEMs
   (`options.blood`, `core.blood`, `output.blood`; tests 8). Priority-Flood/D8/accumulation,
-  Strahler/reach tracing, sliver BFS watershed merge, TWI/HAND, GeoJSON/stats. Validated
+  Strahler/reach tracing, sliver BFS watershed merge, TWI/HAND, GeoJSON/stats; optional
+  intermediate rasters (`prep.hydro.intermediates` / `hydro --intermediates`:
+  `hydro_filled.tif`, `hydro_fdir.tif` ESRI D8 codes, `hydro_stream_order.tif`,
+  `hydro_basin_label.tif`). Validated
   by committed `parity/analyses.py` against fresh official Rust `stone_mountain`: flow_accum
   bit-exact, TWI 8 cells (max 1.14e-5), HAND 2 cells (max 3.05e-5), stats JSON exact/≤1e-12,
   streams/basins properties/counts exact (coords ≤2.84e-14°).
@@ -172,7 +175,9 @@ smoke; it has no `landnav-maps` checkout.
   `StageMask`/`parse_only`, resolves `PrepPlan` (`make_plan`: config-gated hydro/terrain/
   viewshed/science/census plus explicit `--only` defaults), offline DEM source plan helpers
   (`sea_mode_for`, `plan_dem_offline`, `dem_source_json_for`, `srtm_cache_names`) and
-  `prepare_hydro` (UTM warp + hydro outputs); 5 tests. `landnav-kit/prep_run.blood` hosts
+  `prepare_hydro` (UTM warp + hydro outputs; Blood `prep.hydro.buffer_km` buffered warp
+  with frame-cropped rasters/clipped vectors, `prep.hydro.intermediates` rasters); 5 tests.
+  `landnav-kit/prep_run.blood` hosts
   `prep <slug>` / `prep --config` cache-first over local files with live host-only fallback
   for missing DEM/OSM sources via `http_host.blood` (`curl`; raw Census grid generation is
   the separate `census-grid` command; never implicitly writes `<root>/data`). Committed

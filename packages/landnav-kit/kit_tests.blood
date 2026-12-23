@@ -515,7 +515,7 @@ test "hydro parser accepts tuning flags and validates required options" {
         "hydro", "--in", "dem_utm.tif", "--out-dir", "/tmp/hydro-out",
         "--crs", "EPSG:32616", "--center-e", "764500", "--center-n", "3744500",
         "--stream-threshold-km2", "0.5", "--min-basin-km2", "2.5",
-        "--resolution-m", "10",
+        "--resolution-m", "10", "--intermediates",
     ])? {
         .Hydro(spec) => {
             assert spec.input_path == "dem_utm.tif" && spec.out_dir == "/tmp/hydro-out"
@@ -524,6 +524,7 @@ test "hydro parser accepts tuning flags and validates required options" {
             assert spec.center_n is .Some(y) && (spec.center_n ?? 0.0) == 3744500.0
             assert spec.stream_threshold_km2 == 0.5 && spec.min_basin_km2 == 2.5
             assert spec.resolution_m is .Some(r) && (spec.resolution_m ?? 0.0) == 10.0
+            assert spec.write_intermediates
         },
         _ => assert false,
     }
@@ -531,7 +532,7 @@ test "hydro parser accepts tuning flags and validates required options" {
         .Hydro(spec) => {
             assert spec.crs == "" && spec.center_e is .None
             assert spec.stream_threshold_km2 == 0.2 && spec.min_basin_km2 == 1.0
-            assert spec.resolution_m is .None
+            assert spec.resolution_m is .None && !spec.write_intermediates
         },
         _ => assert false,
     }

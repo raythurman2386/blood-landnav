@@ -46,7 +46,7 @@ Workspace members (`workspace.blood`) and their committed test counts (`blood te
 | `landnav-build` | [`packages/landnav-build`](packages/landnav-build) | 11 | Pure port of the `landnav-maps` build command stream: ordered JSON/Python formatting, config/extends validation, defaults, cartography surround, detail/full/county sheet geometry, `emit_project`/`emit_layout`, normalization |
 | `landnav-vector` | [`packages/landnav-vector`](packages/landnav-vector) | 24 | Exact terrio/GDAL contour tracing, 4/8-connected polygonize, compact GeoJSON, pure SQLite 3 / GeoPackage writer for contour lines with R-tree extension, shadow tables and triggers |
 | `landnav-osm` | [`packages/landnav-osm`](packages/landnav-osm) | 12 | Pure OSM XML parser, ordered JSON DOM, cache/Overpass/core-API planning, XML merge/cache building, military filter, exact GeoJSON vectorization |
-| `landnav-hydro` | [`packages/landnav-hydro`](packages/landnav-hydro) | 8 | Hydrology prototype on projected DEMs: Priority-Flood/D8/accumulation, Strahler streams, sliver-merge watersheds, TWI/HAND, GeoJSON/stats outputs |
+| `landnav-hydro` | [`packages/landnav-hydro`](packages/landnav-hydro) | 8 | Hydrology prototype on projected DEMs: Priority-Flood/D8/accumulation, Strahler streams, sliver-merge watersheds, TWI/HAND, GeoJSON/stats outputs; optional intermediate rasters and buffered prep warp |
 | `landnav-analysis` | [`packages/landnav-analysis`](packages/landnav-analysis) | 7 | Official prep-output wiring on warped UTM frames: terrain slope/aspect/TRI + cliffs, viewshed (all modes, peak selection, crop), science pack + depression polygons/stats, WGS 84 reprojection |
 | `landnav-prep` | [`packages/landnav-prep`](packages/landnav-prep) | 5 | Pure prep-stage planning: prep option/contours/stage masks, offline DEM source planning/sea rules, gated stage plan resolution and shared hydro warp/compute preparation (hosted by `landnav-kit prep`) |
 | `landnav-export` | [`packages/landnav-export`](packages/landnav-export) | 9 | Pure derivative packagers: science pack README/ZIP, GeoLibre format 0.2.0 project builder/validator, field delivery pack manifest/checksums/README/rewrite, deterministic classic ZIP writer/reader, provenance/license registry and Python-style formatting |
@@ -187,7 +187,7 @@ landnav-kit viewshed --ox 500045 --oy 4000155 --oz 2 --tz 0 --md 120 --om NORMAL
 # Vector/OSM and hydrology
 landnav-kit contours in.tif --interval 20 --out contours20.gpkg
 landnav-kit osm vectorize --root /mnt/development/landnav-maps rapa_nui --out /tmp/osm-rapa
-landnav-kit hydro --in projected_dem.tif --out-dir /tmp/hydro --crs EPSG:32616
+landnav-kit hydro --in projected_dem.tif --out-dir /tmp/hydro --crs EPSG:32616  # add --intermediates for filled/fdir/stream_order/basin_label
 
 # Analysis prep outputs (terrain, viewshed, science)
 landnav-kit prepare-terrain  --root /mnt/development/landnav-maps stone_mountain --out-dir /tmp/stone

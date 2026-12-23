@@ -604,6 +604,19 @@ fn hydro_options(prep: JValue) -> bool fails { BuildError } {
             if !std.f64.is_finite(x) || x <= 0.0 {
                 fail_msg("prep.hydro.$key must be positive")?
             }
+        } else if key == "buffer_km" {
+            let x_opt: Option<f64> = as_f64_opt(val)
+            let x: f64 = match x_opt {
+                Option.Some(f) => f,
+                Option.None => { fail_msg("prep.hydro.buffer_km must be a number")?; 0.0 },
+            }
+            if !std.f64.is_finite(x) || x < 0.0 {
+                fail_msg("prep.hydro.buffer_km must be nonnegative")?
+            }
+        } else if key == "intermediates" {
+            if !is_bool(val) {
+                fail_msg("prep.hydro.intermediates must be true or false")?
+            }
         } else {
             fail_msg("unknown prep.hydro option: $key")?
         }

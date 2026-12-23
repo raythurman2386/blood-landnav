@@ -11,7 +11,7 @@ Transverse Mercator via `landnav_geo.proj_tmerc_*`), GeoJSON and JSON serializer
 
 | File | Contents |
 |---|---|
-| `analysis.blood` | `AnalysisError`, constants (`CLIFFS_LAYER`, `VIEWSHED_LAYER`, `DEPRESSIONS_LAYER`, filenames, default thresholds), `TerrainGradient`, `TerrainPrepOptions`/`default()`, `ViewshedPrepOptions`/`default()`, config parsers `terrain_options`, `viewshed_options`, `layer_filename`, `frame_rect`, `parse_epsg`, `config_epsg`, `utm_zone_north`, `reproject_to_wgs84`, `reproject_from_wgs84`, `source_resolution_m`, `WarpedDem`, `warp_dem_for_analysis`, `count_nodata`, JSON helpers (`serde_float_str`, `pretty_json`, `compact_json`, `polygon_geometry_json`, `feature_json`, `feature_collection_json`, `xy_json`) |
+| `analysis.blood` | `AnalysisError`, constants (`CLIFFS_LAYER`, `VIEWSHED_LAYER`, `DEPRESSIONS_LAYER`, filenames, default thresholds), `TerrainGradient`, `TerrainPrepOptions`/`default()`, `ViewshedPrepOptions`/`default()`, config parsers `terrain_options`, `viewshed_options`, `layer_filename`, `frame_rect`, `parse_epsg`, `config_epsg`, `utm_zone_north`, `reproject_to_wgs84`, `reproject_from_wgs84`, `source_resolution_m`, `WarpedDem` (with `buffer_px`), `warp_dem_for_analysis`, `warp_dem_for_analysis_buffered`, `count_nodata`, JSON helpers (`serde_float_str`, `pretty_json`, `compact_json`, `polygon_geometry_json`, `feature_json`, `feature_collection_json`, `xy_json`) |
 | `terrain.blood` | `TerrainPrepResult` and `prepare_terrain` (None when `prep.terrain` disabled), `prepare_terrain_force`, `prepare_terrain_with_options`: slope/aspect/TRI Float32 rasters, cliff polygons, `terrain_stats.json` |
 | `viewshed.blood` | `ViewshedPrepResult`, `prepare_viewshed` / `prepare_viewshed_force` / `prepare_viewshed_with_options`: observer resolution (configured, highest peak from `peaks.geojson`, or map center), NORMAL/DEM/GROUND/CUMULATIVE modes, max-distance crop and mask, visible polygons and stats |
 | `science.blood` | `SciencePrepResult`, `prepare_science`: six Float32 rasters (hillshade, curvature, TPI r5, SPI, CTI, fill depth), depression polygons and ordered `science_stats.json` |
@@ -76,6 +76,6 @@ have no nodata cells inside the frame (the command fails with an explicit error 
   checkout with `target/release/landnav` is available (skips cleanly otherwise).
 
 ```sh
-blood test .               # workspace: 248 tests (this package: 7)
+blood test .               # workspace: 249 tests (this package: 7)
 blood lint landnav-analysis
 ```

@@ -6,6 +6,23 @@ current working tree by area.
 
 ## Unreleased
 
+### Buffered hydro prep and optional hydro intermediate rasters
+
+- `landnav-analysis.warp_dem_for_analysis_buffered` expands the map-frame warp by a rounded
+  whole-pixel buffer (`WarpedDem.buffer_px`); `landnav-prep.prepare_hydro` supports Blood
+  `prep.hydro.buffer_km` (default 0; requires a prepared DEM covering the margin), warps and
+  computes on the buffered grid, crops hydro rasters back to the map frame, clips streams and
+  basins to the frame, and records `buffer_km`/`frame_cols`/`frame_rows` in
+  `hydro_stats.json`. `buffer_km: 0` keeps exact official parity.
+- `landnav-hydro` adds optional intermediate raster builders and outputs:
+  `hydro_filled.tif` (Float32 conditioned DEM), `hydro_fdir.tif` (UInt8 ESRI D8 codes),
+  `hydro_stream_order.tif` (UInt8 Strahler order), and `hydro_basin_label.tif` (Int32
+  watershed ids), exposed via `prep.hydro.intermediates: true` and
+  `landnav-kit hydro --intermediates`.
+- `landnav-build` config validation accepts the Blood `prep.hydro` keys `buffer_km` and
+  `intermediates`; docs cover threshold/buffer guidance using `stone_mountain` as the
+  parity reference. Workspace remains 249 tests.
+
 ### County sheet profile, county planner and full-pipeline benchmark
 
 - Added the Blood-only `county` sheet profile in `landnav-build`

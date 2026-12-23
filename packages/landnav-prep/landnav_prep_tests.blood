@@ -125,11 +125,33 @@ test "hydro preparation warps and computes on a tiny DEM" {
         stream_threshold_km2: 0.02,
         min_basin_km2: 0.05,
         resolution_m: .None,
+        buffer_km: 0.0,
+        intermediates: false,
     }
     let res = prepare_hydro(cfg, src, o)?
     assert res.cols > 0u64 && res.rows > 0u64
+    assert res.buffer_km == 0.0
+    assert res.filled is .None
     assert res.streams_filename == "hydro_streams.geojson"
     assert res.streams_geojson.contains("FeatureCollection")
     assert res.basins_geojson.contains("Watersheds")
     assert res.stats_json.contains("\"stream_segments\"")
+    assert !res.stats_json.contains("\"buffer_km\"")
+
+    let ob = landnav_hydro.HydroOptions {
+        stream_threshold_km2: 0.02,
+        min_basin_km2: 0.05,
+        resolution_m: .None,
+        buffer_km: 0.2,
+        intermediates: true,
+    }
+    let rb = prepare_hydro(cfg, src, ob)?
+    assert rb.buffer_km == 0.2
+    assert rb.cols == res.cols && rb.rows == res.rows
+    assert rb.flow_accum.cols == res.flow_accum.cols
+    assert rb.flow_accum.rows == res.flow_accum.rows
+    assert rb.filled is .Some(_) && rb.fdir is .Some(_)
+    assert rb.stream_order is .Some(_) && rb.basin_label is .Some(_)
+    assert rb.stats_json.contains("\"buffer_km\": 0.2")
+    assert rb.stats_json.contains("\"frame_cols\": ")
 }

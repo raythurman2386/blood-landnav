@@ -11,7 +11,9 @@ Pure-Blood orchestration planning for the `landnav-maps` prep stage (`src/prep.r
   (`make_plan` resolves config-gated hydro/terrain/viewshed/science/census plus standalone
   `--only` defaults), offline DEM source planning (`sea_mode_for`, `plan_dem_offline`,
   `dem_source_json_for`, `srtm_cache_names`) and `prepare_hydro` (shared UTM warp +
-  `landnav-hydro` compute/output builders using configured layer filenames).
+  `landnav-hydro` compute/output builders using configured layer filenames; supports the
+  Blood `prep.hydro.buffer_km` buffered warp with frame-cropped rasters/clipped vectors and
+  optional `prep.hydro.intermediates` rasters).
 - `landnav_prep_tests.blood` — pinned parsing/planning/DEM planning and tiny hydro tests
   (5 tests).
 
@@ -46,6 +48,6 @@ tile fixtures are not committed). `--force` is accepted for explicit overwrite s
 (default overwrite behavior).
 
 ```sh
-blood test .               # workspace: 248 tests (this package: 5)
+blood test .               # workspace: 249 tests (this package: 5)
 blood lint landnav-prep
 ```

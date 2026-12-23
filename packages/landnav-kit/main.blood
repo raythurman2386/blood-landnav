@@ -303,6 +303,8 @@ priv fn run_hydro(spec: HydroSpec) -> () needs { std.sys.Fs, std.sys.Stdio } fai
         stream_threshold_km2: spec.stream_threshold_km2,
         min_basin_km2: spec.min_basin_km2,
         resolution_m: spec.resolution_m,
+        buffer_km: 0.0,
+        intermediates: false,
     }
     let res = try {
         landnav_hydro.compute(r, opts)?
@@ -335,6 +337,17 @@ priv fn run_hydro(spec: HydroSpec) -> () needs { std.sys.Fs, std.sys.Stdio } fai
     std.sys.Fs.write(hydro_path(spec.out_dir, "hydro_flow_accum.tif"), acc_bytes)?
     std.sys.Fs.write(hydro_path(spec.out_dir, "hydro_twi.tif"), twi_bytes)?
     std.sys.Fs.write(hydro_path(spec.out_dir, "hydro_hand.tif"), hand_bytes)?
+    if spec.write_intermediates {
+        let filled_bytes = landnav_raster.write_geotiff_deflate_default(landnav_hydro.filled_raster(res))
+        let fdir_bytes = landnav_raster.write_geotiff_deflate_default(landnav_hydro.fdir_raster(res))
+        let order_bytes = landnav_raster.write_geotiff_deflate_default(landnav_hydro.stream_order_raster(res))
+        let label_bytes = landnav_raster.write_geotiff_deflate_default(landnav_hydro.basin_label_raster(res))
+        std.sys.Fs.write(hydro_path(spec.out_dir, "hydro_filled.tif"), filled_bytes)?
+        std.sys.Fs.write(hydro_path(spec.out_dir, "hydro_fdir.tif"), fdir_bytes)?
+        std.sys.Fs.write(hydro_path(spec.out_dir, "hydro_stream_order.tif"), order_bytes)?
+        std.sys.Fs.write(hydro_path(spec.out_dir, "hydro_basin_label.tif"), label_bytes)?
+        write_line("hydro: wrote 4 intermediate rasters (hydro_filled/fdir/stream_order/basin_label.tif)")?
+    }
     write_line("hydro: wrote 6 outputs to ${spec.out_dir}")?
 }
 

@@ -67,4 +67,4 @@ blood test packages/landnav-raster   # or `blood test .` at the workspace root
 blood lint landnav-raster
 ```
 
-Both pass with 0 findings; workspace total is 248 tests.
+Both pass with 0 findings; workspace total is 249 tests.

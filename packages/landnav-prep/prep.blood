@@ -538,6 +538,10 @@ pub struct HydroPrepResult {
     pub flow_accum: landnav_raster.Raster
     pub twi: landnav_raster.Raster
     pub hand: landnav_raster.Raster
+    pub filled: Option<landnav_raster.Raster>
+    pub fdir: Option<landnav_raster.Raster>
+    pub stream_order: Option<landnav_raster.Raster>
+    pub basin_label: Option<landnav_raster.Raster>
     pub streams_filename: str
     pub basins_filename: str
     pub streams_geojson: str
@@ -546,6 +550,7 @@ pub struct HydroPrepResult {
     pub cols: u64
     pub rows: u64
     pub resolution_m: f64
+    pub buffer_km: f64
     pub stream_segments: u64
     pub max_order: u64
     pub stream_length_km: f64
@@ -554,7 +559,31 @@ pub struct HydroPrepResult {
     pub max_fill_m: f64
 }
 
-/// Warp a geographic DEM to the map UTM frame and compute all hydrology outputs.
+priv fn hydro_compute_prep_error(e: landnav_hydro.HydroError, buffer_km: f64) -> PrepError {
+    let msg: str = landnav_hydro.HydroError.message(e)
+    if buffer_km > 0.0 && msg.contains("inside the map frame") {
+        let out: str = msg.replace("inside the map frame", "inside the ${buffer_km} km buffered analysis frame")
+        out.push("; prepare a DEM covering the buffered extent")
+        PrepError { message: out }
+    } else {
+        PrepError { message: msg }
+    }
+}
+
+priv fn crop_hydro_raster(
+    r: landnav_raster.Raster, buffer_px: u64, frame_cols: u64, frame_rows: u64,
+) -> landnav_raster.Raster fails { PrepError } {
+    if buffer_px == 0u64 { return r.clone() }
+    let cropped = try {
+        landnav_hydro.crop_raster_pixels(r, buffer_px, buffer_px, frame_cols, frame_rows)?
+    } catch {
+        e => fail PrepError { message: landnav_hydro.HydroError.message(e) },
+    }
+    cropped
+}
+
+/// Warp a geographic DEM to the (optionally buffered) map UTM frame and compute all
+/// hydrology outputs, cropping rasters/vectors to the map frame when buffered.
 pub fn prepare_hydro(
     cfg: landnav_build.JValue,
     src: landnav_raster.Raster,
@@ -571,41 +600,92 @@ pub fn prepare_hydro(
         e => fail PrepError { message: landnav_hydro.HydroError.message(e) },
     }
     let wd: landnav_analysis.WarpedDem = try {
-        landnav_analysis.warp_dem_for_analysis(cfg, src, opts.resolution_m)?
+        landnav_analysis.warp_dem_for_analysis_buffered(cfg, src, opts.resolution_m, opts.buffer_km * 1000.0)?
     } catch {
         e => fail PrepError { message: landnav_analysis.AnalysisError.message(e) },
     }
     let res: landnav_hydro.HydroResult = try {
         landnav_hydro.compute(wd.raster, opts)?
     } catch {
-        e => fail PrepError { message: landnav_hydro.HydroError.message(e) },
+        e => fail hydro_compute_prep_error(e, opts.buffer_km),
     }
-    let streams_text: str = try {
-        landnav_hydro.streams_geojson(res)?
+    let frame_cols: u64 = res.cols - 2u64 * wd.buffer_px
+    let frame_rows: u64 = res.rows - 2u64 * wd.buffer_px
+    if res.cols < 2u64 * wd.buffer_px || res.rows < 2u64 * wd.buffer_px || frame_cols == 0u64 || frame_rows == 0u64 {
+        fail PrepError { message: "hydro: buffered warp produced no map-frame cells" }
+    }
+    let buffered: bool = wd.buffer_px > 0u64
+    let rect: [f64; 4] = try {
+        landnav_hydro.frame_rect(cfg)?
     } catch {
         e => fail PrepError { message: landnav_hydro.HydroError.message(e) },
     }
-    let basins_text: str = try {
-        landnav_hydro.basins_geojson(res)?
-    } catch {
-        e => fail PrepError { message: landnav_hydro.HydroError.message(e) },
+    let streams_text: str = if buffered {
+        try {
+            landnav_hydro.streams_geojson_clipped(res, rect[0], rect[1], rect[2], rect[3])?
+        } catch {
+            e => fail PrepError { message: landnav_hydro.HydroError.message(e) },
+        }
+    } else {
+        try {
+            landnav_hydro.streams_geojson(res)?
+        } catch {
+            e => fail PrepError { message: landnav_hydro.HydroError.message(e) },
+        }
     }
-    let stats_text: str = landnav_hydro.stats_json(res)
-    let flow_accum: landnav_raster.Raster = landnav_hydro.flow_accum_raster(res)
-    let twi: landnav_raster.Raster = landnav_hydro.twi_raster(res)
-    let hand: landnav_raster.Raster = landnav_hydro.hand_raster(res)
+    let basins_text: str = if buffered {
+        try {
+            landnav_hydro.basins_geojson_clipped(res, rect[0], rect[1], rect[2], rect[3])?
+        } catch {
+            e => fail PrepError { message: landnav_hydro.HydroError.message(e) },
+        }
+    } else {
+        try {
+            landnav_hydro.basins_geojson(res)?
+        } catch {
+            e => fail PrepError { message: landnav_hydro.HydroError.message(e) },
+        }
+    }
+    let stats_text: str = if buffered {
+        landnav_hydro.stats_json_buffered(res, opts.buffer_km, frame_cols, frame_rows)
+    } else {
+        landnav_hydro.stats_json(res)
+    }
+    let flow_accum: landnav_raster.Raster = crop_hydro_raster(
+        landnav_hydro.flow_accum_raster(res), wd.buffer_px, frame_cols, frame_rows)?
+    let twi: landnav_raster.Raster = crop_hydro_raster(
+        landnav_hydro.twi_raster(res), wd.buffer_px, frame_cols, frame_rows)?
+    let hand: landnav_raster.Raster = crop_hydro_raster(
+        landnav_hydro.hand_raster(res), wd.buffer_px, frame_cols, frame_rows)?
+    let filled_out: Option<landnav_raster.Raster> = if opts.intermediates {
+        Option.Some(crop_hydro_raster(landnav_hydro.filled_raster(res), wd.buffer_px, frame_cols, frame_rows)?)
+    } else { Option.None }
+    let fdir_out: Option<landnav_raster.Raster> = if opts.intermediates {
+        Option.Some(crop_hydro_raster(landnav_hydro.fdir_raster(res), wd.buffer_px, frame_cols, frame_rows)?)
+    } else { Option.None }
+    let order_out: Option<landnav_raster.Raster> = if opts.intermediates {
+        Option.Some(crop_hydro_raster(landnav_hydro.stream_order_raster(res), wd.buffer_px, frame_cols, frame_rows)?)
+    } else { Option.None }
+    let label_out: Option<landnav_raster.Raster> = if opts.intermediates {
+        Option.Some(crop_hydro_raster(landnav_hydro.basin_label_raster(res), wd.buffer_px, frame_cols, frame_rows)?)
+    } else { Option.None }
     HydroPrepResult {
         flow_accum: flow_accum,
         twi: twi,
         hand: hand,
+        filled: filled_out,
+        fdir: fdir_out,
+        stream_order: order_out,
+        basin_label: label_out,
         streams_filename: streams_filename,
         basins_filename: basins_filename,
         streams_geojson: streams_text,
         basins_geojson: basins_text,
         stats_json: stats_text,
-        cols: res.cols,
-        rows: res.rows,
+        cols: frame_cols,
+        rows: frame_rows,
         resolution_m: res.resolution_m,
+        buffer_km: opts.buffer_km,
         stream_segments: res.stats.stream_segments,
         max_order: res.stats.max_stream_order,
         stream_length_km: res.stats.stream_length_km,

@@ -1880,10 +1880,15 @@ priv fn po_hydro_stage(
     po_write_raster_default(po_join(out_dir, "hydro_flow_accum.tif"), res.flow_accum, skip)?
     po_write_raster_default(po_join(out_dir, "hydro_twi.tif"), res.twi, skip)?
     po_write_raster_default(po_join(out_dir, "hydro_hand.tif"), res.hand, skip)?
+    match res.filled { Option.Some(r) => po_write_raster_default(po_join(out_dir, "hydro_filled.tif"), r, skip)?, Option.None => {} }
+    match res.fdir { Option.Some(r) => po_write_raster_default(po_join(out_dir, "hydro_fdir.tif"), r, skip)?, Option.None => {} }
+    match res.stream_order { Option.Some(r) => po_write_raster_default(po_join(out_dir, "hydro_stream_order.tif"), r, skip)?, Option.None => {} }
+    match res.basin_label { Option.Some(r) => po_write_raster_default(po_join(out_dir, "hydro_basin_label.tif"), r, skip)?, Option.None => {} }
     po_write_text(po_join(out_dir, res.streams_filename), res.streams_geojson, skip)?
     po_write_text(po_join(out_dir, res.basins_filename), res.basins_geojson, skip)?
     po_write_text(po_join(out_dir, "hydro_stats.json"), res.stats_json, skip)?
-    let msg: str = "hydro: ${res.cols}x${res.rows} at ${res.resolution_m} m; ${res.stream_segments} streams, ${res.basins} basins -> hydro_*.tif, ${res.streams_filename}, ${res.basins_filename}\n"
+    let buf_note: str = if res.buffer_km > 0.0 { " (buffer ${res.buffer_km} km)" } else { "" }
+    let msg: str = "hydro: ${res.cols}x${res.rows} at ${res.resolution_m} m${buf_note}; ${res.stream_segments} streams, ${res.basins} basins -> hydro_*.tif, ${res.streams_filename}, ${res.basins_filename}\n"
     std.sys.Stdio.write_out(msg)?
 }
 

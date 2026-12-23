@@ -495,11 +495,13 @@ pub fn source_resolution_m(src: landnav_raster.Raster, lat: f64) -> f64 {
 
 // ------------------------------------------------------------------ DEM warp
 
-/// A warped analysis DEM plus the resolution used.
+/// A warped analysis DEM plus the resolution and buffer margin used.
 @derive(Eq, Show)
 pub struct WarpedDem {
     pub raster: landnav_raster.Raster
     pub resolution: f64
+    /// Number of pixels added on each side by `warp_dem_for_analysis_buffered`.
+    pub buffer_px: u64
 }
 
 /// Warp `src` (geographic WGS 84 / NAD83) to the map UTM frame, bilinear, like `terrain.rs`.
@@ -508,6 +510,21 @@ pub fn warp_dem_for_analysis(
     src: landnav_raster.Raster,
     resolution_override: Option<f64>,
 ) -> WarpedDem fails { AnalysisError } {
+    warp_dem_for_analysis_buffered(cfg, src, resolution_override, 0.0)?
+}
+
+/// Like `warp_dem_for_analysis`, but expand the target frame by `buffer_m` metres on
+/// every side (rounded up to whole pixels) so edge routing sees upstream terrain.
+/// `WarpedDem.buffer_px` records the exact pixel margin used for cropping outputs.
+pub fn warp_dem_for_analysis_buffered(
+    cfg: landnav_build.JValue,
+    src: landnav_raster.Raster,
+    resolution_override: Option<f64>,
+    buffer_m: f64,
+) -> WarpedDem fails { AnalysisError } {
+    if !std.f64.is_finite(buffer_m) || buffer_m < 0.0 {
+        fail analysis_error("warp buffer must be nonnegative")
+    }
     let center_lat: f64 = match landnav_build.obj_get(cfg, "center") {
         Option.Some(c) => match landnav_build.obj_get(c, "lat") {
             Option.Some(v) => match landnav_build.as_f64_opt(v) {
@@ -524,14 +541,25 @@ pub fn warp_dem_for_analysis(
     }
     let target_epsg: u32 = config_epsg(cfg)?
     let rect: [f64; 4] = frame_rect(cfg)?
+    let buffer_px: u64 = if buffer_m > 0.0 {
+        if !(resolution > 0.0) || !std.f64.is_finite(resolution) {
+            fail analysis_error("warp resolution must be positive")
+        }
+        std.f64.ceil(buffer_m / resolution).to_u64()
+    } else {
+        0u64
+    }
+    let pad: f64 = buffer_px.to_f64() * resolution
     let warped: landnav_raster.Raster = try {
         landnav_raster.warp_geographic_to_utm(
-            src, target_epsg, rect[0], rect[1], rect[2], rect[3], resolution, .Bilinear, 0.125,
+            src, target_epsg,
+            rect[0] - pad, rect[1] - pad, rect[2] + pad, rect[3] + pad,
+            resolution, .Bilinear, 0.125,
         )?
     } catch {
         e => fail analysis_error("warping DEM to map CRS: ${landnav_raster.OpError.message(e)}"),
     }
-    WarpedDem { raster: warped, resolution: resolution }
+    WarpedDem { raster: warped, resolution: resolution, buffer_px: buffer_px }
 }
 
 /// Count nodata/non-finite samples in a raster (returns 0 for a fully valid raster).

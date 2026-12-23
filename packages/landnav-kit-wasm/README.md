@@ -79,6 +79,6 @@ and the offline demo.
 - `lk_terrain` arithmetic is the GDAL 3.12 kernel; `--kernel-version 3.13` is not exposed.
 
 ```sh
-blood test .               # workspace: 248 tests (this package: 4)
+blood test .               # workspace: 249 tests (this package: 4)
 blood lint landnav-kit-wasm
 ```

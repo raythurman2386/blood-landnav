@@ -31,6 +31,8 @@ pub const BASINS_FILENAME: str = "hydro_basins.geojson"
 pub const DEFAULT_STREAM_THRESHOLD_KM2: f64 = 0.2
 /// Default minimum area for a major basin, km².
 pub const DEFAULT_MIN_BASIN_KM2: f64 = 1.0
+/// Default DEM buffer around the map frame for prep, kilometres (Blood extension).
+pub const DEFAULT_BUFFER_KM: f64 = 0.0
 /// Priority-Flood epsilon gradient across flats, metres.
 pub const FLAT_EPS: f64 = 1e-4
 /// Sentinel D8 receiver index marking an outlet.
@@ -42,14 +44,21 @@ pub struct HydroOptions {
     pub stream_threshold_km2: f64
     pub min_basin_km2: f64
     pub resolution_m: Option<f64>
+    /// Blood prep extension: buffer around the map frame during warp/compute (km).
+    pub buffer_km: f64
+    /// Blood prep extension: write filled/fdir/stream_order/basin_label rasters.
+    pub intermediates: bool
 }
 
-/// Default options (`stream_threshold_km2 = 0.2`, `min_basin_km2 = 1.0`, auto resolution).
+/// Default options (`stream_threshold_km2 = 0.2`, `min_basin_km2 = 1.0`, auto resolution,
+/// no buffer, no intermediate rasters).
 pub fn HydroOptions.default() -> HydroOptions {
     HydroOptions {
         stream_threshold_km2: DEFAULT_STREAM_THRESHOLD_KM2,
         min_basin_km2: DEFAULT_MIN_BASIN_KM2,
         resolution_m: .None,
+        buffer_km: DEFAULT_BUFFER_KM,
+        intermediates: false,
     }
 }
 
@@ -78,13 +87,31 @@ priv fn option_number(key: str, val: landnav_build.JValue) -> f64 fails { HydroE
     x
 }
 
+priv fn option_nonnegative(key: str, val: landnav_build.JValue) -> f64 fails { HydroError } {
+    let x = match landnav_build.as_f64_opt(val) {
+        Option.Some(v) => v,
+        Option.None => {
+            hydro_fail("prep.hydro.$key must be a number")?
+            0.0
+        },
+    }
+    if !std.f64.is_finite(x) || x < 0.0 {
+        hydro_fail("prep.hydro.$key must be nonnegative")?
+    }
+    x
+}
+
 /// Parse `prep.hydro`: `true`/`false` or an object with tuning options.
 ///
-/// Mirrors `hydro::options` exactly:
+/// Base options mirror `hydro::options` exactly:
 /// - missing/absent `prep.hydro`, `null` or `false` -> `Option.None`
 /// - `true` -> default options
 /// - object -> validated `stream_threshold_km2`, `min_basin_km2`, `resolution_m`;
 ///   unknown keys are refused.
+///
+/// Blood prep extensions: `buffer_km` (nonnegative DEM buffer around the map frame,
+/// default 0) and `intermediates` (boolean, default false; write filled/fdir/
+/// stream_order/basin_label rasters).
 pub fn options(cfg: landnav_build.JValue) -> Option<HydroOptions> fails { HydroError } {
     let prep_val: Option<landnav_build.JValue> = landnav_build.obj_get(cfg, "prep")
     let prep = match prep_val {
@@ -119,6 +146,15 @@ pub fn options(cfg: landnav_build.JValue) -> Option<HydroOptions> fails { HydroE
                     o.min_basin_km2 = option_number(key, val)?
                 } else if key == "resolution_m" {
                     o.resolution_m = .Some(option_number(key, val)?)
+                } else if key == "buffer_km" {
+                    o.buffer_km = option_nonnegative(key, val)?
+                } else if key == "intermediates" {
+                    match landnav_build.as_bool_opt(val) {
+                        Option.Some(flag) => o.intermediates = flag,
+                        Option.None => {
+                            hydro_fail("prep.hydro.intermediates must be true or false")?
+                        },
+                    }
                 } else {
                     hydro_fail("unknown prep.hydro option: $key")?
                 }
