@@ -129,7 +129,11 @@ fn sync_image(mut s: Studio, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool ne
         clear_image(mut s, mut sh)
         return true
     }
-    let path_opt: Option<str> = preview_path(SITES[s.selected].slug)
+    let path_opt: Option<str> = if s.library_site {
+        if s.lib_preview_path.len > 0u64 { Option.Some(s.lib_preview_path.clone()) } else { Option.None }
+    } else {
+        preview_path(SITES[s.selected].slug)
+    }
     let path: str = match path_opt {
         .Some(p) => p,
         .None => { clear_image(mut s, mut sh); return true }
@@ -213,6 +217,162 @@ fn setup_from_options(o: Options) -> Studio {
     s
 }
 
+fn library_root() -> str needs { std.sys.Env } {
+    match std.sys.Env.var_non_empty("LANDNAV_STUDIO_LIBRARY") {
+        .Some(p) => p.clone(),
+        .None => match std.sys.Env.var_non_empty("HOME") {
+            .Some(h) => "${h}/.local/share/landnav-studio/library",
+            .None => "library",
+        },
+    }
+}
+
+fn kv_get(text: str, key: str) -> str {
+    let lines: Vec<str> = text.split("\n")
+    for line in lines {
+        if line.len > key.len && line.starts_with(key) && line.byte(key.len) == '=' {
+            return line[key.len + 1u64..line.len].clone()
+        }
+    }
+    ""
+}
+
+fn f32_of(text: str) -> f32 {
+    std.num.parse_f32(text) ?? 0.0f32
+}
+
+fn last_log_lines(path: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    let text: Option<str> = try { .Some(std.sys.Fs.read_text(path)?) } catch { std.sys.IoError { .. } | std.Malformed { .. } => .None }
+    let body: str = match move text { .Some(t) => move t, .None => "" }
+    if body.len == 0u64 { return out }
+    let lines: Vec<str> = body.split("\n")
+    for line in lines {
+        let t: str = std.text.trim(line)
+        if t.len > 0u64 { out.push(truncate(t, 54)) }
+    }
+    let keep: Vec<str> = []
+    let n: u64 = out.len()
+    let start: u64 = if n > 4u64 { n - 4u64 } else { 0u64 }
+    for i in start..n { keep.push(out[i].clone()) }
+    keep
+}
+
+fn start_job(mut s: Studio) -> bool needs { std.sys.Env, std.sys.Process } {
+    s.spawn_request = false
+    let root: str = library_root()
+    let stamp: u64 = now_ms()
+    s.job_status_path = "${root}/status/job_${stamp}.txt"
+    s.job_log_path = "${s.job_status_path}.log"
+    let script: str = match std.sys.Env.var_non_empty("LANDNAV_STUDIO_ROOT") {
+        .Some(r) => "${r}/tools/location_build.py",
+        .None => "tools/location_build.py",
+    }
+    let cmd: std.sys.Command = std.sys.command("python3")
+    std.sys.arg(mut cmd, script)
+    std.sys.arg(mut cmd, "--query")
+    std.sys.arg(mut cmd, s.new_query)
+    std.sys.arg(mut cmd, "--library")
+    std.sys.arg(mut cmd, root)
+    std.sys.arg(mut cmd, "--status")
+    std.sys.arg(mut cmd, s.job_status_path)
+    std.sys.arg(mut cmd, "--reuse")
+    let opts: std.sys.SpawnOptions = std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Null
+        stdout: std.sys.Stream.Null
+        stderr: std.sys.Stream.MergeStdout
+        own_group: true
+        reset_sigpipe: true
+        detached: true
+    }
+    let spawned: Option<std.sys.IoChild> = try { .Some(std.sys.spawn_io(cmd, opts)?) } catch { std.sys.IoError { .. } => .None }
+    match move spawned {
+        .Some(child) => {
+            match std.sys.IoChild.detach(move child) {
+                std.Result.Ok { value: _pid } => {
+                    s.job_log = []
+                    true
+                }
+                std.Result.Err { error: std.sys.IoDetachError { child: leftover, error: err } } => {
+                    std.sys.IoChild.abort(move leftover)
+                    s.job_state = 3u8
+                    s.job_error = "Could not detach location builder: ${err.kind.message()}"
+                    s.job_message = s.job_error.clone()
+                    false
+                }
+            }
+        }
+        .None => {
+            s.job_state = 3u8
+            s.job_error = "Could not start python3 tools/location_build.py"
+            s.job_message = s.job_error.clone()
+            false
+        }
+    }
+}
+
+fn adopt_library(mut s: Studio, text: str) {
+    s.library_site = true
+    s.custom = false
+    s.lib_slug = kv_get(text, "slug")
+    s.lib_title = kv_get(text, "title")
+    s.lib_area = kv_get(text, "area")
+    s.lib_source = kv_get(text, "source")
+    s.lib_mgrs = kv_get(text, "mgrs")
+    s.lib_preview_path = kv_get(text, "preview")
+    s.lib_lat = f32_of(kv_get(text, "lat"))
+    s.lib_lon = f32_of(kv_get(text, "lon"))
+    s.lib_utm_e = f32_of(kv_get(text, "utm_e"))
+    s.lib_utm_n = f32_of(kv_get(text, "utm_n"))
+    s.lib_contour = f32_of(kv_get(text, "contour"))
+    s.lib_decl = f32_of(kv_get(text, "decl"))
+    s.lib_conv = f32_of(kv_get(text, "conv"))
+    s.lib_gm = f32_of(kv_get(text, "gm"))
+    s.lib_zone = (std.num.parse_u64(kv_get(text, "zone")) ?? 0u64).to_u8()
+    s.lib_south = kv_get(text, "south") == "1"
+    s.lib_year = (std.num.parse_u64(kv_get(text, "year")) ?? 2026u64).to_u16()
+    s.pending_load = true
+    s.loaded_key = 0u64
+    s.image_ready = false
+    s.job_state = 2u8
+    s.job_progress = 1.0f32
+    s.job_phase = "done"
+    s.job_error = ""
+    // Run the same blood-cartography build sequence (and exact step bars) for the new sheet.
+    if s.auto_replay { start_anim(mut s) } else { finish_anim(mut s) }
+}
+
+fn poll_job(mut s: Studio, mut w: ui.Scene<Msg>) -> bool needs { std.sys.Fs } {
+    if s.job_state != 1u8 || s.job_status_path.len == 0u64 { return false }
+    if !exists(s.job_status_path) { return false }
+    let txt: Option<str> = try { .Some(std.sys.Fs.read_text(s.job_status_path)?) } catch { std.sys.IoError { .. } | std.Malformed { .. } => .None }
+    let text: str = match move txt { .Some(t) => move t, .None => return false }
+    let state: str = kv_get(text, "state")
+    if state == "running" {
+        s.job_phase = kv_get(text, "phase")
+        s.job_message = kv_get(text, "message")
+        s.job_progress = f32_of(kv_get(text, "progress"))
+        s.job_log = last_log_lines(s.job_log_path)
+        w.invalidate()
+        true
+    } else if state == "done" {
+        s.job_log = last_log_lines(s.job_log_path)
+        s.job_message = kv_get(text, "message")
+        adopt_library(mut s, text)
+        w.invalidate()
+        true
+    } else if state == "error" {
+        s.job_state = 3u8
+        s.job_error = kv_get(text, "error")
+        s.job_message = s.job_error.clone()
+        s.job_log = last_log_lines(s.job_log_path)
+        w.invalidate()
+        true
+    } else {
+        false
+    }
+}
+
 fn render_offscreen(mut app: Studio, mut sh: ui.Window) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env } {
     let w = ui.Scene.open<Msg>(512u64, WINDOW_W, WINDOW_H)
     let _ = sync_image(mut app, mut sh, mut w)
@@ -231,7 +391,7 @@ fn render_offscreen(mut app: Studio, mut sh: ui.Window) -> u8 needs { ui.WindowH
     0u8
 }
 
-fn run_live(mut app: Studio, mut sh: ui.Window) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env } {
+fn run_live(mut app: Studio, mut sh: ui.Window) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process } {
     let w = ui.Scene.open<Msg>(512u64, WINDOW_W, WINDOW_H)
     let text = ui.OutlineText {}
     let _ = sync_image(mut app, mut sh, mut w)
@@ -245,6 +405,7 @@ fn run_live(mut app: Studio, mut sh: ui.Window) -> u8 needs { ui.WindowHost, std
     let last_wall: u64 = now_ms()
     // Frame pacing shares the studio clock domain (wall-clock ms is ~1.9e8 while now_ms starts at 9e6).
     let last_frame: u64 = app.now_ms
+    let last_job_poll: u64 = 0u64
     let open: bool = true
     while open {
         open = {
@@ -256,6 +417,14 @@ fn run_live(mut app: Studio, mut sh: ui.Window) -> u8 needs { ui.WindowHost, std
         let dt: u64 = if wall > last_wall { wall - last_wall } else { 0u64 }
         last_wall = wall
         app.now_ms += dt
+        if app.spawn_request {
+            let _ = start_job(mut app)
+            last_job_poll = 0u64
+        }
+        if app.job_state == 1u8 && app.now_ms >= last_job_poll + 180u64 {
+            last_job_poll = app.now_ms
+            let _ = poll_job(mut app, mut w)
+        }
         let loaded: bool = sync_image(mut app, mut sh, mut w)
         if app.animating && anim_t(app) >= TOTAL_MS {
             app.animating = false
@@ -273,7 +442,7 @@ fn run_live(mut app: Studio, mut sh: ui.Window) -> u8 needs { ui.WindowHost, std
     0u8
 }
 
-pub fn run() -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+pub fn run() -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process } {
     let args: Vec<str> = std.os.args()
     let opts: Options = parse_options(args)
     let headless: bool = opts.headless
@@ -297,7 +466,7 @@ pub fn run() -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Stdio
 
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio } {
+    provide { ui.WindowHost, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemProcess } {
         run()
     }
 }

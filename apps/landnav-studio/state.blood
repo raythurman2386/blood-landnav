@@ -33,6 +33,8 @@ pub enum Msg {
     ToggleCache
     Query(str)
     SnapNearest
+    NewQuery(str)
+    NewBuild
     Quit
 }
 
@@ -55,6 +57,35 @@ pub struct Studio {
     pub sheet_img: ui.ImageId
     pub world_img: ui.ImageId
     pub image_note: str = ""
+    // In-session new-location sheet built by tools/location_build.py
+    pub new_query: str = ""
+    pub spawn_request: bool = false
+    pub job_state: u8 = 0u8
+    pub job_phase: str = ""
+    pub job_message: str = ""
+    pub job_progress: f32 = 0.0
+    pub job_error: str = ""
+    pub job_log: Vec<str> = []
+    pub job_status_path: str = ""
+    pub job_log_path: str = ""
+    pub library_site: bool = false
+    pub lib_slug: str = ""
+    pub lib_title: str = ""
+    pub lib_area: str = ""
+    pub lib_source: str = ""
+    pub lib_mgrs: str = ""
+    pub lib_preview_path: str = ""
+    pub lib_lat: f32 = 0.0
+    pub lib_lon: f32 = 0.0
+    pub lib_utm_e: f32 = 0.0
+    pub lib_utm_n: f32 = 0.0
+    pub lib_contour: f32 = 20.0
+    pub lib_decl: f32 = 0.0
+    pub lib_conv: f32 = 0.0
+    pub lib_gm: f32 = 0.0
+    pub lib_zone: u8 = 0u8
+    pub lib_south: bool = false
+    pub lib_year: u16 = 0u16
 }
 
 pub fn make_studio(selected: u64) -> Studio {
@@ -127,6 +158,7 @@ pub fn select_site(mut s: Studio, idx: u64) {
     if idx >= SITE_COUNT { return }
     s.selected = idx
     s.custom = false
+    s.library_site = false
     s.pending_load = true
     if s.auto_replay { start_anim(mut s) } else { finish_anim(mut s) }
 }
@@ -150,6 +182,7 @@ pub fn pin_at(mut s: Studio, lat: f32, lon: f32) {
         select_site(mut s, idx)
     } else {
         s.custom = true
+        s.library_site = false
         s.custom_lat = lat
         s.custom_lon = lon
         s.nearest_idx = idx
@@ -159,11 +192,11 @@ pub fn pin_at(mut s: Studio, lat: f32, lon: f32) {
 }
 
 pub fn site_ix(s: Studio) -> Option<u64> {
-    if s.custom { Option.None } else if s.selected < SITE_COUNT { Option.Some(s.selected) } else { Option.None }
+    if s.custom || s.library_site { Option.None } else if s.selected < SITE_COUNT { Option.Some(s.selected) } else { Option.None }
 }
 
 pub fn active_key(s: Studio) -> u64 {
-    if s.custom { 1_000_000u64 + s.nearest_idx + 1u64 } else { s.selected + 1u64 }
+    if s.library_site { 2_000_000u64 + 1u64 } else if s.custom { 1_000_000u64 + s.nearest_idx + 1u64 } else { s.selected + 1u64 }
 }
 
 pub fn custom_zone(lon: f32, lat: f32) -> (u8, bool) {
@@ -177,6 +210,7 @@ pub fn zone_text(zone: u8, south: bool) -> str {
 }
 
 pub fn cur_title(s: Studio) -> str {
+    if s.library_site { return s.lib_title.clone() }
     match site_ix(s) {
         .Some(i) => SITES[i].title.clone(),
         .None => "UNCHARTED FIELD SECTOR",
@@ -184,6 +218,7 @@ pub fn cur_title(s: Studio) -> str {
 }
 
 pub fn cur_subtitle(s: Studio) -> str {
+    if s.library_site { return "LIVE PIPELINE BUILD  •  1:50,000  •  20 m CONTOURS" }
     match site_ix(s) {
         .Some(i) => SITES[i].subtitle.clone(),
         .None => "CUSTOM LOCATOR PIN  •  PROCEDURAL CARTOGRAPHY  •  20 m CONTOURS",
@@ -191,6 +226,7 @@ pub fn cur_subtitle(s: Studio) -> str {
 }
 
 pub fn cur_lat(s: Studio) -> f32 {
+    if s.library_site { return s.lib_lat }
     match site_ix(s) {
         .Some(i) => SITES[i].lat,
         .None => s.custom_lat,
@@ -198,6 +234,7 @@ pub fn cur_lat(s: Studio) -> f32 {
 }
 
 pub fn cur_lon(s: Studio) -> f32 {
+    if s.library_site { return s.lib_lon }
     match site_ix(s) {
         .Some(i) => SITES[i].lon,
         .None => s.custom_lon,
@@ -205,6 +242,7 @@ pub fn cur_lon(s: Studio) -> f32 {
 }
 
 pub fn cur_aspect(s: Studio) -> f32 {
+    if s.library_site { return 0.75f32 }
     match site_ix(s) {
         .Some(i) => SITES[i].aspect,
         .None => 0.75f32,
@@ -212,6 +250,7 @@ pub fn cur_aspect(s: Studio) -> f32 {
 }
 
 pub fn cur_zone(s: Studio) -> (u8, bool) {
+    if s.library_site { return (s.lib_zone, s.lib_south) }
     match site_ix(s) {
         .Some(i) => (SITES[i].zone, SITES[i].south),
         .None => custom_zone(s.custom_lon, s.custom_lat),
@@ -219,6 +258,7 @@ pub fn cur_zone(s: Studio) -> (u8, bool) {
 }
 
 pub fn cur_utm_e(s: Studio) -> u32 {
+    if s.library_site { return s.lib_utm_e.to_u32() }
     match site_ix(s) {
         .Some(i) => SITES[i].utm_e.to_u32(),
         .None => 500000u32,
@@ -226,6 +266,7 @@ pub fn cur_utm_e(s: Studio) -> u32 {
 }
 
 pub fn cur_utm_n(s: Studio) -> u32 {
+    if s.library_site { return s.lib_utm_n.to_u32() }
     match site_ix(s) {
         .Some(i) => SITES[i].utm_n.to_u32(),
         .None => 500000u32,
@@ -233,6 +274,7 @@ pub fn cur_utm_n(s: Studio) -> u32 {
 }
 
 pub fn cur_source(s: Studio) -> str {
+    if s.library_site { return s.lib_source.clone() }
     match site_ix(s) {
         .Some(i) => SITES[i].source.clone(),
         .None => "Procedural (live)",
@@ -240,6 +282,7 @@ pub fn cur_source(s: Studio) -> str {
 }
 
 pub fn cur_mgrs(s: Studio) -> str {
+    if s.library_site { return s.lib_mgrs.clone() }
     match site_ix(s) {
         .Some(i) => SITES[i].mgrs.clone(),
         .None => "—",
@@ -253,6 +296,7 @@ pub fn cur_crs(s: Studio) -> str {
 }
 
 pub fn cur_contour(s: Studio) -> f32 {
+    if s.library_site { return s.lib_contour }
     match site_ix(s) {
         .Some(i) => SITES[i].contour,
         .None => 20.0f32,
@@ -412,6 +456,18 @@ impl ui.App<Msg> for Studio {
                 rebuild_filter(mut s)
             }
             Msg.SnapNearest => select_site(mut s, s.nearest_idx),
+            Msg.NewQuery(text) => s.new_query = text.clone(),
+            Msg.NewBuild => {
+                if s.job_state != 1u8 && std.text.trim(s.new_query).len > 0u64 {
+                    s.spawn_request = true
+                    s.job_state = 1u8
+                    s.job_phase = "starting"
+                    s.job_progress = 0.01f32
+                    s.job_message = "Starting location pipeline…"
+                    s.job_error = ""
+                    s.job_log = []
+                }
+            }
             Msg.Quit => cmds.quit(),
         }
     }

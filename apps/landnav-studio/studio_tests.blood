@@ -162,6 +162,37 @@ test "cache-off defers preview decode to ink time and still reveals the image" {
     assert image_fade(s, TOTAL_MS) == 0.0f32
 }
 
+test "adopting a new-location build selects it and starts the full build timeline" {
+    let s = make_studio(default_site())
+    s.now_ms = 5_000_000u64
+    s.auto_replay = true
+    let status: str = "state=done\nslug=studio_tulsa_oklahoma\ntitle=TULSA, OKLAHOMA\narea=OKLAHOMA, UNITED STATES\nlat=36.156808\nlon=-95.995729\nutm_e=230500\nutm_n=4005500\nzone=15\nsouth=0\ncontour=20\nmgrs=15S TA\nyear=2026\ndecl=2.022\nconv=-1.76959\ngm=3.8\nsource=USGS 3DEP\npreview=/tmp/tulsa.jpg\n"
+    adopt_library(mut s, status)
+    assert s.library_site && !s.custom
+    assert s.job_state == 2u8
+    assert s.pending_load && !s.image_ready
+    assert cur_title(s) == "TULSA, OKLAHOMA"
+    assert cur_crs(s) == "EPSG:32615"
+    assert cur_mgrs(s) == "15S TA"
+    assert cur_utm_e(s) == 230500u32
+    assert cur_contour(s) == 20.0f32
+    assert s.animating && anim_t(s) == 0u64
+    assert stage_index(anim_t(s)) == 0u64
+    let (a, b) = stage_window(0u64)
+    assert progress_between(anim_t(s), a, b) == 0.0f32
+    s.now_ms += 500u64
+    let (a1, b1) = stage_window(0u64)
+    let p0: f32 = progress_between(anim_t(s), a1, b1)
+    assert p0 > 0.4f32 && p0 < 0.6f32
+    s.now_ms += 1600u64
+    assert stage_index(anim_t(s)) == 1u64
+    s.now_ms += 5000u64
+    assert stage_index(anim_t(s)) == 4u64
+    assert progress_between(anim_t(s), 0u64, TOTAL_MS) == 1.0f32
+    select_site(mut s, 0u64)
+    assert !s.library_site && cur_title(s) == SITES[0u64].title
+}
+
 test "embedded preview JPEGs decode to the catalog dimensions" {
     provide { std.sys.SystemFs } {
         let path = "assets/previews/choctaw_county.jpg"

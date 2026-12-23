@@ -57,6 +57,20 @@ Blood 0.0.19 on `PATH` plus system Clang and UI dev libraries, plain
   5. **Ink + proof** (5.0–6.8 s) — the real rendered sheet fades in under a red scanline,
      then a proof seal stamps home. The overall progress bar is elapsed / 6.8 s and the
      step log timestamps match the same windows.
+- **Search a new location** — the `SEARCH A NEW LOCATION` field accepts a place
+  name/address/landmark (OpenStreetMap Nominatim, closest relevance match) or a
+  coordinate pair such as `36.15, -95.99`. `BUILD` launches the real pipeline in the
+  background: geocode → half-km-aligned UTM detail-sheet plan → clean area config →
+  `landnav prep` (cached DEM + OSM API + vector layers + contours) → DEM-range index
+  contour levels → declination prongs → `landnav build` (RustGIS project) →
+  `rustgis-cli` 250 DPI PNG export → 900×1200 preview JPEG. The small bar under the
+  search box tracks this **data pipeline** by real phase progress; when it finishes,
+  the new sheet is selected and the right-hand **BUILD SEQUENCE** bars replay the same
+  6.8-second blood-cartography sequence as a catalog sheet. Library files live under
+  `$LANDNAV_STUDIO_LIBRARY` or `~/.local/share/landnav-studio/library`
+  (`areas/`, `data/`, `projects/`, `maps/`, `previews/`, `status/`); the canonical
+  `landnav-maps` checkout is read-only and never modified. Network access is required
+  for geocoding, DEM tiles and OSM data; failures appear in the status line and log.
 - **Toggles** — `AUTO` controls replay-on-select. `CACHE ON` preloads the real sheet
   preview as soon as a location is selected. `CACHE OFF` defers the JPEG decode/upload
   until just before the ink stage (or immediately when the sheet is already finished),
@@ -108,12 +122,12 @@ showing cached or procedural ink.
 | `studio_tests.blood` | Model, timeline, formatting and preview-decode tests |
 | `docs/landnav-studio-demo.mp4` | Captured live-app demo with `CACHE OFF` + auto-replay (1560×960, 30 fps, H.264) |
 | `vendor/blood/` | Vendored Blood 0.0.19 UI/image subset (MIT; see `vendor/blood/VENDORED.md`) |
-| `tools/` | Build/run/screenshot/test wrappers and the asset generator |
+| `tools/` | Build/run/screenshot/test wrappers, the asset generator, and `location_build.py` (geocode + clean config + full data/build/render pipeline) |
 
 ## Tests and checks
 
 ```sh
-./tools/test.sh          # seven native model/timeline/cache/asset tests
+./tools/test.sh          # eight native model/timeline/cache/asset/new-sheet tests
 ./tools/build.sh         # blood build landnav_studio.main -o landnav-studio
 ```
 

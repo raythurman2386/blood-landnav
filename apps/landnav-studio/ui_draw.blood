@@ -176,10 +176,14 @@ pub fn draw_studio(s: Studio, mut v: ui.View<Msg>) {
                         v.image("world-map", ui.Size { w: WORLD_W, h: WORLD_H }, s.world_img)
                     }
                     v.canvas("world", ui.Size { w: WORLD_W, h: WORLD_H }, |mut c, _t| {
+                        let marks = WorldMarks {
+                            selected: s.selected, custom: s.custom, clat: s.custom_lat, clon: s.custom_lon,
+                            lib: s.library_site, lib_lat: s.lib_lat, lib_lon: s.lib_lon,
+                        }
                         if s.world_img.is_none() {
-                            paint_world(mut c, s.now_ms, s.selected, s.custom, s.custom_lat, s.custom_lon)
+                            paint_world(mut c, s.now_ms, marks)
                         } else {
-                            paint_world_pins(mut c, s.now_ms, s.selected, s.custom, s.custom_lat, s.custom_lon)
+                            paint_world_pins(mut c, s.now_ms, marks)
                         }
                     })
                     v.on_input(world_pin_reply)
@@ -197,10 +201,10 @@ pub fn draw_studio(s: Studio, mut v: ui.View<Msg>) {
                 let sel_title = v.style(ui.Style { font: ui.Font.sized(13.2, ui.FACE_BOLD), color: .Some(c_text()) })
                 v.col("sel", ui.Box { style: sel_st, w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
                     v.row("sel-top", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 6.0 }) { mut v =>
-                        let reg_txt: str = if s.custom { "CUSTOM FIELD PIN" } else { truncate(SITES[s.selected].area, 22) }
+                        let reg_txt: str = if s.library_site { truncate(std.text.ascii_upper_str(s.lib_area.clone()), 24) } else if s.custom { "CUSTOM FIELD PIN" } else { truncate(SITES[s.selected].area, 22) }
                         v.text("region", std.text.ascii_upper_str(reg_txt), region_st)
                         v.space()
-                        let tag_txt: str = if s.custom { "UNCHARTED" } else { "SHEET ${pad2(s.selected + 1u64)} / ${SITE_COUNT}" }
+                        let tag_txt: str = if s.library_site { "NEW BUILD" } else if s.custom { "UNCHARTED" } else { "SHEET ${pad2(s.selected + 1u64)} / ${SITE_COUNT}" }
                         v.text("tag", tag_txt, tiny_st)
                     }
                     v.text("title", cur_title(s), sel_title)
@@ -221,6 +225,60 @@ pub fn draw_studio(s: Studio, mut v: ui.View<Msg>) {
                             pill_button(mut v, "snap", "SNAP TO SHEET", .Fixed(88.0), .Fixed(23.0), snap_bg, snap_lbl, hit_clear, .SnapNearest)
                         }
                     }
+                }
+
+                // new location: geocode + clean config + full pipeline
+                v.row("new-head", ui.Box { w: .Fill, h: .Fixed(16.0), align: .Center }) { mut v =>
+                    v.text("l", "SEARCH A NEW LOCATION", section_st)
+                    v.space()
+                    v.text("r", "LIVE PIPELINE", tiny_st)
+                }
+                let nfld_st = v.style(ui.Style {
+                    bg: .Some(c_panel()), border_w: 1.0, border: .Some(c_border()), radius: 8.0, pad: ui.Insets.xy(9.0, 0.0)
+                    color: .Some(c_text()), font: ui.Font.sized(10.4, ui.FACE_REGULAR), caret_ink: .Some(c_red_hi())
+                })
+                let nb_bg = v.style(ui.Style {
+                    bg: .Some(c_red_lo()), border_w: 1.0, border: .Some(c_border_hi()), radius: 8.0
+                })
+                let nb_lbl = v.style(ui.Style { font: ui.Font.sized(9.0, ui.FACE_BOLD), color: .Some(c_text()) })
+                let nb_hit = v.style(ui.Style {
+                    bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.from_rgb(0xffffffu32, 0.08)), pressed_bg: .Some(ui.Color.from_rgb(0x000000u32, 0.18))
+                    radius: 8.0, pad: ui.Insets.zero(), color: .Some(ui.Color.clear()), font: ui.Font.sized(0.0, ui.FACE_REGULAR)
+                })
+                v.row("new-row", ui.Box { w: .Fill, h: .Fixed(32.0), gap: 6.0, align: .Center }) { mut v =>
+                    v.field("new-place", "City, landmark or lat, lon…", s.new_query, ui.FieldSpec { w: .Fill, h: .Fixed(32.0), style: nfld_st }, |move text| .NewQuery(move text))
+                    pill_button(mut v, "new-go", if s.job_state == 1u8 { "…" } else { "BUILD" }, .Fixed(62.0), .Fixed(32.0), nb_bg, nb_lbl, nb_hit, .NewBuild)
+                }
+                if s.job_state == 1u8 {
+                    let jm = v.style(ui.Style { font: ui.Font.sized(8.6, ui.FACE_MEDIUM), color: .Some(c_amber_ui()) })
+                    let jt = v.style(ui.Style { font: ui.Font.aligned(8.2, ui.FACE_TABULAR_MONO, .Right), color: .Some(c_muted()) })
+                    let jtrk = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x2a1b1fu32, 1.0)), radius: 2.0 })
+                    let jfil = v.style(ui.Style { bg: .Some(c_amber_ui()), radius: 2.0 })
+                    let jmsg: str = truncate(s.job_message, 42)
+                    let jp: f32 = clamp01(s.job_progress)
+                    v.col("job", ui.Box { w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+                        v.row("jr", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                            v.text("m", "PIPELINE · ${std.text.ascii_upper_str(s.job_phase.clone())} · $jmsg", jm)
+                            v.space()
+                            v.text("p", "${(jp * 100.0).to_u64()}%", jt)
+                        }
+                        v.stack("jbar", ui.Box { w: .Fill, h: .Fixed(3.0), style: jtrk }) { mut v =>
+                            v.rect("f", ui.Box { w: .Fixed((LEFT_W - 28.0) * jp), h: .Fill, style: jfil })
+                        }
+                        if s.job_log.len() > 0u64 {
+                            let jl = v.style(ui.Style { font: ui.Font.sized(8.0, ui.FACE_TABULAR_MONO), color: .Some(c_dim()) })
+                            v.text("jl", truncate(s.job_log[s.job_log.len() - 1u64], 46), jl)
+                        }
+                    }
+                } else if s.job_state == 2u8 {
+                    let jd = v.style(ui.Style { font: ui.Font.sized(8.8, ui.FACE_BOLD), color: .Some(c_amber_ui()) })
+                    v.text("job-done", "✓ NEW SHEET READY  ·  ${truncate(s.lib_title, 22)}", jd)
+                } else if s.job_state == 3u8 {
+                    let je = v.style(ui.Style { font: ui.Font.sized(8.6, ui.FACE_MEDIUM), color: .Some(c_red_hi()) })
+                    v.text("job-err", "FAILED · ${truncate(s.job_error, 42)}", je)
+                } else {
+                    let jh = v.style(ui.Style { font: ui.Font.sized(8.2, ui.FACE_MEDIUM), color: .Some(c_dim()) })
+                    v.text("job-hint", "Geocode → config → DEM/OSM → build → render", jh)
                 }
 
                 // search
@@ -245,7 +303,7 @@ pub fn draw_studio(s: Studio, mut v: ui.View<Msg>) {
                     }
                     for k in 0..s.filtered.len() {
                         let idx: u64 = s.filtered[k]
-                        let active: bool = !s.custom && idx == s.selected
+                        let active: bool = !s.custom && !s.library_site && idx == s.selected
                         let row_bg: ui.Color = if active { ui.Color.from_rgb(0x2b1118u32, 1.0) } else { ui.Color.from_rgb(0x110b0du32, 1.0) }
                         let row_border: ui.Color = if active { ui.Color.from_rgb(0x842333u32, 1.0) } else { ui.Color.from_rgb(0x24161au32, 1.0) }
                         let row_st = v.style(ui.Style {
@@ -396,7 +454,7 @@ pub fn draw_studio(s: Studio, mut v: ui.View<Msg>) {
 
             // ===== right: build sequence + engine =====
             v.col("right", ui.Box { style: card_st, w: .Fixed(RIGHT_W), h: .Fill, gap: 10.0 }) { mut v =>
-                let status_txt: str = if s.animating { "● LIVE BUILD" } else if has_image { if s.use_cache { "● CACHED READY" } else { "● SHEET READY" } } else { "● FIELD READY" }
+                let status_txt: str = if s.job_state == 1u8 { "● PIPELINE" } else if s.animating { "● LIVE BUILD" } else if has_image { if s.use_cache { "● CACHED READY" } else { "● SHEET READY" } } else { "● FIELD READY" }
                 let status_bg = v.style(ui.Style {
                     bg: .Some(ui.Color.from_rgb(0x2a0d13u32, 1.0)), border_w: 1.0, border: .Some(c_border_hi()), radius: 11.0, pad: ui.Insets.xy(9.0, 4.0)
                 })
@@ -472,7 +530,7 @@ pub fn draw_studio(s: Studio, mut v: ui.View<Msg>) {
                 let crs_s: str = cur_crs(s)
                 let mgrs_s: str = cur_mgrs(s)
                 let src_s: str = truncate(cur_source(s), 20)
-                let sheet_kind: str = if s.custom { "FIELD STUDY" } else if has_image { if s.use_cache { "CACHED JPG" } else { "ON-DEMAND" } } else { "PROCEDURAL" }
+                let sheet_kind: str = if s.library_site { "LIVE BUILD" } else if s.custom { "FIELD STUDY" } else if has_image { if s.use_cache { "CACHED JPG" } else { "ON-DEMAND" } } else { "PROCEDURAL" }
                 v.col("meta", ui.Box { style: meta_card, w: .Fill, h: .Fixed(92.0), gap: 5.0 }) { mut v =>
                     v.row("m1", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
                         v.col("a", ui.Box { w: .Fixed(140.0), h: .Hug, gap: 0.0 }) { mut v => v.text("k", "FRAME", mk); v.text("v", "UTM $zone_s", mv) }
