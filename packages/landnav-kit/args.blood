@@ -147,6 +147,7 @@ pub enum Command {
     Info(str)
     Dump(str)
     Geo(GeoCommand)
+    DeclinationSvg { decl: f64, conv: f64, gm: f64, year: str, output_path: str }
 }
 
 /// Parsed `dem` mode name, case-insensitive; `shade` is terrio's alias for `hillshade`.
@@ -432,6 +433,19 @@ pub fn parse_command(args: [str]) -> Command fails { KitError } {
     if first == "geo" {
         return Command.Geo(parse_geo(args)?)
     }
+    if first == "declination-svg" {
+        if args.len() != 6u64 {
+            fail KitError { message: "usage: landnav-kit declination-svg <decl> <conv> <gm> <year> <out.svg>" }
+        }
+        if args[4].len() == 0u64 { fail KitError { message: "year must not be empty" } }
+        return Command.DeclinationSvg {
+            decl: parse_f64_arg("decl", args[1])?,
+            conv: parse_f64_arg("conv", args[2])?,
+            gm: parse_f64_arg("gm", args[3])?,
+            year: args[4].clone(),
+            output_path: args[5].clone(),
+        }
+    }
     fail KitError { message: "unknown command '$first' (try 'landnav-kit --help')" }
 }
 
@@ -540,6 +554,7 @@ pub fn usage_text() -> str {
     s.push("  landnav-kit geo convergence <zone> <N|S> <easting> <northing>\n")
     s.push("  landnav-kit geo gm <decl_deg> <conv_deg>\n")
     s.push("  landnav-kit geo parse-latlon \"<lat DMS>  <lon DMS>\"\n")
+    s.push("  landnav-kit declination-svg <decl> <conv> <gm> <year> <out.svg>\n")
     s.push("  landnav-kit version | --help\n\n")
     s.push("DEM modes: hillshade, slope, aspect, TRI, TPI, roughness (case-insensitive)\n")
     s.push("DEM options: -b/--band 1, --kernel-version 3.12|3.13, --threads N,\n")

@@ -66,6 +66,11 @@ priv fn execute(cmd: Command) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { 
             write_line(text)?
             0u8
         },
+        .DeclinationSvg { decl, conv, gm, year, output_path } => {
+            let svg = landnav_geo.declination_svg(decl, conv, gm, year)
+            std.sys.Fs.write(output_path, std.bytes.of_str(svg))?
+            0u8
+        },
     }
 }
 

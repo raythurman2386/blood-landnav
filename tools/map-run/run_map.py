@@ -258,6 +258,30 @@ def main():
     else:
         report["official_geo_audit"] = {"ok": None, "detail": "official landnav binary not found; skipped"}
 
+    # ------------------------------------------------- declination diagram
+    asset = decl.get("asset")
+    if asset:
+        stem = str(asset)
+        if stem.endswith(".png"):
+            stem = stem[:-4]
+        official_svg = maps / "scripts" / f"{stem}.svg"
+        blood_svg = out_dir / "blood" / f"{stem}.svg"
+        if official_svg.exists():
+            p, ms = run_cmd([str(kit), "declination-svg", repr(float(decl["decl"])),
+                             repr(float(decl["conv"])), repr(float(decl["gm"])),
+                             str(decl["year"]), str(blood_svg)])
+            ok = p.returncode == 0 and blood_svg.exists() and blood_svg.read_bytes() == official_svg.read_bytes()
+            report["declination_svg"] = {
+                **check("declination diagram SVG exact", ok,
+                        f"{blood_svg.name} vs {official_svg.name} ({official_svg.stat().st_size} bytes)"),
+                "blood_output": str(blood_svg), "official": str(official_svg),
+                "ms": round(ms, 2),
+            }
+        else:
+            report["declination_svg"] = {"ok": None, "detail": f"official SVG not found: {official_svg}"}
+    else:
+        report["declination_svg"] = {"ok": None, "detail": "config has no declination.asset"}
+
     # ------------------------------------------------------------- terrain
     data_area = cfg.get("data_area") or args.slug
     data_dir = Path(args.data_dir) if args.data_dir else maps / "data" / data_area
@@ -381,6 +405,9 @@ def main():
         md.append(f"- {'PASS' if report['official_geo_audit']['ok'] else 'FAIL'} **official landnav geo** — {report['official_geo_audit']['detail']}")
     bad_corners = [c for c in corners if not c["ok"]]
     md.append(f"- {'PASS' if not bad_corners else 'FAIL'} **corner DMS labels** — {len(corners) - len(bad_corners)}/{len(corners)} parse")
+    if report.get("declination_svg", {}).get("ok") is not None:
+        ds = report["declination_svg"]
+        md.append(f"- {'PASS' if ds['ok'] else 'FAIL'} **declination diagram SVG** — {ds['detail']}")
     md.append("")
     md.append("## Terrain")
     md.append("| mode | Blood ms | terrio ms | compare | max abs | out-of-tol | exact diffs |")

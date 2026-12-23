@@ -409,3 +409,16 @@ test "geo convergence, G-M and corner DMS parsers match landnav audit helpers" {
     assert bad_text
     assert parse_failure(["geo", "gm", "1"])
 }
+
+
+test "declination-svg parses all values and validates year" {
+    match parse_command(["declination-svg", "-6.6", "-1.6", "-5.0", "2026", "out.svg"])? {
+        .DeclinationSvg { decl, conv, gm, year, output_path } => {
+            assert near(decl, -6.6, 1e-12) && near(conv, -1.6, 1e-12) && near(gm, -5.0, 1e-12)
+            assert year == "2026" && output_path == "out.svg"
+        },
+        _ => assert false,
+    }
+    assert parse_failure(["declination-svg", "1", "2", "3", "2026"])
+    assert parse_failure(["declination-svg", "1", "2", "3", "", "out.svg"])
+}
