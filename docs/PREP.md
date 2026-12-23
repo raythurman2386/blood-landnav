@@ -161,6 +161,6 @@ Options and semantics (verified in `args.blood`/`prep_run.blood`):
   and viewshed mark hole-affected cells invalid instead of treating nodata as elevation.
 
 ```sh
-blood test .               # workspace: 286 tests (this package: 5)
+blood test .               # workspace: 287 tests (this package: 6)
 blood lint landnav-prep    # 0 findings
 ```

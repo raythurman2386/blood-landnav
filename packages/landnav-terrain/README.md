@@ -12,7 +12,7 @@ DemGrid warp helpers. All functions operate on owned values (`DemGrid`) and do n
 | `dem.blood` | `GradientAlg` (`Horn`, `ZevenbergenThorne`), `TriAlg` (`Riley`, `Wilson`), option structs with `default()` (`HillshadeOptions`, `SlopeOptions`, `AspectOptions`, `TriOptions`), and `hillshade`, `slope`, `aspect`, `aspect_f32`, `slope_f32`, `tri_f32`, `tri`, `tpi`, `roughness` |
 | `science.blood` | Official science pack: `science_pack`, `science_hillshade`, `science_curvature`, `science_tpi` / `science_tpi_radius`, `priority_flood` / `priority_flood_flat`, `condition`, `d8_receivers`, `sorted_descending`, `flow_accumulation`, `wetness_from_filled`, `wetness_indices`, `science_spi`, `science_cti`, `fill_depth_from_values`, `fill_depth`, `fill_depth_stats*`, `depression_components`, `depressions`, `depression_stats`, `raster_summary`, `percentile_sorted`; result/stat structs (`ScienceResult`, `ConditionedGrid`, `WetnessGrids`, `RasterSummary`, `FillDepthStats`, `Depression`, `DepressionResult`, `DepressionStats`, `DepressionOptions`) |
 | `warp.blood` | `warp_dem_to_utm`, `resample_dem_nearest`, `resample_dem_bilinear` over `landnav_raster.warp_geographic_to_utm` |
-| Tests | `dem_tests.blood` (12), `dem_property_tests.blood` (2), `science_tests.blood` (9), `warp_tests.blood` (2), `mask_tests.blood` (2): 27 tests total |
+| Tests | `dem_tests.blood` (13), `dem_property_tests.blood` (2), `science_tests.blood` (9), `warp_tests.blood` (2), `mask_tests.blood` (2): 28 tests total |
 
 ## Semantics and parity
 
@@ -20,7 +20,8 @@ DemGrid warp helpers. All functions operate on owned values (`DemGrid`) and do n
   315°/altitude 45°/z-factor 1, slope degrees unless `percent`, aspect azimuth clockwise from
   north, flat cells nodata unless `zero_for_flat`, Riley TRI default, TPI taking an explicit
   radius (the CLI default is 1; the WASM adapter maps 0 to 1), and `compute_edges` controlling
-  border/nodata-adjacent cells. Uncomputed cells carry the input nodata sentinel or NaN when
+  border/nodata-adjacent cells for all six modes (including `tpi_with_edges` and
+  `roughness_with_edges`). Uncomputed cells carry the input nodata sentinel or NaN when
   none is set. Explicit `mask` holes, numeric nodata and NaN are invalid cells whose stored
   values are never read as neighbours: without `compute_edges` any window touching a hole
   is nodata; with `compute_edges` invalid taps use the existing GDAL/terrio centre-value
@@ -57,7 +58,6 @@ DemGrid warp helpers. All functions operate on owned values (`DemGrid`) and do n
 - The pure kernel implements the GDAL 3.12 arithmetic profile only; `--kernel-version 3.13`
   is accepted by the CLI but uses the 3.12 kernel, and `--multidirectional`/`--igor` are not
   exposed.
-- `roughness` has no edge-option API; `--compute-edges` is ignored for it by the host CLI.
 - Terrain functions need at least a 3×3 grid and positive finite cell spacing; degenerate
   grids are refused with typed errors.
 - Science helpers support invalid holes conservatively (any window touching a hole is
@@ -67,7 +67,7 @@ DemGrid warp helpers. All functions operate on owned values (`DemGrid`) and do n
 ## Tests and lints
 
 ```sh
-blood test .               # workspace: 286 tests (this package: 27)
+blood test .               # workspace: 287 tests (this package: 28)
 blood lint landnav-terrain
 ```
 

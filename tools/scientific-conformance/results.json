@@ -1,12 +1,12 @@
 {
   "schema": "landnav-scientific-conformance/v1",
-  "generated_utc": "2026-12-23T18:56:45Z",
+  "generated_utc": "2026-12-23T19:23:26Z",
   "environment": {
     "python": "3.13.18",
     "python_implementation": "CPython",
     "platform": "Linux-7.3.9-300.fc45.x86_64-x86_64-with-glibc2.44",
     "machine": "x86_64",
-    "kit_path": "/tmp/opencode/p0-conf-kit",
+    "kit_path": "/tmp/opencode/merged-kit",
     "kit_version": "landnav-kit 0.1.0",
     "tools": {
       "gdalinfo": {
@@ -55,9 +55,7 @@
         "version": "richdem 0.2.1"
       },
       "blood": {
-        "available": true,
-        "path": "/tmp/opencode/blood-toolchain/blood",
-        "version": "blood 0.0.19 (#5e13f0cd, store vintage #c0ae8ad1)"
+        "available": false
       },
       "whitebox": {
         "available": false
@@ -72,9 +70,9 @@
   },
   "summary": {
     "total": 56,
-    "pass": 53,
+    "pass": 54,
     "fail": 0,
-    "skip": 3,
+    "skip": 2,
     "exit_code": 0
   },
   "checks": [
@@ -2746,31 +2744,57 @@
       }
     },
     {
-      "id": "known-gap.terrain.tpi_roughness_compute_edges",
-      "category": "known-difference",
-      "title": "TPI/roughness --compute-edges are not implemented in the terrain core",
-      "status": "SKIP",
+      "id": "differential.terrain.terrio.compute_edges_tpi_roughness",
+      "category": "differential-terrain",
+      "title": "Terrain --compute-edges for TPI and roughness vs terrio 0.15.0 (nodata fixture)",
+      "status": "PASS",
       "method": "differential",
       "oracle": "terrio 0.15.0",
       "tolerance": {
-        "abs": 0.001,
-        "rel": 1e-05
+        "Float32_abs": 0.001,
+        "Float32_rel": 1e-05
       },
       "metrics": {
-        "max_abs": 10000.0,
-        "n_diff": 80,
-        "n_out_of_tol": 80
+        "max_abs": 0.0,
+        "rms": 0.0,
+        "failed_cases": 0
       },
       "details": {
-        "note": "Kit TPI/roughness output leaves border/nodata-adjacent cells uncomputed even with --compute-edges; CLI docs document this for roughness, and landnav_terrain.tpi has no edge option. Terrio computes extrapolated edges. Not counted as FAIL: documented API omission, no core change in this task.",
-        "sample": {
-          "index": 255,
-          "expected": 0.75,
-          "actual": -9999.0,
-          "diff": 9999.75
-        }
-      },
-      "notes": "KNOWN GAP: landnav TPI/roughness ignore --compute-edges (measured max diff 1e+04)"
+        "series": [
+          {
+            "case": "tpi",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_checked": 256,
+            "n_diff": 0,
+            "n_out_of_tol": 0,
+            "worst": {
+              "index": 1,
+              "expected": 0.0,
+              "actual": 0.0,
+              "diff": 0.0
+            },
+            "worst_out": null,
+            "status": "PASS"
+          },
+          {
+            "case": "roughness",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_checked": 256,
+            "n_diff": 0,
+            "n_out_of_tol": 0,
+            "worst": {
+              "index": 0,
+              "expected": 8.0,
+              "actual": 8.0,
+              "diff": 0.0
+            },
+            "worst_out": null,
+            "status": "PASS"
+          }
+        ]
+      }
     },
     {
       "id": "analytic.viewshed.flat_plane",
@@ -2887,19 +2911,21 @@
       "details": {}
     },
     {
-      "id": "analytic.viewshed.numeric_nodata_as_elevation",
+      "id": "analytic.viewshed.numeric_nodata_hole",
       "category": "analytic-viewshed",
-      "title": "Numeric nodata sentinel is treated as terrain elevation (500 m pillar casts shadow)",
+      "title": "Numeric nodata sentinel is a transparent invalid hole, not 500 m terrain",
       "status": "PASS",
       "method": "analytic",
-      "oracle": "identical output whether 500 is declared nodata or valid; pillar creates shadow",
+      "oracle": "nodata pillar cells invisible; cell behind is visible (valid pillar hides it); more visible than valid-pillar run",
       "tolerance": {
         "exact": true
       },
       "metrics": {
-        "n_diff_vs_valid": 0,
-        "visible": 695,
-        "hidden_behind_pillar": true
+        "n_diff_vs_valid": 328,
+        "visible_nodata": 1021,
+        "visible_valid_pillar": 695,
+        "hidden_behind_valid_pillar": true,
+        "hidden_behind_nodata": false
       },
       "details": {}
     },

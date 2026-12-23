@@ -45,7 +45,7 @@ OpenGeos is an **ecosystem**, not a single library. It should be compared to the
   (`detail`/`full`/`county`), prep stages, contour/OSM parity, science packs, GeoLibre 0.2.0
   export, field packs, provenance/license registry, `verify`, `qa`, and `summarize` are
   parity-gated against `landnav-maps` and terrio 0.15.0.
-- **Validation culture:** 286 tests, 45 terrio parity fixtures, PROJ 9.9.1 geodetic accuracy
+- **Validation culture:** 287 tests, 45 terrio parity fixtures, PROJ 9.9.1 geodetic accuracy
   checks, 28/28 declination SVG parity, a real 10,812×10,812 USGS 3DEP COG decoded with
   0 pixel diffs, and deterministic build/fixture gates. The terrio-compatible subset is
   unusually well pinned for its size.
@@ -84,7 +84,7 @@ OpenGeos is an **ecosystem**, not a single library. It should be compared to the
 | **Remote sensing / AI** | None (deterministic cartography only) | GeoAI, segment-geospatial, HyperCoast, geoai-rs, Earth Engine/STAC tooling | Legitimately **out of scope** for this toolkit; should be stated explicitly, not implied. |
 | **Data acquisition** | USGS 3DEP, Copernicus GLO-30/90, SRTM, OSM API/Overpass, Census grid, ArcGIS fetch; local caches; `curl` host fetches | Broad catalogs (AWS/EE/Planetary Computer/STAC), `lidar-rs` federal download suite (3DEP 1/10/30 m DEMs + LiDAR point clouds, WBD, NHD, NWI, roads, NOAA Atlas 14), Cloud-native streaming | **Partial**: DEMs + OSM are adequate for sheet art; authoritative hydro/land-cover/wetlands/LiDAR are missing. |
 | **Provenance / reproducibility** | Source registry, license classes + commercial gate, sheet/delivery catalog, provenance JSON, deterministic ZIP/checksums, portabilize, build fixtures, parity gates | `PROCESSING_HISTORY` preservation, CRS/grid versions, published conformance reports, benchmarks, Zenodo DOIs, `CITATION.cff`, explicit algorithm publications/credits | **Different strengths.** Our license/provenance gate is strong; we lack standardized output metadata, citations/DOIs and independent conformance publication. |
-| **Platform / runtime** | Pure Blood `caps: []`, deterministic, 286 tests, native CLI + zero-import WASM; tiny dependency surface | Rust + Python + JS/WASM + Tauri/MapLibre/DuckDB; very large ecosystem, much broader reach, heavier supply chain | **Our advantage** in auditability and purity; **their advantage** in reach and interoperability. |
+| **Platform / runtime** | Pure Blood `caps: []`, deterministic, 287 tests, native CLI + zero-import WASM; tiny dependency surface | Rust + Python + JS/WASM + Tauri/MapLibre/DuckDB; very large ecosystem, much broader reach, heavier supply chain | **Our advantage** in auditability and purity; **their advantage** in reach and interoperability. |
 
 ## 4. What we should absolutely have (prioritized)
 

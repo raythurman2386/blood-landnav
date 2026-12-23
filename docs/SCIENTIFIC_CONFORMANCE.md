@@ -9,24 +9,25 @@ when they are installed, exercises metamorphic properties and parser fuzzing, an
 every measured error, tolerance, and SKIP in
 [`tools/scientific-conformance/results.json`](../tools/scientific-conformance/results.json).
 
-**Latest run: 56 checks — 53 PASS, 0 FAIL, 3 SKIP, exit code 0.** No core package was changed
-for this report.
+**Latest run: 56 checks — 54 PASS, 0 FAIL, 2 SKIP, exit code 0.** This run is on the merged
+`main` tree after integrating BloodGIS core, datum/CRS policy, masks/nodata correctness and the
+TPI/roughness `--compute-edges` fix.
 
 ## Reproduction
 
-Exact command used in the pinned local environment (from the `p0-conformance` worktree; use any
-checkout root):
+Exact command used in the pinned local environment (from the merged checkout root; adjust
+`--kit`/`--work-dir` as needed):
 
 ```sh
 export PATH=/tmp/opencode/blood-toolchain:/tmp/opencode/clang-root/bin:/home/raymondthurman/.local/bin:$PATH
 export HOME=/tmp/opencode/blood-home
 export BLOOD_CC=/tmp/opencode/clang-root/bin/clang
 
-cd /tmp/opencode/wt-p0-conformance
-blood build landnav_kit.main -o /tmp/opencode/p0-conf-kit
+cd /mnt/development/blood-landnav
+blood build landnav_kit.main -o /tmp/opencode/merged-kit
 python3 tools/scientific-conformance/run.py \
-  --kit /tmp/opencode/p0-conf-kit \
-  --work-dir /tmp/opencode/scientific-conformance-work \
+  --kit /tmp/opencode/merged-kit \
+  --work-dir /tmp/opencode/sci-conf-final \
   --json tools/scientific-conformance/results.json
 ```
 
@@ -70,7 +71,7 @@ GeoTIFFs, EPSG:32617 (10 m cells) unless noted, written with `ModelPixelScale`,
 | `cone`, `bowl`, `saddle`, `ridge` (25×25) | `200−5√(dc²+dr²)`; `100+0.1(dc²+dr²)`; `100+0.05(dc²−dr²)`; `100+30exp(−(dc/2)²)` | curved-surface derivatives, TPI/Laplacian and symmetry |
 | `asym` (33×33), `asym_rot`, `asym_shift` | off-centre dome + tilted plane; 90° clockwise and (+1234.5, −876.5) m transforms | rotation/translation metamorphic checks |
 | `pit`, `spike` (16×16) | flat 100 m with one cell at 80 m / 120 m | single-cell pit and spike analytic response |
-| `flat32`, `wallfull`, `wallgap`, `ndpillar`, `ndpillar_valid` (32×32) | flat 100 m; 30 m wall (cols 12–13) with/without rows 12–18 gap; 500 m pillar declared nodata vs valid | flat viewshed, shadow/pass geometry, numeric-nodata-as-elevation |
+| `flat32`, `wallfull`, `wallgap`, `ndpillar`, `ndpillar_valid` (32×32) | flat 100 m; 30 m wall (cols 12–13) with/without rows 12–18 gap; 500 m pillar declared nodata vs valid | flat viewshed, shadow/pass geometry, numeric-nodata hole vs valid pillar |
 | `hplane_e`, `hpit`, `hbowl`, `htwin` | draining plane; 20 m pit; paraboloid bowl; two 24×20 valleys | D8 accumulation, Priority-Flood fill, TWI/HAND, watershed, plumbing |
 | `conv_h4/2/1` (51×51) | `z = 100 + 10⁻⁵ x³` at 4/2/1 m cells | discretization convergence / numerical uncertainty estimate |
 
@@ -80,7 +81,7 @@ GeoTIFFs, EPSG:32617 (10 m cells) unless noted, written with `ModelPixelScale`,
   tilted-plane slope/aspect/hillshade/TRI/TPI/roughness, percent/trigonometric/Wilson/radius
   variants, flat handling, nodata-window classification, quadratic surfaces, spike response,
   flat viewshed, max-distance crop/cutoff, wall shadow/pass/high-observer geometry, numeric
-  nodata as elevation, draining-plane D8/TWI/HAND, Priority-Flood spill/depth/volume, twin
+  nodata as transparent hole (vs valid 500 m pillar), draining-plane D8/TWI/HAND, Priority-Flood spill/depth/volume, twin
   watershed partition, closed-form basin polygon area, and plane contour residual.
   Explicit tolerances: Float32 analytic outputs `1e-3` absolute plus `1e-5` relative (plane
   analytic mode checks `1e-4` deg / `1e-3` m where tighter), aspect circular `1e-3` deg,
@@ -90,7 +91,8 @@ GeoTIFFs, EPSG:32617 (10 m cells) unless noted, written with `ModelPixelScale`,
   EPSG, nodata, geotransform abs `1e-9`):
   - `gdaldem` (GDAL 3.13.4) and `terrio dem` (0.15.0, GDAL 3.12 profile) for all six terrain
     modes over 8 fixtures (plane, nodata, flat, geo, bowl, saddle, ridge, cone), plus
-    `--compute-edges` for hillshade/slope/aspect/TRI on the nodata fixture. Tolerances:
+    `--compute-edges` for hillshade/slope/aspect/TRI and separately TPI/roughness on the nodata
+    fixture. Tolerances:
     Byte `0` for terrio / `1` LSB for GDAL 3.13 hillshade rounding; Float32 `1e-3` abs and
     `1e-5` rel. Metadata mismatches are failures.
   - `terrio viewshed` and `gdal_viewshed` (GDAL 3.13.4) for 8 cases (flat, max-distance crop,
@@ -120,12 +122,11 @@ metadata errors, and worst samples) are in `results.json`.
 
 ## Results
 
-Summary: **56 total = 53 PASS + 0 FAIL + 3 SKIP** (exit code 0). The three SKIPs are:
+Summary: **56 total = 54 PASS + 0 FAIL + 2 SKIP** (exit code 0). The two SKIPs are:
 
-1. `known-gap.terrain.tpi_roughness_compute_edges` — known implementation gap (below).
-2. `differential.hydrology.richdem_flow_accumulation` — richdem's D8 accumulation convention
+1. `differential.hydrology.richdem_flow_accumulation` — richdem's D8 accumulation convention
    differs on the fixture; not used as a numeric oracle (below).
-3. `external.whitebox` — whitebox/whitebox_tools/wbt not installed on `PATH`.
+2. `external.whitebox` — whitebox/whitebox_tools/wbt not installed on `PATH`.
 
 ### Full check table
 
@@ -156,13 +157,13 @@ Summary: **56 total = 53 PASS + 0 FAIL + 3 SKIP** (exit code 0). The three SKIPs
 | `differential.terrain.gdal.roughness` | PASS | gdal | max_abs=0; rms=0; failed_cases=0 | Byte_abs=1, Float32_abs=0.001, Float32_rel=1e-05, metadata=dims/dtype/epsg/nodata exact, geo_transform abs 1e-9 |
 | `differential.terrain.terrio.compute_edges` | PASS | terrio | max_abs=0; rms=0; failed_cases=0 | Byte_abs=0, Float32_abs=0.001, Float32_rel=1e-05 |
 | `differential.terrain.gdal.compute_edges` | PASS | gdal | max_abs=1.91e-06; rms=8.98e-07; failed_cases=0 | Byte_abs=1, Float32_abs=0.001, Float32_rel=1e-05 |
-| `known-gap.terrain.tpi_roughness_compute_edges` | SKIP | terrio 0.15.0 | max_abs_vs_terrio=1e+04 (terrio edges vs landnav nodata); n_diff=80 | abs=0.001, rel=1e-05 |
+| `differential.terrain.terrio.compute_edges_tpi_roughness` | PASS | terrio 0.15.0 | max_abs=0; rms=0; failed_cases=0 | Float32_abs=0.001, Float32_rel=1e-05 |
 | `analytic.viewshed.flat_plane` | PASS | all 1024 cells visible (255) | visible=1024/1024=255 | exact=255, metadata=Byte, no nodata, original grid |
 | `analytic.viewshed.max_distance_crop` | PASS | crop 15x15 centered on observer pixel; value=255 iff cell center distance <= 70 m, else --ov 7 | n_diff=0; visible=149; out_of_range=76; n_cells=225 | exact=0, crop_size=15, geo_transform_abs=1e-09 |
 | `analytic.viewshed.hill_shadow` | PASS | observer west of wall sees west side; east of wall hidden outside gap rows 12..18; gap rows fully visible | visible=557; hidden=467; shadow/pass checks=yes | binary_exact=yes |
 | `analytic.viewshed.hill_shadow_high_observer` | PASS | observer at 202 m: columns 14..16 behind wall remain blocked, columns >=17 clear the 130 m wall | high_visible=928; low_visible=416; far_east_visible=yes; near_shadow_hidden=yes | binary_exact=yes |
 | `analytic.viewshed.modes` | PASS | flat DEM visible elevation 100 m; minimum height 0; cumulative visibility all 255 | DEM=[100,100]; GROUND max=0; ACCUM=[255,255] | abs=1e-09, byte_exact=yes |
-| `analytic.viewshed.numeric_nodata_as_elevation` | PASS | identical output whether 500 is declared nodata or valid; pillar creates shadow | n_diff_vs_valid=0; visible=695; hidden_behind_pillar=yes | exact=yes |
+| `analytic.viewshed.numeric_nodata_hole` | PASS | nodata pillar cells invisible; cell behind is visible (valid pillar hides it); more visible than valid-pillar run | n_diff_vs_valid=328; visible_nodata=1021; visible_valid_pillar=695; hidden_behind_valid_pillar=yes; hidden_behind_nodata=no | exact=yes |
 | `differential.viewshed.terrio` | PASS | terrio 0.15.0 | max_abs=0; rms=0; failed_cases=0 | Byte_exact=0, Float64_abs=1e-06, Float64_rel=1e-09 |
 | `differential.viewshed.gdal` | PASS | GDAL gdal_viewshed | max_abs=0; rms=0; failed_cases=0 | Byte_exact=0, Float64_abs=1e-06, Float64_rel=1e-09 |
 | `analytic.hydro.draining_plane_d8` | PASS | uniform east-draining 12x12 plane; analytic D8 accumulation, TWI=ln(a/tan), HAND=height above stream | accum max=0; TWI max=1.28e-07; TWI rms=7.53e-08; HAND max=0 | exact_accum=yes, twi_abs=0.0001, twi_rel=1e-06, hand_abs=0.0001 |
@@ -198,7 +199,7 @@ Summary: **56 total = 53 PASS + 0 FAIL + 3 SKIP** (exit code 0). The three SKIPs
 | Single-cell spike analytic | TPI 0 m, roughness 0 m, TRI 1.45e-8 m (Float32 rounding) | 1e-3 m | PASS |
 | Terrain vs terrio 0.15.0 (6 modes × 8 fixtures) | hillshade/aspect/TRI/roughness **0**; slope max 6.10e-5° / rms 1.12e-5°; TPI max 2.48e-5 m / rms 4.00e-6 m | Byte 0; Float32 1e-3 abs + 1e-5 rel | PASS |
 | Terrain vs GDAL 3.13.4 (6 modes × 8 fixtures) | hillshade/TRI/roughness **0**; slope max 6.29e-5° / rms 1.13e-5°; aspect max 3.05e-5° / rms 4.04e-6°; TPI max 2.48e-5 m / rms 4.00e-6 m | Byte 1 LSB; Float32 1e-3 abs + 1e-5 rel | PASS |
-| Terrain `--compute-edges` (4 modes, nodata fixture) | terrio **0**; GDAL max 1.91e-6 / rms 8.98e-7 | same as above | PASS |
+| Terrain `--compute-edges` (hillshade/slope/aspect/TRI + TPI/roughness, nodata fixture) | terrio **0** for all; GDAL max 1.91e-6 / rms 8.98e-7 | same as above | PASS |
 | Viewshed vs terrio 0.15.0 and GDAL 3.13.4 (8 cases each) | **0** (Byte and Float64; includes crop, DEM/GROUND/ACCUM) | Byte 0; Float64 1e-6 abs + 1e-9 rel | PASS |
 | Plane contours analytic / GDAL | plane residual max 1.00e-6 m; GDAL coordinate diff **0**; cone coordinate diff **0** | 1e-3 m residual; 1e-4 m diff | PASS |
 | Geodetic UTM forward vs PROJ 9.9.1 (11 spots) | max 3.73e-9 m / rms 1.31e-9 m; zone/hemisphere exact | 1e-4 m | PASS |
@@ -216,19 +217,12 @@ Summary: **56 total = 53 PASS + 0 FAIL + 3 SKIP** (exit code 0). The three SKIPs
 
 ## Known differences, limitations and bug notes
 
-- **No core bugs were fixed and no core packages were changed.** The conformance run did
-  find one documented/known implementation gap worth tracking:
-  - `--compute-edges` is silently accepted by the CLI for `TPI` and `roughness`, but the
-    terrain core's `tpi` API has no edge option and `roughness` likewise has none
-    (`packages/landnav-terrain/README.md` and `docs/CLI.md` document the roughness omission;
-    the `tpi` docstring states edge/nodata windows give nodata as without `compute_edges`).
-    Terrio 0.15.0 computes extrapolated edge values for TPI. On the 16×16 nodata fixture the
-    measured max difference vs terrio is `1e4` (uncomputed `-9999` sentinel vs computed
-    edge/neighbour values); 80 cells differ. The harness records this as
-    `known-gap.terrain.tpi_roughness_compute_edges` (**SKIP**, not FAIL) because it is an
-    explicit API omission rather than a numerical error in a supported operation. Follow-up
-    options: implement edge handling for TPI/roughness or have the CLI reject/warn on
-    `--compute-edges` for those modes and document it for TPI as well.
+- **Known gaps fixed in the merged tree:** the initial standalone conformance run recorded
+  `--compute-edges` being silently accepted and ignored for `TPI` and `roughness`. The merged
+  terrain core now implements `compute_edges` for both (`tpi_with_edges`, `roughness_with_edges`,
+  and the CLI passes the flag), matching terrio 0.15.0 cell-for-cell on the nodata fixture
+  (`differential.terrain.terrio.compute_edges_tpi_roughness`: max_abs=0 on both modes). The old
+  recorded gap is now a PASS.
 - **GDAL 3.13 vs 3.12 arithmetic**: landnav/terrio implement the GDAL 3.12 kernel
   (`--kernel-version 3.13` is accepted but uses 3.12). Against GDAL 3.13.4 the largest
   terrain differences are slope 6.29e-5° and aspect 3.05e-5° (Float32 ULP-level), hillshade
@@ -245,9 +239,12 @@ Summary: **56 total = 53 PASS + 0 FAIL + 3 SKIP** (exit code 0). The three SKIPs
   the 1e-4 m routing-epsilon difference and are used as a PASS differential.
 - **Whitebox**: not installed on this machine, so the whitebox differential is an honest
   SKIP with the reason recorded in `results.json`.
-- **Numeric nodata semantics**: viewshed treats a numeric nodata sentinel as ordinary
-  elevation (GDAL/terrio behavior). The harness verifies a 500 m nodata pillar casts the same
-  shadow as the identical valid raster (`n_diff=0`).
+- **Numeric nodata semantics (changed for scientific correctness)**: viewshed now treats a
+  numeric nodata sentinel (and explicit masks, NaN/Inf) as a transparent invalid hole: the
+  pillar cells are not blockers and not visible, and the cell behind the nodata pillar remains
+  visible (1021 visible vs 695 with a valid 500 m pillar). Legacy GDAL `nodata`-as-elevation
+  behavior is available only through `ViewshedOptions.nodata_as_elevation = true`; the harness
+  verifies the new default (`analytic.viewshed.numeric_nodata_hole`).
 - **Scope limits**: fixtures are small synthetic projected grids (plus one 0.001° geographic
   grid); this report does not replace the existing real-DEM parity gates in
   `docs/PARITY.md` and `docs/TERRAIN.md`, and it has no external geomagnetic oracle for WMM.

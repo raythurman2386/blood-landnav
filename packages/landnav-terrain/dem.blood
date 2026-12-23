@@ -187,6 +187,7 @@ priv enum WindowOp {
     Slope(SlopeOptions)
     Aspect(AspectOptions)
     Tri(TriOptions)
+    Tpi
     Roughness
 }
 
@@ -437,6 +438,17 @@ priv fn eval_tri(w: [f64; 9], alg: TriAlg) -> f64 {
     }
 }
 
+priv fn eval_tpi(w: [f64; 9]) -> f64 {
+    let c = w[4]
+    let sum = 0.0
+    let k: u64 = 0
+    while k < 9u64 {
+        if k != 4u64 { sum += w[k] }
+        k += 1u64
+    }
+    c - sum / 8.0
+}
+
 priv fn eval_roughness(w: [f64; 9]) -> f64 {
     let lo = w[0]
     let hi = w[0]
@@ -456,6 +468,7 @@ priv fn eval_window(g: DemGrid, op: WindowOp, w: [f64; 9], dst_nd: f64) -> f64 {
         .Slope(o) => eval_slope(g, w, o),
         .Aspect(o) => eval_aspect(w, o, dst_nd),
         .Tri(o) => eval_tri(w, o.alg),
+        .Tpi => eval_tpi(w),
         .Roughness => eval_roughness(w),
     }
 }
@@ -850,15 +863,25 @@ pub fn tri(g: DemGrid, o: TriOptions) -> DemGrid fails { TerrainError } {
 }
 
 /// Topographic Position Index: centre elevation minus the mean of the other cells in a square
-/// window of half-width `radius` cells (radius 1 is terrio/GDAL's 3x3 window). Cells within
-/// `radius` of the frame edge, and windows containing nodata, give nodata as without
-/// `compute_edges`. With radius 1 this matches `terrio dem TPI` and `gdaldem TPI` cell for cell.
+/// window of half-width `radius` cells (radius 1 is terrio/GDAL's 3x3 window). Without
+/// `compute_edges`, cells within `radius` of the frame edge and windows containing nodata give
+/// nodata. With `compute_edges`, radius 1 matches terrio/GDAL edge extrapolation and center
+/// replacement; larger radii clamp edge samples and replace invalid neighbors with the centre.
 pub fn tpi(g: DemGrid, radius: u64) -> DemGrid fails { TerrainError } {
+    tpi_with_edges(g, radius, false)?
+}
+
+/// `tpi` with explicit `compute_edges` behavior. Radius 1 with `compute_edges` uses the same
+/// 3x3 GDAL/terrio edge recurrence as hillshade/slope/aspect/TRI/roughness.
+pub fn tpi_with_edges(g: DemGrid, radius: u64, compute_edges: bool) -> DemGrid fails { TerrainError } {
     validate_grid(g)?
     if radius == 0u64 { fail TerrainError.BadOptions }
+    let dst_nd = output_nodata(g)
+    if radius == 1u64 && compute_edges {
+        return run_3x3(g, .Tpi, true, dst_nd)
+    }
     let cols = g.cols
     let rows = g.rows
-    let dst_nd = output_nodata(g)
     let out: Vec<f64> = Vec.with_capacity<f64>(cols * rows)
     let y: u64 = 0
     while y < rows {
@@ -866,7 +889,7 @@ pub fn tpi(g: DemGrid, radius: u64) -> DemGrid fails { TerrainError } {
         while x < cols {
             let border = x < radius || y < radius
                 || (cols - 1u64 - x) < radius || (rows - 1u64 - y) < radius
-            let value = if border {
+            let value = if border && !compute_edges {
                 dst_nd
             } else {
                 let c = row_value(g, y, x)
@@ -876,26 +899,40 @@ pub fn tpi(g: DemGrid, radius: u64) -> DemGrid fails { TerrainError } {
                     let sum = 0.0
                     let count = 0u64
                     let bad = false
-                    let yy_start = y - radius
-                    let yy_end = y + radius
-                    let xx_start = x - radius
-                    let xx_end = x + radius
+                    let yy_start = y.to_i64() - radius.to_i64()
+                    let yy_end = y.to_i64() + radius.to_i64()
+                    let xx_start = x.to_i64() - radius.to_i64()
+                    let xx_end = x.to_i64() + radius.to_i64()
                     let yy = yy_start
                     while yy <= yy_end {
                         let xx = xx_start
                         while xx <= xx_end {
-                            if xx != x || yy != y {
-                                let v = row_value(g, yy, xx)
-                                if !is_valid(v, g.nodata) {
-                                    bad = true
+                            if xx != x.to_i64() || yy != y.to_i64() {
+                                if xx < 0i64 || yy < 0i64 || xx >= cols.to_i64() || yy >= rows.to_i64() {
+                                    if compute_edges {
+                                        sum += c
+                                        count += 1u64
+                                    } else {
+                                        bad = true
+                                    }
                                 } else {
-                                    sum += v
-                                    count += 1u64
+                                    let v = row_value(g, yy.to_u64(), xx.to_u64())
+                                    if !is_valid(v, g.nodata) {
+                                        if compute_edges {
+                                            sum += c
+                                            count += 1u64
+                                        } else {
+                                            bad = true
+                                        }
+                                    } else {
+                                        sum += v
+                                        count += 1u64
+                                    }
                                 }
                             }
-                            xx += 1u64
+                            xx += 1i64
                         }
-                        yy += 1u64
+                        yy += 1i64
                     }
                     if bad || count == 0u64 {
                         dst_nd
@@ -924,7 +961,13 @@ pub fn tpi(g: DemGrid, radius: u64) -> DemGrid fails { TerrainError } {
 /// Roughness: the largest elevation difference within the 3x3 window (default edges: border and
 /// nodata-adjacent cells are nodata).
 pub fn roughness(g: DemGrid) -> DemGrid fails { TerrainError } {
+    roughness_with_edges(g, false)?
+}
+
+/// Roughness with `compute_edges` matching terrio/GDAL edge extrapolation and nodata-center
+/// replacement.
+pub fn roughness_with_edges(g: DemGrid, compute_edges: bool) -> DemGrid fails { TerrainError } {
     validate_grid(g)?
     let dst_nd = output_nodata(g)
-    run_3x3(g, .Roughness, false, dst_nd)
+    run_3x3(g, .Roughness, compute_edges, dst_nd)
 }

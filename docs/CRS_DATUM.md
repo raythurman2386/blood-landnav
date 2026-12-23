@@ -248,7 +248,7 @@ landnav-kit geo vertical <grid.gtx> <lat> <lon> <height_m> [--inverse]
 ```sh
 blood check
 blood test . -k "NTv2|GTX|CRS" --show-output   # 9 new pure tests, no external files
-blood test .                                   # workspace: 286 tests
+blood test .                                   # workspace: 287 tests
 blood lint landnav-geo
 blood lint landnav_kit
 blood build landnav_kit.main -o /tmp/opencode/bin/landnav-kit

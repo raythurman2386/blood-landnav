@@ -1,7 +1,7 @@
 # AGENTS.md — Blood LandNav Field Kit
 
 Workspace project (`workspace.blood`) with a pure-Blood geospatial kernel, native CLI host,
-C-ABI WASM adapters, parity fixtures, and an offline browser demo. Current tree: **286
+C-ABI WASM adapters, parity fixtures, and an offline browser demo. Current tree: **287
 workspace tests**, all lints clean, `tools/verify_all.sh` passing.
 
 ## First rules
@@ -48,7 +48,7 @@ Blood 0.0.19 source/docs: `/tmp/opencode/blood-src` (`docs/guide/`, `blood guide
 ```sh
 blood pkg fetch
 blood check
-blood test .          # 286 tests across all members (some cached)
+blood test .          # 287 tests across all members (some cached)
 blood lint landnav-geo
 blood lint landnav-geo.wasm
 blood lint landnav-raster
@@ -351,7 +351,7 @@ smoke; it has no `landnav-maps` checkout.
   `dem.rs` (8 KiB) and terrio default (64 KiB) budgets; direct 455 MB single-stream fetch hit
   the 300 s curl timeout at ~1.3 MB/s; raw tiles remain uncommitted and `parity/live_dem.py`
   validates on demand (skips by default).
-- Workspace: `blood check`, `blood test .` (**286/286**), all package lints, native CLI +
+- Workspace: `blood check`, `blood test .` (**287/287**), all package lints, native CLI +
   both WASM builds, strict demo smoke, CLI/WASM terrio parity and
   `tools/verify_all.sh` pass end to end on this environment (including optional maps gates;
   full default run ~4 minutes local (231 s measured); `LANDNAV_VERIFY_SKIP_SLOW=1` skips QA parity and the

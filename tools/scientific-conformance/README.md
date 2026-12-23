@@ -13,7 +13,7 @@ Pure-Python-stdlib, independent analytic/differential/robustness harness for the
 tools/scientific-conformance/
   run.py          harness: fixtures, checks, JSON report, PASS/FAIL/SKIP exit code
   geotiff.py      pure-stdlib classic GeoTIFF reader/writer (adapted from tools/terrio-parity)
-  results.json    committed result of the latest run (56 checks: 53 PASS, 0 FAIL, 3 SKIP)
+  results.json    committed result of the latest run (56 checks: 54 PASS, 0 FAIL, 2 SKIP)
   README.md       this file
 ```
 
@@ -51,9 +51,9 @@ reason instead of passes.
   grids, numeric-nodata pillar, hydrology plane/pit/bowl/twin-valley grids, and cubic grids
   for discretization convergence.
 - **Analytic expectations**: closed-form terrain values, option variants, flat behavior,
-  nodata-window classification/`--compute-edges`, quadratic/cone/spike responses, flat
-  viewshed, max-distance crop/`--ov`, wall shadow/pass/high-observer geometry, numeric nodata
-  as elevation, draining-plane D8/TWI/HAND, Priority-Flood spill/depth/cells, twin watershed
+  nodata-window classification/`--compute-edges` (including TPI/roughness), quadratic/cone/spike responses, flat
+  viewshed, max-distance crop/`--ov`, wall shadow/pass/high-observer geometry, numeric nodata as
+  hole, draining-plane D8/TWI/HAND, Priority-Flood spill/depth/cells, twin watershed
   partition, basin polygon area, and plane contour residual.
 - **Independent differentials**: GDAL 3.13.4 `gdaldem`/`gdal_viewshed`/`gdal_contour`,
   terrio 0.15.0 terrain/viewshed, PROJ 9.9.1 `cs2cs` UTM/convergence spot checks, richdem

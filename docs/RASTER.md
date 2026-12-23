@@ -176,6 +176,6 @@ tile listings.
   values only; complex/multi-band scale-per-sample metadata is not supported.
 
 ```sh
-blood test .          # workspace: 286 tests
+blood test .          # workspace: 287 tests
 blood lint landnav-raster
 ```

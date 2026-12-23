@@ -245,12 +245,12 @@ pub fn run_dem(spec: DemSpec, r: landnav_raster.Raster) -> landnav_raster.Raster
             }
         },
         .Tpi => try {
-            landnav_terrain.tpi(g, spec.radius)?
+            landnav_terrain.tpi_with_edges(g, spec.radius, spec.compute_edges)?
         } catch {
             e => fail terrain_error(e),
         },
         .Roughness => try {
-            landnav_terrain.roughness(g)?
+            landnav_terrain.roughness_with_edges(g, spec.compute_edges)?
         } catch {
             e => fail terrain_error(e),
         },

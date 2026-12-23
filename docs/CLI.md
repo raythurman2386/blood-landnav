@@ -370,7 +370,7 @@ See [`QA.md`](QA.md) and [`packages/landnav-qa/README.md`](../packages/landnav-q
 - Classic single-band GeoTIFF input only (uncompressed, Deflate or LZW; predictor 1/2/3);
   non-north-up terrain rasters and non-projected/rotated viewshed rasters are rejected.
 - `--kernel-version 3.13` is accepted but arithmetic stays the 3.12 kernel; `--threads` is
-  accepted but unused; `roughness` ignores `--compute-edges` (core has no edge option).
+  accepted but unused. `--compute-edges` applies to all six terrain modes, including TPI and roughness.
 - Geographic scale derivation assumes WGS 84 degree units for any geographic EPSG because
   the raster model stores only the EPSG code, not full CRS WKT.
 - `geo`/WMM use WGS 84 only; WMM valid years are 2020–2029 and height 0 m; no geoid models.

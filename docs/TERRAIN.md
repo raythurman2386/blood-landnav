@@ -22,6 +22,8 @@ finite AND not numeric nodata AND explicit mask. `hillshade`, `slope`, `aspect`,
 - Slope degrees by default (or percent); aspect clockwise from north (azimuth) or
   `trigonometric` counterclockwise from east; flat cells nodata unless `zero_for_flat`.
 - TRI Riley (default) or Wilson; TPI radius argument (CLI `--radius`, default 1); roughness.
+  `compute_edges` applies to all six modes, including TPI (radius 1 matches terrio/GDAL edge
+  extrapolation) and roughness (`tpi_with_edges` / `roughness_with_edges`).
 - **Mask/nodata/NaN hole behavior (defined):** invalid cells always output nodata; their
   stored values are never read as elevations. Without `compute_edges`, any 3x3 (or TPI)
   window touching an invalid cell outputs nodata (no fake gradients across holes). With
@@ -219,7 +221,7 @@ Verified evidence in this tree:
   1.14e-5), HAND 2 cells (max 3.05e-5), stats JSON exact/≤1e-12, streams/basins
   property/count exact with coordinates ≤2.84e-14°; science `rapa_nui` rasters exact and
   `stone_mountain` within Float32 tolerance (TPI 227 cells max 3.05e-5).
-- Tests: terrain 27 (incl. mask/hole tests), viewshed 16 (including embedded terrio CLI parity and hole/legacy tests), analysis 9, hydro 11
+- Tests: terrain 28 (incl. mask/hole and TPI/roughness edge tests), viewshed 16 (including embedded terrio CLI parity and hole/legacy tests), analysis 9, hydro 11
   (including embedded `hydro_richdem_reference.json` invariants).
 
 Limits: GDAL 3.12 arithmetic only (no 3.13 kernel/multidirectional/igor); projected north-up

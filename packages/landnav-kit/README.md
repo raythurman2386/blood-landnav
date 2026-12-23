@@ -309,11 +309,11 @@ With the workspace including this package:
 
 ```sh
 blood check
-blood test .          # workspace: 286 tests (this package: 32)
+blood test .          # workspace: 287 tests (this package: 32)
 blood lint landnav_kit
 ```
 
-Results in this environment: `blood check` ok; workspace `blood test .` 286/286 passed;
+Results in this environment: `blood check` ok; workspace `blood test .` 287/287 passed;
 `blood lint landnav_kit` 0 findings.
 
 > Note: both CI and `tools/verify_all.sh` lint all 17 targets, including
@@ -341,8 +341,7 @@ The Float32 aspect parity gap was fixed additively by `landnav-terrain.aspect_f3
   `landnav-raster`); BigTIFF, multi-band, PackBits/JPEG and rotated rasters are rejected.
 - `dem` requires a north-up raster (positive dx, negative dy, zero rotation).
 - `--kernel-version 3.13` is accepted but terrain arithmetic remains the 3.12 kernel (the core
-  terrain package implements 3.12; `--multidirectional`/`--igor` are not exposed). `roughness`
-  ignores `--compute-edges` because the core API has no edge option for it. `--threads` is
+  terrain package implements 3.12; `--multidirectional`/`--igor` are not exposed). `--threads` is
   parsed but computation is single-threaded.
 - Geographic scale derivation assumes the WGS 84 ellipsoid and degree unit for any geographic EPSG
   because the raster model stores only the EPSG code, not full CRS WKT.

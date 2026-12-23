@@ -55,6 +55,6 @@ malformed/missing.
 - GeoJSON output is compact Python-style JSON; no GeoJSON/OSM reader beyond the cache parser.
 
 ```sh
-blood test .               # workspace: 286 tests (this package: 12)
+blood test .               # workspace: 287 tests (this package: 12)
 blood lint landnav-osm
 ```

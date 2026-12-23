@@ -42,7 +42,7 @@ its Python-compatible formatting rules differ from the build package's JSON modu
 | `landnav-geo` | `.` (root) | `[]` | none | 50 |
 | `landnav-geo.wasm` | `wasm/` | `[]` | `Ffi { symbols: ["lg_*"] }` | 0 (geo tests exercise it) |
 | `landnav-raster` | `packages/landnav-raster` | `[]` | none | 35 |
-| `landnav-terrain` | `packages/landnav-terrain` | `[]` | none | 27 |
+| `landnav-terrain` | `packages/landnav-terrain` | `[]` | none | 28 |
 | `landnav-viewshed` | `packages/landnav-viewshed` | `[]` | none | 16 |
 | `landnav-build` | `packages/landnav-build` | `[]` | none | 11 |
 | `landnav-vector` | `packages/landnav-vector` | `[]` | none | 24 |
@@ -57,7 +57,7 @@ its Python-compatible formatting rules differ from the build package's JSON modu
 | `blood-gis` | `packages/blood-gis` | `[]` | none | 11 |
 | `landnav-kit` (`landnav_kit`) | `packages/landnav-kit` | `[.Fs, .Stdio, .Env, .Process]` | none | 32 |
 | `landnav-kit-wasm` | `packages/landnav-kit-wasm` | `[]` | `Ffi { symbols: ["lk_*"] }` | 4 |
-| **Total** | | | | **286** |
+| **Total** | | | | **287** |
 
 All pure packages list `verify` only as a `test_deps` entry (`source: .Blood`); there are no
 runtime dependencies. `bench/native` is a workspace member for benchmarking only.

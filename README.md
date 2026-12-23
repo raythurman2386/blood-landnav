@@ -34,14 +34,14 @@ WASM.
 ## Packages
 
 Workspace members (`workspace.blood`) and their committed test counts (`blood test .`:
-**286 tests** total):
+**287 tests** total):
 
 | Package | Path | Tests | What it does |
 |---|---|---:|---|
 | `landnav-geo` | `.` (root) | 50 | WGS 84 ↔ UTM/UPS (Karney), MGRS squares/references/parse/cell centers, DMS, grid convergence, G-M/mils, WMM2020/WMM2025 declination + 1σ uncertainty + SVG, haversine/bearing/area/path length, pure NTv2/GTX datum-grid engine + explicit horizontal/vertical CRS policy (`docs/CRS_DATUM.md`) |
 | `landnav-geo.wasm` | `wasm/` | 0 | Thin C-ABI WASM adapter for `landnav-geo`: 28 `lg_*` exports, 186,930 B, 0 imports |
 | `landnav-raster` | [`packages/landnav-raster`](packages/landnav-raster) | 35 | Raster model with explicit valid masks and band scale/offset + classic single-band GeoTIFF reader/writer (Deflate/LZW, predictor 1/2/3, PixelIsPoint, internal masks, GDAL metadata, official `BLOCKYSIZE` multi-strip DEFLATE), clamp-sea/feet/translate, SRTM HGT, offline DEM source planning, VRT/mosaic, GDAL-compatible NAD83/WGS84/UTM warp |
-| `landnav-terrain` | [`packages/landnav-terrain`](packages/landnav-terrain) | 27 | Hillshade, slope, aspect (+ `aspect_f32`), TRI, TPI, roughness matching terrio 0.15.0 / GDAL 3.12; official science pack (Float32 hillshade/curvature/TPI r5, SPI/CTI, fill depth, depressions/stats); DemGrid warp/resample |
+| `landnav-terrain` | [`packages/landnav-terrain`](packages/landnav-terrain) | 28 | Hillshade, slope, aspect (+ `aspect_f32`), TRI, TPI, roughness matching terrio 0.15.0 / GDAL 3.12; official science pack (Float32 hillshade/curvature/TPI r5, SPI/CTI, fill depth, depressions/stats); DemGrid warp/resample |
 | `landnav-viewshed` | [`packages/landnav-viewshed`](packages/landnav-viewshed) | 16 | Single-observer NORMAL/DEM/GROUND and cumulative viewsheds using GDAL's Wang edge recurrence; own `DemGrid` contract |
 | `landnav-build` | [`packages/landnav-build`](packages/landnav-build) | 11 | Pure port of the `landnav-maps` build command stream: ordered JSON/Python formatting, config/extends validation, defaults, cartography surround, detail/full/county sheet geometry, `emit_project`/`emit_layout`, normalization |
 | `landnav-vector` | [`packages/landnav-vector`](packages/landnav-vector) | 24 | Exact terrio/GDAL contour tracing, 4/8-connected polygonize, compact GeoJSON, pure SQLite 3 / GeoPackage writer for contour lines with R-tree extension, shadow tables and triggers |
@@ -98,7 +98,7 @@ export HOME=/tmp/opencode/blood-home
 cd /mnt/development/blood-landnav
 blood pkg fetch
 blood check
-blood test .               # 286 tests across all workspace members
+blood test .               # 287 tests across all workspace members
 sh tools/verify_all.sh     # full local validation chain (see below)
 ```
 
@@ -278,7 +278,7 @@ boundary, tests, parity status and limitations:
 ```sh
 # Workspace
 blood check
-blood test .                                  # 286/286 tests
+blood test .                                  # 287/287 tests
 blood lint landnav-geo                        # and the other package lint targets; see AGENTS.md
 sh tools/verify_all.sh                        # full local chain incl. optional maps gates
 
@@ -326,7 +326,7 @@ python3 tools/check_docs_links.py             # relative Markdown links
 
 ### Verified evidence (current tree)
 
-- **Tests**: `blood test .` passes **286/286** (breakdown in
+- **Tests**: `blood test .` passes **287/287** (breakdown in
   [`docs/PARITY.md`](docs/PARITY.md#test-suite)); all package lints report 0 findings (see
   [`docs/PARITY.md`](docs/PARITY.md) for the current lint-target/CI script state).
 - **Terrio terrain/viewshed parity**: **45/45** deterministic cases pass strict mode through

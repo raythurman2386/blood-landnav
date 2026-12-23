@@ -962,30 +962,39 @@ def check_terrain_differential(h, ctx):
               metrics={"max_abs": mx, "rms": rms, "failed_cases": n_fail},
               details={"series": series})
 
-    # Honest known gap: TPI (and documented roughness) ignore --compute-edges.
+    # TPI and roughness --compute-edges vs terrio/GDAL (radius 1, nodata fixture).
     if h.tools.get("terrio"):
-        kit_out = h.out_path("diff/kit_tpi_ce_gap.tif")
-        h.kit_run(["dem", "TPI", "--compute-edges", str(h.fixture_path("nodata")), str(kit_out)])
-        ter_out = h.out_path("diff/terrio_tpi_ce_gap.tif")
-        h.run([h.tools["terrio"], "dem", "TPI", "--compute-edges",
-               str(h.fixture_path("nodata")), str(ter_out)])
-        ka = tiff.read_tiff(str(kit_out))
-        ta = tiff.read_tiff(str(ter_out))
-        st = value_diff_stats(ta["values"], ka["values"], 1e-3, 1e-5)
-        h.add("known-gap.terrain.tpi_roughness_compute_edges", "known-difference",
-              "TPI/roughness --compute-edges are not implemented in the terrain core",
-              "SKIP", "differential", oracle="terrio 0.15.0",
-              tolerance={"abs": 1e-3, "rel": 1e-5},
-              metrics={"max_abs": st["max_abs"], "n_diff": st["n_diff"],
-                       "n_out_of_tol": st["n_out_of_tol"]},
-              details={"note": "Kit TPI/roughness output leaves border/nodata-adjacent cells uncomputed "
-                               "even with --compute-edges; CLI docs document this for roughness, and "
-                               "landnav_terrain.tpi has no edge option. Terrio computes extrapolated edges. "
-                               "Not counted as FAIL: documented API omission, no core change in this task.",
-                       "sample": st.get("worst")},
-              notes="KNOWN GAP: landnav TPI/roughness ignore --compute-edges (measured max diff %.4g)"
-                    % st["max_abs"])
-
+        cases = [
+            ("tpi", "kit_tpi_ce.tif", "terrio_tpi_ce.tif"),
+            ("roughness", "kit_rough_ce.tif", "terrio_rough_ce.tif"),
+        ]
+        series = []
+        n_fail = 0
+        mx = 0.0
+        rms_acc = 0.0
+        ntot = 0
+        for mode, kname, tname in cases:
+            kout = h.out_path("diff/" + kname)
+            tout = h.out_path("diff/" + tname)
+            h.kit_run(["dem", mode, "--compute-edges", str(h.fixture_path("nodata")), str(kout)])
+            h.run([h.tools["terrio"], "dem", mode, "--compute-edges",
+                   str(h.fixture_path("nodata")), str(tout)])
+            ka = tiff.read_tiff(str(kout))
+            ta = tiff.read_tiff(str(tout))
+            st = value_diff_stats(ta["values"], ka["values"], 1e-3, 1e-5)
+            bad = st["n_out_of_tol"] > 0
+            if bad:
+                n_fail += 1
+            mx = max(mx, st["max_abs"])
+            rms_acc += st["rms"] ** 2 * max(1, st["n_checked"])
+            ntot += max(1, st["n_checked"])
+            series.append({"case": mode, **st, "status": "FAIL" if bad else "PASS"})
+        h.add("differential.terrain.terrio.compute_edges_tpi_roughness", "differential-terrain",
+              "Terrain --compute-edges for TPI and roughness vs terrio 0.15.0 (nodata fixture)",
+              "PASS" if n_fail == 0 else "FAIL", "differential", oracle="terrio 0.15.0",
+              tolerance={"Float32_abs": 1e-3, "Float32_rel": 1e-5},
+              metrics={"max_abs": mx, "rms": (rms_acc / max(1, ntot)) ** 0.5, "failed_cases": n_fail},
+              details={"series": series})
 
 # --------------------------------------------------------------------------------------
 # Viewshed analytic + differential checks
@@ -1110,22 +1119,25 @@ def check_viewshed(h, ctx):
                    "accum_min": min(r_acc["values"]), "accum_max": max(r_acc["values"])},
           details={})
 
-    # numeric nodata sentinel is treated as elevation (same result with nodata=None)
+    # Scientific default: numeric nodata is a transparent invalid hole, not a 500 m pillar.
     r_nd = viewshed_run(h, "ndpillar", "vs_ndpillar.tif",
                         ["--ox", "500055", "--oy", "4000165", "--oz", "2", "--tz", "0", "--om", "NORMAL"])
     r_valid = viewshed_run(h, "ndpillar_valid", "vs_ndpillar_valid.tif",
                            ["--ox", "500055", "--oy", "4000165", "--oz", "2", "--tz", "0", "--om", "NORMAL"])
     st = value_diff_stats(r_nd["values"], r_valid["values"], 0.0, 0.0)
-    # pillar shadow check: cell behind pillar row15 col14 hidden, and total visible < flat all
-    hidden_behind = r_nd["values"][15 * 32 + 14] == 0
-    passed = st["n_diff"] == 0 and hidden_behind and sum(1 for x in r_nd["values"] if x == 255) < 1024
-    h.add("analytic.viewshed.numeric_nodata_as_elevation", "analytic-viewshed",
-          "Numeric nodata sentinel is treated as terrain elevation (500 m pillar casts shadow)",
+    vis_nd = sum(1 for x in r_nd["values"] if x == 255)
+    vis_valid = sum(1 for x in r_valid["values"] if x == 255)
+    # With a valid 500 m pillar, cell behind (row 15, col 14) is hidden; with nodata it is visible.
+    hidden_valid = r_valid["values"][15 * 32 + 14] == 0
+    hidden_nd = r_nd["values"][15 * 32 + 14] == 0
+    passed = hidden_valid and (not hidden_nd) and vis_nd > vis_valid and st["n_diff"] > 0 and vis_nd < 1024
+    h.add("analytic.viewshed.numeric_nodata_hole", "analytic-viewshed",
+          "Numeric nodata sentinel is a transparent invalid hole, not 500 m terrain",
           "PASS" if passed else "FAIL", "analytic",
-          oracle="identical output whether 500 is declared nodata or valid; pillar creates shadow",
+          oracle="nodata pillar cells invisible; cell behind is visible (valid pillar hides it); more visible than valid-pillar run",
           tolerance={"exact": True},
-          metrics={"n_diff_vs_valid": st["n_diff"], "visible": sum(1 for x in r_nd["values"] if x == 255),
-                   "hidden_behind_pillar": hidden_behind},
+          metrics={"n_diff_vs_valid": st["n_diff"], "visible_nodata": vis_nd, "visible_valid_pillar": vis_valid,
+                   "hidden_behind_valid_pillar": hidden_valid, "hidden_behind_nodata": hidden_nd},
           details={})
 
     # extra wall-mode outputs shared by terrio/GDAL differential checks

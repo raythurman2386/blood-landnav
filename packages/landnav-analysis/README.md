@@ -82,6 +82,6 @@ an explicit error from the underlying kernel.
   checkout with `target/release/landnav` is available (skips cleanly otherwise).
 
 ```sh
-blood test .               # workspace: 286 tests (this package: 9)
+blood test .               # workspace: 287 tests (this package: 9)
 blood lint landnav-analysis
 ```

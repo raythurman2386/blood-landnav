@@ -10,14 +10,14 @@ harness details.
 
 ## Test suite
 
-`blood test .` at the workspace root currently reports **286** tests passed, 0 failed. Breakdown
+`blood test .` at the workspace root currently reports **287** tests passed, 0 failed. Breakdown
 by workspace member/package:
 
 | Package | Test files | Count |
 |---|---|---:|
 | `landnav-geo` (root) | `landnav_geo_tests`, `geomag_tests`, `parity_tests`, `property_tests`, `datum_tests` | 50 |
 | `landnav-raster` | `landnav_raster_tests`, `prep_tests`, `property_tests`, `mask_tests` | 35 |
-| `landnav-terrain` | `dem_tests`, `dem_property_tests`, `science_tests`, `warp_tests`, `mask_tests` | 27 |
+| `landnav-terrain` | `dem_tests`, `dem_property_tests`, `science_tests`, `warp_tests`, `mask_tests` | 28 |
 | `landnav-viewshed` | `viewshed_tests`, `viewshed_parity_tests`, `mask_tests` | 16 |
 | `landnav-build` | `landnav_build_tests` | 11 |
 | `landnav-vector` | `contour_tests`, `polygonize_tests`, `gpkg_tests` | 24 |
@@ -32,10 +32,10 @@ by workspace member/package:
 | `blood-gis` | `blood_gis_tests` | 11 |
 | `landnav-kit` | `kit_tests`, `prep_tests`, `osm_cli_tests`, `prepare_cli_tests`, `data_cli_tests`, `geo_audit_tests` | 32 |
 | `landnav-kit-wasm` | `landnav_kit_wasm_tests` | 4 |
-| **Total** | | **286** |
+| **Total** | | **287** |
 
 Blood may execute a subset fresh and report the rest cached depending on the store; the
-reported pass count is 286/286. Lints for all 18 package names (including `landnav-geo.wasm`,
+reported pass count is 287/287. Lints for all 18 package names (including `landnav-geo.wasm`,
 `landnav-prep`, `landnav-export`, `landnav-qa`, `landnav-ingest` and `blood-gis`) report 0 findings.
 `blood check` is clean; both CI and `tools/verify_all.sh` lint all 18 targets.
 
@@ -43,7 +43,7 @@ reported pass count is 286/286. Lints for all 18 package names (including `landn
 
 | Gate | Command | Current result / evidence |
 |---|---|---|
-| Workspace check/tests | `blood check`; `blood test .` | clean; 286/286 pass |
+| Workspace check/tests | `blood check`; `blood test .` | clean; 287/287 pass |
 | Package lints | `blood lint <18 package names>` | 0 findings; both CI and `tools/verify_all.sh` lint all 18 targets |
 | Native/WASM builds | see [`DEVELOPMENT.md`](DEVELOPMENT.md) | CLI builds; `landnav_geo.wasm` 186,930 B, 28 `lg_*` exports, 0 imports; `demo/landnav_kit.wasm` 341,599 B, 10 `lk_*` exports, 0 imports |
 | Terrio CLI parity | `python3 tools/terrio-parity/compare.py run --cmd "<kit> {subcommand} {args} {input} {output}" ...` | **45/45** cases pass; 7 inputs; includes 4 viewshed cases (`--md 120` crop), 10 aspect fixtures bit-identical |
