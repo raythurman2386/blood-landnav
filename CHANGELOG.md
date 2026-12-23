@@ -71,6 +71,11 @@ current working tree by area.
   feature bounds and 8 spatial bbox queries per layer (contours 528 comparisons, materialize
   64, prep staged 80); deterministic `last_change` timestamp and non-STR node clustering
   still differ from official container bytes.
+- `landnav-build` now passes through optional RustGIS line-label placement tuning
+  (`removeDuplicates`, `weight`, `clearance`, `overrun`, `minSize`, `lineOffset`) when a
+  per-area `labels` spec opts in; default command streams and all 29 golden fixtures are
+  unchanged. Used on the dense San Antonio urban sheet to label major roads once per
+  corridor (with Local Roads drawn but unlabeled); documented in `docs/BUILD_COMMANDS.md`.
 - `landnav-raster` writer now emits official multi-strip Adobe Deflate: `deflate_block_rows`
   (8 KiB `dem.rs::gdal_geotiff_options` budget for DEMs) and `terrio_deflate_block_rows`
   (64 KiB terrio default budget for analysis/terrain/hydro/science/feet outputs), whole-row

@@ -420,5 +420,37 @@ test "minimal build stream emits project, layout, and normalized save" {
     assert joined.contains(r##""type":"shadedRelief","ramp":"Terrain","shadow":0.2,"ambient":0.48"##)
     assert joined.contains(r##""text":"Terrain: USGS 3DEP""##)
     assert joined.contains(r##""text":"SHEET 1 OF 1  \u2022  EDITION 1""##)
+
+    // Optional label placement tuning is passed through without changing default streams.
+    let cfg_layers: JValue = obj_set(
+        valid_cfg()?,
+        "layers",
+        jparse_trusted(r##"[["Relief","dem_wgs84.tif"],["Main Roads","roads_major.geojson"]]"##),
+    )
+    let cfg2: JValue = obj_set(
+        cfg_layers,
+        "labels",
+        jparse_trusted(r##"{"Main Roads":{"placement":"parallel","removeDuplicates":350,"size":5.5}}"##),
+    )
+    let ctx2: BuildContext = BuildContext {
+        root: "/repo",
+        slug: "demo",
+        data_dir: "/repo/data/demo",
+        scripts_dir: "/repo/scripts",
+        scripts_names: Vec.new(),
+        data_names: Vec.new(),
+        dem_source_text: Option.None,
+        project_path: "/repo/projects/demo.rgis",
+    }
+    let cmds2: Vec<str> = build_stream("demo", cfg2, ctx2)?
+    let joined2: str = ""
+    let j: u64 = 0u64
+    while j < cmds2.len() {
+        joined2.push(cmds2[j].clone())
+        joined2.push("\n")
+        j += 1u64
+    }
+    assert joined2.contains(r##"labels.placement={"layer":"Main Roads","position":"parallel","removeDuplicates":350}"##)
+    assert joined2.contains(r##"labels.style={"layer":"Main Roads","size":5.5,"color":"#B03A2E","halo":true,"haloColor":"#F7F3E8","haloWidth":1}"##)
     ()
 }

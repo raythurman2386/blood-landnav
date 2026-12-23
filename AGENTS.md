@@ -130,7 +130,9 @@ smoke; it has no `landnav-maps` checkout.
   `build.blood`, tests 10). `python3 parity/build_commands.py --all-configs` pins 29/29
   fixtures and 33/33 area configs exact against official binary; see
   `docs/BUILD_COMMANDS.md`. Package has no I/O; host non-dry-run `build` invokes
-  `rustgis-cli` and portabilizes the saved project.
+  `rustgis-cli` and portabilizes the saved project. Per-area label specs can opt into
+  placement tuning (`removeDuplicates`, `weight`, `clearance`, `overrun`, `minSize`,
+  `lineOffset`) without changing existing fixtures/default streams.
 - **`packages/landnav-vector`**: exact contour tracing + 4/8-connected polygonize + compact
   GeoJSON + pure SQLite/GeoPackage writer with R-tree (`rtree.blood`; `contour_layer_gpkg`/
   `contour_gpkg`; 1228-byte packed nodes, max 51 cells, shadow tables, `gpkg_rtree_index`

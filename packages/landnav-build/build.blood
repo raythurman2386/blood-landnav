@@ -336,6 +336,23 @@ pub fn emit_project(mut c: CmdStream, cfg: JValue, data_dir: str) {
                 obj_put(mut m, "repeat", field(st_v, "repeat"))
                 obj_put(mut m, "lineOffset", JValue.Int(1i64))
             }
+            // Pass through optional RustGIS placement tuning when configured,
+            // e.g. removeDuplicates/weight/clearance/overrun/minSize/lineOffset.
+            let opt_keys: [str; 6] = [
+                "removeDuplicates", "weight", "clearance", "overrun", "minSize", "lineOffset",
+            ]
+            let oi: u64 = 0u64
+            while oi < 6u64 {
+                let key: str = opt_keys[oi].clone()
+                match obj_get(st_v.clone(), key.clone()) {
+                    Option.Some(v) => match v {
+                        JValue.Null => {},
+                        _ => obj_put(mut m, key, v),
+                    },
+                    Option.None => {},
+                }
+                oi += 1u64
+            }
             c.emit("labels.placement", JValue.Obj(m))
         }
         {

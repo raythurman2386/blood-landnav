@@ -59,6 +59,25 @@ with the official verification placeholders:
 - `<SCRIPTS>/...` — `<root>/scripts`
 - `<PROJECT>/<filename>` — the `project.save` basename
 
+## Label density tuning
+
+Per-area `labels` specs may pass through optional RustGIS line-placement controls without
+changing default streams: `placement` (`parallel`/`curved`) plus numeric `removeDuplicates`,
+`weight`, `clearance`, `overrun`, `minSize` and `lineOffset`. For example, dense urban
+sheets can label only the major roads once per corridor:
+
+```json
+"labels": {
+  "Main Roads": {"size": 5.5, "placement": "parallel", "removeDuplicates": 350},
+  "Places": {"size": 7.5},
+  "Peaks": {}
+}
+```
+
+Omit `Local Roads` from `labels` (while keeping the layer in `layers`) to draw the street
+grid without 20k+ residential street-name labels. Existing area configs and all 29 golden
+fixtures are unaffected unless they opt into these keys.
+
 ## Verification
 
 ```sh

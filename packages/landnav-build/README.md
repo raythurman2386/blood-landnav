@@ -14,7 +14,9 @@ Pure-Blood (`caps: []`) port of the `landnav-maps` build command-stream:
 - `cartography.rs`: `page_from_utm`, `py_round2`, UTM fixed-zone transform via
   `landnav-geo`, halo text, grid ladder, graticule ticks and corner labels
 - `build.rs`: `emit_project`, `emit_layout`, sidebar panel/sections,
-  `normalize_commands` (`<DATA>`, `<SCRIPTS>`, `<PROJECT>`)
+  `normalize_commands` (`<DATA>`, `<SCRIPTS>`, `<PROJECT>`), and optional label placement
+  pass-through (`removeDuplicates`, `weight`, `clearance`, `overrun`, `minSize`,
+  `lineOffset`) for per-area density tuning
 
 No filesystem, network or FFI capability: `landnav-kit` reads area configs,
 `dem_source.json` and directory names, then calls this package with `BuildContext`.
