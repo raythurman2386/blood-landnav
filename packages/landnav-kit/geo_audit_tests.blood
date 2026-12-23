@@ -1,0 +1,152 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Behavior tests for the `geo audit` and `declination` CLI helpers.
+namespace landnav_kit
+
+priv fn audit_slade_cfg() -> landnav_build.JValue {
+    landnav_build.jparse_trusted(r##"{
+        "crs": "EPSG:32617",
+        "center": {"e": 271500, "n": 4193500, "lon": -83.597444784, "lat": 37.860342945},
+        "corner_labels": [
+            "37\u00b054\u203247.1\u2033 N  83\u00b039\u203222.2\u2033 W",
+            "37\u00b054\u203256.2\u2033 N  83\u00b032\u203233.1\u2033 W",
+            "37\u00b048\u203218.2\u2033 N  83\u00b039\u203208.2\u2033 W",
+            "37\u00b048\u203227.2\u2033 N  83\u00b032\u203219.7\u2033 W"
+        ],
+        "mgrs_square": "17S KB",
+        "declination": {
+            "asset": "declination_slade.png",
+            "gm_text": "G-M ANGLE 5.0\u00b0 W  \u2022  MAGNETIC NORTH 6.6\u00b0 W OF TRUE",
+            "decl": -6.6, "conv": -1.6, "gm": -5.0, "year": 2026
+        }
+    }"##)
+}
+
+test "geo audit report logic matches official checks and formats" {
+    let cfg = audit_slade_cfg()
+    let checks = audit_config(cfg, "slade")?
+    assert checks.len() == 6u64
+    assert checks[0u64].label == "declination (WMM)"
+    assert checks[1u64].label == "grid convergence"
+    assert checks[2u64].label == "G-M angle"
+    assert checks[3u64].label == "declination text"
+    assert checks[4u64].label == "MGRS square"
+    assert checks[5u64].label == "corner DMS labels"
+    for c in checks.clone() { assert c.ok }
+    assert checks[0u64].detail == "config -6.600°, WMM 2026 span -6.587°..-6.553° (1σ ±0.363°)"
+    assert checks[1u64].detail == "config -1.6000°, computed -1.5957° (Δ -0.0043°)"
+    assert checks[4u64].detail == "config \"17S KB\", computed \"17SKB\""
+    assert checks[5u64].detail == "0.05″ max deviation"
+    let sheet = SheetAudit { slug: "slade", ok: true, checks: checks.clone() }
+    let rep = format_audit_report([sheet.clone()])
+    assert rep.0 == "\n== slade\n  PASS  declination (WMM)  [config -6.600°, WMM 2026 span -6.587°..-6.553° (1σ ±0.363°)]\n  PASS  grid convergence  [config -1.6000°, computed -1.5957° (Δ -0.0043°)]\n  PASS  G-M angle  [config -5.000°, decl−conv -5.000°]\n  PASS  declination text  [text G-M 5.0° W, 6.6° W; values -5.000°, -6.600°]\n  PASS  MGRS square  [config \"17S KB\", computed \"17SKB\"]\n  PASS  corner DMS labels  [0.05″ max deviation]\n\n1/1 sheets passed geodetic audit\n"
+    assert rep.1 == 0u8
+    let json = audit_report_json([sheet])
+    assert json.starts_with("{\"passed\":1,\"total\":1,\"ok\":true,\"sheets\":[{\"slug\":\"slade\",")
+}
+
+test "geo audit flags and catches config corruption" {
+    let bad = landnav_build.jparse_trusted(r##"{
+        "crs": "EPSG:32617",
+        "center": {"e": 271500, "n": 4193500, "lon": -83.597444784, "lat": 37.860342945},
+        "corner_labels": ["1°00′00.0″ N  1°00′00.0″ W"],
+        "mgrs_square": "18S XX",
+        "declination": {"decl": 0.0, "conv": -1.6, "gm": -5.0, "year": 2030,
+            "gm_text": "bogus"}
+    }"##)
+    let checks = audit_config(bad, "bad")?
+    assert !checks[0u64].ok && checks[0u64].detail.contains("outside the WMM2020/WMM2025 validity range")
+    assert checks[2u64].ok == false
+    assert checks[3u64].ok == false && checks[3u64].detail == "could not parse gm_text \"bogus\""
+    assert checks[4u64].ok == false
+    assert checks[5u64].ok == false
+    let cfg = audit_slade_cfg()
+    match parse_command(["geo", "audit", "slade", "petra", "--root", "/maps", "--json"])? {
+        .Geo(.Audit(spec)) => {
+            assert spec.areas == ["slade", "petra"]
+            assert spec.root is .Some("/maps") && spec.json
+        },
+        _ => assert false,
+    }
+    match parse_command(["geo-audit", "--root", "/maps"])? {
+        .GeoAudit(spec) => assert spec.areas.len() == 0u64 && !spec.json,
+        _ => assert false,
+    }
+    let cfg2 = landnav_build.obj_set(cfg, "declination", landnav_build.jparse_trusted(
+        r##"{"decl": -6.6, "conv": -1.6, "gm": -5.0, "year": 2026, "gm_text": "G-M ANGLE 5.0° W  •  MAGNETIC NORTH 6.6° W OF TRUE"}"##))
+    let c2 = audit_config(cfg2, "slade")?
+    assert c2[0u64].ok && c2[3u64].ok
+}
+
+priv fn decl_cfg(asset: str, with_values: bool, year_raw: str) -> landnav_build.JValue {
+    let vals: str = if with_values {
+        "\"decl\": -6.6, \"conv\": -1.6, \"gm\": -5.0, \"year\": ${year_raw}, "
+    } else { "" }
+    let text: str = "{\"declination\": {\"asset\": \"${asset}\", ${vals}\"gm_text\": \"G-M ANGLE 5.0° W  •  MAGNETIC NORTH 6.6° W OF TRUE\"}}"
+    landnav_build.jparse_trusted(text)
+}
+
+test "declination asset selection, skipping, dedupe and year formatting" {
+    let a = declination_asset(decl_cfg("declination_slade.png", true, "2026"), "slade")?
+    match a {
+        .Some(x) => {
+            assert x.asset == "declination_slade.png" && x.stem == "declination_slade"
+            assert x.decl == -6.6 && x.conv == -1.6 && x.gm == -5.0 && x.year == "2026"
+        },
+        .None => assert false,
+    }
+    let af = declination_asset(decl_cfg("shared.png", true, "2026.0"), "float_int")?
+    match af { .Some(x) => assert x.year == "2026.0" && x.stem == "shared", .None => assert false }
+    let af2 = declination_asset(decl_cfg("x", true, "2026.5"), "float")?
+    match af2 { .Some(x) => assert x.year == "2026.5" && x.stem == "x", .None => assert false }
+    assert declination_asset(decl_cfg("declination_gobekli.png", false, "0"), "gobekli_adventure")? is .None
+    let configs: Vec<(str, landnav_build.JValue)> = [
+        ("a", decl_cfg("shared.png", true, "2026")),
+        ("skip", decl_cfg("other.png", false, "0")),
+        ("b", decl_cfg("shared.png", true, "2026")),
+        ("c", decl_cfg("c.png", true, "2027")),
+    ]
+    let assets = collect_declination_assets(configs)?
+    assert assets.len() == 2u64
+    assert assets[0].slug == "a" && assets[1].slug == "c" && assets[1].year == "2027"
+    match parse_command(["declination", "--root", "/maps", "--area", "slade", "--area", "petra", "--out", "/tmp/out"])? {
+        .Declination(spec) => {
+            assert spec.root is .Some("/maps") && spec.areas == ["slade", "petra"]
+            assert spec.out is .Some("/tmp/out")
+        },
+        _ => assert false,
+    }
+}
+
+test "declination config errors match official messages" {
+    let missing: bool = try {
+        let _ = declination_asset(landnav_build.jparse_trusted("{}"), "slade")?
+        false
+    } catch {
+        KitError { message } => message == "slade: missing declination",
+    }
+    assert missing
+    let bad_asset: bool = try {
+        let _ = declination_asset(landnav_build.jparse_trusted(
+            r##"{"declination":{"asset": 5, "decl": 1, "conv": 1, "gm": 1, "year": 2026}}"##), "x")?
+        false
+    } catch {
+        KitError { message } => message == "x: declination.asset must be a string",
+    }
+    assert bad_asset
+    let bad_num: bool = try {
+        let _ = declination_asset(landnav_build.jparse_trusted(
+            r##"{"declination":{"asset": "a.png", "decl": "x", "conv": 1, "gm": 1, "year": 2026}}"##), "x")?
+        false
+    } catch {
+        KitError { message } => message == "x: declination.decl must be a number",
+    }
+    assert bad_num
+    let bad_year: bool = try {
+        let _ = declination_asset(decl_cfg("a.png", true, "\"2026\""), "x")?
+        false
+    } catch {
+        KitError { message } => message == "x: declination.year must be a number",
+    }
+    assert bad_year
+}

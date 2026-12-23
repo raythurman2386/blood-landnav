@@ -1,0 +1,569 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
+//! Minimal pure-Blood read-only SQLite 3 database reader for GeoPackage census grids:
+//! header, `sqlite_master` tables, full small-table scans, random rowid lookups through
+//! table B-trees and overflow payload chains.
+namespace landnav_ingest
+
+/// One decoded SQLite record value.
+pub enum DbVal {
+    Null
+    Int(i64)
+    Float(f64)
+    Text(str)
+    Blob(Vec<u8>)
+}
+
+pub struct DbHeader {
+    pub page_size: u64
+    pub usable: u64
+}
+
+pub struct DbTable {
+    pub name: str
+    pub rootpage: u64
+    pub sql: str
+}
+
+priv fn sfail(msg: str) -> () fails { IngestError } {
+    fail IngestError { message: msg.clone() }
+}
+
+priv fn read_u16_be(data: [u8], at: u64) -> u16 {
+    ((data[at].to_u64() << 8u64) | data[at + 1u64].to_u64()).to_u16()
+}
+priv fn read_u32_be(data: [u8], at: u64) -> u32 {
+    ((data[at].to_u64() << 24u64) | (data[at + 1u64].to_u64() << 16u64)
+        | (data[at + 2u64].to_u64() << 8u64) | data[at + 3u64].to_u64()).to_u32()
+}
+priv fn read_u64_be(data: [u8], at: u64) -> u64 {
+    let v: u64 = 0u64
+    let i: u64 = 0u64
+    while i < 8u64 {
+        v = (v << 8u64) | data[at + i].to_u64()
+        i += 1u64
+    }
+    v
+}
+
+priv fn read_varint(data: [u8], at: u64) -> (u64, u64) fails { IngestError } {
+    let v: u64 = 0u64
+    let i: u64 = 0u64
+    while i < 8u64 {
+        if at + i >= data.len() { sfail("truncated SQLite varint")?; return (0u64, 0u64) }
+        let b: u8 = data[at + i]
+        v = (v << 7u64) | (b.to_u64() & 0x7fu64)
+        if b < 0x80u8 {
+            return (v, at + i + 1u64)
+        }
+        i += 1u64
+    }
+    if at + 8u64 >= data.len() { sfail("truncated SQLite varint")?; return (0u64, 0u64) }
+    let b9: u8 = data[at + 8u64]
+    ((v << 8u64) | b9.to_u64(), at + 9u64)
+}
+
+priv fn serial_len(st: u64) -> u64 {
+    if st == 0u64 || st == 8u64 || st == 9u64 { return 0u64 }
+    if st == 1u64 { return 1u64 }
+    if st == 2u64 { return 2u64 }
+    if st == 3u64 { return 3u64 }
+    if st == 4u64 { return 4u64 }
+    if st == 5u64 { return 6u64 }
+    if st == 6u64 || st == 7u64 { return 8u64 }
+    if st >= 12u64 {
+        if st % 2u64 == 0u64 { return (st - 12u64) / 2u64 }
+        return (st - 13u64) / 2u64
+    }
+    0u64
+}
+
+priv fn decode_record(payload: Vec<u8>) -> Vec<DbVal> fails { IngestError } {
+    let data: [u8] = payload
+    if data.len() == 0u64 { return Vec.new<DbVal>() }
+    let (hdr_size, pos0) = read_varint(data, 0u64)?
+    let pos: u64 = pos0
+    if hdr_size > data.len() { sfail("invalid SQLite record header")?; return Vec.new<DbVal>() }
+    let types: Vec<u64> = Vec.new<u64>()
+    while pos < hdr_size {
+        let (st, next) = read_varint(data, pos)?
+        types.push(st)
+        pos = next
+    }
+    let out: Vec<DbVal> = Vec.with_capacity<DbVal>(types.len())
+    let body: u64 = hdr_size
+    let ti: u64 = 0u64
+    while ti < types.len() {
+        let st: u64 = types[ti]
+        let len: u64 = serial_len(st)
+        if body + len > data.len() { sfail("truncated SQLite record value")?; break }
+        if st == 0u64 {
+            out.push(DbVal.Null)
+        } else if st == 1u64 {
+            let u: u64 = data[body].to_u64()
+            let v: i64 = if u >= 128u64 { (u | 0xffff_ffff_ffff_ff00u64).to_i64() } else { u.to_i64() }
+            out.push(DbVal.Int(v))
+        } else if st == 2u64 {
+            let u: u64 = read_u16_be(data, body).to_u64()
+            let v: i64 = if u >= 32768u64 { (u | 0xffff_ffff_ffff_0000u64).to_i64() } else { u.to_i64() }
+            out.push(DbVal.Int(v))
+        } else if st == 3u64 {
+            let u: u64 = (data[body].to_u64() << 16u64) | (data[body + 1u64].to_u64() << 8u64) | data[body + 2u64].to_u64()
+            let v: i64 = if u >= 8388608u64 { (u | 0xffff_ffff_ff00_0000u64).to_i64() } else { u.to_i64() }
+            out.push(DbVal.Int(v))
+        } else if st == 4u64 {
+            let u: u64 = read_u32_be(data, body).to_u64()
+            let v: i64 = if u >= 2147483648u64 { (u | 0xffff_ffff_0000_0000u64).to_i64() } else { u.to_i64() }
+            out.push(DbVal.Int(v))
+        } else if st == 5u64 {
+            let u: u64 = (data[body].to_u64() << 40u64) | (data[body + 1u64].to_u64() << 32u64)
+                | (data[body + 2u64].to_u64() << 24u64) | (data[body + 3u64].to_u64() << 16u64)
+                | (data[body + 4u64].to_u64() << 8u64) | data[body + 5u64].to_u64()
+            let v: i64 = if u >= 140737488355328u64 { (u | 0xffff_0000_0000_0000u64).to_i64() } else { u.to_i64() }
+            out.push(DbVal.Int(v))
+        } else if st == 6u64 {
+            let u: u64 = read_u64_be(data, body)
+            out.push(DbVal.Int(u.to_i64()))
+        } else if st == 7u64 {
+            let u: u64 = read_u64_be(data, body)
+            out.push(DbVal.Float(std.f64.from_bits(u)))
+        } else if st == 8u64 {
+            out.push(DbVal.Int(0i64))
+        } else if st == 9u64 {
+            out.push(DbVal.Int(1i64))
+        } else if st >= 12u64 && st % 2u64 == 0u64 {
+            let blob: Vec<u8> = Vec.with_capacity<u8>(len)
+            let bi: u64 = 0u64
+            while bi < len { blob.push(data[body + bi]); bi += 1u64 }
+            out.push(DbVal.Blob(blob))
+        } else if st >= 13u64 {
+            let txt: str = std.text.from_utf8_lossy(data[body..body + len])
+            out.push(DbVal.Text(txt))
+        } else {
+            out.push(DbVal.Null)
+        }
+        body += len
+        ti += 1u64
+    }
+    out
+}
+
+priv fn payload_bytes(
+    data: [u8], page_size: u64, usable: u64, payload_start: u64, payload_size: u64,
+) -> Vec<u8> fails { IngestError } {
+    let xmax: u64 = usable - 35u64
+    let mmax: u64 = ((usable - 12u64) * 32u64 / 255u64) - 23u64
+    let local: u64 = if payload_size <= xmax {
+        payload_size
+    } else {
+        let k: u64 = mmax + ((payload_size - mmax) % (usable - 4u64))
+        if k <= xmax { k } else { mmax }
+    }
+    if payload_start + local > data.len() { sfail("truncated SQLite cell payload")?; return Vec.new<u8>() }
+    let out: Vec<u8> = Vec.with_capacity<u8>(payload_size)
+    let i: u64 = 0u64
+    while i < local {
+        out.push(data[payload_start + i])
+        i += 1u64
+    }
+    if local < payload_size {
+        let mut_page: u64 = 0u64
+        if payload_start + local + 4u64 > data.len() { sfail("missing SQLite overflow pointer")?; return out }
+        let next_page: u64 = read_u32_be(data, payload_start + local).to_u64()
+        mut_page = next_page
+        let remaining: u64 = payload_size - local
+        let rem_holder = remaining
+        let mut_rem: u64 = rem_holder
+        let guard: u64 = 0u64
+        while mut_rem > 0u64 {
+            if mut_page == 0u64 || guard > 100000u64 { sfail("bad SQLite overflow chain")?; break }
+            let off: u64 = (mut_page - 1u64) * page_size
+            if off + usable > data.len() { sfail("truncated SQLite overflow page")?; break }
+            let take: u64 = if mut_rem < usable - 4u64 { mut_rem } else { usable - 4u64 }
+            let j: u64 = 0u64
+            while j < take {
+                out.push(data[off + 4u64 + j])
+                j += 1u64
+            }
+            mut_rem -= take
+            mut_page = read_u32_be(data, off).to_u64()
+            guard += 1u64
+        }
+    }
+    out
+}
+
+priv fn collect_records(
+    data: [u8], page_size: u64, usable: u64, page_no: u64,
+    mut out: Vec<Vec<DbVal>>, depth: u64,
+) -> () fails { IngestError } {
+    if depth > 64u64 { sfail("SQLite btree too deep")?; return () }
+    if page_no == 0u64 { sfail("invalid SQLite page 0")?; return () }
+    let page_off: u64 = (page_no - 1u64) * page_size
+    let hdr_off: u64 = if page_no == 1u64 { page_off + 100u64 } else { page_off }
+    if hdr_off + 8u64 > data.len() { sfail("truncated SQLite page")?; return () }
+    let ptype: u8 = data[hdr_off]
+    let ncells: u64 = read_u16_be(data, hdr_off + 3u64).to_u64()
+    if ptype == 13u8 {
+        let c: u64 = 0u64
+        while c < ncells {
+            if hdr_off + 8u64 + c * 2u64 + 2u64 > data.len() { sfail("truncated SQLite cell pointer")?; break }
+            let cell_off: u64 = page_off + read_u16_be(data, hdr_off + 8u64 + c * 2u64).to_u64()
+            let (psize, at) = read_varint(data, cell_off)?
+            let (_rowid, at2) = read_varint(data, at)?
+            let payload: Vec<u8> = payload_bytes(data, page_size, usable, at2, psize)?
+            out.push(decode_record(payload)?)
+            c += 1u64
+        }
+    } else if ptype == 5u8 {
+        if hdr_off + 12u64 > data.len() { sfail("truncated SQLite interior page")?; return () }
+        let rightmost: u64 = read_u32_be(data, hdr_off + 8u64).to_u64()
+        let c: u64 = 0u64
+        while c < ncells {
+            if hdr_off + 12u64 + c * 2u64 + 2u64 > data.len() { sfail("truncated SQLite interior pointer")?; break }
+            let cell_off: u64 = page_off + read_u16_be(data, hdr_off + 12u64 + c * 2u64).to_u64()
+            if cell_off + 4u64 > data.len() { sfail("truncated SQLite interior cell")?; break }
+            let child: u64 = read_u32_be(data, cell_off).to_u64()
+            collect_records(data, page_size, usable, child, mut out, depth + 1u64)?
+            c += 1u64
+        }
+        collect_records(data, page_size, usable, rightmost, mut out, depth + 1u64)?
+    } else {
+        sfail("unsupported SQLite btree page type")?
+    }
+    ()
+}
+
+priv fn collect_records_ids(
+    data: [u8], page_size: u64, usable: u64, page_no: u64,
+    mut out: Vec<Vec<DbVal>>, mut ids: Vec<i64>, depth: u64,
+) -> () fails { IngestError } {
+    if depth > 64u64 { sfail("SQLite btree too deep")?; return () }
+    if page_no == 0u64 { sfail("invalid SQLite page 0")?; return () }
+    let page_off: u64 = (page_no - 1u64) * page_size
+    let hdr_off: u64 = if page_no == 1u64 { page_off + 100u64 } else { page_off }
+    if hdr_off + 8u64 > data.len() { sfail("truncated SQLite page")?; return () }
+    let ptype: u8 = data[hdr_off]
+    let ncells: u64 = read_u16_be(data, hdr_off + 3u64).to_u64()
+    if ptype == 13u8 {
+        let c: u64 = 0u64
+        while c < ncells {
+            if hdr_off + 8u64 + c * 2u64 + 2u64 > data.len() { sfail("truncated SQLite cell pointer")?; break }
+            let cell_off: u64 = page_off + read_u16_be(data, hdr_off + 8u64 + c * 2u64).to_u64()
+            let (psize, at) = read_varint(data, cell_off)?
+            let (rowid_u, at2) = read_varint(data, at)?
+            let payload: Vec<u8> = payload_bytes(data, page_size, usable, at2, psize)?
+            out.push(decode_record(payload)?)
+            ids.push(rowid_u.to_i64())
+            c += 1u64
+        }
+    } else if ptype == 5u8 {
+        if hdr_off + 12u64 > data.len() { sfail("truncated SQLite interior page")?; return () }
+        let rightmost: u64 = read_u32_be(data, hdr_off + 8u64).to_u64()
+        let c: u64 = 0u64
+        while c < ncells {
+            if hdr_off + 12u64 + c * 2u64 + 2u64 > data.len() { sfail("truncated SQLite interior pointer")?; break }
+            let cell_off: u64 = page_off + read_u16_be(data, hdr_off + 12u64 + c * 2u64).to_u64()
+            if cell_off + 4u64 > data.len() { sfail("truncated SQLite interior cell")?; break }
+            let child: u64 = read_u32_be(data, cell_off).to_u64()
+            collect_records_ids(data, page_size, usable, child, mut out, mut ids, depth + 1u64)?
+            c += 1u64
+        }
+        collect_records_ids(data, page_size, usable, rightmost, mut out, mut ids, depth + 1u64)?
+    } else {
+        sfail("unsupported SQLite btree page type")?
+    }
+    ()
+}
+
+/// Index of an SQLite `INTEGER PRIMARY KEY` rowid-alias column, if declared.
+pub fn rowid_alias_column(sql: str, cols: Vec<str>) -> Option<u64> {
+    let open: u64 = std.text.find(sql.clone(), "(") ?? sql.len()
+    let close: u64 = std.text.rfind(sql.clone(), ")") ?? sql.len()
+    if open >= sql.len() || close >= sql.len() || close <= open { return Option.None }
+    let inner: str = sql[open + 1u64..close].clone()
+    let parts: Vec<str> = std.text.split(inner, ",")
+    let pi: u64 = 0u64
+    while pi < parts.len() {
+        let seg: str = parts[pi].trim().clone()
+        pi += 1u64
+        let up: str = sql_upper(seg.clone())
+        if up.starts_with("CONSTRAINT") || up.starts_with("PRIMARY") || up.starts_with("UNIQUE")
+            || up.starts_with("CHECK") || up.starts_with("FOREIGN") {
+            continue
+        }
+        let has_integer: bool = up.contains("INTEGER")
+        let has_pk: bool = up.contains("PRIMARY KEY")
+        if has_integer && has_pk {
+            let name: str = ""
+            if seg.byte(0u64) == 34u8 {
+                let mut_i: u64 = 1u64
+                while mut_i < seg.len() && seg.byte(mut_i) != 34u8 {
+                    name.push_scalar(seg.byte(mut_i).to_u32())
+                    mut_i += 1u64
+                }
+            } else {
+                let mut_i: u64 = 0u64
+                while mut_i < seg.len() {
+                    let b: u8 = seg.byte(mut_i)
+                    if b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 || b == 40u8 { break }
+                    name.push_scalar(b.to_u32())
+                    mut_i += 1u64
+                }
+            }
+            let ci: u64 = 0u64
+            while ci < cols.len() {
+                if cols[ci] == name { return Option.Some(ci) }
+                ci += 1u64
+            }
+        }
+    }
+    Option.None
+}
+
+/// Validate the SQLite header and return page geometry.
+pub fn sqlite_header(data: [u8]) -> DbHeader fails { IngestError } {
+    if data.len() < 100u64 { sfail("file is not a SQLite database")?; return DbHeader { page_size: 4096u64, usable: 4096u64 } }
+    let magic: [u8; 16] = [83u8, 81u8, 76u8, 105u8, 116u8, 101u8, 32u8, 102u8, 111u8, 114u8, 109u8, 97u8, 116u8, 32u8, 51u8, 0u8]
+    let mi: u64 = 0u64
+    while mi < 16u64 {
+        if data[mi] != magic[mi] { sfail("file is not a SQLite database")?; break }
+        mi += 1u64
+    }
+    let mut_psize: u64 = read_u16_be(data, 16u64).to_u64()
+    if mut_psize == 1u64 { mut_psize = 65536u64 }
+    if mut_psize < 512u64 || mut_psize > 65536u64 || mut_psize % 512u64 != 0u64 {
+        sfail("invalid SQLite page size")?
+        return DbHeader { page_size: 4096u64, usable: 4096u64 }
+    }
+    let reserved: u64 = data[20u64].to_u64()
+    DbHeader { page_size: mut_psize, usable: mut_psize - reserved }
+}
+
+/// Read all user tables (`type = 'table'`, rootpage > 0) from `sqlite_master`.
+pub fn sqlite_tables(data: [u8], hdr: DbHeader) -> Vec<DbTable> fails { IngestError } {
+    let rows: Vec<Vec<DbVal>> = Vec.new<Vec<DbVal>>()
+    collect_records(data, hdr.page_size, hdr.usable, 1u64, mut rows, 0u64)?
+    let tables: Vec<DbTable> = Vec.new<DbTable>()
+    let ri: u64 = 0u64
+    while ri < rows.len() {
+        let row = rows[ri].clone()
+        if row.len() >= 5u64 {
+            let typ: str = db_val_text(row[0u64].clone())
+            if typ == "table" {
+                let name: str = db_val_text(row[1u64].clone())
+                let root_opt: Option<i64> = db_val_i64(row[3u64].clone())
+                let sql: str = db_val_text(row[4u64].clone())
+                match root_opt {
+                    Option.Some(root) => if root > 0i64 {
+                        tables.push(DbTable { name: name.clone(), rootpage: root.to_u64(), sql: sql.clone() })
+                    },
+                    Option.None => {},
+                }
+            }
+        }
+        ri += 1u64
+    }
+    tables
+}
+
+pub fn sqlite_find_table(tables: Vec<DbTable>, name: str) -> Option<DbTable> {
+    let i: u64 = 0u64
+    while i < tables.len() {
+        if tables[i].name == name { return Option.Some(tables[i].clone()) }
+        i += 1u64
+    }
+    Option.None
+}
+
+/// Read every row of a table by scanning its B-tree, materializing rowid-alias columns.
+pub fn sqlite_table_rows(data: [u8], hdr: DbHeader, table: DbTable) -> Vec<Vec<DbVal>> fails { IngestError } {
+    let rows: Vec<Vec<DbVal>> = Vec.new<Vec<DbVal>>()
+    let ids: Vec<i64> = Vec.new<i64>()
+    collect_records_ids(data, hdr.page_size, hdr.usable, table.rootpage, mut rows, mut ids, 0u64)?
+    let cols: Vec<str> = parse_column_names(table.sql.clone())
+    match rowid_alias_column(table.sql.clone(), cols) {
+        Option.Some(ci) => {
+            let ri: u64 = 0u64
+            while ri < rows.len() && ri < ids.len() {
+                if ci < rows[ri].len() {
+                    match rows[ri][ci] {
+                        DbVal.Null => rows[ri][ci] = DbVal.Int(ids[ri]),
+                        _ => {},
+                    }
+                }
+                ri += 1u64
+            }
+        },
+        Option.None => {},
+    }
+    rows
+}
+
+/// Look up one row by rowid in a table B-tree.
+pub fn sqlite_lookup_row(data: [u8], hdr: DbHeader, root: u64, rowid: i64) -> Option<Vec<DbVal>> fails { IngestError } {
+    let mut_page: u64 = root
+    let guard: u64 = 0u64
+    while guard < 64u64 {
+        if mut_page == 0u64 { return Option.None }
+        let page_off: u64 = (mut_page - 1u64) * hdr.page_size
+        let hdr_off: u64 = if mut_page == 1u64 { page_off + 100u64 } else { page_off }
+        if hdr_off + 8u64 > data.len() { sfail("truncated SQLite page")?; return Option.None }
+        let ptype: u8 = data[hdr_off]
+        let ncells: u64 = read_u16_be(data, hdr_off + 3u64).to_u64()
+        if ptype == 13u8 {
+            let c: u64 = 0u64
+            while c < ncells {
+                if hdr_off + 8u64 + c * 2u64 + 2u64 > data.len() { sfail("truncated SQLite cell pointer")?; return Option.None }
+                let cell_off: u64 = page_off + read_u16_be(data, hdr_off + 8u64 + c * 2u64).to_u64()
+                let (psize, at) = read_varint(data, cell_off)?
+                let (rid_u, at2) = read_varint(data, at)?
+                let rid: i64 = rid_u.to_i64()
+                if rid == rowid {
+                    let payload: Vec<u8> = payload_bytes(data, hdr.page_size, hdr.usable, at2, psize)?
+                    return Option.Some(decode_record(payload)?)
+                }
+                if rid > rowid { return Option.None }
+                c += 1u64
+            }
+            return Option.None
+        } else if ptype == 5u8 {
+            if hdr_off + 12u64 > data.len() { sfail("truncated SQLite interior page")?; return Option.None }
+            let rightmost: u64 = read_u32_be(data, hdr_off + 8u64).to_u64()
+            let mut_chosen: u64 = rightmost
+            let c: u64 = 0u64
+            while c < ncells {
+                if hdr_off + 12u64 + c * 2u64 + 2u64 > data.len() { sfail("truncated SQLite interior pointer")?; return Option.None }
+                let cell_off: u64 = page_off + read_u16_be(data, hdr_off + 12u64 + c * 2u64).to_u64()
+                if cell_off + 4u64 > data.len() { sfail("truncated SQLite interior cell")?; return Option.None }
+                let child: u64 = read_u32_be(data, cell_off).to_u64()
+                let (key_u, _) = read_varint(data, cell_off + 4u64)?
+                let key: i64 = key_u.to_i64()
+                if rowid <= key {
+                    mut_chosen = child
+                    break
+                }
+                c += 1u64
+            }
+            mut_page = mut_chosen
+        } else {
+            sfail("unsupported SQLite btree page type")?
+            return Option.None
+        }
+        guard += 1u64
+    }
+    Option.None
+}
+
+pub fn db_val_text(v: DbVal) -> str {
+    match v {
+        DbVal.Text(s) => s.clone(),
+        DbVal.Int(i) => {
+            let s: str = ""
+            s.push_i64(i)
+            s
+        },
+        DbVal.Float(f) => {
+            let s: str = ""
+            s.push_f64_shortest(f)
+            s
+        },
+        _ => "",
+    }
+}
+
+pub fn db_val_i64(v: DbVal) -> Option<i64> {
+    match v {
+        DbVal.Int(i) => Option.Some(i),
+        DbVal.Float(f) => Option.Some(f.to_i64()),
+        DbVal.Text(s) => try { Option.Some(std.num.parse_i64(s.trim())?) } catch { std.Malformed { .. } | std.Overflow { .. } => Option.None },
+        _ => Option.None,
+    }
+}
+
+pub fn db_val_f64(v: DbVal) -> Option<f64> {
+    match v {
+        DbVal.Float(f) => Option.Some(f),
+        DbVal.Int(i) => Option.Some(i.to_f64()),
+        DbVal.Text(s) => try { Option.Some(std.num.parse_f64(s.trim())?) } catch { std.Malformed { .. } => Option.None },
+        _ => Option.None,
+    }
+}
+
+pub fn db_val_blob(v: DbVal) -> Option<Vec<u8>> {
+    match v {
+        DbVal.Blob(b) => Option.Some(b.clone()),
+        _ => Option.None,
+    }
+}
+
+priv fn sql_upper(s: str) -> str {
+    let out: str = ""
+    for c in s.chars() {
+        if c >= 97u32 && c <= 122u32 { out.push_scalar(c - 32u32) } else { out.push_scalar(c) }
+    }
+    out
+}
+
+/// Column names parsed in declaration order from a SQLite `CREATE TABLE` statement.
+pub fn parse_column_names(sql: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new<str>()
+    let open: u64 = std.text.find(sql.clone(), "(") ?? sql.len()
+    let close: u64 = std.text.rfind(sql.clone(), ")") ?? sql.len()
+    if open >= sql.len() || close >= sql.len() { return out }
+    if close <= open { return out }
+    let inner: str = sql[open + 1u64..close].clone()
+    let comma_parts: Vec<str> = std.text.split(inner, ",")
+    let pi: u64 = 0u64
+    while pi < comma_parts.len() {
+        let seg: str = comma_parts[pi].trim().clone()
+        pi += 1u64
+        if seg.len() == 0u64 { continue }
+        let up: str = sql_upper(seg.clone())
+        if up.starts_with("CONSTRAINT") || up.starts_with("PRIMARY") || up.starts_with("UNIQUE")
+            || up.starts_with("CHECK") || up.starts_with("FOREIGN") {
+            continue
+        }
+        let name: str = ""
+        if seg.byte(0u64) == 34u8 {
+            let mut_i: u64 = 1u64
+            while mut_i < seg.len() {
+                if seg.byte(mut_i) == 34u8 {
+                    if mut_i + 1u64 < seg.len() && seg.byte(mut_i + 1u64) == 34u8 {
+                        name.push_scalar(34u32)
+                        mut_i += 2u64
+                        continue
+                    }
+                    break
+                }
+                name.push_scalar(seg.byte(mut_i).to_u32())
+                mut_i += 1u64
+            }
+        } else if seg.byte(0u64) == 91u8 {
+            let mut_i: u64 = 1u64
+            while mut_i < seg.len() && seg.byte(mut_i) != 93u8 {
+                name.push_scalar(seg.byte(mut_i).to_u32())
+                mut_i += 1u64
+            }
+        } else if seg.byte(0u64) == 96u8 {
+            let mut_i: u64 = 1u64
+            while mut_i < seg.len() && seg.byte(mut_i) != 96u8 {
+                name.push_scalar(seg.byte(mut_i).to_u32())
+                mut_i += 1u64
+            }
+        } else {
+            let mut_i: u64 = 0u64
+            while mut_i < seg.len() {
+                let b: u8 = seg.byte(mut_i)
+                let is_space: bool = b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 || b == 40u8
+                if is_space { break }
+                name.push_scalar(b.to_u32())
+                mut_i += 1u64
+            }
+        }
+        if name.len() > 0u64 { out.push(name) }
+    }
+    out
+}

@@ -1,0 +1,373 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
+//! Pinned unit tests for `landnav-ingest` (pure logic; no network or external files).
+namespace landnav_ingest
+
+test "materialize geometry and layer conversion" {
+    let g = landnav_build.jparse_trusted(r##"{"MultiPoint":[{"x":-83.5,"y":37.8},{"x":-83.6,"y":37.9}]}"##)
+    let out = materialize_geometry(g)?
+    assert serde_json_utf8(out) == r##"{"type":"MultiPoint","coordinates":[[-83.5,37.8],[-83.6,37.9]]}"##
+    let line = materialize_geometry(landnav_build.jparse_trusted(r##"{"Line":[[{"x":1,"y":2},{"x":3,"y":4}]]}"##))?
+    assert serde_json_utf8(line) == r##"{"type":"MultiLineString","coordinates":[[[1,2],[3,4]]]}"##
+    let poly = materialize_geometry(landnav_build.jparse_trusted(r##"{"Polygon":[[[{"x":0,"y":0},{"x":1,"y":0},{"x":0,"y":1},{"x":0,"y":0}]]]}"##))?
+    assert serde_json_utf8(poly) == r##"{"type":"Polygon","coordinates":[[[0,0],[1,0],[0,1],[0,0]]]}"##
+    let dataset = landnav_build.jparse_trusted(r##"{
+      "fields":[{"name":"name"},{"name":"osm_id"},{"name":"missing"}],
+      "features":[
+        {"geometry":{"Point":{"x":-104.75,"y":44.58}},"attrs":[{"Text":"A"},{"Int":7}]},
+        {"geometry":{"Point":{"x":-104.76,"y":44.59}},"attrs":[{"Text":"B"},"Null"]}
+      ]
+    }"##)
+    let payload = materialize_layer("Peaks", dataset)?
+    assert serde_json_utf8(payload) == r##"{"type":"FeatureCollection","name":"Peaks","features":[{"type":"Feature","properties":{"name":"A","osm_id":7},"geometry":{"type":"Point","coordinates":[-104.75,44.58]}},{"type":"Feature","properties":{"name":"B","osm_id":null},"geometry":{"type":"Point","coordinates":[-104.76,44.59]}}]}"##
+    match landnav_build.obj_get(landnav_build.jparse_trusted(r##"{"attrs":[{"a":1}]}"##), "attrs") {
+        Option.Some(v) => match v {
+            landnav_build.JValue.Arr(items) => {
+                let val = attr_value(items[0u64].clone())?
+                assert serde_json_utf8(val) == "1"
+            },
+            _ => assert false,
+        },
+        Option.None => assert false,
+    }
+    let bad = try { let _ = materialize_geometry(landnav_build.jparse_trusted("{}"))?; false } catch { IngestError { message } => message.contains("geometry object is empty") }
+    assert bad
+    ()
+}
+
+test "materialize GPKG contour container and geometry blobs" {
+    let payload = landnav_build.jparse_trusted(r##"{
+      "type":"FeatureCollection","name":"contours20","features":[
+        {"type":"Feature","properties":{"ID":0,"ELEV":1200.0},"geometry":{"type":"MultiLineString","coordinates":[[[-104.7,44.6],[-104.69,44.61]]]}},
+        {"type":"Feature","properties":{"ID":1,"ELEV":1220.0},"geometry":{"type":"MultiLineString","coordinates":[[[-104.68,44.62],[-104.67,44.63]]]}}
+      ]
+    }"##)
+    let bytes = gpkg_from_feature_collection("contours20", payload)?
+    assert bytes.len() >= 8192u64 && bytes.len() % 4096u64 == 0u64
+    let prefix = std.bytes.of_str("SQLite format 3\u{0}")
+    let i: u64 = 0u64
+    while i < 16u64 { assert bytes[i] == prefix[i]; i += 1u64 }
+    let hdr = sqlite_header(bytes.view_of())?
+    let tables = sqlite_tables(bytes.view_of(), hdr)?
+    assert sqlite_find_table(tables.clone(), "gpkg_contents") is Option.Some(_)
+    let ft = match sqlite_find_table(tables.clone(), "contours20") { Option.Some(t) => t, Option.None => { assert false; fs_placeholder()} }
+    let rows = sqlite_table_rows(bytes.view_of(), hdr, ft)?
+    assert rows.len() == 2u64
+    let geom = db_val_blob(rows[0u64][1u64].clone()).unwrap_or(Vec.new<u8>())
+    assert geom.len() == 90u64
+    // GP header + srs + WKB MultiLineString + one LineString child
+    assert geom[0u64] == 71u8 && geom[1u64] == 80u8 && geom[3u64] == 3u8
+    assert geom[40u64] == 1u8 && geom[41u64] == 5u8 && geom[45u64] == 1u8
+    assert geom[49u64] == 1u8 && geom[50u64] == 2u8 && geom[54u64] == 2u8
+}
+
+// helper used only to satisfy test branch typing
+priv fn fs_placeholder() -> DbTable {
+    DbTable { name: "", rootpage: 1u64, sql: "" }
+}
+
+test "arcgis url planning, validation and pagination state machine" {
+    let p = arcgis_page_params(-104.787, 44.532, -104.648, 44.649, 0u64)
+    assert p.len() == 7u64 && p[0u64].0 == "where" && p[2u64].1 == "-104.787,44.532,-104.648,44.649"
+    let p2 = arcgis_page_params(-104.787, 44.532, -104.648, 44.649, 1500u64)
+    assert p2.len() == 9u64 && p2[7u64].0 == "resultOffset" && p2[7u64].1 == "1500" && p2[8u64].1 == "1000"
+    let url = arcgis_query_url("https://example.test/FeatureServer/0///", p)
+    assert url == "https://example.test/FeatureServer/0/query?where=1%3D1&outFields=*&geometry=-104.787%2C44.532%2C-104.648%2C44.649&geometryType=esriGeometryEnvelope&inSR=4326&outSR=4326&f=geojson"
+    let zeros = arcgis_query_url("http://x", arcgis_page_params(0.0, 0.0, 1.0, 1.0, 0u64))
+    assert zeros.contains("geometry=0%2C0%2C1%2C1")
+
+    assert exceeded_transfer_limit(landnav_build.jparse_trusted(r##"{"exceededTransferLimit":true}"##))
+    assert exceeded_transfer_limit(landnav_build.jparse_trusted(r##"{"properties":{"exceededTransferLimit":1}}"##))
+    assert !exceeded_transfer_limit(landnav_build.jparse_trusted(r##"{"exceededTransferLimit":false}"##))
+    assert !exceeded_transfer_limit(landnav_build.jparse_trusted(r##"{"properties":{}}"##))
+
+    let with_id: Vec<landnav_build.JValue> = std.slice.to_vec([landnav_build.jparse_trusted(r##"{"id":42,"properties":{"a":1}}"##)])
+    let fk_opts: Option<str> = first_feature_key(with_id)
+    let k42 = match fk_opts { Option.Some(v) => v, Option.None => { assert false; "" } }
+    assert k42 == "id:42"
+    let no_id_a: Vec<landnav_build.JValue> = std.slice.to_vec([landnav_build.jparse_trusted(r##"{"properties":{"a":1},"geometry":null}"##)])
+    let no_id_b: Vec<landnav_build.JValue> = std.slice.to_vec([landnav_build.jparse_trusted(r##"{"properties":{"a":2},"geometry":null}"##)])
+    let ka_opts: Option<str> = first_feature_key(no_id_a)
+    let ka = match ka_opts { Option.Some(v) => v, Option.None => { assert false; "" } }
+    let kb_opts: Option<str> = first_feature_key(no_id_b)
+    let kb = match kb_opts { Option.Some(v) => v, Option.None => { assert false; "" } }
+    assert ka.starts_with("sha256:") && ka != kb
+    assert first_feature_key(Vec.new<landnav_build.JValue>()) is Option.None
+
+    let err = try { let _ = parse_arcgis_response_text(r##"{"error":{"code":400,"message":"bad"}}"##)?; false } catch { IngestError { message } => message == "ArcGIS query failed: {'code': 400, 'message': 'bad'}" }
+    assert err
+    let nofeat = try { let _ = parse_arcgis_response_text(r##"{"b":1,"a":2}"##)?; false } catch { IngestError { message } => message == "ArcGIS query returned no features array (keys: ['a', 'b'])" }
+    assert nofeat
+    let badjson = try { let _ = parse_arcgis_response_text("<html>no</html>")?; false } catch { IngestError { message } => message == "ArcGIS response is not valid JSON: expected value at line 1 column 1" }
+    assert badjson
+
+    let state = arcgis_state_new()
+    let page1 = landnav_build.jparse_trusted(r##"{"exceededTransferLimit":true,"properties":{"exceededTransferLimit":true},"features":[{"id":1,"properties":{"a":1}},{"id":2,"properties":{"a":2}}]}"##)
+    arcgis_process_page(mut state, parse_arcgis_response_text(serde_json_utf8(page1))?)?
+    assert state.features.len() == 2u64 && !state.completed && state.page_count == 1u64
+    let page2 = landnav_build.jparse_trusted(r##"{"features":[{"id":3,"properties":{"a":3}}]}"##)
+    arcgis_process_page(mut state, parse_arcgis_response_text(serde_json_utf8(page2))?)?
+    assert state.features.len() == 3u64 && state.completed && state.page_count == 2u64
+    let payload = arcgis_finish(state, "out")?
+    assert serde_json_utf8(payload) == r##"{"type":"FeatureCollection","name":"out","features":[{"id":1,"properties":{"a":1}},{"id":2,"properties":{"a":2}},{"id":3,"properties":{"a":3}}]}"##
+
+    let loop_state = arcgis_state_new()
+    let lp1 = landnav_build.jparse_trusted(r##"{"exceededTransferLimit":true,"features":[{"id":9},{"id":10}]}"##)
+    arcgis_process_page(mut loop_state, lp1)?
+    let lp2 = landnav_build.jparse_trusted(r##"{"exceededTransferLimit":true,"features":[{"id":9},{"id":11}]}"##)
+    let repeated = try { arcgis_process_page(mut loop_state, lp2)?; false } catch { IngestError { message } => message == "ArcGIS service ignored resultOffset; refusing to loop over the same 2 features" }
+    assert repeated
+
+    let trunc = arcgis_state_new()
+    let i: u64 = 0u64
+    while i < ARCGIS_MAX_PAGES {
+        let id: str = ""
+        id.push_u64(i + 1u64)
+        let page_text: str = "{\"exceededTransferLimit\":true,\"features\":[{\"id\":"
+        page_text.push(id.clone())
+        page_text.push("}]}")
+        let pg = parse_arcgis_response_text(page_text)?
+        arcgis_process_page(mut trunc, pg)?
+        i += 1u64
+    }
+    let cut = try { let _ = arcgis_finish(trunc, "out")?; false } catch { IngestError { message } => message == "ArcGIS layer still truncated after 100 pages (100 features); narrow the bbox" }
+    assert cut
+    ()
+}
+
+test "census regions, housing classes and ACLF parser" {
+    assert region_for_bbox(-84.214, 33.74, -84.071, 33.875)? == .Conus
+    assert region_for_bbox(-155.326, 19.349, -155.198, 19.484)? == .Himoi
+    assert region_for_bbox(-149.9, 61.1, -149.7, 61.3)? == .Ak
+    assert region_for_bbox(-170.8, -14.4, -170.6, -14.2)? == .As
+    assert region_for_bbox(144.6, 13.4, 144.8, 13.6)? == .Gucnmi
+    assert region_for_bbox(-66.2, 18.4, -66.0, 18.6)? == .Prusvi
+    let out = try { let _ = region_for_bbox(2.0, 48.0, 3.0, 49.0)?; false } catch { IngestError { message } => message.contains("outside the 2026 Census Statistical Grid regions") }
+    assert out
+    assert region_code(.Conus) == "conus" && region_aclf_code(.Prusvi) == "PRUSVI"
+    assert region_spatial_url(.Conus) == "https://www2.census.gov/geo/grids/2026/spatial/conus_2026_grid_gpkg.zip"
+    assert region_aclf_url(.Conus) == "https://www2.census.gov/geo/grids/2026/data/CONUS_Grid_ACLF_112026.txt"
+    assert housing_class(0) == "0" && housing_class(1) == "1-10" && housing_class(10) == "1-10"
+    assert housing_class(11) == "11-50" && housing_class(50) == "11-50"
+    assert housing_class(51) == "51-150" && housing_class(150) == "51-150" && housing_class(151) == "151+"
+
+    let text = "GRID_ID|TOTAL_HOUSING|TOTAL_GROUP_QUARTERS|STATEUSPS_LIST|STATEFP_LIST|AREALAND|AREAWATER\nCN_1|61|0|GA|13|907814|92186\nCN_2|0|0|GA|13|100|2\nTOTAL|149679360|246731||||\n"
+    let wanted = std.Set.new<str>()
+    let _ = wanted.insert("CN_1")
+    let rows = parse_aclf(text, wanted)?
+    assert rows.len() == 1u64
+    let row = match rows.lookup_str("CN_1") { Option.Some(r) => r, Option.None => { assert false; AclfRow { grid_id: "", total_housing: 0i64, total_group_quarters: 0i64, state_usps_list: "", state_fp_list: "", arealand: 0i64, areawater: 0i64 } } }
+    assert row.total_housing == 61i64 && row.arealand == 907814i64 && row.state_usps_list == "GA"
+    assert rows.lookup_str("TOTAL") is Option.None
+    let empty = try { let _ = parse_aclf("", std.Set.new<str>())?; false } catch { IngestError { message } => message == "census ACLF file is empty" }
+    assert empty
+    let missing = try { let _ = parse_aclf("GRID_ID|x\n", std.Set.new<str>())?; false } catch { IngestError { message } => message == "census ACLF header missing TOTAL_HOUSING" }
+    assert missing
+    let short = try { let _ = parse_aclf("GRID_ID|TOTAL_HOUSING|TOTAL_GROUP_QUARTERS|STATEUSPS_LIST|STATEFP_LIST|AREALAND|AREAWATER\nCN_1|61\n", std.Set.new<str>())?; false } catch { IngestError { message } => message == "census ACLF line 2 has 2 fields, expected at least 7" }
+    assert short
+    ()
+}
+
+test "census overlap handles rotated cells and albers projection matches oracle" {
+    let inside = PolyGeom { multi: false, polys: [
+        Poly { exterior: [
+            Pt { x: 763776.0, y: 3738193.0 }, Pt { x: 764779.0, y: 3738097.0 },
+            Pt { x: 764877.0, y: 3739086.0 }, Pt { x: 763874.0, y: 3739181.0 }
+        ], interiors: Vec.new<Vec<Pt>>() }
+    ]}
+    assert geometry_overlaps_rect(inside, [759500.0, 3738500.0, 769500.0, 3750500.0])
+    let outside = PolyGeom { multi: false, polys: [
+        Poly { exterior: [
+            Pt { x: 770000.0, y: 3738000.0 }, Pt { x: 771000.0, y: 3738000.0 },
+            Pt { x: 771000.0, y: 3739000.0 }, Pt { x: 770000.0, y: 3739000.0 }
+        ], interiors: Vec.new<Vec<Pt>>() }
+    ]}
+    assert !geometry_overlaps_rect(outside, [759500.0, 3738500.0, 769500.0, 3750500.0])
+
+    // EPSG:5070 / CONUS grid parameters (GRS80, Albers)
+    let al = albers_new(6378137.0, 298.257222101, 29.5, 45.5, 23.0, -96.0, 0.0, 0.0)
+    let ll = match albers_source_unproject(al, 1082000.0, 1267000.0) { Option.Some(v) => v, Option.None => { assert false; LonLatRad { lon: 0.0, lat: 0.0 } } }
+    assert std.f64.abs(ll.lon * DEG_PER_RAD - (-84.19016386071092)) < 1e-12
+    assert std.f64.abs(ll.lat * DEG_PER_RAD - 33.86314306268121) < 1e-12
+    let wkt = "PROJCS[\"NAD_1983_Contiguous_USA_Albers\",GEOGCS[\"GCS_North_American_1983\",DATUM[\"D_North_American_1983\",SPHEROID[\"GRS_1980\",6378137.0,298.257222101]],PRIMEM[\"Greenwich\",0.0],UNIT[\"Degree\",0.0174532925199433]],PROJECTION[\"Albers\"],PARAMETER[\"False_Easting\",0.0],PARAMETER[\"False_Northing\",0.0],PARAMETER[\"Central_Meridian\",-96.0],PARAMETER[\"Standard_Parallel_1\",29.5],PARAMETER[\"Standard_Parallel_2\",45.5],PARAMETER[\"Latitude_Of_Origin\",23.0],UNIT[\"METER\",1.0]]"
+    let parsed = match albers_from_wkt(wkt) { Option.Some(v) => v, Option.None => { assert false; albers_new(6378137.0, 298.257222101, 29.5, 45.5, 23.0, -96.0, 0.0, 0.0) } }
+    let ll2 = match albers_source_unproject(parsed, 1082000.0, 1267000.0) { Option.Some(v) => v, Option.None => { assert false; LonLatRad { lon: 0.0, lat: 0.0 } } }
+    assert ll2.lon == ll.lon && ll2.lat == ll.lat
+    let utm = match utm_from_crs("EPSG:32616") { Option.Some(v) => v, Option.None => { assert false; UtmCtx { zone: 16u8, north: true, t: landnav_geo.proj_tmerc_wgs84(), lam0: 0.0, y0: 0.0 } } }
+    assert utm.zone == 16u8 && utm.north
+    let back = match utm_unproject(utm, 764500.0, 3744500.0) { Option.Some(v) => v, Option.None => { assert false; LonLatRad { lon: 0.0, lat: 0.0 } } }
+    let ll3 = wgs84_degrees(back)
+    assert ll3.x > -84.2 && ll3.x < -84.1 && ll3.y > 33.7 && ll3.y < 33.9
+    ()
+}
+
+// ------------------------------------------------------------------ synthetic GPKG census
+
+priv fn t_sv_int(v: i64) -> landnav_vector.SqlValue { landnav_vector.SqlValue.Int(v) }
+priv fn t_sv_text(s: str) -> landnav_vector.SqlValue { landnav_vector.SqlValue.Text(s.clone()) }
+priv fn t_sv_blob(b: Vec<u8>) -> landnav_vector.SqlValue { landnav_vector.SqlValue.Blob(b.clone()) }
+
+priv fn t_push_u32_le(mut out: Vec<u8>, v: u32) {
+    out.push((v & 255u32).to_u8())
+    out.push(((v >> 8u32) & 255u32).to_u8())
+    out.push(((v >> 16u32) & 255u32).to_u8())
+    out.push(((v >> 24u32) & 255u32).to_u8())
+}
+priv fn t_push_u32_be(mut out: Vec<u8>, v: u32) {
+    out.push(((v >> 24u32) & 255u32).to_u8())
+    out.push(((v >> 16u32) & 255u32).to_u8())
+    out.push(((v >> 8u32) & 255u32).to_u8())
+    out.push((v & 255u32).to_u8())
+}
+priv fn t_push_f64_le(mut out: Vec<u8>, v: f64) {
+    out.push_u64_le(std.f64.to_bits(v))
+}
+priv fn t_push_f32_be(mut out: Vec<u8>, v: f32) {
+    t_push_u32_be(mut out, v.to_bits())
+}
+
+priv fn t_gpkg_polygon(minx: f64, miny: f64, maxx: f64, maxy: f64) -> Vec<u8> {
+    let wkb: Vec<u8> = Vec.new<u8>()
+    wkb.push_byte(1u8)
+    t_push_u32_le(mut wkb, 3u32)
+    t_push_u32_le(mut wkb, 1u32)
+    t_push_u32_le(mut wkb, 5u32)
+    let xs: [f64; 5] = [minx, maxx, maxx, minx, minx]
+    let ys: [f64; 5] = [miny, miny, maxy, maxy, miny]
+    let i: u64 = 0u64
+    while i < 5u64 {
+        t_push_f64_le(mut wkb, xs[i])
+        t_push_f64_le(mut wkb, ys[i])
+        i += 1u64
+    }
+    let blob: Vec<u8> = Vec.new<u8>()
+    blob.push_byte(0x47u8)
+    blob.push_byte(0x50u8)
+    blob.push_byte(0x00u8)
+    blob.push_byte(0x03u8)
+    t_push_u32_le(mut blob, 100000u32)
+    t_push_f64_le(mut blob, minx)
+    t_push_f64_le(mut blob, maxx)
+    t_push_f64_le(mut blob, miny)
+    t_push_f64_le(mut blob, maxy)
+    blob.push_bytes(wkb.view_of())
+    blob
+}
+
+priv fn t_rtree_node(minx: f32, maxx: f32, miny: f32, maxy: f32, fid: i64) -> Vec<u8> {
+    let node: Vec<u8> = Vec.new<u8>()
+    node.push_byte(0u8); node.push_byte(0u8); // depth 0
+    node.push_byte(0u8); node.push_byte(1u8); // count 1
+    // 8-byte big-endian signed id
+    let u = fid.to_u64()
+    let mut_k: i64 = 7i64
+    while mut_k >= 0i64 {
+        let sh: u64 = (mut_k * 8i64).to_u64()
+        node.push_byte(((u >> sh) & 255u64).to_u8())
+        mut_k -= 1i64
+    }
+    t_push_f32_be(mut node, minx)
+    t_push_f32_be(mut node, maxx)
+    t_push_f32_be(mut node, miny)
+    t_push_f32_be(mut node, maxy)
+    node
+}
+
+priv fn t_empty_idx(name: str) -> landnav_vector.SqlIndex {
+    landnav_vector.SqlIndex { name: name.clone(), records: Vec.new<Vec<landnav_vector.SqlValue>>() }
+}
+
+priv fn t_make_gpkg(geom_minx: f64, geom_miny: f64, geom_maxx: f64, geom_maxy: f64) -> Vec<u8> fails { IngestError } {
+    let tables: Vec<landnav_vector.SqlTable> = Vec.new<landnav_vector.SqlTable>()
+    // gpkg_spatial_ref_sys
+    {
+        let rows: Vec<Vec<landnav_vector.SqlValue>> = Vec.new<Vec<landnav_vector.SqlValue>>()
+        let rowids: Vec<i64> = Vec.new<i64>()
+        let r0: Vec<landnav_vector.SqlValue> = std.slice.to_vec([t_sv_text("Undefined Cartesian SRS"), landnav_vector.SqlValue.Null, t_sv_text("NONE"), t_sv_int(-1i64), t_sv_text("undefined"), t_sv_text("undefined Cartesian coordinate reference system")])
+        rows.push(r0); rowids.push(-1i64)
+        let r1: Vec<landnav_vector.SqlValue> = std.slice.to_vec([t_sv_text("Undefined geographic SRS"), landnav_vector.SqlValue.Null, t_sv_text("NONE"), t_sv_int(0i64), t_sv_text("undefined"), t_sv_text("undefined geographic coordinate reference system")])
+        rows.push(r1); rowids.push(0i64)
+        let wkt = "PROJCS[\"NAD_1983_Contiguous_USA_Albers\",GEOGCS[\"GCS_North_American_1983\",DATUM[\"D_North_American_1983\",SPHEROID[\"GRS_1980\",6378137.0,298.257222101]],PRIMEM[\"Greenwich\",0.0],UNIT[\"Degree\",0.0174532925199433]],PROJECTION[\"Albers\"],PARAMETER[\"False_Easting\",0.0],PARAMETER[\"False_Northing\",0.0],PARAMETER[\"Central_Meridian\",-96.0],PARAMETER[\"Standard_Parallel_1\",29.5],PARAMETER[\"Standard_Parallel_2\",45.5],PARAMETER[\"Latitude_Of_Origin\",23.0],UNIT[\"METER\",1.0]]"
+        let r2: Vec<landnav_vector.SqlValue> = std.slice.to_vec([t_sv_text("NAD83 / Conus Albers"), landnav_vector.SqlValue.Null, t_sv_text("NONE"), t_sv_int(100000i64), t_sv_text(wkt), landnav_vector.SqlValue.Null])
+        rows.push(r2); rowids.push(100000i64)
+        let sql = "CREATE TABLE gpkg_spatial_ref_sys (srs_name TEXT NOT NULL,srs_id INTEGER NOT NULL PRIMARY KEY,organization TEXT NOT NULL,organization_coordsys_id INTEGER NOT NULL,definition  TEXT NOT NULL,description TEXT)"
+        tables.push(landnav_vector.SqlTable { name: "gpkg_spatial_ref_sys", create_sql: sql, rowids: rowids, rows: rows, indexes: Vec.new<landnav_vector.SqlIndex>() })
+    }
+    // gpkg_contents
+    {
+        let rows: Vec<Vec<landnav_vector.SqlValue>> = Vec.new<Vec<landnav_vector.SqlValue>>()
+        let row: Vec<landnav_vector.SqlValue> = std.slice.to_vec([t_sv_text("cells"), t_sv_text("features"), t_sv_text("cells"), t_sv_text(""), t_sv_text("2026-01-01T00:00:00.000Z"), landnav_vector.SqlValue.Null, landnav_vector.SqlValue.Null, landnav_vector.SqlValue.Null, landnav_vector.SqlValue.Null, t_sv_int(100000i64)])
+        rows.push(row)
+        let sql = "CREATE TABLE gpkg_contents (table_name TEXT NOT NULL PRIMARY KEY,data_type TEXT NOT NULL,identifier TEXT UNIQUE,description TEXT DEFAULT '',last_change DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),min_x DOUBLE, min_y DOUBLE,max_x DOUBLE, max_y DOUBLE,srs_id INTEGER,CONSTRAINT fk_gc_r_srs_id FOREIGN KEY (srs_id) REFERENCES gpkg_spatial_ref_sys(srs_id))"
+        tables.push(landnav_vector.SqlTable { name: "gpkg_contents", create_sql: sql, rowids: [1i64], rows: rows, indexes: Vec.new<landnav_vector.SqlIndex>() })
+    }
+    // gpkg_geometry_columns
+    {
+        let rows: Vec<Vec<landnav_vector.SqlValue>> = Vec.new<Vec<landnav_vector.SqlValue>>()
+        let row: Vec<landnav_vector.SqlValue> = std.slice.to_vec([t_sv_text("cells"), t_sv_text("geom"), t_sv_text("GEOMETRY"), t_sv_int(100000i64), t_sv_int(0i64), t_sv_int(0i64)])
+        rows.push(row)
+        let sql = "CREATE TABLE gpkg_geometry_columns (table_name TEXT NOT NULL,column_name TEXT NOT NULL,geometry_type_name TEXT NOT NULL,srs_id INTEGER NOT NULL,z TINYINT NOT NULL,m TINYINT NOT NULL,CONSTRAINT pk_geom_cols PRIMARY KEY (table_name, column_name),CONSTRAINT uk_gc_table_name UNIQUE (table_name))"
+        tables.push(landnav_vector.SqlTable { name: "gpkg_geometry_columns", create_sql: sql, rowids: [1i64], rows: rows, indexes: Vec.new<landnav_vector.SqlIndex>() })
+    }
+    // cells feature table
+    {
+        let rows: Vec<Vec<landnav_vector.SqlValue>> = Vec.new<Vec<landnav_vector.SqlValue>>()
+        let blob = t_gpkg_polygon(geom_minx, geom_miny, geom_maxx, geom_maxy)
+        let row: Vec<landnav_vector.SqlValue> = std.slice.to_vec([
+            landnav_vector.SqlValue.Null, t_sv_blob(blob), t_sv_text("CN_TEST_1"),
+            t_sv_text("+33.867028"), t_sv_text("-084.184087")
+        ])
+        rows.push(row)
+        let sql = "CREATE TABLE \"cells\" ( \"fid\" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, \"geom\" GEOMETRY, \"GRID_ID\" TEXT, \"CENTLAT\" TEXT, \"CENTLON\" TEXT)"
+        tables.push(landnav_vector.SqlTable { name: "cells", create_sql: sql, rowids: [1i64], rows: rows, indexes: Vec.new<landnav_vector.SqlIndex>() })
+    }
+    // rtree node shadow table
+    {
+        let rows: Vec<Vec<landnav_vector.SqlValue>> = Vec.new<Vec<landnav_vector.SqlValue>>()
+        let node = t_rtree_node(geom_minx.to_f32(), geom_maxx.to_f32(), geom_miny.to_f32(), geom_maxy.to_f32(), 1i64)
+        let row: Vec<landnav_vector.SqlValue> = std.slice.to_vec([t_sv_int(1i64), t_sv_blob(node)])
+        rows.push(row)
+        let sql = "CREATE TABLE \"rtree_cells_geom_node\"(nodeno INTEGER PRIMARY KEY,data)"
+        tables.push(landnav_vector.SqlTable { name: "rtree_cells_geom_node", create_sql: sql, rowids: [1i64], rows: rows, indexes: Vec.new<landnav_vector.SqlIndex>() })
+    }
+    let out: Vec<u8> = try {
+        landnav_vector.write_sqlite(mut tables, 10400u32, 1196444487u32)?
+    } catch {
+        e => fail IngestError { message: landnav_vector.VectorError.message(e) },
+    }
+    out
+}
+
+test "census synthetic gpkg rtree aclf join and output" {
+    let gpkg = t_make_gpkg(1082000.0, 1267000.0, 1083000.0, 1268000.0)?
+    let cfg = landnav_build.jparse_trusted(r##"{
+      "crs":"EPSG:32616",
+      "center":{"e":764500,"n":3744500,"lon":-84.142708696,"lat":33.807646732},
+      "scale":50000,
+      "layers":[["Relief","dem_wgs84.tif"],["Census Housing","census_housing.geojson"]],
+      "prep":{"bbox":[-84.214,33.74,-84.071,33.875]}
+    }"##)
+    let aclf = "GRID_ID|TOTAL_HOUSING|TOTAL_GROUP_QUARTERS|STATEUSPS_LIST|STATEFP_LIST|AREALAND|AREAWATER\nCN_TEST_1|5|0|GA|13|1000|0\nTOTAL|5|0||||\n"
+    let rep = census_prepare(cfg, gpkg.view_of(), aclf)?
+    assert rep.cells == 1u64 && rep.nonzero == 1u64 && rep.total_housing == 5i64
+    assert rep.max_housing == 5i64 && rep.missing_aclf == 0u64
+    assert rep.text.contains("\"GRID_ID\":\"CN_TEST_1\"")
+    assert rep.text.contains("\"HU_CLASS\":\"1-10\"")
+    assert rep.text.contains("\"CENTLAT\":33.867028")
+    let parsed = landnav_build.jparse_trusted(rep.text)
+    let feats = landnav_build.as_arr_opt(landnav_build.obj_get(parsed, "features").unwrap_or(landnav_build.JValue.Null)).unwrap_or(Vec.new())
+    assert feats.len() == 1u64
+    let geom = landnav_build.obj_get(feats[0u64].clone(), "geometry").unwrap_or(landnav_build.JValue.Null)
+    assert serde_json_utf8(landnav_build.obj_get(geom, "type").unwrap_or(landnav_build.JValue.Null)) == "\"Polygon\""
+    // Cell outside the frame is filtered out (no cells overlap error).
+    let far = t_make_gpkg(100000.0, 100000.0, 101000.0, 101000.0)?
+    let none = try { let _ = census_prepare(cfg, far.view_of(), aclf)?; false } catch { IngestError { message } => message.contains("no cells overlap the map frame") }
+    assert none
+    // Missing ACLF cell warning count.
+    let empty_aclf = "GRID_ID|TOTAL_HOUSING|TOTAL_GROUP_QUARTERS|STATEUSPS_LIST|STATEFP_LIST|AREALAND|AREAWATER\n"
+    let rep2 = census_prepare(cfg, gpkg.view_of(), empty_aclf)?
+    assert rep2.missing_aclf == 1u64 && rep2.cells == 0u64
+    ()
+}

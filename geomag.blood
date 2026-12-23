@@ -462,14 +462,14 @@ priv fn wmm_synthesize_geocentric_xyz(
     }
 }
 
-/// WMM declination (degrees east) at WGS 84 `(lat, lon)` degrees and day-of-year
-/// `ordinal` (1-based) in `year` (2020-2029).
-pub fn wmm_declination_ordinal_deg(
+/// WMM declination and horizontal intensity `(declination_deg, H_nT)` at WGS 84 `(lat, lon)`
+/// degrees and day-of-year `ordinal` (1-based) in `year` (2020-2029).
+priv fn wmm_field_ordinal(
     lat: f64,
     lon: f64,
     year: i32,
     ordinal: u16,
-) -> f64 fails { GeoError } {
+) -> (f64, f64) fails { GeoError } {
     if !std.f64.is_finite(lat) || !std.f64.is_finite(lon) { fail GeoError.NonFinite }
     if lat < -90.0 || lat > 90.0 { fail GeoError.BadLatitude }
     if lon < -180.0 || lon > 180.0 { fail GeoError.BadLongitude }
@@ -505,7 +505,43 @@ pub fn wmm_declination_ordinal_deg(
     let sin_dphi: f64 = cos_theta * cos_phi - sin_theta * sin_phi
     let cos_dphi: f64 = sin_theta * cos_phi + cos_theta * sin_phi
     let x: f64 = -x_prime * cos_dphi + z_prime * sin_dphi
-    std.f64.atan2(y, x) * RAD_TO_DEG
+    let decl: f64 = std.f64.atan2(y, x) * RAD_TO_DEG
+    let h: f64 = std.f64.sqrt(x * x + y * y)
+    (decl, h)
+}
+
+/// WMM declination (degrees east) at WGS 84 `(lat, lon)` degrees and day-of-year
+/// `ordinal` (1-based) in `year` (2020-2029).
+pub fn wmm_declination_ordinal_deg(
+    lat: f64,
+    lon: f64,
+    year: i32,
+    ordinal: u16,
+) -> f64 fails { GeoError } {
+    let field: (f64, f64) = wmm_field_ordinal(lat, lon, year, ordinal)?
+    field.0
+}
+
+/// Location-dependent 1-sigma WMM declination uncertainty in degrees, matching
+/// `world_magnetic_model::GeomagneticField::declination_uncertainty`: epoch constants
+/// (sigma_c = 0.26 deg; sigma_v = 5625 nT*deg for WMM2020, 5417 for WMM2025) evaluated
+/// as `sqrt(sigma_c^2 + (sigma_v / H)^2)` and clamped to 180 degrees.
+pub fn wmm_declination_uncertainty_ordinal_deg(
+    lat: f64,
+    lon: f64,
+    year: i32,
+    ordinal: u16,
+) -> f64 fails { GeoError } {
+    let field: (f64, f64) = wmm_field_ordinal(lat, lon, year, ordinal)?
+    let h: f64 = field.1
+    let sigma_c: f64 = 0.26
+    let sigma_v: f64 = if year >= 2025i32 { 5417.0 } else { 5625.0 }
+    let uncertainty: f64 = if h == 0.0 || std.f64.is_nan(h) {
+        180.0
+    } else {
+        std.f64.sqrt(sigma_c * sigma_c + (sigma_v / h) * (sigma_v / h))
+    }
+    if uncertainty < 180.0 { uncertainty } else { 180.0 }
 }
 
 /// WMM declination (degrees east) at WGS 84 `(lat, lon)` degrees and calendar date
@@ -530,4 +566,15 @@ pub fn declination_year_span(lat: f64, lon: f64, year: i32) -> (f64, f64) fails 
     let last: u16 = wmm_days_in_year(year)
     let dec: f64 = wmm_declination_ordinal_deg(lat, lon, year, last)?
     (std.f64.min(jan, dec), std.f64.max(jan, dec))
+}
+
+/// WMM declination calendar-year span plus the Jan 1 1-sigma uncertainty in degrees:
+/// `(min, max, uncertainty)`, mirroring `landnav-maps/src/geo.rs::declination_year_span`.
+pub fn declination_year_span_uncertainty(lat: f64, lon: f64, year: i32) -> (f64, f64, f64) fails { GeoError } {
+    if year < 2020i32 || year > 2029i32 { fail GeoError.BadDate }
+    let jan: f64 = wmm_declination_ordinal_deg(lat, lon, year, 1u16)?
+    let last: u16 = wmm_days_in_year(year)
+    let dec: f64 = wmm_declination_ordinal_deg(lat, lon, year, last)?
+    let unc: f64 = wmm_declination_uncertainty_ordinal_deg(lat, lon, year, 1u16)?
+    (std.f64.min(jan, dec), std.f64.max(jan, dec), unc)
 }

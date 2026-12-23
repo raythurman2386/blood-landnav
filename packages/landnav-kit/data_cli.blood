@@ -1,0 +1,610 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
+//! Host-side `materialize`, `fetch-arcgis` and `census-grid` commands. Pure conversion,
+//! pagination and GPKG/ACLF logic lives in `landnav-ingest`; this module owns filesystem,
+//! stdio, env and process (curl) access.
+namespace landnav_kit
+
+priv fn dc_fail(msg: str) -> () fails { KitError } {
+    fail KitError { message: msg.clone() }
+}
+
+priv fn dc_ingest_err(e: landnav_ingest.IngestError) -> KitError {
+    KitError { message: e.message.clone() }
+}
+
+priv fn dc_parent_str(path: str) -> str {
+    let idx_opt: Option<u64> = try { Option.Some(std.text.rfind(path, "/")?) } catch { NotFound { .. } => Option.None }
+    match idx_opt {
+        Option.Some(idx) => if idx == 0u64 { "/" } else { path[0u64..idx].clone() },
+        Option.None => "",
+    }
+}
+
+priv fn dc_basename(path: str) -> str {
+    let idx_opt: Option<u64> = try { Option.Some(std.text.rfind(path, "/")?) } catch { NotFound { .. } => Option.None }
+    match idx_opt {
+        Option.Some(idx) => path[idx + 1u64..path.len()].clone(),
+        Option.None => path.clone(),
+    }
+}
+
+priv fn dc_mkdir_parent(path: str) -> () needs { std.sys.Fs } fails { std.sys.IoError } {
+    let parent: str = dc_parent_str(path.clone())
+    if parent.len() > 0u64 && parent != "." && parent != "/" {
+        std.sys.Fs.make_dir_all(parent)?
+    }
+    ()
+}
+
+priv fn dc_exists(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn dc_is_file(path: str) -> bool needs { std.sys.Fs } {
+    let st_opt: Option<std.sys.Stat> = try {
+        let real = std.sys.Fs.resolve(path)?
+        Option.Some(std.sys.Fs.stat(real)?)
+    } catch {
+        std.sys.IoError { .. } => Option.None,
+    }
+    match st_opt {
+        Option.Some(st) => st.kind is std.sys.FileKind.File,
+        Option.None => false,
+    }
+}
+
+priv fn dc_file_len(path: str) -> u64 needs { std.sys.Fs } {
+    try {
+        let real = std.sys.Fs.resolve(path)?
+        let st = std.sys.Fs.stat(real)?
+        st.len
+    } catch {
+        std.sys.IoError { .. } => 0u64,
+    }
+}
+
+priv fn dc_is_nonempty_file(path: str) -> bool needs { std.sys.Fs } {
+    dc_is_file(path.clone()) && dc_file_len(path) > 0u64
+}
+
+priv fn dc_remove_quiet(path: str) needs { std.sys.Fs } {
+    let _: bool = try { std.sys.Fs.remove(path)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn dc_print(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(std.bytes.of_str(text))?;
+}
+
+priv fn dc_println(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let line: str = text.clone()
+    line.push("\n")
+    std.sys.Stdio.write_out(std.bytes.of_str(line))?;
+}
+
+priv fn dc_errln(text: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(text)
+}
+
+priv fn dc_exit_code(out: std.sys.Output) -> i64 {
+    match out.status {
+        std.sys.Exit.Code { code } => code.to_i64(),
+        _ => -1i64,
+    }
+}
+
+priv fn dc_curl_status(cmd: std.sys.Command) -> std.sys.Output needs { std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Process.run_status(cmd)?
+}
+
+// ------------------------------------------------------------------ materialize
+
+priv fn dc_files_lookup(files: Vec<(str, str)>, name: str) -> Option<str> {
+    let i: u64 = 0u64
+    while i < files.len() {
+        if files[i].0 == name { return Option.Some(files[i].1.clone()) }
+        i += 1u64
+    }
+    Option.None
+}
+
+pub fn run_materialize(spec: MaterializeSpec) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { KitError, std.sys.IoError } {
+    let root: str = qa_resolve_root(spec.root)
+    let cfg: landnav_build.JValue = vc_load_from_root(root.clone(), spec.area.clone())?
+    // create + canonicalize target
+    std.sys.Fs.make_dir_all(spec.target.clone())?
+    let target: str = try {
+        std.sys.Fs.resolve(spec.target.clone())?
+    } catch {
+        std.sys.IoError { .. } => {
+            let msg: str = "failed to resolve target directory "
+            msg.push(spec.target.clone())
+            fail KitError { message: msg }
+            spec.target.clone()
+        },
+    }
+    let text_opt: Option<str> = try {
+        Option.Some(std.sys.Fs.read_text(spec.reference.clone())?)
+    } catch {
+        std.Malformed { .. } => {
+            let msg: str = "failed to read reference project "
+            msg.push(spec.reference.clone())
+            fail KitError { message: msg }
+            Option.None
+        },
+        std.sys.IoError { .. } => {
+            let msg: str = "failed to read reference project "
+            msg.push(spec.reference.clone())
+            fail KitError { message: msg }
+            Option.None
+        },
+    }
+    let text: str = match text_opt { Option.Some(t) => t, Option.None => "" }
+    if std.text.starts_with(text.clone(), "version https://git-lfs.github.com/spec/") {
+        let msg: str = spec.reference.clone()
+        msg.push(" is a Git LFS pointer, not a project (run: git lfs pull)")
+        fail KitError { message: msg }
+    }
+    let doc: landnav_build.JValue = try {
+        landnav_build.jparse(text.clone())?
+    } catch {
+        landnav_build.BuildError { message } => {
+            let msg: str = "failed to parse reference project "
+            msg.push(spec.reference.clone())
+            msg.push(": ")
+            msg.push(message)
+            fail KitError { message: msg }
+            landnav_build.JValue.Null
+        },
+    }
+    let cfg_layers: Vec<landnav_build.JValue> = match landnav_build.obj_get(cfg.clone(), "layers") {
+        Option.Some(v) => match landnav_build.as_arr_opt(v) {
+            Option.Some(a) => a,
+            Option.None => {
+                dc_fail("config missing 'layers' array")?
+                Vec.new<landnav_build.JValue>()
+            },
+        },
+        Option.None => {
+            dc_fail("config missing 'layers' array")?
+            Vec.new<landnav_build.JValue>()
+        },
+    }
+    if cfg_layers.len() == 0u64 { dc_fail("config layers[0][0] missing")? }
+    let relief: str = match landnav_build.as_arr_opt(cfg_layers[0u64].clone()) {
+        Option.Some(pair) => if pair.len() > 0u64 {
+            match landnav_build.as_str_opt(pair[0u64].clone()) {
+                Option.Some(s) => s,
+                Option.None => { dc_fail("config layers[0][0] missing")?; "" },
+            }
+        } else {
+            dc_fail("config layers[0][0] missing")?
+            ""
+        },
+        Option.None => {
+            dc_fail("config layers[0][0] missing")?
+            ""
+        },
+    }
+    let files: Vec<(str, str)> = Vec.with_capacity<(str, str)>(cfg_layers.len())
+    let cli: u64 = 0u64
+    while cli < cfg_layers.len() {
+        let pair: Vec<landnav_build.JValue> = match landnav_build.as_arr_opt(cfg_layers[cli].clone()) {
+            Option.Some(a) => a,
+            Option.None => {
+                dc_fail("config layer entry must be a [name, filename] pair")?
+                Vec.new<landnav_build.JValue>()
+            },
+        }
+        let name: str = if pair.len() > 0u64 {
+            match landnav_build.as_str_opt(pair[0u64].clone()) {
+                Option.Some(s) => s,
+                Option.None => { dc_fail("config layer entry missing name")?; "" },
+            }
+        } else {
+            dc_fail("config layer entry missing name")?
+            ""
+        }
+        let filename: str = if pair.len() > 1u64 {
+            match landnav_build.as_str_opt(pair[1u64].clone()) {
+                Option.Some(s) => s,
+                Option.None => { dc_fail("config layer entry missing filename")?; "" },
+            }
+        } else {
+            dc_fail("config layer entry missing filename")?
+            ""
+        }
+        files.push((name, filename))
+        cli += 1u64
+    }
+    let project_layers: Vec<landnav_build.JValue> = match landnav_build.obj_get(doc.clone(), "maps") {
+        Option.Some(v) => match landnav_build.as_arr_opt(v) {
+            Option.Some(maps) => if maps.len() > 0u64 {
+                match landnav_build.obj_get(maps[0u64].clone(), "layers") {
+                    Option.Some(lv) => match landnav_build.as_arr_opt(lv) {
+                        Option.Some(a) => a,
+                        Option.None => { dc_fail("project missing maps[0].layers")?; Vec.new() },
+                    },
+                    Option.None => { dc_fail("project missing maps[0].layers")?; Vec.new() },
+                }
+            } else {
+                dc_fail("project missing maps[0].layers")?
+                Vec.new()
+            },
+            Option.None => { dc_fail("project missing maps[0].layers")?; Vec.new() },
+        },
+        Option.None => { dc_fail("project missing maps[0].layers")?; Vec.new() },
+    }
+    let li: u64 = 0u64
+    while li < project_layers.len() {
+        let layer = project_layers[li].clone()
+        let name: str = match landnav_build.obj_get(layer.clone(), "name") {
+            Option.Some(v) => match landnav_build.as_str_opt(v) {
+                Option.Some(s) => s,
+                Option.None => { dc_fail("project layer missing 'name'")?; "" },
+            },
+            Option.None => { dc_fail("project layer missing 'name'")?; "" },
+        }
+        li += 1u64
+        let filename_opt = dc_files_lookup(files.clone(), name.clone())
+        let filename: str = match filename_opt { Option.Some(f) => f, Option.None => continue }
+        if name == relief { continue }
+        let dataset_opt = landnav_build.obj_get(layer.clone(), "dataset")
+        let dataset: landnav_build.JValue = match dataset_opt {
+            Option.Some(v) => match v {
+                landnav_build.JValue.Obj(_) => v,
+                _ => continue,
+            },
+            Option.None => continue,
+        }
+        let payload: landnav_build.JValue = try {
+            landnav_ingest.materialize_layer(name.clone(), dataset)?
+        } catch {
+            e => fail dc_ingest_err(e),
+        }
+        let out_path: str = std.path.join(target.clone(), filename.clone())
+        let feature_count: u64 = match landnav_build.obj_get(payload.clone(), "features") {
+            Option.Some(v) => match v {
+                landnav_build.JValue.Arr(items) => items.len(),
+                _ => 0u64,
+            },
+            Option.None => 0u64,
+        }
+        let is_gpkg: bool = std.text.ends_with(filename.clone(), ".gpkg")
+        let out_name: str = dc_basename(filename.clone())
+        if is_gpkg {
+            let layer_name: str = landnav_ingest.file_stem(filename.clone())
+            let bytes: Vec<u8> = try {
+                landnav_ingest.gpkg_from_feature_collection(layer_name, payload)?
+            } catch {
+                e => fail dc_ingest_err(e),
+            }
+            std.sys.Fs.write(out_path, bytes)?
+        } else {
+            let text_out: str = landnav_ingest.serde_json_utf8(payload)
+            std.sys.Fs.write(out_path, std.bytes.of_str(text_out))?
+        }
+        let msg: str = out_name
+        msg.push(": ")
+        msg.push_u64(feature_count)
+        msg.push(" features")
+        dc_println(msg)?
+    }
+    let dem_name: str = match dc_files_lookup(files.clone(), relief.clone()) {
+        Option.Some(f) => f,
+        Option.None => { dc_fail("config layers[0] filename missing")?; "" },
+    }
+    let data_dir: str = landnav_build.data_dir(cfg.clone(), root.clone(), spec.data_dir.clone())
+    let src: str = std.path.join(data_dir.clone(), "dem_wgs84.tif")
+    let dem_target: str = std.path.join(target.clone(), dem_name.clone())
+    if !dc_exists(src.clone()) && !dc_exists(dem_target.clone()) {
+        let msg: str = "packaged DEM missing: "
+        msg.push(src.clone())
+        msg.push(" (run prep_area.py first)")
+        fail KitError { message: msg }
+    }
+    if dc_exists(src.clone()) && !dc_exists(dem_target.clone()) {
+        let copied: u64 = try {
+            std.sys.Fs.copy_file(src.clone(), dem_target.clone())?
+        } catch {
+            std.sys.IoError { .. } => {
+                let msg: str = "failed to copy packaged DEM "
+                msg.push(src.clone())
+                msg.push(" to ")
+                msg.push(dem_target.clone())
+                fail KitError { message: msg }
+                0u64
+            },
+        }
+        let _ = copied
+    }
+    let done: str = "materialized into "
+    done.push(target.clone())
+    dc_println(done)?
+}
+
+// ------------------------------------------------------------------ fetch-arcgis
+
+priv fn dc_arcgis_fetch_page(url: str, tmp: str) -> str needs { std.sys.Fs, std.sys.Process } fails { KitError, std.sys.IoError } {
+    dc_remove_quiet(tmp.clone())
+    let cmd = std.sys.command("curl")
+    std.sys.arg(mut cmd, "--silent")
+    std.sys.arg(mut cmd, "--show-error")
+    std.sys.arg(mut cmd, "--location")
+    std.sys.arg(mut cmd, "--user-agent")
+    std.sys.arg(mut cmd, "landnav-maps/1.0")
+    std.sys.arg(mut cmd, "--header")
+    std.sys.arg(mut cmd, "Accept: */*")
+    std.sys.arg(mut cmd, "--max-time")
+    std.sys.arg(mut cmd, "180")
+    std.sys.arg(mut cmd, "--output")
+    std.sys.arg(mut cmd, tmp.clone())
+    std.sys.arg(mut cmd, "--write-out")
+    std.sys.arg(mut cmd, "%{http_code}")
+    std.sys.arg(mut cmd, url.clone())
+    let out: std.sys.Output = dc_curl_status(cmd)?
+    let code: i64 = dc_exit_code(out.clone())
+    if code != 0i64 {
+        dc_remove_quiet(tmp.clone())
+        let detail: str = out.stderr.trim().clone()
+        let msg: str = "ArcGIS request failed: "
+        msg.push(url.clone())
+        if detail.len() > 0u64 {
+            msg.push(": ")
+            msg.push(detail)
+        } else {
+            msg.push(": transport error")
+        }
+        fail KitError { message: msg }
+    }
+    let status_text: str = out.stdout.trim().clone()
+    let status_opt: Option<u64> = try { Option.Some(std.num.parse_u64(status_text.clone())?) } catch { std.Malformed { .. } | std.Overflow { .. } => Option.None }
+    let status: u64 = match status_opt { Option.Some(s) => s, Option.None => 0u64 }
+    if status >= 400u64 {
+        dc_remove_quiet(tmp.clone())
+        let msg: str = "ArcGIS request failed: "
+        msg.push(url.clone())
+        msg.push(": status code ")
+        msg.push_u64(status)
+        fail KitError { message: msg }
+    }
+    let text_opt: Option<str> = try {
+        let bytes = std.sys.Fs.read(tmp.clone())?
+        Option.Some(std.text.from_utf8_lossy(bytes.view_of()))
+    } catch {
+        std.sys.IoError { .. } => {
+            dc_remove_quiet(tmp.clone())
+            let msg: str = "ArcGIS response could not be read: "
+            msg.push(url.clone())
+            fail KitError { message: msg }
+            Option.None
+        },
+    }
+    dc_remove_quiet(tmp.clone())
+    match text_opt { Option.Some(t) => t, Option.None => "" }
+}
+
+pub fn run_fetch_arcgis(spec: FetchArcgisSpec) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { KitError, std.sys.IoError } {
+    let name: str = landnav_ingest.file_stem(spec.out.clone())
+    if name.len() == 0u64 { dc_fail("output path has no file stem")? }
+    let tmp: str = spec.out.clone()
+    tmp.push(".download.tmp")
+    let state: landnav_ingest.ArcgisState = landnav_ingest.arcgis_state_new()
+    while state.page_count < landnav_ingest.ARCGIS_MAX_PAGES && !state.completed {
+        let params = landnav_ingest.arcgis_page_params(spec.w, spec.s, spec.e, spec.n, state.features.len())
+        let url: str = landnav_ingest.arcgis_query_url(spec.url.clone(), params)
+        let body: str = dc_arcgis_fetch_page(url, tmp.clone())?
+        let page: landnav_build.JValue = try {
+            landnav_ingest.parse_arcgis_response_text(body)?
+        } catch {
+            e => fail dc_ingest_err(e),
+        }
+        try {
+            landnav_ingest.arcgis_process_page(mut state, page)?
+        } catch {
+            e => fail dc_ingest_err(e),
+        }
+    }
+    let count: u64 = state.features.len()
+    let payload: landnav_build.JValue = try {
+        landnav_ingest.arcgis_finish(state, name)?
+    } catch {
+        e => fail dc_ingest_err(e),
+    }
+    let text: str = landnav_ingest.serde_json_utf8(payload)
+    std.sys.Fs.write_atomic(spec.out.clone(), std.bytes.of_str(text))?
+    let msg: str = spec.out.clone()
+    msg.push(": ")
+    msg.push_u64(count)
+    msg.push(" features")
+    dc_println(msg)?
+}
+
+// ------------------------------------------------------------------ census-grid
+
+priv fn dc_census_cache_dir(root: str, override_dir: Option<str>) -> str needs { std.sys.Env } {
+    match override_dir {
+        Option.Some(p) => p.clone(),
+        Option.None => match std.sys.Env.var_non_empty("LANDNAV_CENSUS_CACHE") {
+            Option.Some(p) => p.clone(),
+            Option.None => std.path.join(std.path.join(root.clone(), "data"), "_cache/census_grid"),
+        },
+    }
+}
+
+priv fn dc_download(url: str, dest: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { KitError, std.sys.IoError } {
+    if dc_is_nonempty_file(dest.clone()) { return () }
+    dc_mkdir_parent(dest.clone())?
+    let part: str = dest.clone()
+    part.push(".part")
+    let notice: str = "census grid: downloading "
+    notice.push(url.clone())
+    dc_println(notice)?
+    let cmd = std.sys.command("curl")
+    std.sys.arg(mut cmd, "--silent")
+    std.sys.arg(mut cmd, "--show-error")
+    std.sys.arg(mut cmd, "--location")
+    std.sys.arg(mut cmd, "--fail")
+    std.sys.arg(mut cmd, "--user-agent")
+    std.sys.arg(mut cmd, "landnav-maps/1.0")
+    std.sys.arg(mut cmd, "--max-time")
+    std.sys.arg(mut cmd, "3600")
+    std.sys.arg(mut cmd, "--output")
+    std.sys.arg(mut cmd, part.clone())
+    std.sys.arg(mut cmd, url.clone())
+    let out: std.sys.Output = dc_curl_status(cmd)?
+    let code: i64 = dc_exit_code(out.clone())
+    if code != 0i64 {
+        dc_remove_quiet(part.clone())
+        let detail: str = out.stderr.trim().clone()
+        let msg: str = "census grid download failed for "
+        msg.push(url.clone())
+        if detail.len() > 0u64 { msg.push(": "); msg.push(detail) } else { msg.push(": transport error") }
+        fail KitError { message: msg }
+    }
+    let copied: u64 = dc_file_len(part.clone())
+    std.sys.Fs.rename(part.clone(), dest.clone())?
+    let mb: f64 = copied.to_f64() / 1048576.0
+    let done: str = "census grid: saved "
+    done.push(dest.clone())
+    done.push(" (")
+    done.push(std.text.fmt_f64_fixed_ties_even(mb, 1u64))
+    done.push(" MB)")
+    dc_println(done)?
+}
+
+priv fn dc_ensure_spatial_gpkg(reg: landnav_ingest.Region, cache: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { KitError, std.sys.IoError } {
+    let code: str = landnav_ingest.region_code(reg)
+    let zip_name: str = code.clone()
+    zip_name.push("_2026_grid_gpkg.zip")
+    let gpkg_name: str = code.clone()
+    gpkg_name.push("_2026_grid.gpkg")
+    let zip_path: str = std.path.join(cache.clone(), zip_name)
+    let gpkg_path: str = std.path.join(cache.clone(), gpkg_name)
+    if dc_is_nonempty_file(gpkg_path.clone()) { return () }
+    let url: str = landnav_ingest.region_spatial_url(reg)
+    dc_download(url, zip_path.clone())?
+    let zip_bytes: Vec<u8> = std.sys.Fs.read(zip_path.clone())?
+    let idx_opt: Option<u64> = try {
+        landnav_export.zip_find_ends_with(zip_bytes.view_of(), ".gpkg", "__macosx")?
+    } catch {
+        landnav_export.ZipReadError { message } => {
+            let msg: str = "reading zip "
+            msg.push(zip_path.clone())
+            msg.push(": ")
+            msg.push(message)
+            fail KitError { message: msg }
+        },
+    }
+    let idx: u64 = match idx_opt {
+        Option.Some(i) => i,
+        Option.None => {
+            let msg: str = "census grid zip "
+            msg.push(zip_path.clone())
+            msg.push(" contains no .gpkg")
+            fail KitError { message: msg }
+            0u64
+        },
+    }
+    let extracted: Vec<u8> = try {
+        landnav_export.zip_extract(zip_bytes.view_of(), idx)?
+    } catch {
+        landnav_export.ZipReadError { message } => {
+            let msg: str = "reading zip "
+            msg.push(zip_path.clone())
+            msg.push(": ")
+            msg.push(message)
+            fail KitError { message: msg }
+        },
+    }
+    let part: str = gpkg_path.clone()
+    part.push(".part")
+    std.sys.Fs.write(part.clone(), extracted)?
+    std.sys.Fs.rename(part.clone(), gpkg_path.clone())?
+    let mb: f64 = dc_file_len(gpkg_path.clone()).to_f64() / 1048576.0
+    let done: str = "census grid: extracted "
+    done.push(gpkg_path.clone())
+    done.push(" (")
+    done.push(std.text.fmt_f64_fixed_ties_even(mb, 1u64))
+    done.push(" MB)")
+    dc_println(done)?
+}
+
+priv fn dc_ensure_aclf(reg: landnav_ingest.Region, cache: str) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { KitError, std.sys.IoError } {
+    let name: str = landnav_ingest.region_aclf_code(reg)
+    name.push("_Grid_ACLF_")
+    name.push(landnav_ingest.CENSUS_ACLF_VINTAGE)
+    name.push(".txt")
+    let path: str = std.path.join(cache.clone(), name)
+    let url: str = landnav_ingest.region_aclf_url(reg)
+    dc_download(url, path.clone())?
+    path
+}
+
+priv fn dc_census_finish(
+    cfg: landnav_build.JValue, gpkg_data: [u8], aclf_text: str, data_dir: str,
+) needs { std.sys.Fs, std.sys.Stdio } fails { KitError, std.sys.IoError } {
+    let report: landnav_ingest.CensusReport = try {
+        landnav_ingest.census_prepare(cfg, gpkg_data, aclf_text)?
+    } catch {
+        e => fail dc_ingest_err(e),
+    }
+    let code: str = landnav_ingest.region_code(report.region_kind)
+    if report.missing_aclf > 0u64 {
+        let warn: str = "census grid "
+        warn.push(code.clone())
+        warn.push(": warning: ")
+        warn.push_u64(report.missing_aclf)
+        warn.push(" cells missing from ACLF; skipped")
+        dc_errln(warn)
+    }
+    let out_path: str = std.path.join(data_dir.clone(), report.filename.clone())
+    dc_mkdir_parent(out_path.clone())?
+    std.sys.Fs.write(out_path, std.bytes.of_str(report.text.clone()))?
+    let msg: str = "census grid "
+    msg.push(code.clone())
+    msg.push(": ")
+    msg.push_u64(report.cells)
+    msg.push(" cells (")
+    msg.push_u64(report.nonzero)
+    msg.push(" with housing, ")
+    msg.push_i64(report.total_housing)
+    msg.push(" units, ")
+    msg.push_i64(report.total_gq)
+    msg.push(" group-quarters, max ")
+    msg.push_i64(report.max_housing)
+    msg.push(") -> ")
+    msg.push(report.filename.clone())
+    dc_println(msg)?
+}
+
+pub fn run_census_grid(spec: CensusGridSpec) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process } fails { KitError, std.sys.IoError } {
+    let root: str = qa_resolve_root(spec.root)
+    let cfg: landnav_build.JValue = vc_load_from_root(root.clone(), spec.area.clone())?
+    let data_dir: str = landnav_build.data_dir(cfg.clone(), root.clone(), spec.data_dir.clone())
+    std.sys.Fs.make_dir_all(data_dir.clone())?
+    let bbox: [f64; 4] = try { landnav_ingest.census_prep_bbox(cfg.clone())? } catch { e => fail dc_ingest_err(e) }
+    let reg: landnav_ingest.Region = try {
+        landnav_ingest.region_for_bbox(bbox[0u64], bbox[1u64], bbox[2u64], bbox[3u64])?
+    } catch {
+        e => fail dc_ingest_err(e),
+    }
+    let cache: str = dc_census_cache_dir(root.clone(), spec.cache_dir.clone())
+    dc_ensure_spatial_gpkg(reg, cache.clone())?
+    let _fname: str = try { landnav_ingest.census_layer_filename(cfg.clone())? } catch { e => fail dc_ingest_err(e) }
+    let aclf_path: str = dc_ensure_aclf(reg, cache.clone())?
+    let code: str = landnav_ingest.region_code(reg)
+    let gpkg_name: str = code.clone()
+    gpkg_name.push("_2026_grid.gpkg")
+    let gpkg_path: str = std.path.join(cache.clone(), gpkg_name)
+    let gpkg_bytes: Vec<u8> = std.sys.Fs.read(gpkg_path.clone())?
+    let aclf_text: str = try {
+        std.sys.Fs.read_text(aclf_path.clone())?
+    } catch {
+        std.Malformed { .. } => fail KitError { message: "invalid UTF-8 text file $aclf_path" },
+        _ => ?,
+    }
+    dc_census_finish(cfg, gpkg_bytes.view_of(), aclf_text, data_dir)?
+}

@@ -31,7 +31,7 @@ in `landnav-kit`; no network or process capability exists in this package.
   (`raster_target_rel`, `collect_raster_entries`, `apply_raster_rewrites`), `classify_file`,
   `ManifestEntry`/`build_manifest`, `ChecksumEntry`/`checksums_text`,
   `ReadmeInput`/`build_field_readme`.
-- Tests: `landnav_export_tests.blood` (8 tests) covering format/u64 JSON, provenance,
+- Tests: `landnav_export_tests.blood` (9 tests) covering format/u64 JSON, provenance,
   deterministic ZIP, science-pack README, GeoLibre build/validation, field-pack
   paths/manifest/checksums/rewrite/README.
 
@@ -79,10 +79,13 @@ full option semantics.
 - JSON preserves `u64` values above `i64::MAX` via `JValue.Uint` so `.rgis` rewrites are
   lossless.
 - No QGIS/print/PDF generation; those artifacts must be prepared externally.
-- No standalone external parity gate in `tools/verify_all.sh` yet; validation is package
-  tests (8) + host CLI parser tests.
+- Validated by committed `parity/exports.py` (see [`docs/EXPORT.md`](../../docs/EXPORT.md)):
+  all 26 science packs, GeoLibre projects and field packs match the read-only
+  `landnav-maps/dist` artifacts; package tests (9) and host CLI parser tests remain pure-logic
+  coverage. `zip.blood` also provides a classic ZIP reader/extractor (stored/DEFLATE, CRC-32
+  and size checks) used by the Census cache path in `landnav-kit`.
 
 ```sh
-blood test .               # workspace: 223 tests (this package: 8)
+blood test .               # workspace: 239 tests (this package: 8)
 blood lint landnav-export
 ```

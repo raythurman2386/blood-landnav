@@ -1,0 +1,271 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
+//! Pure port of `landnav-maps/src/arcgis.rs` request planning, response validation and
+//! pagination state machine. Transport (HTTP) is owned by the `landnav-kit` host.
+namespace landnav_ingest
+
+pub const ARCGIS_PAGE_SIZE: u64 = 1000u64
+pub const ARCGIS_MAX_PAGES: u64 = 100u64
+
+pub struct ArcgisState {
+    pub features: Vec<landnav_build.JValue>
+    pub first_keys: std.Set<str>
+    pub page_count: u64
+    pub completed: bool
+}
+
+pub fn arcgis_state_new() -> ArcgisState {
+    ArcgisState {
+        features: Vec.new<landnav_build.JValue>(),
+        first_keys: std.Set.new<str>(),
+        page_count: 0u64,
+        completed: false,
+    }
+}
+
+priv fn f64_display(x: f64) -> str {
+    let out: str = ""
+    out.push_f64_shortest_compact(x)
+    out
+}
+
+/// URL-safe form-query percent encoding matching `url::form_urlencoded` for the parameter
+/// alphabet used by ArcGIS queries.
+pub fn percent_encode_query(s: str) -> str {
+    let out: str = ""
+    let i: u64 = 0u64
+    while i < s.len() {
+        let b: u8 = s.byte(i)
+        let alnum: bool = (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+        let safe: bool = alnum || b == 45u8 || b == 46u8 || b == 95u8 || b == 126u8 || b == 42u8
+        if safe {
+            out.push_scalar(b.to_u32())
+        } else {
+            let hi: u32 = (b.to_u32() >> 4u32) & 15u32
+            let lo: u32 = b.to_u32() & 15u32
+            out.push("%")
+            out.push_scalar(if hi < 10u32 { 48u32 + hi } else { 65u32 + (hi - 10u32) })
+            out.push_scalar(if lo < 10u32 { 48u32 + lo } else { 65u32 + (lo - 10u32) })
+        }
+        i += 1u64
+    }
+    out
+}
+
+/// Original `base_params` in the exact field order of `arcgis.rs`.
+pub fn arcgis_base_params(w: f64, s: f64, e: f64, n: f64) -> Vec<(str, str)> {
+    let p: Vec<(str, str)> = Vec.with_capacity<(str, str)>(7u64)
+    let geom: str = f64_display(w)
+    geom.push(",")
+    geom.push(f64_display(s))
+    geom.push(",")
+    geom.push(f64_display(e))
+    geom.push(",")
+    geom.push(f64_display(n))
+    p.push(("where", "1=1"))
+    p.push(("outFields", "*"))
+    p.push(("geometry", geom))
+    p.push(("geometryType", "esriGeometryEnvelope"))
+    p.push(("inSR", "4326"))
+    p.push(("outSR", "4326"))
+    p.push(("f", "geojson"))
+    p
+}
+
+/// Query parameters for the next page; pagination fields are only added after page one.
+pub fn arcgis_page_params(w: f64, s: f64, e: f64, n: f64, features_len: u64) -> Vec<(str, str)> {
+    let p: Vec<(str, str)> = arcgis_base_params(w, s, e, n)
+    if features_len > 0u64 {
+        let off: str = ""
+        off.push_u64(features_len)
+        let cnt: str = ""
+        cnt.push_u64(ARCGIS_PAGE_SIZE)
+        p.push(("resultOffset", off))
+        p.push(("resultRecordCount", cnt))
+    }
+    p
+}
+
+/// Trim trailing `/` characters and append `/query` with encoded parameters.
+pub fn arcgis_query_url(url_in: str, params: Vec<(str, str)>) -> str {
+    let url: str = url_in.clone()
+    while url.ends_with("/") {
+        let n: u64 = url.len() - 1u64
+        url = url[0u64..n].clone()
+    }
+    url.push("/query?")
+    let i: u64 = 0u64
+    while i < params.len() {
+        if i > 0u64 { url.push("&") }
+        url.push(percent_encode_query(params[i].0.clone()))
+        url.push("=")
+        url.push(percent_encode_query(params[i].1.clone()))
+        i += 1u64
+    }
+    url
+}
+
+priv fn json_error_hint(text: str) -> str {
+    if text.len() == 0u64 { return "EOF while parsing a value at line 1 column 0" }
+    let b: [u8] = text
+    let at: u64 = 0u64
+    let line: u64 = 1u64
+    let col: u64 = 1u64
+    while at < b.len() && (b[at] == 32u8 || b[at] == 9u8 || b[at] == 10u8 || b[at] == 13u8) {
+        if b[at] == 10u8 { line += 1u64; col = 1u64 } else { col += 1u64 }
+        at += 1u64
+    }
+    if at >= b.len() {
+        return "EOF while parsing a value at line $line column ${col-1u64}"
+    }
+    let c: u8 = b[at]
+    let starts_value: bool = c == 34u8 || c == 123u8 || c == 91u8 || c == 116u8 || c == 102u8 || c == 110u8
+        || c == 45u8 || (c >= 48u8 && c <= 57u8)
+    if !starts_value {
+        return "expected value at line $line column $col"
+    }
+    "expected value at line $line column $col"
+}
+
+/// Parse and validate one ArcGIS response body (JSON parse, `error` key, `features` array).
+pub fn parse_arcgis_response_text(text: str) -> landnav_build.JValue fails { IngestError } {
+    let data: landnav_build.JValue = try {
+        landnav_build.jparse(text.clone())?
+    } catch {
+        landnav_build.BuildError { .. } => {
+            let hint: str = json_error_hint(text.clone())
+            let msg: str = "ArcGIS response is not valid JSON: "
+            msg.push(hint)
+            fail IngestError { message: msg }
+            landnav_build.JValue.Null
+        },
+    }
+    match landnav_build.obj_get(data.clone(), "error") {
+        Option.Some(err) => {
+            let msg: str = "ArcGIS query failed: "
+            msg.push(landnav_build.py_repr(err))
+            fail IngestError { message: msg }
+        },
+        Option.None => {},
+    }
+    let has_arr: bool = match landnav_build.obj_get(data.clone(), "features") {
+        Option.Some(v) => v is landnav_build.JValue.Arr(_),
+        Option.None => false,
+    }
+    if !has_arr {
+        let keys: Vec<str> = match data.clone() {
+            landnav_build.JValue.Obj(rows) => {
+                let out: Vec<str> = Vec.with_capacity<str>(rows.len())
+                let i: u64 = 0u64
+                while i < rows.len() {
+                    out.push(rows[i].0.clone())
+                    i += 1u64
+                }
+                out.sort_unstable_by(|a: str, b: str| -> std.Ordering {
+                    if a < b { std.Ordering.Less } else if a > b { std.Ordering.Greater } else { std.Ordering.Equal }
+                })
+                out
+            },
+            _ => Vec.new<str>(),
+        }
+        let msg: str = "ArcGIS query returned no features array (keys: "
+        msg.push(landnav_build.py_repr_strings(keys))
+        msg.push(")")
+        fail IngestError { message: msg }
+    }
+    data
+}
+
+/// Python/Rust truthiness of the top-level `exceededTransferLimit` or its `properties` member.
+pub fn exceeded_transfer_limit(page: landnav_build.JValue) -> bool {
+    match landnav_build.obj_get(page.clone(), "exceededTransferLimit") {
+        Option.Some(v) => landnav_build.truthy(v),
+        Option.None => match landnav_build.obj_get(page, "properties") {
+            Option.Some(props) => match landnav_build.obj_get(props, "exceededTransferLimit") {
+                Option.Some(v) => landnav_build.truthy(v),
+                Option.None => false,
+            },
+            Option.None => false,
+        },
+    }
+}
+
+/// `id:<compact>` for a non-null feature id, else `sha256:<hex>` of the compact feature JSON.
+pub fn first_feature_key(batch: Vec<landnav_build.JValue>) -> Option<str> {
+    if batch.len() == 0u64 { return Option.None }
+    let first: landnav_build.JValue = batch[0u64].clone()
+    match landnav_build.obj_get(first.clone(), "id") {
+        Option.Some(fid) => {
+            if !(fid is landnav_build.JValue.Null) {
+                let key: str = "id:"
+                key.push(serde_json_utf8(fid))
+                return Option.Some(key)
+            }
+        },
+        Option.None => {},
+    }
+    let compact: str = serde_json_utf8(first)
+    let bytes = std.bytes.of_str(compact)
+    let key: str = "sha256:"
+    key.push(sha256_hex(bytes.view_of()))
+    Option.Some(key)
+}
+
+/// Apply one validated page to the pagination state.
+pub fn arcgis_process_page(mut state: ArcgisState, page: landnav_build.JValue) -> () fails { IngestError } {
+    let batch: Vec<landnav_build.JValue> = match landnav_build.obj_get(page.clone(), "features") {
+        Option.Some(v) => match v {
+            landnav_build.JValue.Arr(items) => items,
+            _ => {
+                fail IngestError { message: "ArcGIS response features is not an array".clone() }
+                Vec.new<landnav_build.JValue>()
+            },
+        },
+        Option.None => {
+            fail IngestError { message: "ArcGIS response features is not an array".clone() }
+            Vec.new<landnav_build.JValue>()
+        },
+    }
+    let batch_len: u64 = batch.len()
+    match first_feature_key(batch.clone()) {
+        Option.Some(key) => {
+            if state.first_keys.contains(key.clone()) {
+                let msg: str = "ArcGIS service ignored resultOffset; refusing to loop over the same "
+                msg.push_u64(batch_len)
+                msg.push(" features")
+                fail IngestError { message: msg }
+            }
+            let _ = state.first_keys.insert(key)
+        },
+        Option.None => {},
+    }
+    let i: u64 = 0u64
+    while i < batch_len {
+        state.features.push(batch[i].clone())
+        i += 1u64
+    }
+    let exceeded: bool = exceeded_transfer_limit(page)
+    if !exceeded || batch_len == 0u64 {
+        state.completed = true
+    }
+    state.page_count += 1u64
+}
+
+/// Build the output FeatureCollection value after verifying pagination finished.
+pub fn arcgis_finish(state: ArcgisState, name: str) -> landnav_build.JValue fails { IngestError } {
+    if !state.completed {
+        let msg: str = "ArcGIS layer still truncated after "
+        msg.push_u64(ARCGIS_MAX_PAGES)
+        msg.push(" pages (")
+        msg.push_u64(state.features.len())
+        msg.push(" features); narrow the bbox")
+        fail IngestError { message: msg }
+    }
+    let payload = landnav_build.obj_new()
+    landnav_build.obj_put(mut payload, "type", landnav_build.jstr("FeatureCollection"))
+    landnav_build.obj_put(mut payload, "name", landnav_build.jstr(name))
+    landnav_build.obj_put(mut payload, "features", landnav_build.JValue.Arr(state.features.clone()))
+    landnav_build.JValue.Obj(payload)
+}

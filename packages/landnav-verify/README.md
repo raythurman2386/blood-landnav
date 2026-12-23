@@ -135,7 +135,8 @@ new commands.
 
 ## Limitations
 
-- `materialize` (embedded vectors → GeoJSON/GeoPackage) is not implemented in Blood yet.
+- `materialize` (embedded vectors → GeoJSON/GeoPackage) lives outside this package in
+  `landnav-kit materialize` + pure `landnav-ingest` (validated by `parity/materialize.py`).
 - Error detail strings for malformed JSON/project decode use Blood messages (`invalid JSON`,
   `invalid UTF-8`, I/O kind) rather than serde_json line/column text; valid projects and
   structure messages match.

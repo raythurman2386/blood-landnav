@@ -9,14 +9,14 @@ resampling/warp. Hosts own all file and network I/O; bytes go in and out.
 | File | Contents |
 |---|---|
 | `landnav_raster.blood` | `DataType`, `RasterData`, `GeoTransform`, `Raster` (`cols`, `rows`, `data`, `nodata`, `epsg`, `transform`, `pixel_is_point`), `RasterError`, `Raster.data_type`, `Raster.values_f64`, `Raster.sample` |
-| `tiff_parse.blood` | `parse_geotiff(bytes) -> Raster fails { RasterError }`: classic single-band TIFF/GeoTIFF, strips or tiles, little/big endian, uncompressed or Adobe Deflate (8), predictor 1 and integer predictor 2, 8/16/32-bit integer and 32/64-bit float, `GDAL_NODATA`, `ModelPixelScale`/`ModelTiepoint`/`ModelTransformation`, EPSG GeoKeys, `GTRasterType` PixelIsPoint |
-| `tiff_write.blood` | `write_geotiff(r) -> Vec<u8>` and `write_geotiff_deflate(r) -> Vec<u8>`: classic little-endian single-band single-strip GeoTIFF |
+| `tiff_parse.blood` | `parse_geotiff(bytes) -> Raster fails { RasterError }`: classic single-band TIFF/GeoTIFF, strips or tiles, little/big endian, uncompressed, Adobe Deflate (8) or LZW (5), predictor 1/2/3 (including floating-point byte-plane predictor 3 for 32/64-bit floats), 8/16/32-bit integer and 32/64-bit float, `GDAL_NODATA`, `ModelPixelScale`/`ModelTiepoint`/`ModelTransformation`, EPSG GeoKeys, `GTRasterType` PixelIsPoint |
+| `tiff_write.blood` | `write_geotiff(r) -> Vec<u8>` and `write_geotiff_deflate(r) -> Vec<u8>`: classic little-endian single-band single-strip GeoTIFF with `GTModelType` + EPSG GeoKeys |
 | `ops.blood` | `clamp_sea` (negative/NaN/nodata → 0, clears nodata), `round_half_up`, `raster_from_values`, `scale_linear`, `write_feet` (exact `landnav-maps` 0..1000 m → 0..3280.839895013 ft scale), `affine_values`, `translate_projwin` (GDAL `-projwin` nearest/bilinear semantics), `Resampling`, `OpError` |
 | `hgt.blood` | SRTM HGT tile reader: `base_name`, `hgt_origin`, `parse_hgt`, `parse_hgt_gz` (big-endian Int16, 3601²/1201² etc., pixel-is-point georeferencing), `HgtError` |
 | `dem_plan.blood` | Offline DEM source planning: `PlanError`, `family`, `vertical_datum`, `terrain_credit`, `is_legacy`, `in_us`, `candidates`, `DemRequest`, `planned_family`, `sea_mode`, `ns`/`ew`, `cells`, `cop_name`/`cop_url`, `skadi_url`, `usgs_url`, `url_basename`, `token_in_list`, `SourcePlan`, `plan_offline`, `dem_source_json` |
-| `mosaic.blood` | `VrtTile`, `VrtSpec`, `vrt_xml`, `mosaic_rasters`, `snap_bbox`, `crop_snap_nearest` |
+| `mosaic.blood` | `VrtTile`, `VrtSpec`, `vrt_xml`, `mosaic_rasters`, `snap_bbox`, `crop_snap_nearest` (GDAL 16-decimal geotransform rounding before snap/crop) |
 | `warp.blood` | `WarpKind`, `sample_nearest`, `sample_bilinear_four`, `sample_bilinear_scaled`, `axis_range_scale`, `is_hawaii`, `nad83_to_wgs84`, `wgs84_to_nad83`, `warp_geographic_to_utm`, `suggested_nad83_to_wgs84_grid`, `warp_nad83_to_wgs84` (GDAL 3.12 kernel scales, approximate row transformer, Hawaii Helmert / null NAD83→WGS84) |
-| Tests | `landnav_raster_tests.blood` (10), `prep_tests.blood` (10), `property_tests.blood` (3): 23 tests total |
+| Tests | `landnav_raster_tests.blood` (12), `prep_tests.blood` (10), `property_tests.blood` (3): 25 tests total |
 
 ## Guarantees and parity
 
@@ -34,15 +34,19 @@ resampling/warp. Hosts own all file and network I/O; bytes go in and out.
 ## Limitations
 
 - Classic single-band TIFF/GeoTIFF only. BigTIFF, multi-band images, overviews, JPEG/WebP/
-  LZW/PackBits compression (reader), tiled/compressed writer output and rotated terrain inputs
-  are unsupported. The writer always emits one uncompressed strip, or one Deflate strip in
-  `write_geotiff_deflate` (used by the kit so DEM/terrain outputs are compact).
+  PackBits compression (reader), tiled/compressed writer output and rotated terrain inputs
+  are unsupported. Reader supports uncompressed, Deflate and LZW with predictor 1/2/3
+  (tiled and striped; real Copernicus/SRTM/USGS 3DEP formats validated). The writer always
+  emits one uncompressed strip, or one Deflate strip in `write_geotiff_deflate` (used by the
+  kit so DEM/terrain outputs are compact); terrio's multi-strip blocking differs while
+  pixels/transform/EPSG/nodata match.
 - CRS support is limited to storing an optional EPSG code plus explicit WGS 84 / NAD83 warp
   paths (geographic ↔ UTM, NAD83→WGS84 null/Hawaii). There is no EPSG catalog or arbitrary
   projection engine.
 - `plan_offline` builds URLs/tile names from config and optional tile listings only; this
-  package performs no downloads/fetches. VRT/mosaic helpers are pure in-memory planning and
-  assembly, not a GDAL VRT reader.
+  package performs no downloads/fetches (host `landnav-kit prep` owns live DEM acquisition
+  through `curl`). VRT/mosaic helpers are pure in-memory planning and assembly, not a GDAL
+  VRT reader.
 - `write_geotiff*` expects `cols * rows` samples matching the typed buffer; hostile dimensions
   are the caller's responsibility.
 
@@ -53,4 +57,4 @@ blood test packages/landnav-raster   # or `blood test .` at the workspace root
 blood lint landnav-raster
 ```
 
-Both pass with 0 findings; workspace total is 223 tests.
+Both pass with 0 findings; workspace total is 239 tests.

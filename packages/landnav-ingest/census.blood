@@ -1,0 +1,883 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
+//! Pure port of `landnav-maps/src/census.rs`: reg selection, cache/URL planning,
+//! ACLF parser, spatial R-tree GPKG reading, frame filtering, reprojection and rendering.
+namespace landnav_ingest
+
+pub const CENSUS_LAYER_NAME: str = "Census Housing"
+pub const CENSUS_OUTPUT_FILENAME: str = "census_housing.geojson"
+pub const CENSUS_ACLF_VINTAGE: str = "112026"
+pub const CENSUS_CLASS_BREAKS: [i64; 4] = [0i64, 10i64, 50i64, 150i64]
+
+@derive(Copy, Eq, Show)
+pub enum Region {
+    Ak
+    As
+    Conus
+    Gucnmi
+    Himoi
+    Prusvi
+}
+
+pub fn region_code(r: Region) -> str {
+    match r {
+        .Ak => "ak",
+        .As => "as",
+        .Conus => "conus",
+        .Gucnmi => "gucnmi",
+        .Himoi => "himoi",
+        .Prusvi => "prusvi",
+    }
+}
+
+pub fn region_aclf_code(r: Region) -> str {
+    match r {
+        .Ak => "AK",
+        .As => "AS",
+        .Conus => "CONUS",
+        .Gucnmi => "GUCNMI",
+        .Himoi => "HIMOI",
+        .Prusvi => "PRUSVI",
+    }
+}
+
+pub fn region_spatial_url(r: Region) -> str {
+    let out: str = "https://www2.census.gov/geo/grids/2026/spatial/"
+    out.push(region_code(r))
+    out.push("_2026_grid_gpkg.zip")
+    out
+}
+
+pub fn region_aclf_url(r: Region) -> str {
+    let out: str = "https://www2.census.gov/geo/grids/2026/data/"
+    out.push(region_aclf_code(r))
+    out.push("_Grid_ACLF_112026.txt")
+    out
+}
+
+pub fn region_for_bbox(w: f64, s: f64, e: f64, n: f64) -> Region fails { IngestError } {
+    if !std.f64.is_finite(w) || !std.f64.is_finite(s) || !std.f64.is_finite(e) || !std.f64.is_finite(n) {
+        fail IngestError { message: "census grid: bbox must be finite" }
+    }
+    if w > e || s > n {
+        fail IngestError { message: "census grid: bbox must be [west, south, east, north]" }
+    }
+    let lon: f64 = (w + e) / 2.0
+    let lat: f64 = (s + n) / 2.0
+    if lat < 0.0 && lat > -18.0 && lon > -173.0 && lon < -165.0 { return .As }
+    if lat > 12.0 && lat < 22.0 && lon > 143.0 && lon < 148.0 { return .Gucnmi }
+    if lat > 16.5 && lat < 19.5 && lon > -69.0 && lon < -64.0 { return .Prusvi }
+    if lat >= 50.0 && (lon <= -125.0 || lon >= 150.0) { return .Ak }
+    if lat >= 14.0 && lat <= 31.0 && lon >= -179.0 && lon <= -150.0 { return .Himoi }
+    if lat >= 23.0 && lat <= 50.5 && lon >= -126.0 && lon <= -65.0 { return .Conus }
+    let msg: str = "census grid: bbox center ("
+    msg.push(std.text.fmt_f64_fixed_ties_even(lon, 4u64))
+    msg.push(", ")
+    msg.push(std.text.fmt_f64_fixed_ties_even(lat, 4u64))
+    msg.push(") is outside the 2026 Census Statistical Grid regions (AK, AS, CONUS, GUCNMI, HIMOI, PRUSVI)")
+    fail IngestError { message: msg }
+}
+
+/// Fixed five-class housing-unit label.
+pub fn housing_class(total_housing: i64) -> str {
+    if total_housing <= CENSUS_CLASS_BREAKS[0u64] { "0" }
+    else if total_housing <= CENSUS_CLASS_BREAKS[1u64] { "1-10" }
+    else if total_housing <= CENSUS_CLASS_BREAKS[2u64] { "11-50" }
+    else if total_housing <= CENSUS_CLASS_BREAKS[3u64] { "51-150" }
+    else { "151+" }
+}
+
+pub struct AclfRow {
+    pub grid_id: str
+    pub total_housing: i64
+    pub total_group_quarters: i64
+    pub state_usps_list: str
+    pub state_fp_list: str
+    pub arealand: i64
+    pub areawater: i64
+}
+
+priv fn header_col(header: Vec<str>, name: str) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < header.len() {
+        if header[i] == name { return Option.Some(i) }
+        i += 1u64
+    }
+    Option.None
+}
+
+priv fn header_need(header: Vec<str>, name: str) -> u64 fails { IngestError } {
+    match header_col(header, name.clone()) {
+        Option.Some(i) => i,
+        Option.None => {
+            let msg: str = "census ACLF header missing "
+            msg.push(name)
+            fail IngestError { message: msg }
+            0u64
+        },
+    }
+}
+
+priv fn parse_aclf_i64(v: str, line_no: u64, name: str) -> i64 fails { IngestError } {
+    let parsed: Option<i64> = try { Option.Some(std.num.parse_i64(v.trim())?) } catch { std.Malformed { .. } | std.Overflow { .. } => Option.None }
+    match parsed {
+        Option.Some(i) => i,
+        Option.None => {
+            let msg: str = "census ACLF line "
+            msg.push_u64(line_no)
+            msg.push(": bad ")
+            msg.push(name)
+            msg.push(" ")
+            msg.push(debug_str(v))
+            fail IngestError { message: msg }
+            0i64
+        },
+    }
+}
+
+/// Parse the pipe-delimited ACLF address-count file, keeping only `wanted` grid ids.
+pub fn parse_aclf(text: str, wanted: std.Set<str>) -> std.Map<str, AclfRow> fails { IngestError } {
+    let rows: std.Map<str, AclfRow> = std.Map.new<str, AclfRow>()
+    let b: [u8] = text
+    let n: u64 = b.len
+    if n == 0u64 {
+        fail IngestError { message: "census ACLF file is empty" }
+    }
+    let nl0: u64 = std.bytes.find_byte(b, 0u64, n, 10u8)
+    let mut_hend: u64 = nl0
+    if mut_hend > 0u64 && b[mut_hend - 1u64] == 13u8 { mut_hend -= 1u64 }
+    let header_s: str = text[0u64..mut_hend].clone()
+    let header: Vec<str> = std.text.split(header_s, "|")
+    let i_id: u64 = header_need(header.clone(), "GRID_ID")?
+    let i_housing: u64 = header_need(header.clone(), "TOTAL_HOUSING")?
+    let i_gq: u64 = header_need(header.clone(), "TOTAL_GROUP_QUARTERS")?
+    let i_usps: u64 = header_need(header.clone(), "STATEUSPS_LIST")?
+    let i_fp: u64 = header_need(header.clone(), "STATEFP_LIST")?
+    let i_land: u64 = header_need(header.clone(), "AREALAND")?
+    let i_water: u64 = header_need(header.clone(), "AREAWATER")?
+    let mut_need: u64 = 0u64
+    if i_id > mut_need { mut_need = i_id }
+    if i_housing > mut_need { mut_need = i_housing }
+    if i_gq > mut_need { mut_need = i_gq }
+    if i_usps > mut_need { mut_need = i_usps }
+    if i_fp > mut_need { mut_need = i_fp }
+    if i_land > mut_need { mut_need = i_land }
+    if i_water > mut_need { mut_need = i_water }
+    let mut_pos: u64 = if nl0 < n { nl0 + 1u64 } else { n }
+    let line_no: u64 = 1u64
+    while mut_pos < n {
+        line_no += 1u64
+        let nl: u64 = std.bytes.find_byte(b, mut_pos, n, 10u8)
+        let mut_end: u64 = nl
+        if mut_end > mut_pos && b[mut_end - 1u64] == 13u8 { mut_end -= 1u64 }
+        if mut_end > mut_pos {
+            let field_count: u64 = 1u64
+            let field_idx: u64 = 0u64
+            let gid_start: u64 = mut_pos
+            let gid_end: u64 = mut_end
+            let p: u64 = mut_pos
+            while p < mut_end {
+                if b[p] == 124u8 {
+                    if field_idx == i_id { gid_end = p }
+                    field_idx += 1u64
+                    field_count += 1u64
+                    if field_idx == i_id { gid_start = p + 1u64 }
+                }
+                p += 1u64
+            }
+            if field_count <= mut_need {
+                let msg: str = "census ACLF line "
+                msg.push_u64(line_no)
+                msg.push(" has ")
+                msg.push_u64(field_count)
+                msg.push(" fields, expected at least ")
+                msg.push_u64(mut_need + 1u64)
+                fail IngestError { message: msg }
+            }
+            let mut_gs: u64 = gid_start
+            let mut_ge: u64 = gid_end
+            while mut_gs < mut_ge && (b[mut_gs] == 32u8 || b[mut_gs] == 9u8) { mut_gs += 1u64 }
+            while mut_ge > mut_gs && (b[mut_ge - 1u64] == 32u8 || b[mut_ge - 1u64] == 9u8) { mut_ge -= 1u64 }
+            let gid_bytes: [u8] = b[mut_gs..mut_ge]
+            let is_total: bool = gid_bytes.len == 5u64 && gid_bytes[0u64] == 84u8 && gid_bytes[1u64] == 79u8
+                && gid_bytes[2u64] == 84u8 && gid_bytes[3u64] == 65u8 && gid_bytes[4u64] == 76u8
+            if !is_total && wanted.contains_bytes(gid_bytes) {
+                let line_s: str = text[mut_pos..mut_end].clone()
+                let fields: Vec<str> = std.text.split(line_s, "|")
+                if fields.len() <= mut_need {
+                    let msg: str = "census ACLF line "
+                    msg.push_u64(line_no)
+                    msg.push(" has ")
+                    msg.push_u64(fields.len())
+                    msg.push(" fields, expected at least ")
+                    msg.push_u64(mut_need + 1u64)
+                    fail IngestError { message: msg }
+                }
+                let gid: str = fields[i_id].trim().clone()
+                let row = AclfRow {
+                    grid_id: gid.clone(),
+                    total_housing: parse_aclf_i64(fields[i_housing].clone(), line_no, "TOTAL_HOUSING")?,
+                    total_group_quarters: parse_aclf_i64(fields[i_gq].clone(), line_no, "TOTAL_GROUP_QUARTERS")?,
+                    state_usps_list: fields[i_usps].trim().clone(),
+                    state_fp_list: fields[i_fp].trim().clone(),
+                    arealand: parse_aclf_i64(fields[i_land].clone(), line_no, "AREALAND")?,
+                    areawater: parse_aclf_i64(fields[i_water].clone(), line_no, "AREAWATER")?,
+                }
+                rows.insert(gid, row)
+            }
+        }
+        mut_pos = if nl < n { nl + 1u64 } else { n }
+    }
+    rows
+}
+
+// ------------------------------------------------------------------ config helpers
+
+pub fn census_layer_filename(cfg: landnav_build.JValue) -> str fails { IngestError } {
+    let layers_opt = landnav_build.obj_get(cfg, "layers")
+    let layers: Vec<landnav_build.JValue> = match layers_opt {
+        Option.Some(v) => match landnav_build.as_arr_opt(v) {
+            Option.Some(a) => a,
+            Option.None => Vec.new<landnav_build.JValue>(),
+        },
+        Option.None => {
+            fail IngestError { message: "config missing layers" }
+            Vec.new<landnav_build.JValue>()
+        },
+    }
+    let i: u64 = 0u64
+    while i < layers.len() {
+        match landnav_build.as_arr_opt(layers[i].clone()) {
+            Option.Some(pair) => if pair.len() >= 2u64 {
+                let is_name: bool = match landnav_build.as_str_opt(pair[0u64].clone()) {
+                    Option.Some(s) => s == CENSUS_LAYER_NAME,
+                    Option.None => false,
+                }
+                if is_name {
+                    match landnav_build.as_str_opt(pair[1u64].clone()) {
+                        Option.Some(filename) => return filename,
+                        Option.None => {},
+                    }
+                }
+            },
+            Option.None => {},
+        }
+        i += 1u64
+    }
+    fail IngestError { message: "prep.census_grid requires [\"Census Housing\", \"census_housing.geojson\"] in layers" }
+    ""
+}
+
+pub fn census_prep_bbox(cfg: landnav_build.JValue) -> [f64; 4] fails { IngestError } {
+    let bbox_opt = landnav_build.obj_get(cfg.clone(), "prep")
+    let prep = match bbox_opt { Option.Some(v) => v, Option.None => landnav_build.JValue.Null }
+    let bbox_val = match landnav_build.obj_get(prep, "bbox") {
+        Option.Some(v) => v,
+        Option.None => {
+            fail IngestError { message: "prep.bbox missing" }
+            landnav_build.JValue.Null
+        },
+    }
+    let items: Vec<landnav_build.JValue> = match landnav_build.as_arr_opt(bbox_val) {
+        Option.Some(a) => a,
+        Option.None => {
+            fail IngestError { message: "prep.bbox missing" }
+            Vec.new<landnav_build.JValue>()
+        },
+    }
+    if items.len() != 4u64 {
+        fail IngestError { message: "prep.bbox must have 4 numbers" }
+    }
+    let out: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    let i: u64 = 0u64
+    while i < 4u64 {
+        match landnav_build.as_f64_opt(items[i].clone()) {
+            Option.Some(f) => out[i] = f,
+            Option.None => {
+                fail IngestError { message: "prep.bbox entries must be numbers" }
+            },
+        }
+        i += 1u64
+    }
+    out
+}
+
+priv fn obj_f64(v: landnav_build.JValue, key: str) -> Option<f64> {
+    match landnav_build.obj_get(v, key) {
+        Option.Some(x) => landnav_build.as_f64_opt(x),
+        Option.None => Option.None,
+    }
+}
+
+pub fn census_frame_rect(cfg: landnav_build.JValue) -> [f64; 4] fails { IngestError } {
+    let center = match landnav_build.obj_get(cfg.clone(), "center") {
+        Option.Some(v) => v,
+        Option.None => {
+            fail IngestError { message: "config missing center" }
+            landnav_build.JValue.Null
+        },
+    }
+    let ce: f64 = match obj_f64(center.clone(), "e") {
+        Option.Some(f) => f,
+        Option.None => {
+            fail IngestError { message: "center.e missing" }
+            0.0
+        },
+    }
+    let cn: f64 = match obj_f64(center.clone(), "n") {
+        Option.Some(f) => f,
+        Option.None => {
+            fail IngestError { message: "center.n missing" }
+            0.0
+        },
+    }
+    let geom: landnav_build.JValue = landnav_build.geometry_for(cfg.clone())
+    let frame = match landnav_build.obj_get(geom, "frame") {
+        Option.Some(v) => v,
+        Option.None => {
+            fail IngestError { message: "geometry missing frame" }
+            landnav_build.JValue.Null
+        },
+    }
+    let w_mm: f64 = match obj_f64(frame.clone(), "w") {
+        Option.Some(f) => f,
+        Option.None => {
+            fail IngestError { message: "frame.w missing" }
+            0.0
+        },
+    }
+    let h_mm: f64 = match obj_f64(frame.clone(), "h") {
+        Option.Some(f) => f,
+        Option.None => {
+            fail IngestError { message: "frame.h missing" }
+            0.0
+        },
+    }
+    let scale: f64 = match landnav_build.obj_get(cfg.clone(), "scale") {
+        Option.Some(v) => match landnav_build.as_f64_opt(v) {
+            Option.Some(f) => f,
+            Option.None => 50000.0,
+        },
+        Option.None => 50000.0,
+    }
+    let half_w: f64 = w_mm * scale / 2000.0
+    let half_h: f64 = h_mm * scale / 2000.0
+    [ce - half_w, cn - half_h, ce + half_w, cn + half_h]
+}
+
+// ------------------------------------------------------------------ census GPKG / output
+
+pub struct CensusReport {
+    pub text: str
+    pub region_kind: Region
+    pub cells: u64
+    pub nonzero: u64
+    pub total_housing: i64
+    pub total_gq: i64
+    pub max_housing: i64
+    pub missing_aclf: u64
+    pub filename: str
+}
+
+struct CensusCell {
+    grid_id: str
+    centlat: Option<f64>
+    centlon: Option<f64>
+    geom_target: PolyGeom
+}
+
+priv fn find_col(cols: Vec<str>, name: str) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < cols.len() {
+        if cols[i] == name { return Option.Some(i) }
+        i += 1u64
+    }
+    Option.None
+}
+
+priv fn col_index(cols: Vec<str>, name: str, what: str) -> u64 fails { IngestError } {
+    match find_col(cols, name.clone()) {
+        Option.Some(i) => i,
+        Option.None => {
+            let msg: str = what.clone()
+            msg.push(" missing ")
+            msg.push(name)
+            fail IngestError { message: msg }
+            0u64
+        },
+    }
+}
+
+priv fn read_u16_be2(data: [u8], at: u64) -> u16 {
+    ((data[at].to_u64() << 8u64) | data[at + 1u64].to_u64()).to_u16()
+}
+
+priv fn rtree_candidates(
+    data: [u8], hdr: DbHeader, node_root: u64, rect: [f64; 4],
+) -> Vec<i64> fails { IngestError } {
+    let out: Vec<i64> = Vec.new<i64>()
+    let x0: f64 = rect[0u64]
+    let y0: f64 = rect[1u64]
+    let x1: f64 = rect[2u64]
+    let y1: f64 = rect[3u64]
+    let root_row = match sqlite_lookup_row(data, hdr, node_root, 1i64)? {
+        Option.Some(r) => r,
+        Option.None => return out,
+    }
+    if root_row.len() < 2u64 { return out }
+    let root_blob = match db_val_blob(root_row[1u64].clone()) {
+        Option.Some(b) => b,
+        Option.None => return out,
+    }
+    if root_blob.len() < 4u64 { return out }
+    let depth: u64 = read_u16_be2(root_blob.view_of(), 0u64).to_u64()
+    if depth > 32u64 {
+        fail IngestError { message: "GeoPackage R-tree depth exceeds limit" }
+    }
+    let mut_nodes: Vec<Vec<u8>> = Vec.with_capacity<Vec<u8>>(1u64)
+    mut_nodes.push(root_blob.clone())
+    let level: u64 = 0u64
+    while level <= depth {
+        let next_ids: Vec<i64> = Vec.new<i64>()
+        let ni: u64 = 0u64
+        while ni < mut_nodes.len() {
+            let node = mut_nodes[ni].clone()
+            ni += 1u64
+            let nd: [u8] = node
+            if nd.len < 4u64 { continue }
+            let count: u64 = read_u16_be2(nd, 2u64).to_u64()
+            let i: u64 = 0u64
+            while i < count {
+                let c: u64 = 4u64 + i * 24u64
+                if c + 24u64 > nd.len { break }
+                let id: i64 = (((nd[c].to_u64() << 56u64) | (nd[c + 1u64].to_u64() << 48u64)
+                    | (nd[c + 2u64].to_u64() << 40u64) | (nd[c + 3u64].to_u64() << 32u64)
+                    | (nd[c + 4u64].to_u64() << 24u64) | (nd[c + 5u64].to_u64() << 16u64)
+                    | (nd[c + 6u64].to_u64() << 8u64) | nd[c + 7u64].to_u64())).to_i64()
+                let minx: f32 = std.f32.from_bits(read_u32_be(nd, c + 8u64))
+                let maxx: f32 = std.f32.from_bits(read_u32_be(nd, c + 12u64))
+                let miny: f32 = std.f32.from_bits(read_u32_be(nd, c + 16u64))
+                let maxy: f32 = std.f32.from_bits(read_u32_be(nd, c + 20u64))
+                let mnx: f64 = minx.to_f64()
+                let mxx: f64 = maxx.to_f64()
+                let mny: f64 = miny.to_f64()
+                let mxy: f64 = maxy.to_f64()
+                if mnx > x1 || mxx < x0 || mny > y1 || mxy < y0 {
+                    i += 1u64
+                    continue
+                }
+                if level == depth {
+                    out.push(id)
+                } else {
+                    next_ids.push(id)
+                }
+                i += 1u64
+            }
+        }
+        if level < depth {
+            mut_nodes = Vec.new<Vec<u8>>()
+            let j: u64 = 0u64
+            while j < next_ids.len() {
+                match sqlite_lookup_row(data, hdr, node_root, next_ids[j])? {
+                    Option.Some(r) => if r.len() >= 2u64 {
+                        match db_val_blob(r[1u64].clone()) {
+                            Option.Some(b) => mut_nodes.push(b),
+                            Option.None => {},
+                        }
+                    },
+                    Option.None => {},
+                }
+                j += 1u64
+            }
+        }
+        level += 1u64
+    }
+    out.sort_unstable_by(|a: i64, b: i64| -> std.Ordering {
+        if a < b { std.Ordering.Less } else if a > b { std.Ordering.Greater } else { std.Ordering.Equal }
+    })
+    let dedup: Vec<i64> = Vec.new<i64>()
+    let oi: u64 = 0u64
+    while oi < out.len() {
+        if dedup.len() == 0u64 || dedup[dedup.len() - 1u64] != out[oi] {
+            dedup.push(out[oi])
+        }
+        oi += 1u64
+    }
+    dedup
+}
+
+priv fn spatial_filter_bbox(al: Albers, bbox: [f64; 4]) -> [f64; 4] {
+    let steps: u64 = 17u64
+    let mut_x0: f64 = std.f64.INFINITY
+    let mut_y0: f64 = std.f64.INFINITY
+    let mut_x1: f64 = std.f64.NEG_INFINITY
+    let mut_y1: f64 = std.f64.NEG_INFINITY
+    let i: u64 = 0u64
+    while i <= steps {
+        let t: f64 = i.to_f64() / steps.to_f64()
+        let x: f64 = bbox[0u64] + (bbox[2u64] - bbox[0u64]) * t
+        let y: f64 = bbox[1u64] + (bbox[3u64] - bbox[1u64]) * t
+        let pts: [[f64; 2]; 4] = [
+            [x, bbox[1u64]], [x, bbox[3u64]], [bbox[0u64], y], [bbox[2u64], y]
+        ]
+        let pi: u64 = 0u64
+        while pi < 4u64 {
+            let lon_rad: f64 = pts[pi][0u64] * RAD_PER_DEG
+            let lat_rad: f64 = pts[pi][1u64] * RAD_PER_DEG
+            match albers_source_project(al, lon_rad, lat_rad) {
+                Option.Some(p) => {
+                    if p.x < mut_x0 { mut_x0 = p.x }
+                    if p.x > mut_x1 { mut_x1 = p.x }
+                    if p.y < mut_y0 { mut_y0 = p.y }
+                    if p.y > mut_y1 { mut_y1 = p.y }
+                },
+                Option.None => {},
+            }
+            pi += 1u64
+        }
+        i += 1u64
+    }
+    [mut_x0 - 100.0, mut_y0 - 100.0, mut_x1 + 100.0, mut_y1 + 100.0]
+}
+
+priv fn ring_json(ring: Vec<Pt>) -> landnav_build.JValue {
+    let coords: Vec<landnav_build.JValue> = Vec.with_capacity<landnav_build.JValue>(ring.len() + 1u64)
+    let i: u64 = 0u64
+    while i < ring.len() {
+        let pair: Vec<landnav_build.JValue> = Vec.with_capacity<landnav_build.JValue>(2u64)
+        pair.push(landnav_build.JValue.Float(ring[i].x))
+        pair.push(landnav_build.JValue.Float(ring[i].y))
+        coords.push(landnav_build.JValue.Arr(pair))
+        i += 1u64
+    }
+    if ring.len() > 0u64 {
+        let f = ring[0u64]
+        let l = ring[ring.len() - 1u64]
+        if f.x != l.x || f.y != l.y {
+            let pair: Vec<landnav_build.JValue> = Vec.with_capacity<landnav_build.JValue>(2u64)
+            pair.push(landnav_build.JValue.Float(f.x))
+            pair.push(landnav_build.JValue.Float(f.y))
+            coords.push(landnav_build.JValue.Arr(pair))
+        }
+    }
+    landnav_build.JValue.Arr(coords)
+}
+
+priv fn poly_rings_json(p: Poly) -> landnav_build.JValue {
+    let rings: Vec<landnav_build.JValue> = Vec.with_capacity<landnav_build.JValue>(1u64 + p.interiors.len())
+    rings.push(ring_json(p.exterior.clone()))
+    let i: u64 = 0u64
+    while i < p.interiors.len() {
+        rings.push(ring_json(p.interiors[i].clone()))
+        i += 1u64
+    }
+    landnav_build.JValue.Arr(rings)
+}
+
+priv fn geometry_json(g: PolyGeom) -> landnav_build.JValue fails { IngestError } {
+    let out = landnav_build.obj_new()
+    if g.multi {
+        landnav_build.obj_put(mut out, "type", landnav_build.jstr("MultiPolygon"))
+        let polys: Vec<landnav_build.JValue> = Vec.with_capacity<landnav_build.JValue>(g.polys.len())
+        let i: u64 = 0u64
+        while i < g.polys.len() {
+            polys.push(poly_rings_json(g.polys[i].clone()))
+            i += 1u64
+        }
+        landnav_build.obj_put(mut out, "coordinates", landnav_build.JValue.Arr(polys))
+    } else {
+        if g.polys.len() == 0u64 {
+            fail IngestError { message: "census grid cell has unsupported geometry" }
+        }
+        landnav_build.obj_put(mut out, "type", landnav_build.jstr("Polygon"))
+        landnav_build.obj_put(mut out, "coordinates", poly_rings_json(g.polys[0u64].clone()))
+    }
+    landnav_build.JValue.Obj(out)
+}
+
+/// Run the full census-grid preparation logic against GPKG bytes and ACLF text.
+pub fn census_prepare(
+    cfg: landnav_build.JValue, gpkg_data: [u8], aclf_text: str,
+) -> CensusReport fails { IngestError } {
+    let filename: str = census_layer_filename(cfg.clone())?
+    let bbox: [f64; 4] = census_prep_bbox(cfg.clone())?
+    let reg: Region = region_for_bbox(bbox[0u64], bbox[1u64], bbox[2u64], bbox[3u64])?
+    let crs: str = match landnav_build.obj_get(cfg.clone(), "crs") {
+        Option.Some(v) => match landnav_build.as_str_opt(v) {
+            Option.Some(s) => s,
+            Option.None => {
+                fail IngestError { message: "config crs missing" }
+                ""
+            },
+        },
+        Option.None => {
+            fail IngestError { message: "config crs missing" }
+            ""
+        },
+    }
+    let utm: UtmCtx = match utm_from_crs(crs.clone()) {
+        Option.Some(u) => u,
+        Option.None => {
+            let msg: str = "census grid requires an EPSG:326xx/327xx crs (got "
+            msg.push(debug_str(crs))
+            msg.push(")")
+            fail IngestError { message: msg }
+            return CensusReport {
+                text: "", region_kind: reg, cells: 0u64, nonzero: 0u64, total_housing: 0i64,
+                total_gq: 0i64, max_housing: 0i64, missing_aclf: 0u64, filename: filename,
+            }
+        },
+    }
+    let hdr: DbHeader = sqlite_header(gpkg_data)?
+    let tables: Vec<DbTable> = sqlite_tables(gpkg_data, hdr)?
+    let contents_tbl: DbTable = match sqlite_find_table(tables.clone(), "gpkg_contents") {
+        Option.Some(t) => t,
+        Option.None => {
+            fail IngestError { message: "opening Census grid: not a GeoPackage (missing gpkg_contents)" }
+            DbTable { name: "", rootpage: 1u64, sql: "" }
+        },
+    }
+    let contents_rows: Vec<Vec<DbVal>> = sqlite_table_rows(gpkg_data, hdr, contents_tbl.clone())?
+    let contents_cols: Vec<str> = parse_column_names(contents_tbl.sql.clone())
+    let c_tn: u64 = find_col(contents_cols.clone(), "table_name") ?? 0u64
+    let c_dt: u64 = find_col(contents_cols.clone(), "data_type") ?? 1u64
+    let mut_feature_name: str = ""
+    let ci: u64 = 0u64
+    while ci < contents_rows.len() {
+        let row = contents_rows[ci].clone()
+        if row.len() > c_dt && row.len() > c_tn {
+            if db_val_text(row[c_dt].clone()) == "features" {
+                mut_feature_name = db_val_text(row[c_tn].clone())
+                break
+            }
+        }
+        ci += 1u64
+    }
+    if mut_feature_name.len() == 0u64 {
+        fail IngestError { message: "Census grid has no feature layer" }
+    }
+    let feature_tbl: DbTable = match sqlite_find_table(tables.clone(), mut_feature_name.clone()) {
+        Option.Some(t) => t,
+        Option.None => {
+            fail IngestError { message: "Census grid feature table is missing" }
+            DbTable { name: "", rootpage: 1u64, sql: "" }
+        },
+    }
+    let geom_tbl: DbTable = match sqlite_find_table(tables.clone(), "gpkg_geometry_columns") {
+        Option.Some(t) => t,
+        Option.None => {
+            fail IngestError { message: "not a GeoPackage (missing gpkg_geometry_columns)" }
+            DbTable { name: "", rootpage: 1u64, sql: "" }
+        },
+    }
+    let geom_rows: Vec<Vec<DbVal>> = sqlite_table_rows(gpkg_data, hdr, geom_tbl.clone())?
+    let geom_cols: Vec<str> = parse_column_names(geom_tbl.sql.clone())
+    let g_tn: u64 = find_col(geom_cols.clone(), "table_name") ?? 0u64
+    let g_cn: u64 = find_col(geom_cols.clone(), "column_name") ?? 1u64
+    let g_srs: u64 = find_col(geom_cols.clone(), "srs_id") ?? 3u64
+    let mut_geom_col: str = ""
+    let mut_srs_id: i64 = 0i64
+    let gi: u64 = 0u64
+    while gi < geom_rows.len() {
+        let row = geom_rows[gi].clone()
+        if row.len() > g_srs && row.len() > g_cn && row.len() > g_tn {
+            if db_val_text(row[g_tn].clone()) == mut_feature_name {
+                mut_geom_col = db_val_text(row[g_cn].clone())
+                mut_srs_id = db_val_i64(row[g_srs].clone()) ?? 0i64
+                break
+            }
+        }
+        gi += 1u64
+    }
+    if mut_geom_col.len() == 0u64 {
+        fail IngestError { message: "Census grid layer has no geometry column" }
+    }
+    let srs_tbl: DbTable = match sqlite_find_table(tables.clone(), "gpkg_spatial_ref_sys") {
+        Option.Some(t) => t,
+        Option.None => {
+            fail IngestError { message: "Census grid layer has no usable CRS" }
+            DbTable { name: "", rootpage: 1u64, sql: "" }
+        },
+    }
+    let srs_rows: Vec<Vec<DbVal>> = sqlite_table_rows(gpkg_data, hdr, srs_tbl.clone())?
+    let srs_cols: Vec<str> = parse_column_names(srs_tbl.sql.clone())
+    let s_id: u64 = find_col(srs_cols.clone(), "srs_id") ?? 1u64
+    let s_def: u64 = find_col(srs_cols.clone(), "definition") ?? 4u64
+    let mut_definition: str = ""
+    let si: u64 = 0u64
+    while si < srs_rows.len() {
+        let row = srs_rows[si].clone()
+        if row.len() > s_id && row.len() > s_def {
+            if db_val_i64(row[s_id].clone()) == Option.Some(mut_srs_id) {
+                mut_definition = db_val_text(row[s_def].clone())
+                break
+            }
+        }
+        si += 1u64
+    }
+    let albers: Albers = match albers_from_wkt(mut_definition.clone()) {
+        Option.Some(a) => a,
+        Option.None => {
+            fail IngestError { message: "Census grid layer has no usable CRS" }
+            albers_new(6378137.0, 298.257222101, 29.5, 45.5, 23.0, -96.0, 0.0, 0.0)
+        },
+    }
+    let feat_cols: Vec<str> = parse_column_names(feature_tbl.sql.clone())
+    let fidx_geom: Option<u64> = find_col(feat_cols.clone(), mut_geom_col.clone())
+    let fidx_grid: u64 = match find_col(feat_cols.clone(), "GRID_ID") {
+        Option.Some(i) => i,
+        Option.None => {
+            let msg: str = "Census grid layer '"
+            msg.push(mut_feature_name.clone())
+            msg.push("' missing GRID_ID")
+            fail IngestError { message: msg }
+            0u64
+        },
+    }
+    let fidx_centlat: Option<u64> = find_col(feat_cols.clone(), "CENTLAT")
+    let fidx_centlon: Option<u64> = find_col(feat_cols.clone(), "CENTLON")
+
+    let filter: [f64; 4] = spatial_filter_bbox(albers, bbox)
+    let node_name: str = "rtree_"
+    node_name.push(mut_feature_name.clone())
+    node_name.push("_")
+    node_name.push(mut_geom_col.clone())
+    node_name.push("_node")
+    let node_tbl: Option<DbTable> = sqlite_find_table(tables.clone(), node_name.clone())
+    let rowids: Vec<i64> = match node_tbl {
+        Option.Some(nt) => rtree_candidates(gpkg_data, hdr, nt.rootpage, filter)?,
+        Option.None => {
+            // Fallback: scan all rows; use rowid order as ordinal+1 (small synthetic GPKGs).
+            let rows = sqlite_table_rows(gpkg_data, hdr, feature_tbl.clone())?
+            let ids: Vec<i64> = Vec.with_capacity<i64>(rows.len())
+            let i: u64 = 1u64
+            while i <= rows.len() {
+                ids.push(i.to_i64())
+                i += 1u64
+            }
+            ids
+        },
+    }
+    let frame: [f64; 4] = census_frame_rect(cfg.clone())?
+    let selected: Vec<CensusCell> = Vec.new<CensusCell>()
+    let lookups: u64 = 0u64
+    let ridx: u64 = 0u64
+    while ridx < rowids.len() {
+        let rid = rowids[ridx]
+        ridx += 1u64
+        let row_opt = sqlite_lookup_row(gpkg_data, hdr, feature_tbl.rootpage, rid)?
+        let row = match row_opt { Option.Some(r) => r, Option.None => continue }
+        lookups += 1u64
+        if row.len() <= fidx_grid { continue }
+        let geom_idx: u64 = match fidx_geom { Option.Some(i) => i, Option.None => continue }
+        if row.len() <= geom_idx { continue }
+        let blob = match db_val_blob(row[geom_idx].clone()) { Option.Some(b) => b, Option.None => continue }
+        let gsrc = match decode_gpkg_polygon(blob.view_of()) { Option.Some(g) => g, Option.None => continue }
+        let gt = match transform_geom_src_to_utm(gsrc, albers, utm) { Option.Some(g) => g, Option.None => continue }
+        if !geometry_overlaps_rect(gt.clone(), frame) { continue }
+        let grid_id: str = db_val_text(row[fidx_grid].clone())
+        if grid_id.len() == 0u64 { continue }
+        let centlat: Option<f64> = match fidx_centlat {
+            Option.Some(idx) => if row.len() > idx { db_val_f64(row[idx].clone()) } else { Option.None },
+            Option.None => Option.None,
+        }
+        let centlon: Option<f64> = match fidx_centlon {
+            Option.Some(idx) => if row.len() > idx { db_val_f64(row[idx].clone()) } else { Option.None },
+            Option.None => Option.None,
+        }
+        selected.push(CensusCell { grid_id: grid_id, centlat: centlat, centlon: centlon, geom_target: gt })
+    }
+    if selected.len() == 0u64 {
+        let msg: str = "census grid "
+        msg.push(region_code(reg))
+        msg.push(": no cells overlap the map frame; check prep.bbox and center")
+        fail IngestError { message: msg }
+    }
+    selected.sort_unstable_by(|a: CensusCell, b: CensusCell| -> std.Ordering {
+        if a.grid_id < b.grid_id { std.Ordering.Less }
+        else if a.grid_id > b.grid_id { std.Ordering.Greater }
+        else { std.Ordering.Equal }
+    })
+    let wanted: std.Set<str> = std.Set.new<str>()
+    let wanted_list: Vec<str> = Vec.with_capacity<str>(selected.len())
+    let wi: u64 = 0u64
+    while wi < selected.len() {
+        let gid = selected[wi].grid_id.clone()
+        if !wanted.contains(gid.clone()) {
+            let _ = wanted.insert(gid.clone())
+            wanted_list.push(gid)
+        }
+        wi += 1u64
+    }
+    let aclf: std.Map<str, AclfRow> = parse_aclf(aclf_text, wanted)?
+    let mut_missing: u64 = 0u64
+    let mi: u64 = 0u64
+    while mi < wanted_list.len() {
+        match aclf.lookup_str(wanted_list[mi].clone()) {
+            Option.Some(_) => {},
+            Option.None => mut_missing += 1u64,
+        }
+        mi += 1u64
+    }
+    let features: Vec<landnav_build.JValue> = Vec.with_capacity<landnav_build.JValue>(selected.len())
+    let mut_total_housing: i64 = 0i64
+    let mut_total_gq: i64 = 0i64
+    let mut_nonzero: u64 = 0u64
+    let mut_max_housing: i64 = 0i64
+    let oi: u64 = 0u64
+    while oi < selected.len() {
+        let cell = selected[oi]
+        oi += 1u64
+        let row: AclfRow = match aclf.lookup_str(cell.grid_id.clone()) {
+            Option.Some(r) => r,
+            Option.None => continue,
+        }
+        let gw = match transform_geom_utm_to_wgs(cell.geom_target.clone(), utm) {
+            Option.Some(g) => g,
+            Option.None => continue,
+        }
+        let props = landnav_build.obj_new()
+        landnav_build.obj_put(mut props, "GRID_ID", landnav_build.jstr(row.grid_id.clone()))
+        landnav_build.obj_put(mut props, "TOTAL_HOUSING", landnav_build.jint(row.total_housing))
+        landnav_build.obj_put(mut props, "TOTAL_GROUP_QUARTERS", landnav_build.jint(row.total_group_quarters))
+        landnav_build.obj_put(mut props, "HU_CLASS", landnav_build.jstr(housing_class(row.total_housing)))
+        landnav_build.obj_put(mut props, "AREALAND", landnav_build.jint(row.arealand))
+        landnav_build.obj_put(mut props, "AREAWATER", landnav_build.jint(row.areawater))
+        landnav_build.obj_put(mut props, "STATEUSPS_LIST", landnav_build.jstr(row.state_usps_list.clone()))
+        landnav_build.obj_put(mut props, "STATEFP_LIST", landnav_build.jstr(row.state_fp_list.clone()))
+        match cell.centlat {
+            Option.Some(f) => if std.f64.is_finite(f) {
+                landnav_build.obj_put(mut props, "CENTLAT", landnav_build.JValue.Float(f))
+            },
+            Option.None => {},
+        }
+        match cell.centlon {
+            Option.Some(f) => if std.f64.is_finite(f) {
+                landnav_build.obj_put(mut props, "CENTLON", landnav_build.JValue.Float(f))
+            },
+            Option.None => {},
+        }
+        let feature = landnav_build.obj_new()
+        landnav_build.obj_put(mut feature, "type", landnav_build.jstr("Feature"))
+        landnav_build.obj_put(mut feature, "properties", landnav_build.JValue.Obj(props))
+        landnav_build.obj_put(mut feature, "geometry", geometry_json(gw)?)
+        features.push(landnav_build.JValue.Obj(feature))
+        mut_total_housing += row.total_housing
+        mut_total_gq += row.total_group_quarters
+        if row.total_housing > 0i64 { mut_nonzero += 1u64 }
+        if row.total_housing > mut_max_housing { mut_max_housing = row.total_housing }
+    }
+    let cell_count: u64 = features.len()
+    let root = landnav_build.obj_new()
+    landnav_build.obj_put(mut root, "type", landnav_build.jstr("FeatureCollection"))
+    landnav_build.obj_put(mut root, "name", landnav_build.jstr(CENSUS_LAYER_NAME))
+    landnav_build.obj_put(mut root, "features", landnav_build.JValue.Arr(features))
+    let text: str = landnav_build.py_json_dumps(landnav_build.JValue.Obj(root), false)
+    CensusReport {
+        text: text, region_kind: reg, cells: cell_count,
+        nonzero: mut_nonzero, total_housing: mut_total_housing, total_gq: mut_total_gq,
+        max_housing: mut_max_housing, missing_aclf: mut_missing, filename: filename,
+    }
+}

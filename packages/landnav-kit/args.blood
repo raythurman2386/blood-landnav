@@ -294,6 +294,30 @@ pub enum GeoCommand {
     ParseLatLon { text: str }
     Wmm { lat: f64, lon: f64, year: i32 }
     WmmDate { lat: f64, lon: f64, year: i32, month: u32, day: u32 }
+    Audit(GeoAuditSpec)
+}
+
+/// Parsed `geo audit [slugs...] [--root DIR] [--json]` request.
+@derive(Eq, Show)
+pub struct GeoAuditSpec {
+    pub areas: Vec<str> = Vec.new<str>()
+    pub root: Option<str> = .None
+    pub json: bool = false
+}
+
+pub fn GeoAuditSpec.default() -> GeoAuditSpec {
+    GeoAuditSpec { areas: Vec.new(), root: .None, json: false }
+}
+
+/// Parsed `declination [--root DIR] [--area SLUG ...] [--out DIR]` request.
+pub struct DeclinationSpec {
+    pub areas: Vec<str> = Vec.new<str>()
+    pub root: Option<str> = .None
+    pub out: Option<str> = .None
+}
+
+pub fn DeclinationSpec.default() -> DeclinationSpec {
+    DeclinationSpec { areas: Vec.new(), root: .None, out: .None }
 }
 
 /// Parsed `build` request for the landnav-maps command stream.
@@ -529,6 +553,34 @@ pub struct PlanDemSpec {
 }
 
 
+/// Parsed `materialize` request (`landnav materialize` parity).
+pub struct MaterializeSpec {
+    pub area: str
+    pub reference: str
+    pub target: str
+    pub root: Option<str> = .None
+    pub data_dir: Option<str> = .None
+}
+
+/// Parsed `fetch-arcgis` request.
+pub struct FetchArcgisSpec {
+    pub url: str
+    pub w: f64
+    pub s: f64
+    pub e: f64
+    pub n: f64
+    pub out: str
+    pub root: Option<str> = .None
+}
+
+/// Parsed `census-grid` request.
+pub struct CensusGridSpec {
+    pub area: str
+    pub root: Option<str> = .None
+    pub data_dir: Option<str> = .None
+    pub cache_dir: Option<str> = .None
+}
+
 /// Parsed `export science-pack` request.
 pub struct ExportScienceSpec {
     pub slug: str
@@ -589,6 +641,8 @@ pub enum Command {
     PrepareViewshed(PrepSpec)
     PrepareScience(PrepSpec)
     Prep(PrepCommandSpec)
+    GeoAudit(GeoAuditSpec)
+    Declination(DeclinationSpec)
     DeclinationSvg { decl: f64, conv: f64, gm: f64, year: str, output_path: str }
     ClampSea { input_path: str, output_path: str }
     Feet { input_path: str, output_path: str }
@@ -603,6 +657,9 @@ pub enum Command {
     VerifyPipeline(VerifyPipelineSpec)
     Fixture(FixtureSpec)
     Export(ExportCommand)
+    Materialize(MaterializeSpec)
+    FetchArcgis(FetchArcgisSpec)
+    CensusGrid(CensusGridSpec)
 }
 
 /// Parsed `dem` mode name, case-insensitive; `shade` is terrio's alias for `hillshade`.
@@ -897,6 +954,12 @@ pub fn parse_command(args: [str]) -> Command fails { KitError } {
     if first == "geo" {
         return Command.Geo(parse_geo(args)?)
     }
+    if first == "geo-audit" {
+        return Command.GeoAudit(parse_geo_audit_args(args, 1u64)?)
+    }
+    if first == "declination" {
+        return Command.Declination(parse_declination(args)?)
+    }
     if first == "build" {
         return Command.Build(parse_build(args)?)
     }
@@ -1012,6 +1075,15 @@ pub fn parse_command(args: [str]) -> Command fails { KitError } {
     }
     if first == "export" {
         return Command.Export(parse_export(args)?)
+    }
+    if first == "materialize" {
+        return Command.Materialize(parse_materialize(args)?)
+    }
+    if first == "fetch-arcgis" {
+        return Command.FetchArcgis(parse_fetch_arcgis(args)?)
+    }
+    if first == "census-grid" {
+        return Command.CensusGrid(parse_census_grid(args)?)
     }
     fail KitError { message: "unknown command '$first' (try 'landnav-kit --help')" }
 }
@@ -1292,6 +1364,9 @@ priv fn parse_geo(args: [str]) -> GeoCommand fails { KitError } {
         fail KitError { message: "geo requires a subcommand: utm, mgrs, dms, measure, convergence, gm or parse-latlon" }
     }
     let sub = args[1]
+    if sub == "audit" {
+        return GeoCommand.Audit(parse_geo_audit_args(args, 2u64)?)
+    }
     if sub == "utm" {
         if args.len() != 4u64 {
             fail KitError { message: "usage: landnav-kit geo utm <lat> <lon>" }
@@ -1392,9 +1467,57 @@ priv fn parse_geo(args: [str]) -> GeoCommand fails { KitError } {
             day: day_u.to_u32(),
         }
     }
-    fail KitError { message: "unknown geo subcommand '$sub' (expected utm, mgrs, dms, measure, convergence, gm, parse-latlon, wmm or wmm-date)" }
+    fail KitError { message: "unknown geo subcommand '$sub' (expected audit, utm, mgrs, dms, measure, convergence, gm, parse-latlon, wmm or wmm-date)" }
 }
 
+
+priv fn parse_geo_audit_args(args: [str], start: u64) -> GeoAuditSpec fails { KitError } {
+    let spec: GeoAuditSpec = GeoAuditSpec.default()
+    let i: u64 = start
+    while i < args.len() {
+        let tok = args[i]
+        if tok == "--root" {
+            spec.root = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--json" {
+            spec.json = true
+            i += 1u64
+        } else if tok == "-h" || tok == "--help" {
+            fail KitError { message: "usage: landnav-kit geo audit [slugs...] [--root DIR] [--json]" }
+        } else if tok.starts_with("-") {
+            fail KitError { message: "unknown geo audit option '$tok'" }
+        } else {
+            spec.areas.push(tok.clone())
+            i += 1u64
+        }
+    }
+    spec
+}
+
+priv fn parse_declination(args: [str]) -> DeclinationSpec fails { KitError } {
+    let spec: DeclinationSpec = DeclinationSpec.default()
+    let i: u64 = 1u64
+    while i < args.len() {
+        let tok = args[i]
+        if tok == "--root" {
+            spec.root = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--area" || tok == "--slug" {
+            spec.areas.push(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--out" || tok == "-o" {
+            spec.out = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "-h" || tok == "--help" {
+            fail KitError { message: "usage: landnav-kit declination [--root DIR] [--area SLUG ...] [--out DIR]" }
+        } else if tok.starts_with("-") {
+            fail KitError { message: "unknown declination option '$tok'" }
+        } else {
+            fail KitError { message: "unexpected declination argument '$tok' (use --area SLUG)" }
+        }
+    }
+    spec
+}
 
 priv fn parse_hydro(args: [str]) -> HydroSpec fails { KitError } {
     let spec = HydroSpec.default()
@@ -1938,6 +2061,103 @@ priv fn parse_export(args: [str]) -> ExportCommand fails { KitError } {
     fail KitError { message: "unknown export subcommand '$sub' (try science-pack, geolibre or field-pack)" }
 }
 
+priv fn parse_materialize(args: [str]) -> MaterializeSpec fails { KitError } {
+    let positionals: Vec<str> = Vec.new()
+    let root: Option<str> = .None
+    let data_dir: Option<str> = .None
+    let i: u64 = 1u64
+    while i < args.len() {
+        let tok = args[i]
+        if tok == "--root" {
+            root = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--data-dir" {
+            data_dir = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "-h" || tok == "--help" {
+            fail KitError { message: "usage: landnav-kit materialize <area> <reference.rgis> <target-dir> [--root DIR] [--data-dir DIR]" }
+        } else if tok.starts_with("--") {
+            fail KitError { message: "unknown materialize option '$tok'" }
+        } else {
+            positionals.push(tok.clone())
+            i += 1u64
+        }
+    }
+    if positionals.len() != 3u64 {
+        fail KitError { message: "usage: landnav-kit materialize <area> <reference.rgis> <target-dir> [--root DIR] [--data-dir DIR]" }
+    }
+    MaterializeSpec {
+        area: positionals[0u64].clone(), reference: positionals[1u64].clone(),
+        target: positionals[2u64].clone(), root: root, data_dir: data_dir,
+    }
+}
+
+priv fn parse_fetch_arcgis(args: [str]) -> FetchArcgisSpec fails { KitError } {
+    let positionals: Vec<str> = Vec.new()
+    let root: Option<str> = .None
+    let i: u64 = 1u64
+    while i < args.len() {
+        let tok = args[i]
+        if tok == "--root" {
+            root = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "-h" || tok == "--help" {
+            fail KitError { message: "usage: landnav-kit fetch-arcgis <url> <W> <S> <E> <N> <out> [--root DIR]" }
+        } else if tok.starts_with("--") {
+            fail KitError { message: "unknown fetch-arcgis option '$tok'" }
+        } else {
+            positionals.push(tok.clone())
+            i += 1u64
+        }
+    }
+    if positionals.len() != 6u64 {
+        fail KitError { message: "usage: landnav-kit fetch-arcgis <url> <W> <S> <E> <N> <out> [--root DIR]" }
+    }
+    FetchArcgisSpec {
+        url: positionals[0u64].clone(),
+        w: parse_f64_arg("w", positionals[1u64])?,
+        s: parse_f64_arg("s", positionals[2u64])?,
+        e: parse_f64_arg("e", positionals[3u64])?,
+        n: parse_f64_arg("n", positionals[4u64])?,
+        out: positionals[5u64].clone(),
+        root: root,
+    }
+}
+
+priv fn parse_census_grid(args: [str]) -> CensusGridSpec fails { KitError } {
+    let area: str = ""
+    let has_area: bool = false
+    let root: Option<str> = .None
+    let data_dir: Option<str> = .None
+    let cache_dir: Option<str> = .None
+    let i: u64 = 1u64
+    while i < args.len() {
+        let tok = args[i]
+        if tok == "--root" {
+            root = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--data-dir" {
+            data_dir = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--cache-dir" {
+            cache_dir = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "-h" || tok == "--help" {
+            fail KitError { message: "usage: landnav-kit census-grid [--root DIR] [--data-dir DIR] [--cache-dir DIR] <area>" }
+        } else if tok.starts_with("-") {
+            fail KitError { message: "unknown census-grid option '$tok'" }
+        } else if !has_area {
+            area = tok.clone()
+            has_area = true
+            i += 1u64
+        } else {
+            fail KitError { message: "census-grid takes one area slug (got '$tok')" }
+        }
+    }
+    if !has_area { fail KitError { message: "usage: landnav-kit census-grid [--root DIR] [--data-dir DIR] [--cache-dir DIR] <area>" } }
+    CensusGridSpec { area: area, root: root, data_dir: data_dir, cache_dir: cache_dir }
+}
+
 /// CLI usage and command summary.
 pub fn usage_text() -> str {
     let s = "landnav-kit 0.1.0 - pure-Blood LandNav field kernel CLI\n\n"
@@ -1948,6 +2168,7 @@ pub fn usage_text() -> str {
     s.push("      [--index-levels A,B --index-out <index.gpkg>] [--field ELEV] [--layer contour]\n")
     s.push("  landnav-kit info <input.tif>\n")
     s.push("  landnav-kit dump <input.tif>\n")
+    s.push("  landnav-kit geo audit [slugs...] [--root DIR] [--json]\n")
     s.push("  landnav-kit geo utm <lat> <lon>\n")
     s.push("  landnav-kit geo mgrs <lat> <lon> [precision]\n")
     s.push("  landnav-kit geo dms <lon> <lat>\n")
@@ -1987,6 +2208,7 @@ pub fn usage_text() -> str {
     s.push("  landnav-kit verify-pipeline --commands [--root DIR]\n")
     s.push("  landnav-kit verify-pipeline --area <slug> --project <file.rgis> [--reference <ref.rgis>] [--root DIR]\n")
     s.push("  landnav-kit fixture <area> [--out FILE] [--root DIR]\n")
+    s.push("  landnav-kit declination [--root DIR] [--area SLUG ...] [--out DIR]\n")
     s.push("  landnav-kit declination-svg <decl> <conv> <gm> <year> <out.svg>\n")
     s.push("  landnav-kit clamp-sea <in.tif> <out.tif>\n")
     s.push("  landnav-kit feet <in.tif> <out.tif>\n")
@@ -2001,6 +2223,9 @@ pub fn usage_text() -> str {
     s.push("      [--science-dir DIR] [--qgis-dir DIR] [--print-dir DIR] [--project PATH]\n")
     s.push("      [--no-auto] [--include-qgis|--no-qgis] [--include-science|--no-science]\n")
     s.push("      [--include-print|--no-print]\n")
+    s.push("  landnav-kit materialize <area> <reference.rgis> <target-dir> [--root DIR] [--data-dir DIR]\n")
+    s.push("  landnav-kit fetch-arcgis <url> <W> <S> <E> <N> <out> [--root DIR]\n")
+    s.push("  landnav-kit census-grid [--root DIR] [--data-dir DIR] [--cache-dir DIR] <area>\n")
     s.push("  landnav-kit version | --help\n\n")
     s.push("DEM modes: hillshade, slope, aspect, TRI, TPI, roughness (case-insensitive)\n")
     s.push("DEM options: -b/--band 1, --kernel-version 3.12|3.13, --threads N,\n")

@@ -1,0 +1,68 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
+namespace landnav_kit
+
+test "parse materialize fetch-arcgis and census-grid commands" {
+    match parse_command([
+        "materialize", "devils_tower", "projects/dt.rgis", "/tmp/out",
+        "--root", "/maps", "--data-dir", "/tmp/data",
+    ])? {
+        .Materialize(spec) => {
+            assert spec.area == "devils_tower" && spec.reference == "projects/dt.rgis"
+            assert spec.target == "/tmp/out" && spec.root == .Some("/maps")
+            assert spec.data_dir == .Some("/tmp/data")
+        },
+        _ => assert false,
+    }
+    match parse_command([
+        "fetch-arcgis", "https://example.test/FeatureServer/0", "-104.787", "44.532",
+        "-104.648", "44.649", "/tmp/out.geojson",
+    ])? {
+        .FetchArcgis(spec) => {
+            assert spec.url == "https://example.test/FeatureServer/0"
+            assert spec.w == -104.787 && spec.s == 44.532 && spec.e == -104.648 && spec.n == 44.649
+            assert spec.out == "/tmp/out.geojson" && spec.root is .None
+        },
+        _ => assert false,
+    }
+    match parse_command([
+        "census-grid", "--root", "/maps", "--data-dir", "/tmp/data",
+        "--cache-dir", "/tmp/cache", "stone_mountain_thematic_prototype",
+    ])? {
+        .CensusGrid(spec) => {
+            assert spec.area == "stone_mountain_thematic_prototype"
+            assert spec.root == .Some("/maps") && spec.data_dir == .Some("/tmp/data")
+            assert spec.cache_dir == .Some("/tmp/cache")
+        },
+        _ => assert false,
+    }
+    match parse_command(["census-grid", "slade"])? {
+        .CensusGrid(spec) => assert spec.area == "slade" && spec.root is .None && spec.cache_dir is .None,
+        _ => assert false,
+    }
+    assert parse_failure(["materialize", "a", "b"])
+    assert parse_failure(["materialize", "a", "b", "c", "--bogus"])
+    assert parse_failure(["fetch-arcgis", "u", "1", "2", "3", "4"])
+    assert parse_failure(["fetch-arcgis", "u", "1", "2", "3", "4", "o", "--bogus"])
+    assert parse_failure(["census-grid"])
+    assert parse_failure(["census-grid", "a", "b"])
+    ()
+}
+
+test "download cache reuse skips transport for nonempty cache files" {
+    provide { std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemProcess } {
+        let dir: str = "/tmp/opencode/blood-cache-reuse-test"
+        std.sys.Fs.make_dir_all(dir.clone())?
+        let dest: str = std.path.join(dir.clone(), "conus_2026_grid.gpkg")
+        std.sys.Fs.write(dest.clone(), std.bytes.of_str("cached-bytes"))?
+        // An unreachable URL would fail if transport were attempted; reuse returns early.
+        dc_download("http://127.0.0.1:1/never-fetched.zip", dest.clone())?
+        let text: str = std.sys.Fs.read_text(dest.clone())?
+        assert text == "cached-bytes"
+        let _: bool = try { std.sys.Fs.remove(dest)?; true } catch { std.sys.IoError { .. } => false }
+        let _: bool = try { std.sys.Fs.remove_tree(dir)?; true } catch { std.sys.IoError { .. } => false }
+        ()
+    }
+}

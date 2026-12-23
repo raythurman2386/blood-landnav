@@ -1,0 +1,910 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
+//! Pure port of `landnav-maps/src/materialize.rs`: project dataset -> GeoJSON and the
+//! GeoPackage writer used for contour layers (SQLite container via `landnav-vector`).
+namespace landnav_ingest
+
+priv fn fail_mat(msg: str) -> () fails { IngestError } {
+    fail IngestError { message: msg.clone() }
+}
+
+priv fn attr_value(attr: landnav_build.JValue) -> landnav_build.JValue fails { IngestError } {
+    match attr {
+        landnav_build.JValue.Obj(rows) => {
+            if rows.len() == 0u64 {
+                fail_mat("attribute dict is empty")?
+                return landnav_build.JValue.Null
+            }
+            rows[0u64].1.clone()
+        },
+        landnav_build.JValue.Str(s) => if s == "Null" {
+            landnav_build.JValue.Null
+        } else {
+            landnav_build.JValue.Str(s.clone())
+        },
+        other => other.clone(),
+    }
+}
+
+priv fn point_xy(p: landnav_build.JValue) -> landnav_build.JValue fails { IngestError } {
+    match p {
+        landnav_build.JValue.Obj(_) => {
+            let x = match landnav_build.obj_get(p.clone(), "x") {
+                Option.Some(v) => v,
+                Option.None => {
+                    fail_mat("geometry point missing 'x'")?
+                    landnav_build.JValue.Null
+                },
+            }
+            let y = match landnav_build.obj_get(p.clone(), "y") {
+                Option.Some(v) => v,
+                Option.None => {
+                    fail_mat("geometry point missing 'y'")?
+                    landnav_build.JValue.Null
+                },
+            }
+            let arr = Vec.with_capacity<landnav_build.JValue>(2u64)
+            arr.push(x)
+            arr.push(y)
+            landnav_build.JValue.Arr(arr)
+        },
+        _ => {
+            fail_mat("geometry point must be an object")?
+            landnav_build.JValue.Null
+        },
+    }
+}
+
+priv fn ring_points(points: landnav_build.JValue) -> Vec<landnav_build.JValue> fails { IngestError } {
+    match points {
+        landnav_build.JValue.Arr(pts) => {
+            let out = Vec.with_capacity<landnav_build.JValue>(pts.len())
+            let i: u64 = 0u64
+            while i < pts.len() {
+                out.push(point_xy(pts[i].clone())?)
+                i += 1u64
+            }
+            out
+        },
+        _ => {
+            fail_mat("geometry ring must be an array")?
+            Vec.new<landnav_build.JValue>()
+        },
+    }
+}
+
+/// Convert one embedded project geometry enum to a GeoJSON geometry object.
+pub fn materialize_geometry(g: landnav_build.JValue) -> landnav_build.JValue fails { IngestError } {
+    let rows = match g.clone() {
+        landnav_build.JValue.Obj(rs) => rs,
+        _ => {
+            fail_mat("geometry must be an object")?
+            Vec.new<(str, landnav_build.JValue)>()
+        },
+    }
+    match landnav_build.obj_get(g.clone(), "Point") {
+        Option.Some(p) => {
+            let out = landnav_build.obj_new()
+            landnav_build.obj_put(mut out, "type", landnav_build.jstr("Point"))
+            landnav_build.obj_put(mut out, "coordinates", point_xy(p)?)
+            landnav_build.JValue.Obj(out)
+        },
+        Option.None => {
+            if rows.len() == 0u64 {
+                fail_mat("geometry object is empty")?
+                return landnav_build.JValue.Null
+            }
+            let key: str = rows[0u64].0.clone()
+            let body = rows[0u64].1.clone()
+            if key == "MultiPoint" {
+                if !(body is landnav_build.JValue.Arr(_)) {
+                    fail_mat("MultiPoint geometry must be an array of points")?
+                }
+                let pts = ring_points(body)?
+                let out = landnav_build.obj_new()
+                landnav_build.obj_put(mut out, "type", landnav_build.jstr("MultiPoint"))
+                landnav_build.obj_put(mut out, "coordinates", landnav_build.JValue.Arr(pts))
+                landnav_build.JValue.Obj(out)
+            } else if key == "Line" {
+                let lines = match body {
+                    landnav_build.JValue.Arr(items) => items,
+                    _ => {
+                        fail_mat("Line geometry must be an array")?
+                        Vec.new<landnav_build.JValue>()
+                    },
+                }
+                let rings = Vec.with_capacity<landnav_build.JValue>(lines.len())
+                let i: u64 = 0u64
+                while i < lines.len() {
+                    rings.push(landnav_build.JValue.Arr(ring_points(lines[i].clone())?))
+                    i += 1u64
+                }
+                let out = landnav_build.obj_new()
+                landnav_build.obj_put(mut out, "type", landnav_build.jstr("MultiLineString"))
+                landnav_build.obj_put(mut out, "coordinates", landnav_build.JValue.Arr(rings))
+                landnav_build.JValue.Obj(out)
+            } else {
+                let polys_raw = match body {
+                    landnav_build.JValue.Arr(items) => items,
+                    _ => {
+                        fail_mat("polygon geometry must be an array")?
+                        Vec.new<landnav_build.JValue>()
+                    },
+                }
+                let polys = Vec.with_capacity<landnav_build.JValue>(polys_raw.len())
+                let pi: u64 = 0u64
+                while pi < polys_raw.len() {
+                    let rings_raw = match polys_raw[pi].clone() {
+                        landnav_build.JValue.Arr(items) => items,
+                        _ => {
+                            fail_mat("polygon must be an array of rings")?
+                            Vec.new<landnav_build.JValue>()
+                        },
+                    }
+                    let rings = Vec.with_capacity<landnav_build.JValue>(rings_raw.len())
+                    let ri: u64 = 0u64
+                    while ri < rings_raw.len() {
+                        rings.push(landnav_build.JValue.Arr(ring_points(rings_raw[ri].clone())?))
+                        ri += 1u64
+                    }
+                    polys.push(landnav_build.JValue.Arr(rings))
+                    pi += 1u64
+                }
+                let out = landnav_build.obj_new()
+                if polys.len() == 1u64 {
+                    landnav_build.obj_put(mut out, "type", landnav_build.jstr("Polygon"))
+                    landnav_build.obj_put(mut out, "coordinates", polys[0u64].clone())
+                } else {
+                    landnav_build.obj_put(mut out, "type", landnav_build.jstr("MultiPolygon"))
+                    landnav_build.obj_put(mut out, "coordinates", landnav_build.JValue.Arr(polys))
+                }
+                landnav_build.JValue.Obj(out)
+            }
+        },
+    }
+}
+
+/// Convert one project layer's dataset to the official GeoJSON FeatureCollection value.
+pub fn materialize_layer(name: str, dataset: landnav_build.JValue) -> landnav_build.JValue fails { IngestError } {
+    let fields: Vec<str> = Vec.new<str>()
+    match landnav_build.obj_get(dataset.clone(), "fields") {
+        Option.Some(v) => match v {
+            landnav_build.JValue.Arr(arr) => {
+                let fi: u64 = 0u64
+                while fi < arr.len() {
+                    let fname: str = match landnav_build.obj_get(arr[fi].clone(), "name") {
+                        Option.Some(nv) => match landnav_build.as_str_opt(nv) {
+                            Option.Some(s) => s,
+                            Option.None => {
+                                let msg: str = "dataset field missing 'name' in layer "
+                                msg.push(name.clone())
+                                fail_mat(msg)?
+                                ""
+                            },
+                        },
+                        Option.None => {
+                            let msg: str = "dataset field missing 'name' in layer "
+                            msg.push(name.clone())
+                            fail_mat(msg)?
+                            ""
+                        },
+                    }
+                    fields.push(fname)
+                    fi += 1u64
+                }
+            },
+            _ => {},
+        },
+        Option.None => {},
+    }
+    let source_features: Vec<landnav_build.JValue> = match landnav_build.obj_get(dataset.clone(), "features") {
+        Option.Some(v) => match v {
+            landnav_build.JValue.Arr(items) => items,
+            _ => Vec.new<landnav_build.JValue>(),
+        },
+        Option.None => Vec.new<landnav_build.JValue>(),
+    }
+    let feats: Vec<landnav_build.JValue> = Vec.with_capacity<landnav_build.JValue>(source_features.len())
+    let fi: u64 = 0u64
+    while fi < source_features.len() {
+        let f = source_features[fi].clone()
+        let attrs: Vec<landnav_build.JValue> = match landnav_build.obj_get(f.clone(), "attrs") {
+            Option.Some(v) => match v {
+                landnav_build.JValue.Arr(items) => items,
+                _ => Vec.new<landnav_build.JValue>(),
+            },
+            Option.None => Vec.new<landnav_build.JValue>(),
+        }
+        let props = landnav_build.obj_new()
+        let n: u64 = if fields.len() < attrs.len() { fields.len() } else { attrs.len() }
+        let ai: u64 = 0u64
+        while ai < n {
+            landnav_build.obj_put(mut props, fields[ai].clone(), attr_value(attrs[ai].clone())?)
+            ai += 1u64
+        }
+        let geom_src = match landnav_build.obj_get(f.clone(), "geometry") {
+            Option.Some(v) => v,
+            Option.None => {
+                fail_mat("project feature missing 'geometry'")?
+                landnav_build.JValue.Null
+            },
+        }
+        let geom = materialize_geometry(geom_src)?
+        let feature = landnav_build.obj_new()
+        landnav_build.obj_put(mut feature, "type", landnav_build.jstr("Feature"))
+        landnav_build.obj_put(mut feature, "properties", landnav_build.JValue.Obj(props))
+        landnav_build.obj_put(mut feature, "geometry", geom)
+        feats.push(landnav_build.JValue.Obj(feature))
+        fi += 1u64
+    }
+    let payload = landnav_build.obj_new()
+    landnav_build.obj_put(mut payload, "type", landnav_build.jstr("FeatureCollection"))
+    landnav_build.obj_put(mut payload, "name", landnav_build.jstr(name))
+    landnav_build.obj_put(mut payload, "features", landnav_build.JValue.Arr(feats))
+    landnav_build.JValue.Obj(payload)
+}
+
+/// Official compact JSON text for a materialized layer.
+pub fn materialize_layer_json(name: str, dataset: landnav_build.JValue) -> str fails { IngestError } {
+    serde_json_utf8(materialize_layer(name, dataset)?)
+}
+
+// ------------------------------------------------------------------ GPKG writer
+
+const SQL_SPATIAL_REF_SYS: str = "CREATE TABLE gpkg_spatial_ref_sys (srs_name TEXT NOT NULL,srs_id INTEGER NOT NULL PRIMARY KEY,organization TEXT NOT NULL,organization_coordsys_id INTEGER NOT NULL,definition  TEXT NOT NULL,description TEXT)"
+const SQL_CONTENTS: str = "CREATE TABLE gpkg_contents (table_name TEXT NOT NULL PRIMARY KEY,data_type TEXT NOT NULL,identifier TEXT UNIQUE,description TEXT DEFAULT '',last_change DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),min_x DOUBLE, min_y DOUBLE,max_x DOUBLE, max_y DOUBLE,srs_id INTEGER,CONSTRAINT fk_gc_r_srs_id FOREIGN KEY (srs_id) REFERENCES gpkg_spatial_ref_sys(srs_id))"
+const SQL_OGR_CONTENTS: str = "CREATE TABLE gpkg_ogr_contents(table_name TEXT NOT NULL PRIMARY KEY,feature_count INTEGER DEFAULT NULL)"
+const SQL_GEOMETRY_COLUMNS: str = "CREATE TABLE gpkg_geometry_columns (table_name TEXT NOT NULL,column_name TEXT NOT NULL,geometry_type_name TEXT NOT NULL,srs_id INTEGER NOT NULL,z TINYINT NOT NULL,m TINYINT NOT NULL,CONSTRAINT pk_geom_cols PRIMARY KEY (table_name, column_name),CONSTRAINT uk_gc_table_name UNIQUE (table_name),CONSTRAINT fk_gc_tn FOREIGN KEY (table_name) REFERENCES gpkg_contents(table_name),CONSTRAINT fk_gc_srs FOREIGN KEY (srs_id) REFERENCES gpkg_spatial_ref_sys (srs_id))"
+const SQL_TILE_MATRIX_SET: str = "CREATE TABLE gpkg_tile_matrix_set (table_name TEXT NOT NULL PRIMARY KEY,srs_id INTEGER NOT NULL,min_x DOUBLE NOT NULL,min_y DOUBLE NOT NULL,max_x DOUBLE NOT NULL,max_y DOUBLE NOT NULL,CONSTRAINT fk_gtms_table_name FOREIGN KEY (table_name) REFERENCES gpkg_contents(table_name),CONSTRAINT fk_gtms_srs FOREIGN KEY (srs_id) REFERENCES gpkg_spatial_ref_sys (srs_id))"
+const SQL_TILE_MATRIX: str = "CREATE TABLE gpkg_tile_matrix (table_name TEXT NOT NULL,zoom_level INTEGER NOT NULL,matrix_width INTEGER NOT NULL,matrix_height INTEGER NOT NULL,tile_width INTEGER NOT NULL,tile_height INTEGER NOT NULL,pixel_x_size DOUBLE NOT NULL,pixel_y_size DOUBLE NOT NULL,CONSTRAINT pk_ttm PRIMARY KEY (table_name, zoom_level),CONSTRAINT fk_tmm_table_name FOREIGN KEY (table_name) REFERENCES gpkg_contents(table_name))"
+const SQL_EXTENSIONS: str = "CREATE TABLE gpkg_extensions (table_name TEXT,column_name TEXT,extension_name TEXT NOT NULL,definition TEXT NOT NULL,scope TEXT NOT NULL,CONSTRAINT ge_tce UNIQUE (table_name, column_name, extension_name))"
+const SQL_SEQUENCE: str = "CREATE TABLE sqlite_sequence(name,seq)"
+
+const WGS84_WKT: str = "GEOGCS[\"WGS 84\",DATUM[\"WGS_1984\",SPHEROID[\"WGS 84\",6378137,298.257223563,AUTHORITY[\"EPSG\",\"7030\"]],AUTHORITY[\"EPSG\",\"6326\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AXIS[\"Latitude\",NORTH],AXIS[\"Longitude\",EAST],AUTHORITY[\"EPSG\",\"4326\"]]"
+const WGS84_DESC: str = "longitude/latitude coordinates in decimal degrees on the WGS 84 spheroid"
+
+priv fn sv_int(v: i64) -> landnav_vector.SqlValue { landnav_vector.SqlValue.Int(v) }
+priv fn sv_text(s: str) -> landnav_vector.SqlValue { landnav_vector.SqlValue.Text(s.clone()) }
+priv fn sv_blob(b: Vec<u8>) -> landnav_vector.SqlValue { landnav_vector.SqlValue.Blob(b.clone()) }
+priv fn sv_float(v: f64) -> landnav_vector.SqlValue { landnav_vector.SqlValue.Float(v) }
+
+priv fn push_u32_le(mut out: Vec<u8>, v: u32) {
+    out.push((v & 255u32).to_u8())
+    out.push(((v >> 8u32) & 255u32).to_u8())
+    out.push(((v >> 16u32) & 255u32).to_u8())
+    out.push(((v >> 24u32) & 255u32).to_u8())
+}
+priv fn push_f64_le(mut out: Vec<u8>, v: f64) {
+    out.push_u64_le(std.f64.to_bits(v))
+}
+
+struct GeomCoord {
+    x: f64
+    y: f64
+}
+
+priv fn num_f64(v: landnav_build.JValue) -> f64 {
+    match landnav_build.as_f64_opt(v) {
+        Option.Some(f) => f,
+        Option.None => 0.0,
+    }
+}
+
+priv fn coord_of(v: landnav_build.JValue) -> GeomCoord fails { IngestError } {
+    match v {
+        landnav_build.JValue.Arr(items) => {
+            if items.len() < 2u64 {
+                fail_mat("GeoJSON coordinate must have two numbers")?
+                return GeomCoord { x: 0.0, y: 0.0 }
+            }
+            GeomCoord { x: num_f64(items[0u64].clone()), y: num_f64(items[1u64].clone()) }
+        },
+        _ => {
+            fail_mat("GeoJSON coordinate must be an array")?
+            GeomCoord { x: 0.0, y: 0.0 }
+        },
+    }
+}
+
+
+@derive(Copy)
+struct Bounds {
+    has: bool
+    minx: f64
+    miny: f64
+    maxx: f64
+    maxy: f64
+}
+
+priv fn bounds_new() -> Bounds {
+    Bounds { has: false, minx: 0.0, miny: 0.0, maxx: 0.0, maxy: 0.0 }
+}
+
+priv fn bounds_add(mut b: Bounds, x: f64, y: f64) {
+    if !b.has {
+        b.has = true
+        b.minx = x
+        b.maxx = x
+        b.miny = y
+        b.maxy = y
+    } else {
+        if x < b.minx { b.minx = x }
+        if x > b.maxx { b.maxx = x }
+        if y < b.miny { b.miny = y }
+        if y > b.maxy { b.maxy = y }
+    }
+}
+
+priv fn bounds_merge(mut b: Bounds, o: Bounds) {
+    if o.has {
+        if !b.has {
+            b.has = true
+            b.minx = o.minx
+            b.miny = o.miny
+            b.maxx = o.maxx
+            b.maxy = o.maxy
+        } else {
+            if o.minx < b.minx { b.minx = o.minx }
+            if o.maxx > b.maxx { b.maxx = o.maxx }
+            if o.miny < b.miny { b.miny = o.miny }
+            if o.maxy > b.maxy { b.maxy = o.maxy }
+        }
+    }
+}
+
+priv fn json_point(v: landnav_build.JValue) -> GeomCoord fails { IngestError } {
+    coord_of(v)?
+}
+
+priv fn json_points(v: landnav_build.JValue) -> Vec<GeomCoord> fails { IngestError } {
+    match v {
+        landnav_build.JValue.Arr(items) => {
+            let out = Vec.with_capacity<GeomCoord>(items.len())
+            let i: u64 = 0u64
+            while i < items.len() {
+                out.push(coord_of(items[i].clone())?)
+                i += 1u64
+            }
+            out
+        },
+        _ => {
+            fail_mat("GeoJSON points must be an array")?
+            Vec.new<GeomCoord>()
+        },
+    }
+}
+
+priv fn json_rings(v: landnav_build.JValue) -> Vec<Vec<GeomCoord>> fails { IngestError } {
+    match v {
+        landnav_build.JValue.Arr(items) => {
+            let out = Vec.with_capacity<Vec<GeomCoord>>(items.len())
+            let i: u64 = 0u64
+            while i < items.len() {
+                out.push(json_points(items[i].clone())?)
+                i += 1u64
+            }
+            out
+        },
+        _ => {
+            fail_mat("GeoJSON rings must be an array")?
+            Vec.new<Vec<GeomCoord>>()
+        },
+    }
+}
+
+priv fn json_lines(v: landnav_build.JValue) -> Vec<Vec<GeomCoord>> fails { IngestError } {
+    match v {
+        landnav_build.JValue.Arr(items) => {
+            let out = Vec.with_capacity<Vec<GeomCoord>>(items.len())
+            let i: u64 = 0u64
+            while i < items.len() {
+                out.push(json_points(items[i].clone())?)
+                i += 1u64
+            }
+            out
+        },
+        _ => {
+            fail_mat("GeoJSON lines must be an array")?
+            Vec.new<Vec<GeomCoord>>()
+        },
+    }
+}
+
+priv fn push_point_wkb(mut out: Vec<u8>, p: GeomCoord) {
+    out.push_byte(1u8)
+    push_u32_le(mut out, 1u32)
+    push_f64_le(mut out, p.x)
+    push_f64_le(mut out, p.y)
+}
+
+priv fn push_line_body(mut out: Vec<u8>, pts: Vec<GeomCoord>) {
+    push_u32_le(mut out, pts.len().to_u32())
+    let i: u64 = 0u64
+    while i < pts.len() {
+        push_f64_le(mut out, pts[i].x)
+        push_f64_le(mut out, pts[i].y)
+        i += 1u64
+    }
+}
+
+priv fn push_polygon_wkb(mut out: Vec<u8>, rings: Vec<Vec<GeomCoord>>) {
+    out.push_byte(1u8)
+    push_u32_le(mut out, 3u32)
+    push_u32_le(mut out, rings.len().to_u32())
+    let i: u64 = 0u64
+    while i < rings.len() {
+        push_line_body(mut out, rings[i].clone())
+        i += 1u64
+    }
+}
+
+priv fn gpkg_geom_type_name(kind: str) -> str {
+    if kind == "Point" { "POINT" }
+    else if kind == "MultiPoint" { "MULTIPOINT" }
+    else if kind == "LineString" { "LINESTRING" }
+    else if kind == "MultiLineString" { "MULTILINESTRING" }
+    else if kind == "Polygon" { "POLYGON" }
+    else if kind == "MultiPolygon" { "MULTIPOLYGON" }
+    else { "GEOMETRY" }
+}
+
+priv fn encode_wkb(g: landnav_build.JValue, bounds: Bounds) -> (Vec<u8>, Bounds) fails { IngestError } {
+    let mut_bounds: Bounds = bounds
+    let kind: str = match landnav_build.obj_get(g.clone(), "type") {
+        Option.Some(v) => match landnav_build.as_str_opt(v) {
+            Option.Some(s) => s,
+            Option.None => "",
+        },
+        Option.None => "",
+    }
+    let coords = landnav_build.obj_get(g.clone(), "coordinates").unwrap_or(landnav_build.JValue.Null)
+    let out: Vec<u8> = Vec.new<u8>()
+    if kind == "Point" {
+        let p = json_point(coords)?
+        bounds_add(mut mut_bounds, p.x, p.y)
+        push_point_wkb(mut out, p)
+    } else if kind == "MultiPoint" {
+        let pts = json_points(coords)?
+        out.push_byte(1u8)
+        push_u32_le(mut out, 4u32)
+        push_u32_le(mut out, pts.len().to_u32())
+        let i: u64 = 0u64
+        while i < pts.len() {
+            bounds_add(mut mut_bounds, pts[i].x, pts[i].y)
+            push_point_wkb(mut out, pts[i])
+            i += 1u64
+        }
+    } else if kind == "LineString" {
+        let pts = json_points(coords)?
+        out.push_byte(1u8)
+        push_u32_le(mut out, 2u32)
+        let i: u64 = 0u64
+        while i < pts.len() {
+            bounds_add(mut mut_bounds, pts[i].x, pts[i].y)
+            i += 1u64
+        }
+        push_line_body(mut out, pts)
+    } else if kind == "MultiLineString" {
+        let lines = json_lines(coords)?
+        out.push_byte(1u8)
+        push_u32_le(mut out, 5u32)
+        push_u32_le(mut out, lines.len().to_u32())
+        let li: u64 = 0u64
+        while li < lines.len() {
+            let i: u64 = 0u64
+            while i < lines[li].len() {
+                bounds_add(mut mut_bounds, lines[li][i].x, lines[li][i].y)
+                i += 1u64
+            }
+            out.push_byte(1u8)
+            push_u32_le(mut out, 2u32)
+            push_line_body(mut out, lines[li].clone())
+            li += 1u64
+        }
+    } else if kind == "Polygon" {
+        let rings = json_rings(coords)?
+        let ri: u64 = 0u64
+        while ri < rings.len() {
+            let i: u64 = 0u64
+            while i < rings[ri].len() {
+                bounds_add(mut mut_bounds, rings[ri][i].x, rings[ri][i].y)
+                i += 1u64
+            }
+            ri += 1u64
+        }
+        push_polygon_wkb(mut out, rings)
+    } else if kind == "MultiPolygon" {
+        let polys_raw = match coords {
+            landnav_build.JValue.Arr(items) => items,
+            _ => Vec.new<landnav_build.JValue>(),
+        }
+        out.push_byte(1u8)
+        push_u32_le(mut out, 6u32)
+        push_u32_le(mut out, polys_raw.len().to_u32())
+        let pi: u64 = 0u64
+        while pi < polys_raw.len() {
+            let rings = json_rings(polys_raw[pi].clone())?
+            let ri: u64 = 0u64
+            while ri < rings.len() {
+                let i: u64 = 0u64
+                while i < rings[ri].len() {
+                    bounds_add(mut mut_bounds, rings[ri][i].x, rings[ri][i].y)
+                    i += 1u64
+                }
+                ri += 1u64
+            }
+            push_polygon_wkb(mut out, rings)
+            pi += 1u64
+        }
+    } else {
+        fail_mat("unsupported GeoJSON geometry for GeoPackage")?
+    }
+    (out, mut_bounds)
+}
+
+priv fn field_find(fields: Vec<(str, u8)>, key: str) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < fields.len() {
+        if fields[i].0 == key { return Option.Some(i) }
+        i += 1u64
+    }
+    Option.None
+}
+
+priv fn type_code_for(v: landnav_build.JValue, old: u8) -> u8 {
+    match v {
+        landnav_build.JValue.Bool(_) => 4u8,
+        landnav_build.JValue.Int(i) => if i >= -2147483648i64 && i <= 2147483647i64 { 0u8 } else { 1u8 },
+        landnav_build.JValue.Uint(u) => if u <= 2147483647u64 { 0u8 } else { 1u8 },
+        landnav_build.JValue.Float(_) => 2u8,
+        landnav_build.JValue.Str(_) => 3u8,
+        landnav_build.JValue.Arr(_) | landnav_build.JValue.Obj(_) => 3u8,
+        landnav_build.JValue.Null => old,
+    }
+}
+
+priv fn type_name(code: u8) -> str {
+    if code == 0u8 { "MEDIUMINT" }
+    else if code == 1u8 { "INTEGER" }
+    else if code == 2u8 { "REAL" }
+    else if code == 4u8 { "BOOLEAN" }
+    else { "TEXT" }
+}
+
+priv fn jval_to_sql(v: landnav_build.JValue, code: u8) -> landnav_vector.SqlValue {
+    match v {
+        landnav_build.JValue.Null => landnav_vector.SqlValue.Null,
+        landnav_build.JValue.Bool(b) => landnav_vector.SqlValue.Int(if b { 1i64 } else { 0i64 }),
+        landnav_build.JValue.Int(i) => landnav_vector.SqlValue.Int(i),
+        landnav_build.JValue.Uint(u) => landnav_vector.SqlValue.Int(u.to_i64()),
+        landnav_build.JValue.Float(f) => if code == 2u8 { landnav_vector.SqlValue.Float(f) } else { landnav_vector.SqlValue.Text(serde_json_utf8(landnav_build.JValue.Float(f))) },
+        landnav_build.JValue.Str(s) => landnav_vector.SqlValue.Text(s.clone()),
+        other => landnav_vector.SqlValue.Text(serde_json_utf8(other)),
+    }
+}
+
+priv fn empty_index(name: str) -> landnav_vector.SqlIndex {
+    landnav_vector.SqlIndex { name: name.clone(), records: Vec.new<Vec<landnav_vector.SqlValue>>() }
+}
+
+priv fn build_gpkg_doc(
+    layer_name: str, geom_type: str, fields: Vec<(str, u8)>,
+    geom_blobs: Vec<Vec<u8>>, prop_rows: Vec<Vec<(str, landnav_build.JValue)>>,
+    bounds: Bounds,
+) -> Vec<u8> fails { IngestError } {
+    let n_features: u64 = geom_blobs.len()
+    let tables: Vec<landnav_vector.SqlTable> = Vec.with_capacity<landnav_vector.SqlTable>(9u64)
+    // 1. gpkg_spatial_ref_sys
+    {
+        let rows: Vec<Vec<landnav_vector.SqlValue>> = Vec.with_capacity<Vec<landnav_vector.SqlValue>>(3u64)
+        let rowids: Vec<i64> = Vec.with_capacity<i64>(3u64)
+        let r0: Vec<landnav_vector.SqlValue> = Vec.with_capacity<landnav_vector.SqlValue>(6u64)
+        r0.push(sv_text("Undefined Cartesian SRS"))
+        r0.push(landnav_vector.SqlValue.Null)
+        r0.push(sv_text("NONE"))
+        r0.push(sv_int(-1i64))
+        r0.push(sv_text("undefined"))
+        r0.push(sv_text("undefined Cartesian coordinate reference system"))
+        rows.push(r0)
+        rowids.push(-1i64)
+        let r1: Vec<landnav_vector.SqlValue> = Vec.with_capacity<landnav_vector.SqlValue>(6u64)
+        r1.push(sv_text("Undefined geographic SRS"))
+        r1.push(landnav_vector.SqlValue.Null)
+        r1.push(sv_text("NONE"))
+        r1.push(sv_int(0i64))
+        r1.push(sv_text("undefined"))
+        r1.push(sv_text("undefined geographic coordinate reference system"))
+        rows.push(r1)
+        rowids.push(0i64)
+        let r2: Vec<landnav_vector.SqlValue> = Vec.with_capacity<landnav_vector.SqlValue>(6u64)
+        r2.push(sv_text("WGS 84 geodetic"))
+        r2.push(landnav_vector.SqlValue.Null)
+        r2.push(sv_text("EPSG"))
+        r2.push(sv_int(4326i64))
+        r2.push(sv_text(WGS84_WKT))
+        r2.push(sv_text(WGS84_DESC))
+        rows.push(r2)
+        rowids.push(4326i64)
+        tables.push(landnav_vector.SqlTable {
+            name: "gpkg_spatial_ref_sys", create_sql: SQL_SPATIAL_REF_SYS,
+            rowids: rowids, rows: rows, indexes: Vec.new<landnav_vector.SqlIndex>(),
+        })
+    }
+
+    // 2. gpkg_contents + 2 autoindexes
+    {
+        let c_row: Vec<landnav_vector.SqlValue> = Vec.with_capacity<landnav_vector.SqlValue>(10u64)
+        c_row.push(sv_text(layer_name))
+        c_row.push(sv_text("features"))
+        c_row.push(sv_text(layer_name))
+        c_row.push(sv_text(""))
+        c_row.push(sv_text("2026-01-01T00:00:00.000Z"))
+        if bounds.has {
+            c_row.push(sv_float(bounds.minx))
+            c_row.push(sv_float(bounds.miny))
+            c_row.push(sv_float(bounds.maxx))
+            c_row.push(sv_float(bounds.maxy))
+        } else {
+            c_row.push(landnav_vector.SqlValue.Null)
+            c_row.push(landnav_vector.SqlValue.Null)
+            c_row.push(landnav_vector.SqlValue.Null)
+            c_row.push(landnav_vector.SqlValue.Null)
+        }
+        c_row.push(sv_int(4326i64))
+        let c_rows: Vec<Vec<landnav_vector.SqlValue>> = Vec.with_capacity<Vec<landnav_vector.SqlValue>>(1u64)
+        c_rows.push(c_row)
+        let c_rowids: Vec<i64> = Vec.with_capacity<i64>(1u64)
+        c_rowids.push(1i64)
+        let i1r: Vec<landnav_vector.SqlValue> = [sv_text(layer_name), sv_int(1i64)]
+        let i1recs: Vec<Vec<landnav_vector.SqlValue>> = Vec.with_capacity<Vec<landnav_vector.SqlValue>>(1u64)
+        i1recs.push(i1r)
+        let i2r: Vec<landnav_vector.SqlValue> = [sv_text(layer_name), sv_int(1i64)]
+        let i2recs: Vec<Vec<landnav_vector.SqlValue>> = Vec.with_capacity<Vec<landnav_vector.SqlValue>>(1u64)
+        i2recs.push(i2r)
+        let c_idxs: Vec<landnav_vector.SqlIndex> = Vec.with_capacity<landnav_vector.SqlIndex>(2u64)
+        c_idxs.push(landnav_vector.SqlIndex { name: "sqlite_autoindex_gpkg_contents_1", records: i1recs })
+        c_idxs.push(landnav_vector.SqlIndex { name: "sqlite_autoindex_gpkg_contents_2", records: i2recs })
+        tables.push(landnav_vector.SqlTable {
+            name: "gpkg_contents", create_sql: SQL_CONTENTS, rowids: c_rowids, rows: c_rows, indexes: c_idxs,
+        })
+    }
+
+    // 3. gpkg_ogr_contents + autoindex
+    {
+        let o_row: Vec<landnav_vector.SqlValue> = [sv_text(layer_name), sv_int(n_features.to_i64())]
+        let o_rows: Vec<Vec<landnav_vector.SqlValue>> = Vec.with_capacity<Vec<landnav_vector.SqlValue>>(1u64)
+        o_rows.push(o_row)
+        let o_rowids: Vec<i64> = [1i64]
+        let o_idx_rec: Vec<landnav_vector.SqlValue> = [sv_text(layer_name), sv_int(1i64)]
+        let o_idx_recs: Vec<Vec<landnav_vector.SqlValue>> = Vec.with_capacity<Vec<landnav_vector.SqlValue>>(1u64)
+        o_idx_recs.push(o_idx_rec)
+        let o_idxs: Vec<landnav_vector.SqlIndex> = [landnav_vector.SqlIndex { name: "sqlite_autoindex_gpkg_ogr_contents_1", records: o_idx_recs }]
+        tables.push(landnav_vector.SqlTable {
+            name: "gpkg_ogr_contents", create_sql: SQL_OGR_CONTENTS, rowids: o_rowids, rows: o_rows, indexes: o_idxs,
+        })
+    }
+
+    // 4. gpkg_geometry_columns + 2 autoindexes
+    {
+        let g_row: Vec<landnav_vector.SqlValue> = Vec.with_capacity<landnav_vector.SqlValue>(6u64)
+        g_row.push(sv_text(layer_name))
+        g_row.push(sv_text("geom"))
+        g_row.push(sv_text(geom_type))
+        g_row.push(sv_int(4326i64))
+        g_row.push(sv_int(0i64))
+        g_row.push(sv_int(0i64))
+        let g_rows: Vec<Vec<landnav_vector.SqlValue>> = Vec.with_capacity<Vec<landnav_vector.SqlValue>>(1u64)
+        g_rows.push(g_row)
+        let g_rowids: Vec<i64> = [1i64]
+        let g1r: Vec<landnav_vector.SqlValue> = [sv_text(layer_name), sv_text("geom"), sv_int(1i64)]
+        let g1recs: Vec<Vec<landnav_vector.SqlValue>> = Vec.with_capacity<Vec<landnav_vector.SqlValue>>(1u64)
+        g1recs.push(g1r)
+        let g2r: Vec<landnav_vector.SqlValue> = [sv_text(layer_name), sv_int(1i64)]
+        let g2recs: Vec<Vec<landnav_vector.SqlValue>> = Vec.with_capacity<Vec<landnav_vector.SqlValue>>(1u64)
+        g2recs.push(g2r)
+        let g_idxs: Vec<landnav_vector.SqlIndex> = Vec.with_capacity<landnav_vector.SqlIndex>(2u64)
+        g_idxs.push(landnav_vector.SqlIndex { name: "sqlite_autoindex_gpkg_geometry_columns_1", records: g1recs })
+        g_idxs.push(landnav_vector.SqlIndex { name: "sqlite_autoindex_gpkg_geometry_columns_2", records: g2recs })
+        tables.push(landnav_vector.SqlTable {
+            name: "gpkg_geometry_columns", create_sql: SQL_GEOMETRY_COLUMNS, rowids: g_rowids, rows: g_rows, indexes: g_idxs,
+        })
+    }
+
+    // 5/6. tile matrix tables (empty)
+    {
+        let tms_idxs: Vec<landnav_vector.SqlIndex> = [empty_index("sqlite_autoindex_gpkg_tile_matrix_set_1")]
+        tables.push(landnav_vector.SqlTable {
+            name: "gpkg_tile_matrix_set", create_sql: SQL_TILE_MATRIX_SET,
+            rowids: Vec.new<i64>(), rows: Vec.new<Vec<landnav_vector.SqlValue>>(), indexes: tms_idxs,
+        })
+        let tm_idxs: Vec<landnav_vector.SqlIndex> = [empty_index("sqlite_autoindex_gpkg_tile_matrix_1")]
+        tables.push(landnav_vector.SqlTable {
+            name: "gpkg_tile_matrix", create_sql: SQL_TILE_MATRIX,
+            rowids: Vec.new<i64>(), rows: Vec.new<Vec<landnav_vector.SqlValue>>(), indexes: tm_idxs,
+        })
+    }
+
+    // 7. feature table
+    {
+        let create_sql: str = "CREATE TABLE \""
+        create_sql.push(layer_name.clone())
+        create_sql.push("\" ( \"fid\" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, \"geom\" ")
+        create_sql.push(geom_type.clone())
+        let fi: u64 = 0u64
+        while fi < fields.len() {
+            create_sql.push(", \"")
+            create_sql.push(fields[fi].0.clone())
+            create_sql.push("\" ")
+            create_sql.push(type_name(fields[fi].1))
+            fi += 1u64
+        }
+        create_sql.push(")")
+        let f_rows: Vec<Vec<landnav_vector.SqlValue>> = Vec.with_capacity<Vec<landnav_vector.SqlValue>>(n_features)
+        let f_rowids: Vec<i64> = Vec.with_capacity<i64>(n_features)
+        let ri: u64 = 0u64
+        while ri < n_features {
+            let row: Vec<landnav_vector.SqlValue> = Vec.with_capacity<landnav_vector.SqlValue>(2u64 + fields.len())
+            row.push(landnav_vector.SqlValue.Null)
+            row.push(sv_blob(geom_blobs[ri].clone()))
+            let fi2: u64 = 0u64
+            while fi2 < fields.len() {
+                let pname: str = fields[fi2].0.clone()
+                let mut_val = landnav_build.JValue.Null
+                let props = prop_rows[ri].clone()
+                let pj: u64 = 0u64
+                while pj < props.len() {
+                    if props[pj].0 == pname {
+                        mut_val = props[pj].1.clone()
+                        break
+                    }
+                    pj += 1u64
+                }
+                row.push(jval_to_sql(mut_val, fields[fi2].1))
+                fi2 += 1u64
+            }
+            f_rows.push(row)
+            f_rowids.push(ri.to_i64() + 1i64)
+            ri += 1u64
+        }
+        tables.push(landnav_vector.SqlTable {
+            name: layer_name.clone(), create_sql: create_sql, rowids: f_rowids, rows: f_rows,
+            indexes: Vec.new<landnav_vector.SqlIndex>(),
+        })
+    }
+
+    // 8. sqlite_sequence
+    {
+        let seq_rows: Vec<Vec<landnav_vector.SqlValue>> = Vec.new<Vec<landnav_vector.SqlValue>>()
+        let seq_rowids: Vec<i64> = Vec.new<i64>()
+        if n_features > 0u64 {
+            let r: Vec<landnav_vector.SqlValue> = [sv_text(layer_name), sv_int(n_features.to_i64())]
+            seq_rows.push(r)
+            seq_rowids.push(1i64)
+        }
+        tables.push(landnav_vector.SqlTable {
+            name: "sqlite_sequence", create_sql: SQL_SEQUENCE, rowids: seq_rowids, rows: seq_rows,
+            indexes: Vec.new<landnav_vector.SqlIndex>(),
+        })
+    }
+
+    // 9. gpkg_extensions
+    {
+        let ext_idxs: Vec<landnav_vector.SqlIndex> = [empty_index("sqlite_autoindex_gpkg_extensions_1")]
+        tables.push(landnav_vector.SqlTable {
+            name: "gpkg_extensions", create_sql: SQL_EXTENSIONS,
+            rowids: Vec.new<i64>(), rows: Vec.new<Vec<landnav_vector.SqlValue>>(), indexes: ext_idxs,
+        })
+    }
+
+    let out: Vec<u8> = try {
+        landnav_vector.write_sqlite(mut tables, 10400u32, 1196444487u32)?
+    } catch {
+        _ => {
+            fail_mat("failed to write GeoPackage")?
+            Vec.new<u8>()
+        },
+    }
+    out
+}
+
+/// Build a GeoPackage byte container from a materialized layer FeatureCollection.
+pub fn gpkg_from_feature_collection(layer_name: str, payload: landnav_build.JValue) -> Vec<u8> fails { IngestError } {
+    let features: Vec<landnav_build.JValue> = match landnav_build.obj_get(payload, "features") {
+        Option.Some(v) => match v {
+            landnav_build.JValue.Arr(items) => items,
+            _ => Vec.new<landnav_build.JValue>(),
+        },
+        Option.None => Vec.new<landnav_build.JValue>(),
+    }
+    let fields: Vec<(str, u8)> = Vec.new<(str, u8)>()
+    let prop_rows: Vec<Vec<(str, landnav_build.JValue)>> = Vec.with_capacity<Vec<(str, landnav_build.JValue)>>(features.len())
+    let geoms: Vec<landnav_build.JValue> = Vec.with_capacity<landnav_build.JValue>(features.len())
+    let geom_types: Vec<str> = Vec.with_capacity<str>(features.len())
+    let fi: u64 = 0u64
+    while fi < features.len() {
+        let f = features[fi].clone()
+        let props: Vec<(str, landnav_build.JValue)> = match landnav_build.obj_get(f.clone(), "properties") {
+            Option.Some(v) => match v {
+                landnav_build.JValue.Obj(rows) => rows,
+                _ => Vec.new<(str, landnav_build.JValue)>(),
+            },
+            Option.None => Vec.new<(str, landnav_build.JValue)>(),
+        }
+        let pi: u64 = 0u64
+        while pi < props.len() {
+            let key: str = props[pi].0.clone()
+            let val = props[pi].1.clone()
+            let existing: Option<u64> = field_find(fields.clone(), key.clone())
+            match existing {
+                Option.Some(idx) => {
+                    let old: u8 = fields[idx].1
+                    let newc: u8 = type_code_for(val, old)
+                    if old == 3u8 && newc != 0u8 && newc != 3u8 { fields[idx].1 = newc }
+                    else if old == 0u8 && newc == 2u8 { fields[idx].1 = 2u8 }
+                    else if old == 0u8 && newc == 1u8 { fields[idx].1 = 1u8 }
+                },
+                Option.None => {
+                    fields.push((key, type_code_for(val, 3u8)))
+                },
+            }
+            pi += 1u64
+        }
+        prop_rows.push(props)
+        let geom = landnav_build.obj_get(f.clone(), "geometry").unwrap_or(landnav_build.JValue.Null)
+        let gt: str = match landnav_build.obj_get(geom.clone(), "type") {
+            Option.Some(v) => match landnav_build.as_str_opt(v) {
+                Option.Some(s) => gpkg_geom_type_name(s),
+                Option.None => "GEOMETRY",
+            },
+            Option.None => "GEOMETRY",
+        }
+        geom_types.push(gt)
+        geoms.push(geom)
+        fi += 1u64
+    }
+    let geom_type: str = if geom_types.len() == 0u64 {
+        "GEOMETRY"
+    } else {
+        let first: str = geom_types[0u64].clone()
+        let same = true
+        let gi: u64 = 1u64
+        while gi < geom_types.len() {
+            if geom_types[gi] != first { same = false; break }
+            gi += 1u64
+        }
+        if same { first } else { "GEOMETRY" }
+    }
+    let mut_bounds = bounds_new()
+    let geom_blobs: Vec<Vec<u8>> = Vec.with_capacity<Vec<u8>>(geoms.len())
+    let gi: u64 = 0u64
+    while gi < geoms.len() {
+        let feat_bounds: Bounds = bounds_new()
+        let pair = encode_wkb(geoms[gi].clone(), feat_bounds)?
+        let wkb = pair.0.clone()
+        let fb: Bounds = pair.1
+        bounds_merge(mut mut_bounds, fb)
+        let blob: Vec<u8> = Vec.with_capacity<u8>(40u64 + wkb.len())
+        blob.push_byte(0x47u8)
+        blob.push_byte(0x50u8)
+        blob.push_byte(0x00u8)
+        blob.push_byte(0x03u8)
+        push_u32_le(mut blob, 4326u32)
+        if fb.has {
+            push_f64_le(mut blob, fb.minx)
+            push_f64_le(mut blob, fb.maxx)
+            push_f64_le(mut blob, fb.miny)
+            push_f64_le(mut blob, fb.maxy)
+        } else {
+            push_f64_le(mut blob, 0.0)
+            push_f64_le(mut blob, 0.0)
+            push_f64_le(mut blob, 0.0)
+            push_f64_le(mut blob, 0.0)
+        }
+        blob.push_bytes(wkb.view_of())
+        geom_blobs.push(blob)
+        gi += 1u64
+    }
+    build_gpkg_doc(layer_name, geom_type, fields, geom_blobs, prop_rows, mut_bounds)?
+}

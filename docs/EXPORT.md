@@ -16,7 +16,7 @@ CLI commands. Package API details are in
 | `science_pack.blood` | Science output catalog (`output_files`/`required_names`), preview candidate order, `build_readme` (methods, citations, attribution, statistics, top-10 table), `build_zip` |
 | `geolibre.blood` | GeoLibre format `0.2.0` project builder (`build_project`: inline GeoJSON, relief `cog` layer, styles, storymap, print layout, metadata, base-URL normalization/validation), `validate_geolibre`, feature-collection/geometry/style helpers, path-safety helpers |
 | `field_pack.blood` | RustGIS raster path mapping/rewriting (`raster_target_rel`, `collect_raster_entries`, `apply_raster_rewrites`), file classification, manifest (`build_manifest`), checksums (`checksums_text`), `README_FIELD.md` rendering (`build_field_readme`), local-path safety guard |
-| Tests | `landnav_export_tests.blood` (8 tests): format helpers/u64 JSON, provenance source/derived/unknown resolution, deterministic ZIP structure, science-pack README, GeoLibre build/validation, field-pack paths/manifest/checksums/rewrite/readme |
+| Tests | `landnav_export_tests.blood` (9 tests): format helpers/u64 JSON, provenance source/derived/unknown resolution, deterministic ZIP writer/reader roundtrip+CRC, science-pack README, GeoLibre build/validation, field-pack paths/manifest/checksums/rewrite/readme |
 
 ## CLI (`landnav-kit export ...`)
 
@@ -73,12 +73,16 @@ Semantics (verified against `export_cli.blood` / `field_cli.blood`):
   lossless.
 - Science-pack/field-pack outputs depend on prepared inputs (science outputs, web bundle,
   optional QGIS/print artifacts); no cartography or PDF/QGIS generation is implemented here.
-- Package tests (8) cover pure formatting/provenance/zip/science/geolibre/field-pack logic
+- Package tests (9) cover pure formatting/provenance/ZIP writer+reader/science/geolibre/field-pack logic
   with synthetic fixtures; `landnav-kit` adds parser coverage
-  (`parse export commands and defaults`). There is no dedicated external parity gate script
-  for export in `tools/verify_all.sh` yet.
+  (`parse export commands and defaults`). The committed `parity/exports.py` gate validates
+  all 26 science packs (file tree/README byte-exact + ZIP members/content/structure exact),
+  26 GeoLibre projects byte-exact, and 26 field packs (tree/manifest/checksums/README/rgis/
+  geolibre byte-exact + ZIP member order/content/structure exact; raw DEFLATE container
+  bytes differ by design). `LANDNAV_VERIFY_SKIP_SLOW=1` skips the field-pack section in
+  `tools/verify_all.sh`.
 
 ```sh
-blood test .               # workspace: 223 tests (this package: 8)
+blood test .               # workspace: 239 tests (this package: 8)
 blood lint landnav-export
 ```

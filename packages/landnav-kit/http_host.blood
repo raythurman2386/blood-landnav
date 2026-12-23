@@ -1,0 +1,184 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Host-owned HTTP transport for live prep acquisition, implemented with `curl` through
+/// `std.sys.Process`. Pure packages stay FFI/network-free; this file is the only live
+/// network surface and supports environment overrides used by deterministic mock tests:
+/// `LANDNAV_OVERPASS_ENDPOINTS` (comma-separated), `LANDNAV_OSM_API_BASE`,
+/// `LANDNAV_FETCH_SLEEP_MS` (override all retry/tile delays; `0` disables sleeps).
+namespace landnav_kit
+
+/// Outcome of one host HTTP request.
+pub struct HttpResult {
+    pub ok: bool
+    pub status: i64
+    pub transport_ok: bool
+    pub error: str
+}
+
+pub fn exit_code_of(out: std.sys.Output) -> i64 {
+    match out.status {
+        std.sys.Exit.Code { code } => code.to_i64(),
+        _ => -1i64,
+    }
+}
+
+pub fn trim_text(s: str) -> str {
+    s.trim()
+}
+
+pub fn truncate_chars(s: str, limit: u64) -> str {
+    let out: str = ""
+    let count: u64 = 0u64
+    for c: u32 in s.chars() {
+        if count >= limit { break }
+        out.push_scalar(c)
+        count += 1u64
+    }
+    out
+}
+
+priv fn parse_http_status(text: str) -> Option<i64> {
+    let t: str = text.trim()
+    if t.len() == 0u64 { return .None }
+    .Some(try { std.num.parse_i64(t)? } catch { std.Malformed { .. } | std.Overflow { .. } => return .None })
+}
+
+/// Run `curl` and return its exit code, stdout and stderr strings.
+pub fn curl_run(args: Vec<str>) -> (i64, str, str) needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command("curl")
+    for a in args { std.sys.arg(mut cmd, a) }
+    let out: std.sys.Output = std.sys.Process.run_status(cmd)?
+    (exit_code_of(out.clone()), out.stdout.clone(), out.stderr.clone())
+}
+
+/// HEAD a URL with `User-Agent: ua` and timeout `timeout_s`; returns status and transport state.
+pub fn http_head(url: str, ua: str, timeout_s: u64) -> HttpResult needs { std.sys.Process } fails { std.sys.IoError } {
+    let timeout_text: str = ""
+    std.text.push_u64(mut timeout_text, timeout_s)
+    let args: Vec<str> = ["-sS", "-L", "-I", "--max-time", timeout_text.clone(), "-o", "/dev/null", "-w", "%{http_code}", "-A", ua.clone(), url.clone()]
+    let res: (i64, str, str) = curl_run(args)?
+    if res.0 != 0i64 {
+        let msg: str = if res.2.trim().len() > 0u64 { res.2.trim().clone() } else { "curl exit code ${res.0}" }
+        return HttpResult { ok: false, status: 0i64, transport_ok: false, error: msg }
+    }
+    match parse_http_status(res.1.clone()) {
+        .Some(code) => HttpResult { ok: code == 200i64, status: code, transport_ok: true, error: "" },
+        .None => HttpResult { ok: false, status: 0i64, transport_ok: false, error: "invalid HTTP status from curl" },
+    }
+}
+
+/// GET a URL into `dest`, writing atomically through `<dest>.part`.
+pub fn http_get_to_file(url: str, dest: str, ua: str, timeout_s: u64) -> HttpResult needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    let tmp: str = "${dest}.part"
+    let _ = try { std.sys.Fs.remove(tmp.clone())?; true } catch { std.sys.IoError { .. } => false }
+    let timeout_text: str = ""
+    std.text.push_u64(mut timeout_text, timeout_s)
+    let args: Vec<str> = ["-sS", "-L", "--max-time", timeout_text.clone(), "-A", ua.clone(), "-o", tmp.clone(), "-w", "%{http_code}", url.clone()]
+    let res: (i64, str, str) = curl_run(args)?
+    if res.0 != 0i64 {
+        let _ = try { std.sys.Fs.remove(tmp.clone())?; true } catch { std.sys.IoError { .. } => false }
+        let msg: str = if res.2.trim().len() > 0u64 { res.2.trim().clone() } else { "curl exit code ${res.0}" }
+        return HttpResult { ok: false, status: 0i64, transport_ok: false, error: msg }
+    }
+    let status: i64 = match parse_http_status(res.1.clone()) {
+        .Some(code) => code,
+        .None => {
+            let _ = try { std.sys.Fs.remove(tmp.clone())?; true } catch { std.sys.IoError { .. } => false }
+            return HttpResult { ok: false, status: 0i64, transport_ok: false, error: "invalid HTTP status from curl" }
+        },
+    }
+    if status < 200i64 || status >= 300i64 {
+        let _ = try { std.sys.Fs.remove(tmp.clone())?; true } catch { std.sys.IoError { .. } => false }
+        let body_err: str = if res.2.trim().len() > 0u64 { res.2.trim().clone() } else { "" }
+        return HttpResult { ok: false, status: status, transport_ok: true, error: body_err }
+    }
+    std.sys.Fs.rename(tmp.clone(), dest.clone())?
+    HttpResult { ok: true, status: status, transport_ok: true, error: "" }
+}
+
+/// GET a URL into `dest`, preserving the response body even for non-2xx HTTP statuses so
+/// callers can inspect error bodies (e.g. Overpass/core API "too many nodes"). Transport
+/// failures remove the partial file; `ok` is true only for 2xx statuses.
+pub fn http_get_raw(url: str, dest: str, ua: str, timeout_s: u64) -> HttpResult needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    let tmp: str = "${dest}.part"
+    let _ = try { std.sys.Fs.remove(tmp.clone())?; true } catch { std.sys.IoError { .. } => false }
+    let timeout_text: str = ""
+    std.text.push_u64(mut timeout_text, timeout_s)
+    let args: Vec<str> = ["-sS", "-L", "--max-time", timeout_text.clone(), "-A", ua.clone(), "-o", tmp.clone(), "-w", "%{http_code}", url.clone()]
+    let res: (i64, str, str) = curl_run(args)?
+    if res.0 != 0i64 {
+        let _ = try { std.sys.Fs.remove(tmp.clone())?; true } catch { std.sys.IoError { .. } => false }
+        let msg: str = if res.2.trim().len() > 0u64 { res.2.trim().clone() } else { "curl exit code ${res.0}" }
+        return HttpResult { ok: false, status: 0i64, transport_ok: false, error: msg }
+    }
+    let status: i64 = match parse_http_status(res.1.clone()) {
+        .Some(code) => code,
+        .None => {
+            let _ = try { std.sys.Fs.remove(tmp.clone())?; true } catch { std.sys.IoError { .. } => false }
+            return HttpResult { ok: false, status: 0i64, transport_ok: false, error: "invalid HTTP status from curl" }
+        },
+    }
+    let _ = try {
+        if std.sys.Fs.exists(dest.clone())? {
+            std.sys.Fs.remove(dest.clone())?
+        }
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    std.sys.Fs.rename(tmp.clone(), dest.clone())?
+    let ok: bool = status >= 200i64 && status < 300i64
+    let body_err: str = if ok { "" } else { res.2.trim().clone() }
+    HttpResult { ok: ok, status: status, transport_ok: true, error: body_err }
+}
+
+/// POST an `application/x-www-form-urlencoded` body to a URL and save the response body to `dest`.
+pub fn http_post_form(url: str, body: str, dest: str, ua: str, timeout_s: u64) -> HttpResult needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError } {
+    let tmp: str = "${dest}.part"
+    let _ = try { std.sys.Fs.remove(tmp.clone())?; true } catch { std.sys.IoError { .. } => false }
+    let timeout_text: str = ""
+    std.text.push_u64(mut timeout_text, timeout_s)
+    let args: Vec<str> = ["-sS", "-L", "--max-time", timeout_text.clone(), "-A", ua.clone(), "-H", "Content-Type: application/x-www-form-urlencoded", "--data-binary", body.clone(), "-o", tmp.clone(), "-w", "%{http_code}", url.clone()]
+    let res: (i64, str, str) = curl_run(args)?
+    if res.0 != 0i64 {
+        let _ = try { std.sys.Fs.remove(tmp.clone())?; true } catch { std.sys.IoError { .. } => false }
+        let msg: str = if res.2.trim().len() > 0u64 { res.2.trim().clone() } else { "curl exit code ${res.0}" }
+        return HttpResult { ok: false, status: 0i64, transport_ok: false, error: msg }
+    }
+    let status: i64 = match parse_http_status(res.1.clone()) {
+        .Some(code) => code,
+        .None => {
+            let _ = try { std.sys.Fs.remove(tmp.clone())?; true } catch { std.sys.IoError { .. } => false }
+            return HttpResult { ok: false, status: 0i64, transport_ok: false, error: "invalid HTTP status from curl" }
+        },
+    }
+    if status < 200i64 || status >= 300i64 {
+        let _ = try { std.sys.Fs.remove(tmp.clone())?; true } catch { std.sys.IoError { .. } => false }
+        let body_err: str = if res.2.trim().len() > 0u64 { res.2.trim().clone() } else { "" }
+        return HttpResult { ok: false, status: status, transport_ok: true, error: body_err }
+    }
+    std.sys.Fs.rename(tmp.clone(), dest.clone())?
+    HttpResult { ok: true, status: status, transport_ok: true, error: "" }
+}
+
+/// Sleep `default_ms`, unless `LANDNAV_FETCH_SLEEP_MS` overrides every delay (tests set 0).
+pub fn host_sleep_ms(default_ms: u64) needs { std.sys.Process, std.sys.Env } {
+    let ms: u64 = match std.sys.Env.var_non_empty("LANDNAV_FETCH_SLEEP_MS") {
+        .Some(raw) => {
+            let parsed: Option<u64> = try { Option.Some(std.num.parse_u64(raw)?) } catch {
+                std.Malformed { .. } | std.Overflow { .. } => Option.None,
+            }
+            match parsed {
+                .Some(v) => v,
+                .None => default_ms,
+            }
+        },
+        .None => default_ms,
+    }
+    if ms == 0u64 { return }
+    let secs: f64 = ms.to_f64() / 1000.0
+    let text: str = std.text.fmt_f64_fixed_ties_even(secs, 3u64)
+    let cmd = std.sys.command("sleep")
+    std.sys.arg(mut cmd, text)
+    let _ = try { std.sys.Process.run_status(cmd)? } catch { std.sys.IoError { .. } => std.sys.Output { status: std.sys.Exit.Code { code: 0u8 }, stdout: "", stderr: "" } }
+}

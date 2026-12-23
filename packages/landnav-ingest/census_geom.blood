@@ -1,0 +1,638 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
+//! Albers inverse/forward (terrio-crs / PROJ formulas), WGS 84 UTM via `landnav-geo`
+//! exact Transverse Mercator, GPKG/WKB polygon decoding, and polygon-vs-rect overlap tests
+//! for the Census grid.
+namespace landnav_ingest
+
+const PI_VAL: f64 = std.f64.PI
+const HALF_PI: f64 = std.f64.PI / 2.0
+const DEG_PER_RAD: f64 = 180.0 / std.f64.PI
+const RAD_PER_DEG: f64 = std.f64.PI / 180.0
+const WGS84_A: f64 = 6378137.0
+
+@derive(Copy)
+pub struct Pt {
+    pub x: f64
+    pub y: f64
+}
+
+@derive(Copy)
+pub struct LonLatRad {
+    pub lon: f64
+    pub lat: f64
+}
+
+pub fn adjlon(lon: f64) -> f64 {
+    let l: f64 = std.f64.rem_euclid(lon + std.f64.PI, 2.0 * std.f64.PI) - std.f64.PI
+    if l == -std.f64.PI && lon > 0.0 { std.f64.PI } else { l }
+}
+
+priv fn atanh_impl(x: f64) -> f64 {
+    0.5 * std.f64.ln((1.0 + x) / (1.0 - x))
+}
+
+priv fn msfn(sinphi: f64, cosphi: f64, es: f64) -> f64 {
+    cosphi / std.f64.sqrt(1.0 - es * sinphi * sinphi)
+}
+
+priv fn qsfn(sinphi: f64, e: f64, one_es: f64) -> f64 {
+    if e >= 1e-7 {
+        let con: f64 = e * sinphi
+        let div1: f64 = 1.0 - con * con
+        if div1 == 0.0 { return std.f64.INFINITY }
+        one_es * (sinphi / div1 + atanh_impl(con) / e)
+    } else {
+        sinphi + sinphi
+    }
+}
+
+/// Albers Equal Area projection parameters, matching PROJ/terrio-crs `Aea`.
+pub struct Albers {
+    pub a: f64
+    pub x0: f64
+    pub y0: f64
+    pub lam0: f64
+    pub e: f64
+    pub one_es: f64
+    pub n: f64
+    pub n2: f64
+    pub c: f64
+    pub dd: f64
+    pub rho0: f64
+    pub ec: f64
+    pub ellips: bool
+}
+
+/// Build an Albers projection from ellipsoid + false origin (angles in degrees).
+pub fn albers_new(
+    a: f64, invf: f64, lat1: f64, lat2: f64, lat0: f64, lon0: f64, fe: f64, fn_: f64,
+) -> Albers {
+    let f: f64 = 1.0 / invf
+    let es: f64 = f * (2.0 - f)
+    let one_es: f64 = 1.0 - es
+    let e: f64 = std.f64.sqrt(es)
+    let phi1: f64 = lat1 * RAD_PER_DEG
+    let phi2: f64 = lat2 * RAD_PER_DEG
+    let phi0: f64 = lat0 * RAD_PER_DEG
+    let sinphi0: f64 = std.f64.sin(phi1)
+    let cosphi: f64 = std.f64.cos(phi1)
+    let secant: bool = std.f64.abs(phi1 - phi2) >= 1e-10
+    let ellips: bool = es > 0.0
+    let mut_sinphi: f64 = sinphi0
+    let mut_n: f64 = sinphi0
+    let mut_c: f64 = 0.0
+    let mut_dd: f64 = 0.0
+    let mut_rho0: f64 = 0.0
+    let mut_ec: f64 = 0.0
+    let mut_n2: f64 = 0.0
+    if ellips {
+        let m1: f64 = msfn(mut_sinphi, cosphi, es)
+        let ml1: f64 = qsfn(mut_sinphi, e, one_es)
+        if secant {
+            mut_sinphi = std.f64.sin(phi2)
+            let cosphi2: f64 = std.f64.cos(phi2)
+            let m2: f64 = msfn(mut_sinphi, cosphi2, es)
+            let ml2: f64 = qsfn(mut_sinphi, e, one_es)
+            if ml2 == ml1 {
+                mut_n = 0.0
+            } else {
+                mut_n = (m1 * m1 - m2 * m2) / (ml2 - ml1)
+            }
+        }
+        mut_ec = 1.0 - 0.5 * one_es * std.f64.ln((1.0 - e) / (1.0 + e)) / e
+        mut_c = m1 * m1 + mut_n * ml1
+        mut_dd = 1.0 / mut_n
+        let q0: f64 = qsfn(std.f64.sin(phi0), e, one_es)
+        let inside: f64 = mut_c - mut_n * q0
+        if inside < 0.0 { mut_rho0 = 0.0 } else { mut_rho0 = mut_dd * std.f64.sqrt(inside) }
+        mut_n2 = mut_n + mut_n
+    } else {
+        if secant {
+            mut_n = 0.5 * (mut_n + std.f64.sin(phi2))
+        }
+        mut_n2 = mut_n + mut_n
+        mut_c = cosphi * cosphi + mut_n2 * mut_sinphi
+        mut_dd = 1.0 / mut_n
+        let inside: f64 = mut_c - mut_n2 * std.f64.sin(phi0)
+        if inside < 0.0 { mut_rho0 = 0.0 } else { mut_rho0 = mut_dd * std.f64.sqrt(inside) }
+    }
+    Albers {
+        a: a, x0: fe, y0: fn_, lam0: lon0 * RAD_PER_DEG,
+        e: e, one_es: one_es, n: mut_n, n2: mut_n2, c: mut_c, dd: mut_dd,
+        rho0: mut_rho0, ec: mut_ec, ellips: ellips,
+    }
+}
+
+priv fn aea_phi1(qs: f64, e: f64, one_es: f64) -> Option<f64> {
+    let mut_phi: f64 = std.f64.asin(0.5 * qs)
+    if e < 1e-7 { return Option.Some(mut_phi) }
+    let iter: u64 = 0u64
+    while iter < 15u64 {
+        let sinpi: f64 = std.f64.sin(mut_phi)
+        let cospi: f64 = std.f64.cos(mut_phi)
+        let con: f64 = e * sinpi
+        let com: f64 = 1.0 - con * con
+        let term: f64 = qs / one_es - sinpi / com + 0.5 / e * std.f64.ln((1.0 - con) / (1.0 + con))
+        let dphi: f64 = 0.5 * com * com / cospi * term
+        mut_phi = mut_phi + dphi
+        if std.f64.abs(dphi) <= 1e-10 {
+            return Option.Some(mut_phi)
+        }
+        iter += 1u64
+    }
+    Option.None
+}
+
+/// Aea inverse on normalized coordinates (x/a, y/a); returns `(lam_rel, phi)`.
+pub fn albers_inv_norm(al: Albers, x_in: f64, y_in: f64) -> Option<Pt> {
+    let mut_x: f64 = x_in
+    let mut_y: f64 = al.rho0 - y_in
+    let mut_rho: f64 = std.f64.hypot(mut_x, mut_y)
+    if mut_rho == 0.0 {
+        let p: f64 = if al.n > 0.0 { HALF_PI } else { -HALF_PI }
+        return Option.Some(Pt { x: 0.0, y: p })
+    }
+    if al.n < 0.0 {
+        mut_rho = -mut_rho
+        mut_x = -mut_x
+        mut_y = -mut_y
+    }
+    let mut_phi: f64 = mut_rho / al.dd
+    if al.ellips {
+        mut_phi = (al.c - mut_phi * mut_phi) / al.n
+        if std.f64.abs(al.ec - std.f64.abs(mut_phi)) > 1e-7 {
+            match aea_phi1(mut_phi, al.e, al.one_es) {
+                Option.Some(p) => mut_phi = p,
+                Option.None => return Option.None,
+            }
+        } else {
+            mut_phi = if mut_phi < 0.0 { -HALF_PI } else { HALF_PI }
+        }
+    } else {
+        mut_phi = (al.c - mut_phi * mut_phi) / al.n2
+        if std.f64.abs(mut_phi) <= 1.0 {
+            mut_phi = std.f64.asin(mut_phi)
+        } else if mut_phi < 0.0 {
+            mut_phi = -HALF_PI
+        } else {
+            mut_phi = HALF_PI
+        }
+    }
+    let lam: f64 = std.f64.atan2(mut_x, mut_y) / al.n
+    Option.Some(Pt { x: lam, y: mut_phi })
+}
+
+/// Aea forward on normalized coordinates; `lam_rel` and `phi` in radians.
+pub fn albers_fwd_norm(al: Albers, lam_rel: f64, phi: f64) -> Option<Pt> {
+    let mut_rho: f64 = al.c - if al.ellips {
+        al.n * qsfn(std.f64.sin(phi), al.e, al.one_es)
+    } else {
+        al.n2 * std.f64.sin(phi)
+    }
+    if mut_rho < 0.0 { return Option.None }
+    let rho: f64 = al.dd * std.f64.sqrt(mut_rho)
+    let lam: f64 = lam_rel * al.n
+    Option.Some(Pt { x: rho * std.f64.sin(lam), y: al.rho0 - rho * std.f64.cos(lam) })
+}
+
+/// Source projected metres -> geographic radians (`unproject`).
+pub fn albers_source_unproject(al: Albers, x_m: f64, y_m: f64) -> Option<LonLatRad> {
+    let inva: f64 = 1.0 / al.a
+    let x: f64 = (x_m * 1.0 - al.x0) * inva
+    let y: f64 = (y_m * 1.0 - al.y0) * inva
+    let p = albers_inv_norm(al, x, y)?
+    let lon: f64 = adjlon(p.x + al.lam0)
+    Option.Some(LonLatRad { lon: lon, lat: p.y })
+}
+
+/// Geographic radians -> source projected metres (`project`).
+pub fn albers_source_project(al: Albers, lon_rad: f64, lat_rad: f64) -> Option<Pt> {
+    let lam_rel: f64 = adjlon(lon_rad - al.lam0)
+    let p = albers_fwd_norm(al, lam_rel, lat_rad)?
+    let x: f64 = (p.x * al.a + al.x0) / 1.0
+    let y: f64 = (p.y * al.a + al.y0) / 1.0
+    Option.Some(Pt { x: x, y: y })
+}
+
+/// Target UTM projection context (WGS 84, exact PROJ Transverse Mercator).
+pub struct UtmCtx {
+    pub zone: u8
+    pub north: bool
+    pub t: landnav_geo.ProjTmerc
+    pub lam0: f64
+    pub y0: f64
+}
+
+/// Parse an EPSG:326xx/327xx CRS string.
+pub fn utm_from_crs(crs: str) -> Option<UtmCtx> {
+    if !std.text.starts_with(crs.clone(), "EPSG:") { return Option.None }
+    let tail: str = crs[5u64..crs.len()].clone()
+    let n_opt: Option<u64> = try { Option.Some(std.num.parse_u64(tail.clone())?) } catch { std.Malformed { .. } | std.Overflow { .. } => Option.None }
+    let n: u64 = match n_opt { Option.Some(v) => v, Option.None => return Option.None }
+    if n < 32601u64 || (n > 32660u64 && n < 32701u64) || n > 32760u64 { return Option.None }
+    let north: bool = n < 32700u64
+    let zone: u8 = (n % 100u64).to_u8()
+    let lam0: f64 = landnav_geo.central_meridian(zone) * RAD_PER_DEG
+    let y0: f64 = if north { 0.0 } else { 10000000.0 }
+    Option.Some(UtmCtx {
+        zone: zone, north: north, t: landnav_geo.proj_tmerc_wgs84(), lam0: lam0, y0: y0,
+    })
+}
+
+/// WGS 84 geographic radians -> target UTM metres (terrio `Def::project` arithmetic).
+pub fn utm_project(u: UtmCtx, lon_rad: f64, lat_rad: f64) -> Option<Pt> {
+    if std.f64.abs(lat_rad) > HALF_PI + 1e-12 { return Option.None }
+    let lat: f64 = std.f64.max(-HALF_PI, std.f64.min(HALF_PI, lat_rad))
+    let lam: f64 = adjlon(lon_rad - u.lam0)
+    let xy = landnav_geo.proj_tmerc_fwd(u.t, lam, lat)
+    Option.Some(Pt {
+        x: (xy.0 * WGS84_A + 500000.0) / 1.0,
+        y: (xy.1 * WGS84_A + u.y0) / 1.0,
+    })
+}
+
+/// Target UTM metres -> WGS 84 geographic radians (terrio `Def::unproject` arithmetic).
+pub fn utm_unproject(u: UtmCtx, x_m: f64, y_m: f64) -> Option<LonLatRad> {
+    if !std.f64.is_finite(x_m) || !std.f64.is_finite(y_m) { return Option.None }
+    let inva: f64 = 1.0 / WGS84_A
+    let x: f64 = (x_m * 1.0 - 500000.0) * inva
+    let y: f64 = (y_m * 1.0 - u.y0) * inva
+    let lp = landnav_geo.proj_tmerc_inv(u.t, x, y)
+    let lon: f64 = adjlon(lp.0 + u.lam0)
+    Option.Some(LonLatRad { lon: lon, lat: lp.1 })
+}
+
+/// Geographic radians -> WGS 84 longitude/latitude degrees (terrio `Def::project`).
+pub fn wgs84_degrees(ll: LonLatRad) -> Pt {
+    let lam: f64 = adjlon(ll.lon)
+    Pt { x: lam * DEG_PER_RAD, y: ll.lat * DEG_PER_RAD }
+}
+
+// ------------------------------------------------------------------ Albers WKT
+
+priv fn lower_ascii(s: str) -> str {
+    let out: str = ""
+    for c in s.chars() {
+        if c >= 65u32 && c <= 90u32 { out.push_scalar(c + 32u32) } else { out.push_scalar(c) }
+    }
+    out
+}
+
+priv fn parse_num_opt(raw: str) -> Option<f64> {
+    try { Option.Some(std.num.parse_f64(raw.trim())?) } catch { std.Malformed { .. } => Option.None }
+}
+
+priv fn wkt_param(lower: str, name: str) -> Option<f64> {
+    let needle: str = "parameter[\""
+    needle.push(name.clone())
+    needle.push("\",")
+    let at: u64 = std.text.find(lower.clone(), needle.clone()) ?? lower.len()
+    if at >= lower.len() { return Option.None }
+    let start: u64 = at + needle.len()
+    let rest: str = lower[start..lower.len()].clone()
+    let end: u64 = std.text.find(rest.clone(), "]") ?? rest.len()
+    parse_num_opt(lower[start..start + end].clone())
+}
+
+priv fn wkt_spheroid(lower: str) -> Option<(f64, f64)> {
+    let needle: str = "spheroid[\""
+    let at: u64 = std.text.find(lower.clone(), needle.clone()) ?? lower.len()
+    if at >= lower.len() { return Option.None }
+    let start: u64 = at + needle.len()
+    let rest: str = lower[start..lower.len()].clone()
+    let q: u64 = std.text.find(rest.clone(), "\",") ?? rest.len()
+    if q >= rest.len() { return Option.None }
+    let after: str = rest[q + 2u64..rest.len()].clone()
+    let c: u64 = std.text.find(after.clone(), ",") ?? after.len()
+    if c >= after.len() { return Option.None }
+    let a: f64 = parse_num_opt(after[0u64..c].clone()) ?? 0.0
+    let tail: str = after[c + 1u64..after.len()].clone()
+    let e: u64 = std.text.find(tail.clone(), "]") ?? tail.len()
+    let invf: f64 = parse_num_opt(tail[0u64..e].clone()) ?? 0.0
+    if a <= 0.0 || invf <= 0.0 { return Option.None }
+    Option.Some((a, invf))
+}
+
+/// Parse an Albers WKT1 definition into projection parameters.
+pub fn albers_from_wkt(wkt: str) -> Option<Albers> {
+    let lower: str = lower_ascii(wkt)
+    let proj_at: u64 = std.text.find(lower.clone(), "projection[\"albers\"]") ?? lower.len()
+    if proj_at >= lower.len() { return Option.None }
+    let sp = wkt_spheroid(lower.clone())?
+    let a: f64 = sp.0
+    let invf: f64 = sp.1
+    let fe: f64 = match wkt_param(lower.clone(), "false_easting") { Option.Some(v) => v, Option.None => 0.0 }
+    let fn_: f64 = match wkt_param(lower.clone(), "false_northing") { Option.Some(v) => v, Option.None => 0.0 }
+    let lon0: f64 = wkt_param(lower.clone(), "central_meridian") ?? 0.0
+    let lat1: f64 = wkt_param(lower.clone(), "standard_parallel_1") ?? 0.0
+    let lat2: f64 = wkt_param(lower.clone(), "standard_parallel_2") ?? 0.0
+    let lat0: f64 = wkt_param(lower.clone(), "latitude_of_origin") ?? 0.0
+    Option.Some(albers_new(a, invf, lat1, lat2, lat0, lon0, fe, fn_))
+}
+
+// ------------------------------------------------------------------ WKB / GeoPackage polygons
+
+pub struct Poly {
+    pub exterior: Vec<Pt>
+    pub interiors: Vec<Vec<Pt>>
+}
+
+pub struct PolyGeom {
+    pub multi: bool
+    pub polys: Vec<Poly>
+}
+
+priv fn cg_cg_read_u32_le(data: [u8], at: u64) -> u32 {
+    (data[at].to_u64() | (data[at + 1u64].to_u64() << 8u64)
+        | (data[at + 2u64].to_u64() << 16u64) | (data[at + 3u64].to_u64() << 24u64)).to_u32()
+}
+priv fn cg_cg_read_u32_be(data: [u8], at: u64) -> u32 {
+    ((data[at].to_u64() << 24u64) | (data[at + 1u64].to_u64() << 16u64)
+        | (data[at + 2u64].to_u64() << 8u64) | data[at + 3u64].to_u64()).to_u32()
+}
+priv fn cg_read_u64_le(data: [u8], at: u64) -> u64 {
+    data[at].to_u64() | (data[at + 1u64].to_u64() << 8u64)
+        | (data[at + 2u64].to_u64() << 16u64) | (data[at + 3u64].to_u64() << 24u64)
+        | (data[at + 4u64].to_u64() << 32u64) | (data[at + 5u64].to_u64() << 40u64)
+        | (data[at + 6u64].to_u64() << 48u64) | (data[at + 7u64].to_u64() << 56u64)
+}
+priv fn cg_read_u64_be(data: [u8], at: u64) -> u64 {
+    (data[at].to_u64() << 56u64) | (data[at + 1u64].to_u64() << 48u64)
+        | (data[at + 2u64].to_u64() << 40u64) | (data[at + 3u64].to_u64() << 32u64)
+        | (data[at + 4u64].to_u64() << 24u64) | (data[at + 5u64].to_u64() << 16u64)
+        | (data[at + 6u64].to_u64() << 8u64) | data[at + 7u64].to_u64()
+}
+priv fn cg_read_u32(data: [u8], at: u64, le: bool) -> u32 {
+    if le { cg_cg_read_u32_le(data, at) } else { cg_cg_read_u32_be(data, at) }
+}
+priv fn cg_read_f64(data: [u8], at: u64, le: bool) -> f64 {
+    let bits: u64 = if le { cg_read_u64_le(data, at) } else { cg_read_u64_be(data, at) }
+    std.f64.from_bits(bits)
+}
+
+priv fn wkb_dims(t: u32) -> (u32, u32) {
+    if t >= 3000u32 && t < 4000u32 { ((t - 3000u32), 2u32) }
+    else if t >= 2000u32 && t < 3000u32 { ((t - 2000u32), 1u32) }
+    else if t >= 1000u32 && t < 2000u32 { ((t - 1000u32), 1u32) }
+    else { (t, 0u32) }
+}
+
+priv fn wkb_ring(data: [u8], at: u64, le: bool, extra: u32) -> Option<(Vec<Pt>, u64)> {
+    if at + 4u64 > data.len() { return Option.None }
+    let n: u64 = cg_read_u32(data, at, le).to_u64()
+    let mut_pos: u64 = at + 4u64
+    let stride: u64 = 16u64 + 8u64 * extra.to_u64()
+    if n > 1000000u64 || mut_pos + n * stride > data.len() { return Option.None }
+    let pts: Vec<Pt> = Vec.with_capacity<Pt>(n)
+    let i: u64 = 0u64
+    while i < n {
+        let x: f64 = cg_read_f64(data, mut_pos, le)
+        let y: f64 = cg_read_f64(data, mut_pos + 8u64, le)
+        pts.push(Pt { x: x, y: y })
+        mut_pos += stride
+        i += 1u64
+    }
+    Option.Some((pts, mut_pos))
+}
+
+priv fn wkb_polygon_body(data: [u8], at: u64, le: bool, extra: u32) -> Option<(Poly, u64)> {
+    if at + 4u64 > data.len() { return Option.None }
+    let nrings: u64 = cg_read_u32(data, at, le).to_u64()
+    if nrings > 100000u64 { return Option.None }
+    let mut_pos: u64 = at + 4u64
+    let rings: Vec<Vec<Pt>> = Vec.with_capacity<Vec<Pt>>(nrings)
+    let ri: u64 = 0u64
+    while ri < nrings {
+        match wkb_ring(data, mut_pos, le, extra) {
+            Option.Some(pair) => {
+                rings.push(pair.0)
+                mut_pos = pair.1
+            },
+            Option.None => return Option.None,
+        }
+        ri += 1u64
+    }
+    if rings.len() == 0u64 { return Option.None }
+    let interiors: Vec<Vec<Pt>> = Vec.new<Vec<Pt>>()
+    let i: u64 = 1u64
+    while i < rings.len() {
+        interiors.push(rings[i].clone())
+        i += 1u64
+    }
+    Option.Some((Poly { exterior: rings[0u64].clone(), interiors: interiors }, mut_pos))
+}
+
+pub fn parse_wkb_poly_geom(wkb: [u8]) -> Option<PolyGeom> {
+    if wkb.len() < 9u64 { return Option.None }
+    let le: bool = wkb[0u64] == 1u8
+    let t: u32 = cg_read_u32(wkb, 1u64, le)
+    let pair_dims = wkb_dims(t)
+    let base: u32 = pair_dims.0
+    let extra: u32 = pair_dims.1
+    if base == 3u32 {
+        let pr = wkb_polygon_body(wkb, 5u64, le, extra)?
+        let polys: Vec<Poly> = Vec.with_capacity<Poly>(1u64)
+        polys.push(pr.0)
+        return Option.Some(PolyGeom { multi: false, polys: polys })
+    }
+    if base == 6u32 {
+        if wkb.len() < 9u64 { return Option.None }
+        let n: u64 = cg_read_u32(wkb, 5u64, le).to_u64()
+        if n > 100000u64 { return Option.None }
+        let mut_pos: u64 = 9u64
+        let polys: Vec<Poly> = Vec.with_capacity<Poly>(n)
+        let i: u64 = 0u64
+        while i < n {
+            if mut_pos + 9u64 > wkb.len() { return Option.None }
+            let sub_le: bool = wkb[mut_pos] == 1u8
+            let sub_t: u32 = cg_read_u32(wkb, mut_pos + 1u64, sub_le)
+            let sub_dims = wkb_dims(sub_t)
+            if sub_dims.0 != 3u32 { return Option.None }
+            let pr = wkb_polygon_body(wkb, mut_pos + 5u64, sub_le, sub_dims.1)?
+            polys.push(pr.0)
+            mut_pos = pr.1
+            i += 1u64
+        }
+        return Option.Some(PolyGeom { multi: true, polys: polys })
+    }
+    Option.None
+}
+
+/// Decode a GeoPackage geometry blob (GP header + WKB) into polygon parts.
+pub fn decode_gpkg_polygon(blob: [u8]) -> Option<PolyGeom> {
+    if blob.len() >= 8u64 && blob[0u64] == 71u8 && blob[1u64] == 80u8 {
+        let flags: u8 = blob[3u64]
+        let env_code: u64 = ((flags.to_u64() >> 1u64) & 7u64)
+        let env_size: u64 = if env_code == 0u64 { 0u64 }
+            else if env_code == 1u64 { 32u64 }
+            else if env_code == 2u64 || env_code == 3u64 { 48u64 }
+            else if env_code == 4u64 { 64u64 }
+            else { return Option.None }
+        let start: u64 = 8u64 + env_size
+        if start >= blob.len() { return Option.None }
+        return parse_wkb_poly_geom(blob[start..blob.len()])
+    }
+    parse_wkb_poly_geom(blob)
+}
+
+pub fn transform_geom_src_to_utm(g: PolyGeom, al: Albers, u: UtmCtx) -> Option<PolyGeom> {
+    let polys: Vec<Poly> = Vec.with_capacity<Poly>(g.polys.len())
+    let pi: u64 = 0u64
+    while pi < g.polys.len() {
+        let p = g.polys[pi].clone()
+        let exterior: Vec<Pt> = Vec.with_capacity<Pt>(p.exterior.len())
+        let ei: u64 = 0u64
+        while ei < p.exterior.len() {
+            let ll = albers_source_unproject(al, p.exterior[ei].x, p.exterior[ei].y)?
+            let pt = utm_project(u, ll.lon, ll.lat)?
+            exterior.push(pt)
+            ei += 1u64
+        }
+        let interiors: Vec<Vec<Pt>> = Vec.with_capacity<Vec<Pt>>(p.interiors.len())
+        let ii: u64 = 0u64
+        while ii < p.interiors.len() {
+            let ring_src = p.interiors[ii].clone()
+            let ring: Vec<Pt> = Vec.with_capacity<Pt>(ring_src.len())
+            let ri: u64 = 0u64
+            while ri < ring_src.len() {
+                let ll = albers_source_unproject(al, ring_src[ri].x, ring_src[ri].y)?
+                let pt = utm_project(u, ll.lon, ll.lat)?
+                ring.push(pt)
+                ri += 1u64
+            }
+            interiors.push(ring)
+            ii += 1u64
+        }
+        polys.push(Poly { exterior: exterior, interiors: interiors })
+        pi += 1u64
+    }
+    Option.Some(PolyGeom { multi: g.multi, polys: polys })
+}
+
+pub fn transform_geom_utm_to_wgs(g: PolyGeom, u: UtmCtx) -> Option<PolyGeom> {
+    let polys: Vec<Poly> = Vec.with_capacity<Poly>(g.polys.len())
+    let pi: u64 = 0u64
+    while pi < g.polys.len() {
+        let p = g.polys[pi].clone()
+        let exterior: Vec<Pt> = Vec.with_capacity<Pt>(p.exterior.len())
+        let ei: u64 = 0u64
+        while ei < p.exterior.len() {
+            let ll = utm_unproject(u, p.exterior[ei].x, p.exterior[ei].y)?
+            exterior.push(wgs84_degrees(ll))
+            ei += 1u64
+        }
+        let interiors: Vec<Vec<Pt>> = Vec.with_capacity<Vec<Pt>>(p.interiors.len())
+        let ii: u64 = 0u64
+        while ii < p.interiors.len() {
+            let ring_src = p.interiors[ii].clone()
+            let ring: Vec<Pt> = Vec.with_capacity<Pt>(ring_src.len())
+            let ri: u64 = 0u64
+            while ri < ring_src.len() {
+                let ll = utm_unproject(u, ring_src[ri].x, ring_src[ri].y)?
+                ring.push(wgs84_degrees(ll))
+                ri += 1u64
+            }
+            interiors.push(ring)
+            ii += 1u64
+        }
+        polys.push(Poly { exterior: exterior, interiors: interiors })
+        pi += 1u64
+    }
+    Option.Some(PolyGeom { multi: g.multi, polys: polys })
+}
+
+// ------------------------------------------------------------------ overlap tests
+
+priv fn point_in_rect(x: f64, y: f64, r: [f64; 4]) -> bool {
+    let eps: f64 = 1e-9
+    x >= r[0u64] - eps && x <= r[2u64] + eps && y >= r[1u64] - eps && y <= r[3u64] + eps
+}
+
+priv fn orient(a: Pt, b: Pt, c: Pt) -> f64 {
+    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+}
+
+priv fn on_segment(a: Pt, b: Pt, p: Pt) -> bool {
+    let eps: f64 = 1e-9
+    p.x >= std.f64.min(a.x, b.x) - eps && p.x <= std.f64.max(a.x, b.x) + eps
+        && p.y >= std.f64.min(a.y, b.y) - eps && p.y <= std.f64.max(a.y, b.y) + eps
+}
+
+priv fn segments_intersect(a: Pt, b: Pt, c: Pt, d: Pt) -> bool {
+    let eps: f64 = 1e-9
+    let o1: f64 = orient(a, b, c)
+    let o2: f64 = orient(a, b, d)
+    let o3: f64 = orient(c, d, a)
+    let o4: f64 = orient(c, d, b)
+    if ((o1 > eps && o2 < -eps) || (o1 < -eps && o2 > eps))
+        && ((o3 > eps && o4 < -eps) || (o3 < -eps && o4 > eps))
+    {
+        return true
+    }
+    (std.f64.abs(o1) <= eps && on_segment(a, b, c))
+        || (std.f64.abs(o2) <= eps && on_segment(a, b, d))
+        || (std.f64.abs(o3) <= eps && on_segment(c, d, a))
+        || (std.f64.abs(o4) <= eps && on_segment(c, d, b))
+}
+
+priv fn point_in_ring(x: f64, y: f64, ring: Vec<Pt>) -> bool {
+    let mut_inside: bool = false
+    let n: u64 = ring.len()
+    if n < 3u64 { return false }
+    let mut_j: u64 = n - 1u64
+    let i: u64 = 0u64
+    while i < n {
+        let a = ring[mut_j]
+        let b = ring[i]
+        if ((a.y > y) != (b.y > y)) && (x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x) {
+            mut_inside = !mut_inside
+        }
+        mut_j = i
+        i += 1u64
+    }
+    mut_inside
+}
+
+priv fn ring_overlaps_rect(ring: Vec<Pt>, rect: [f64; 4]) -> bool {
+    if ring.len() < 3u64 { return false }
+    let i: u64 = 0u64
+    while i < ring.len() {
+        if point_in_rect(ring[i].x, ring[i].y, rect) { return true }
+        i += 1u64
+    }
+    let corners: [Pt; 4] = [
+        Pt { x: rect[0u64], y: rect[1u64] },
+        Pt { x: rect[2u64], y: rect[1u64] },
+        Pt { x: rect[2u64], y: rect[3u64] },
+        Pt { x: rect[0u64], y: rect[3u64] },
+    ]
+    let ci: u64 = 0u64
+    while ci < 4u64 {
+        if point_in_ring(corners[ci].x, corners[ci].y, ring.clone()) { return true }
+        ci += 1u64
+    }
+    let ri: u64 = 0u64
+    while ri < ring.len() {
+        let a = ring[ri]
+        let b = ring[(ri + 1u64) % ring.len()]
+        let cj: u64 = 0u64
+        while cj < 4u64 {
+            if segments_intersect(a, b, corners[cj], corners[(cj + 1u64) % 4u64]) { return true }
+            cj += 1u64
+        }
+        ri += 1u64
+    }
+    false
+}
+
+pub fn geometry_overlaps_rect(g: PolyGeom, rect: [f64; 4]) -> bool {
+    let i: u64 = 0u64
+    while i < g.polys.len() {
+        if ring_overlaps_rect(g.polys[i].exterior.clone(), rect) { return true }
+        i += 1u64
+    }
+    false
+}

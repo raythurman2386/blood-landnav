@@ -4,8 +4,8 @@
 ///
 /// Pure Blood (`caps: []`): hosts own file and network I/O; bytes go in and out. Values are
 /// row-major from the top-left pixel. `parse_geotiff` supports classic single-band TIFF/GeoTIFF
-/// with strips or tiles, uncompressed or Adobe Deflate (compression 8), predictor 1 (and 2 for
-/// integer samples), little- or big-endian headers, and the common GeoKeys / GDAL nodata tags.
+/// with strips or tiles, uncompressed, Adobe Deflate (8) or LZW (5), predictor 1/2 (integer)
+/// or 3 (floating-point byte-plane), little/big-endian headers, and common GeoKeys / nodata tags.
 namespace landnav_raster
 
 /// Storage type of one sample in a [[RasterData]] buffer.
@@ -77,8 +77,8 @@ pub fn RasterError.message(e: RasterError) -> str {
         RasterError.Truncated => "truncated TIFF data",
         RasterError.BadTag => "malformed TIFF tag",
         RasterError.UnsupportedBigTiff => "BigTIFF is not supported",
-        RasterError.UnsupportedCompression(c) => if c == 8u16 { "unsupported TIFF compression" } else { "unsupported TIFF compression (only 1=none and 8=Deflate are supported)" },
-        RasterError.UnsupportedPredictor(p) => if p == 3u16 { "unsupported TIFF predictor (only 1=none and 2=horizontal differencing are supported)" } else { "unsupported TIFF predictor" },
+        RasterError.UnsupportedCompression(c) => if c == 8u16 || c == 5u16 { "unsupported TIFF compression" } else { "unsupported TIFF compression (only 1=none, 5=LZW and 8=Deflate are supported)" },
+        RasterError.UnsupportedPredictor(p) => if p == 3u16 { "unsupported TIFF predictor 3 (requires floating-point samples)" } else { "unsupported TIFF predictor (only 1=none, 2=horizontal differencing and 3=floating-point are supported)" },
         RasterError.UnsupportedSampleFormat(s) => if s == 4u16 { "unsupported TIFF sample format (only 1=unsigned, 2=signed and 3=float are supported)" } else { "unsupported TIFF sample format" },
         RasterError.UnsupportedBits(b) => if b == 64u16 { "unsupported TIFF bits per sample (64-bit samples are only supported for float)" } else { "unsupported TIFF bits per sample (8, 16, 32 and 64-bit float are supported)" },
         RasterError.UnsupportedSamples(n) => if n > 1u16 { "unsupported TIFF samples per pixel (only single-band rasters are supported)" } else { "unsupported TIFF sample layout" },

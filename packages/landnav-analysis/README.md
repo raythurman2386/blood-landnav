@@ -59,20 +59,23 @@ have no nodata cells inside the frame (the command fails with an explicit error 
 
 ## Parity and limitations
 
-- Fresh-official parity on `stone_mountain` (recorded in [`AGENTS.md`](../../AGENTS.md)):
-  viewshed raster exact, viewshed/terrain stats byte-exact, cliffs 77/77 and depressions
-  257/257 features with coordinates ≤2.8e-14°; `rapa_nui` science exact; `stone_mountain`
-  science ≤227 cells/ULP. See [`docs/TERRAIN.md`](../../docs/TERRAIN.md) for context.
+- Committed `parity/analyses.py` fresh-official parity (official Rust binary run in temp
+  dirs): `stone_mountain` viewshed raster exact, viewshed/terrain stats JSON exact/≤1e-12,
+  cliffs 77/77 and depressions 257/257 features with coordinates ≤2.84e-14°, terrain
+  aspect/slope/TRI within Float32 tolerance (6/6/18 cells), hydro flow_accum exact, TWI 8 /
+  HAND 2 cells within Float32 tolerance; `rapa_nui` science rasters exact; `stone_mountain`
+  science within Float32 tolerance (TPI 227 cells). See
+  [`docs/TERRAIN.md`](../../docs/TERRAIN.md) for context.
 - Only UTM target CRSs (`EPSG:32601..32660` / `EPSG:32701..32760`) are supported for frame
   reprojection; analysis requires projected UTM map frames and no nodata cells inside the
   frame.
 - No `.rgis`/cartography output here; this package returns pure product values and strings.
 - Viewshed observer defaults are highest peak from `peaks.geojson` (or map center), matching
   the official prep behavior; DEM-warp resolution is derived from the source or overridden.
-- This package has no standalone parity gate in `tools/verify_all.sh`; its parity evidence
-  comes from package tests and the recorded full-map validation runs.
+- `parity/analyses.py` is wired into `tools/verify_all.sh` when a read-only `landnav-maps`
+  checkout with `target/release/landnav` is available (skips cleanly otherwise).
 
 ```sh
-blood test .               # workspace: 223 tests (this package: 7)
+blood test .               # workspace: 239 tests (this package: 7)
 blood lint landnav-analysis
 ```

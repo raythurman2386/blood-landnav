@@ -19,5 +19,6 @@ Workspace {
         "packages/landnav-kit",
         "packages/landnav-kit-wasm",
         "packages/landnav-verify",
+        "packages/landnav-ingest",
     ]
 }

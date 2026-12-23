@@ -2,7 +2,8 @@
 
 The workspace (`workspace.blood`) is a pure-Blood geospatial kernel with thin hosts. All
 geospatial computation lives in `caps: []` packages; only the native CLI host can touch the
-filesystem/stdio/environment, and only the two WASM adapters declare FFI exports.
+filesystem/stdio/environment/process capabilities, and only the two WASM adapters declare
+FFI exports.
 
 ## Package graph
 
@@ -15,7 +16,8 @@ landnav-geo (root, caps: [])
 │                           ├── landnav-hydro ├── landnav-vector
 │                           └── landnav-analysis
 ├── landnav-build ── landnav-verify
-│        └── landnav-export (also uses build JValue/JSON)
+│        ├── landnav-export (also uses build JValue/JSON + ZIP writer/reader)
+│        └── landnav-ingest (also uses geo, vector GPKG writer, export ZIP reader)
 ├── landnav-qa (uses build JValue/JSON + raster GeoTIFF metadata)
 ├── landnav-prep (uses build, raster, vector, osm, hydro, analysis)
 ├── landnav-osm (standalone)
@@ -28,17 +30,18 @@ wasm/ (landnav-geo.wasm, caps: [], ffi: lg_*) ── landnav-geo
 
 `landnav-analysis` depends on geo, raster, terrain, viewshed, vector and build.
 `landnav-hydro` depends on geo, raster, terrain, vector and build. `landnav-export` depends on
-build; `landnav-qa` depends on build and raster; `landnav-prep` depends on build, raster,
-vector, osm, hydro and analysis. `landnav-osm` carries its own ordered JSON DOM/serializer
-because its Python-compatible formatting rules differ from the build package's JSON module.
+build; `landnav-ingest` depends on geo, build, vector and export (for the pure ZIP reader);
+`landnav-qa` depends on build and raster; `landnav-prep` depends on build, raster, vector,
+osm, hydro and analysis. `landnav-osm` carries its own ordered JSON DOM/serializer because
+its Python-compatible formatting rules differ from the build package's JSON module.
 
 ## Capability and FFI table
 
 | Package/member | Path | Caps | FFI | Tests |
 |---|---|---|---:|---:|
-| `landnav-geo` | `.` (root) | `[]` | none | 40 |
+| `landnav-geo` | `.` (root) | `[]` | none | 41 |
 | `landnav-geo.wasm` | `wasm/` | `[]` | `Ffi { symbols: ["lg_*"] }` | 0 (geo tests exercise it) |
-| `landnav-raster` | `packages/landnav-raster` | `[]` | none | 23 |
+| `landnav-raster` | `packages/landnav-raster` | `[]` | none | 25 |
 | `landnav-terrain` | `packages/landnav-terrain` | `[]` | none | 25 |
 | `landnav-viewshed` | `packages/landnav-viewshed` | `[]` | none | 12 |
 | `landnav-build` | `packages/landnav-build` | `[]` | none | 10 |
@@ -47,12 +50,13 @@ because its Python-compatible formatting rules differ from the build package's J
 | `landnav-hydro` | `packages/landnav-hydro` | `[]` | none | 8 |
 | `landnav-analysis` | `packages/landnav-analysis` | `[]` | none | 7 |
 | `landnav-prep` | `packages/landnav-prep` | `[]` | none | 5 |
-| `landnav-export` | `packages/landnav-export` | `[]` | none | 8 |
+| `landnav-export` | `packages/landnav-export` | `[]` | none | 9 |
 | `landnav-qa` | `packages/landnav-qa` | `[]` | none | 10 |
 | `landnav-verify` | `packages/landnav-verify` | `[]` | none | 12 |
-| `landnav-kit` (`landnav_kit`) | `packages/landnav-kit` | `[.Fs, .Stdio, .Env, .Process]` | none | 26 |
+| `landnav-ingest` | `packages/landnav-ingest` | `[]` | none | 6 |
+| `landnav-kit` (`landnav_kit`) | `packages/landnav-kit` | `[.Fs, .Stdio, .Env, .Process]` | none | 32 |
 | `landnav-kit-wasm` | `packages/landnav-kit-wasm` | `[]` | `Ffi { symbols: ["lk_*"] }` | 4 |
-| **Total** | | | | **223** |
+| **Total** | | | | **239** |
 
 All pure packages list `verify` only as a `test_deps` entry (`source: .Blood`); there are no
 runtime dependencies. `bench/native` is a workspace member for benchmarking only.
@@ -60,9 +64,9 @@ runtime dependencies. `bench/native` is a workspace member for benchmarking only
 ## I/O ownership and boundaries
 
 - **Pure kernel** (`landnav-geo`, `raster`, `terrain`, `viewshed`, `build`, `vector`, `osm`,
-  `hydro`, `analysis`, `prep`, `export`, `qa`, `verify`): functions take owned values and/or
-  byte slices and return values or byte vectors. No file paths are opened, no network calls
-  are made, no process environment is read.
+  `hydro`, `analysis`, `prep`, `export`, `qa`, `verify`, `ingest`): functions take owned
+  values and/or byte slices and return values or byte vectors. No file paths are opened, no
+  network calls are made, no process environment is read.
   - The `landnav-osm` URL/tile/Overpass planners return strings/plans; they never fetch.
   - The `landnav-raster` DEM source planner returns tile names/URLs/`dem_source.json` text;
     it never downloads.
@@ -75,13 +79,18 @@ runtime dependencies. `bench/native` is a workspace member for benchmarking only
     the pure provenance/catalog/QA model. `landnav-verify` receives project/config JSON text
     and path-existence flags from the host.
   - `landnav-prep` parses/plans stages and builds hydro products in memory; `prep_run.blood`
-    owns cached file reads/writes and refuses implicit `<root>/data` writes or live network
-    fetches.
+    owns cached file reads/writes and refuses implicit `<root>/data` writes. Missing raw
+    DEM/OSM inputs are acquired over host-owned HTTP (`http_host.blood`, `curl`).
+  - `landnav-ingest` converts embedded project layers to GeoJSON/GeoPackage, parses/validates
+    ArcGIS pages into pure state, and reads SQLite/GeoPackage pages/ACLF text for the Census
+    grid; all file/transport I/O and `curl` calls stay in `landnav-kit/data_cli.blood`.
 - **Native host** (`packages/landnav-kit`): the only package with
-  `[.Fs, .Stdio, .Env, .Process]`; `.Process` is used solely by non-dry-run `build` to run
-  `rustgis-cli`. `args.blood` parses arguments into typed commands; pure conversion modules
-  (`transform.blood`, `report.blood`, `prep.blood`, `osm_cli.blood`, `verify_cli.blood`,
-  `prepare_cli.blood`, `export_cli.blood`, `field_cli.blood`, `qa_cli.blood`,
+  `[.Fs, .Stdio, .Env, .Process]`; `.Process` invokes `rustgis-cli` (non-dry-run `build`),
+  `magick` (batch declination PNGs), and `curl` (live DEM/OSM fetch, `fetch-arcgis`, Census
+  download). `args.blood` parses arguments into typed commands; pure conversion modules
+  (`transform.blood`, `report.blood`, `prep.blood`, `geo_audit.blood`,
+  `declination_cli.blood`, `osm_cli.blood`, `verify_cli.blood`, `prepare_cli.blood`,
+  `export_cli.blood`, `field_cli.blood`, `qa_cli.blood`, `data_cli.blood`,
   `prep_run.blood`) plus `main.blood` perform reads/writes and dispatch. It never modifies
   `landnav-maps`; read-only assumptions matter for parity gates and the map-run harness.
 - **WASM adapters**: `wasm/` (`landnav_geo.wasm`) exports 28 `lg_*` geodetic functions and
@@ -108,24 +117,33 @@ runtime dependencies. `bench/native` is a workspace member for benchmarking only
    `landnav-export` builds science packs, GeoLibre 0.2.0 projects and field-packs
    (`landnav-kit export ...`) from prepared inputs; `landnav-qa` provides provenance,
    catalog and QA reporting (`landnav-kit provenance|catalog|qa`); `landnav-prep` plans and
-   hosts staged offline prep (`landnav-kit prep`).
+   hosts cache-first staged prep with host live DEM/OSM fallback (`landnav-kit prep`).
+7. **Data ingestion**: `landnav-ingest` materializes project-embedded vector layers to
+   GeoJSON/GeoPackage and contour GPKGs (`landnav-kit materialize`), pages ArcGIS
+   FeatureServer queries (`landnav-kit fetch-arcgis`), and joins Census 2026 grid
+   cells/ACLF data with Albers→UTM reprojection (`landnav-kit census-grid`).
 
 ## Non-goals and current limits
 
 This is a terrio-compatible vertical slice for the Field Kit, not full terrio/GDAL:
 
-- No network/TLS/S3/cloud I/O, no remote OSM/DEM fetching (planning/offline caches only).
-- Classic single-band GeoTIFF only; no BigTIFF, multi-band, overviews or JPEG/PNG/WebP
-  codecs; no generic CRS/EPSG catalog or arbitrary map projections.
-- No Shapefile/FileGDB; GeoPackage support is write-only for contour line layers (no RTree,
-  no reader); no point-cloud support.
-- `materialize` is not implemented. `landnav-kit build` supports dry-run command streams
-  (parity-pinned) and non-dry-run save via `rustgis-cli` + in-place portabilize (requires
-  the external `rustgis-cli` binary; default target writes under `<root>/projects`, so pass
-  `--project` to target scratch if `landnav-maps` must remain untouched).
-  `landnav-kit export` packages prepared artifacts and does not run Python/QGIS/PDF
-  generators or fetch remote data. `landnav-kit prep` is offline-only over cached inputs
-  (no live OSM/DEM fetch, no raw Census grid generation).
+- No arbitrary network/TLS/S3/cloud I/O beyond the host CLI's `curl`-based live DEM/OSM
+  fetch fallback, `fetch-arcgis` and `census-grid` downloads.
+- Classic single-band GeoTIFF only (Deflate/LZW, predictor 1/2/3 decode; single-strip
+  uncompressed/DEFLATE writer); no BigTIFF, multi-band, overviews or JPEG/PNG/WebP codecs;
+  no generic CRS/EPSG catalog or arbitrary map projections (Census supports Albers WKT1 →
+  WGS 84 UTM; other pipeline paths are WGS 84/NAD83 → UTM).
+- No Shapefile/FileGDB; GeoPackage output writes contour/materialized line layers without
+  RTree auxiliary tables; the Census reader is a read-only SQLite/GPKG subset (no generic
+  write SQLite codec); no point-cloud support.
+- `landnav-kit build` supports dry-run command streams (parity-pinned) and non-dry-run save
+  via `rustgis-cli` + in-place portabilize (requires the external `rustgis-cli` binary;
+  default target writes under `<root>/projects`, so pass `--project` to target scratch if
+  `landnav-maps` must remain untouched). `landnav-kit export` packages prepared artifacts
+  and does not run Python/QGIS/PDF generators or fetch remote data. `landnav-kit prep`
+  prefers local caches and falls back to live host DEM/OSM fetch when caches are absent
+  (`--skip-osm` forces cached OSM only); its census stage copies cached
+  `census_housing.geojson` (raw generation is `landnav-kit census-grid`).
 - `landnav-maps` viewer integration remains plan-only in
   [`INTEGRATION_PLAN.md`](INTEGRATION_PLAN.md); no file under `/mnt/development/landnav-maps`
   is modified by this repository.

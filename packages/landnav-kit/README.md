@@ -5,9 +5,9 @@ reference in [`docs/CLI.md`](../../docs/CLI.md).
 
 Native command-line host for the pure-Blood LandNav field kernel (`landnav-geo`,
 `landnav-raster`, `landnav-terrain`, `landnav-viewshed`, `landnav-build`, `landnav-vector`,
-`landnav-osm`, `landnav-hydro`, `landnav-analysis`, `landnav-verify`). This package is the
-only layer with filesystem/stdio/env capabilities; the core packages stay `caps: []` and
-FFI-free.
+`landnav-osm`, `landnav-hydro`, `landnav-analysis`, `landnav-prep`, `landnav-export`,
+`landnav-qa`, `landnav-verify`, `landnav-ingest`). This package is the only layer with
+filesystem/stdio/env/process capabilities; the core packages stay `caps: []` and FFI-free.
 
 ## Layout
 
@@ -25,13 +25,21 @@ FFI-free.
   `export geolibre` and `export field-pack` over the pure `landnav-export` package
 - `qa_cli.blood` — host wiring for `provenance show|check-all|summary`, `catalog` and `qa`
   over the pure `landnav-qa` package
+- `data_cli.blood` — host wiring for `materialize`, `fetch-arcgis` (curl transport) and
+  `census-grid` (cache/download/zip extraction/ACLF + GPKG selection) over `landnav-ingest`
+- `geo_audit.blood` — pure six-check geodetic audit/report logic and batch `declination`
+  config selection/dedupe/year formatting; host runners shell out to `magick` for PNGs
+- `declination_cli.blood` — batch `declination` command selection/output orchestration
+- `http_host.blood` — host-owned HTTP transport via `curl` (`GET`/`HEAD`/`POST`, atomic
+  file writes, retry/sleep hooks; env `LANDNAV_OVERPASS_ENDPOINTS`, `LANDNAV_OSM_API_BASE`,
+  `LANDNAV_FETCH_SLEEP_MS`)
 - `prep_run.blood` — staged host orchestration for `prep <slug>` / `prep --config` over the
   pure `landnav-prep`, `landnav-raster`, `landnav-vector`, `landnav-osm`, `landnav-hydro`
-  and `landnav-analysis` packages (cached local inputs only)
+  and `landnav-analysis` packages, cache-first with live DEM/OSM acquisition fallback
 - `main.blood` — CLI dispatch, filesystem I/O (`build` config/asset loading, raster/vector
   writers), error reporting
-- `kit_tests.blood`, `prep_tests.blood`, `osm_cli_tests.blood`, `prepare_cli_tests.blood` —
-  pure unit tests (26 total)
+- `kit_tests.blood`, `prep_tests.blood`, `osm_cli_tests.blood`, `prepare_cli_tests.blood`,
+  `data_cli_tests.blood`, `geo_audit_tests.blood` — pure unit tests (32 total)
 
 ## Build
 
@@ -88,6 +96,12 @@ landnav-kit geo gm <decl_deg> <conv_deg>
 landnav-kit geo parse-latlon "<lat DMS>  <lon DMS>"
 landnav-kit geo wmm <lat> <lon> <year>
 landnav-kit geo wmm-date <lat> <lon> <year> <month> <day>
+landnav-kit geo audit [slugs...] [--root DIR] [--json]
+landnav-kit declination [--root DIR] [--area SLUG ...] [--out DIR]
+landnav-kit declination-svg <decl> <conv> <gm> <year> <out.svg>
+landnav-kit materialize <area> <reference.rgis> <target-dir> [--root DIR] [--data-dir DIR]
+landnav-kit fetch-arcgis <url> <W> <S> <E> <N> <out> [--root DIR]
+landnav-kit census-grid [--root DIR] [--data-dir DIR] [--cache-dir DIR] <area>
 landnav-kit build <slug> [--root DIR] [--data-dir DIR] [--project PATH] \
   [--cmds-out PATH] [--dry-run]
 landnav-kit verify [slugs...] [--root DIR] [--json] [--data-dir DIR]
@@ -99,7 +113,6 @@ landnav-kit portabilize <in.rgis> <out.rgis> --area <slug>|--config <area.json> 
 landnav-kit verify-pipeline --commands [--root DIR]
 landnav-kit verify-pipeline --area <slug> --project <file> [--reference <file>] [--root DIR]
 landnav-kit fixture <area> [--out FILE] [--root DIR]
-landnav-kit declination-svg <decl> <conv> <gm> <year> <out.svg>
 landnav-kit export science-pack <slug> [--root DIR] [--data-dir DIR] [--out DIR]
 landnav-kit export geolibre <slug> --web-dir DIR [--out PATH] [--base-url URL] [--root DIR]
 landnav-kit export field-pack <slug> [--root DIR] [--out DIR] [--web-dir DIR] \
@@ -191,8 +204,28 @@ landnav-kit geo parse-latlon "37°54′47.1″ N  83°39′22.2″ W"
 landnav-kit geo wmm 37.860342945 -83.597444784 2026
 # {"min_deg":-6.586750216095144,"max_deg":-6.5534241695457975}
 landnav-kit geo wmm-date 0 0 2026 1 1
+landnav-kit geo audit --root /mnt/development/landnav-maps   # 33/33 official report
+landnav-kit declination --root /mnt/development/landnav-maps --out /tmp/decl
 landnav-kit declination-svg -6.6 -1.6 -5.0 2026 out.svg
 ```
+
+`geo audit` reproduces the official six-check report and exit semantics (all configs, or
+`<slugs...>`; `--json` for structured output). Batch `declination` skips configs missing
+`decl`/`conv`/`gm`/`year`, dedupes shared `asset` names, writes SVGs and calls
+`magick -background none <svg> <png>`; `--out` defaults to `<root>/scripts`.
+
+### `materialize`, `fetch-arcgis` and `census-grid`
+
+- `materialize`: exports embedded non-relief layers from a reference `.rgis` to config
+  filenames under `<target-dir>` (compact GeoJSON or contour GeoPackage with exact feature
+  rows/geometry blobs), copies the packaged DEM, and prints layer feature counts +
+  `materialized into <dir>`.
+- `fetch-arcgis`: pages a FeatureServer/MapServer layer via `curl` (1000/page, max 100 pages,
+  alternating `exceededTransferLimit`, duplicate-offset refusal, error/truncation checks) to
+  compact GeoJSON and prints `<out>: <n> features`.
+- `census-grid`: picks the 2026 Census Statistical Grid region from frame bbox, uses or
+  downloads/extracts the cached regional GeoPackage/ACLF (via `curl`), joins housing classes
+  and reprojects Albers → WGS 84 UTM, writing `<data-dir>/census_housing.geojson`.
 
 ### `build`
 
@@ -243,9 +276,17 @@ landnav-kit plan-dem areas/monte_capanne.json /tmp/dem_source.json
 Parity measured against `landnav-maps`: feet 0 pixel diff on `slade`/`fort_sill`; clamp-sea
 0 diff on `monte_capanne`/`rapa_nui`; SRTM HGT 0 diff on `rapa_nui`, `uluru`, `machu_picchu`,
 `gobekli`, `thingvellir`; `warp-nad83` 19/19 pixel-exact; `warp-utm` bilinear bit-identical to
-terrio/GDAL; offline `plan-dem` 11/11 `dem_source.json` byte-exact. Contours: 58/58 committed
-GPKGs exact; OSM: 195/195 cache JSONs and 305/311 GeoJSONs byte-exact (remaining six differ
-only in ≤2 ULP Python-compensated averaged points).
+terrio/GDAL; offline `plan-dem` 11/11 `dem_source.json` byte-exact. Real live downloads were
+verified pixel-exact for Mount Everest and Monte Capanne (Copernicus) and Rapa Nui (SRTM);
+OSM live fetch is covered deterministically by mock HTTP and cached-XML rehydration.
+
+Committed gates wired into `tools/verify_all.sh`: `parity/contours.py` (58/58 current-config
+contour GPKGs exact), `parity/osm.py` (195/195 cache JSONs byte-exact; 311/311 layers exact,
+305 byte-exact + 6 `sites.geojson` semantic within 1e-12°), `parity/prep.py`,
+`parity/analyses.py`, `parity/live_prep.py` (8 mock-HTTP OSM checks), `parity/geo_declination.py`
+(33/33 audit byte-exact, 28/28 SVG byte-exact + PNG AE=0), `parity/materialize.py` (4 areas
+exact), `parity/arcgis.py` (11 mock-server checks) and `parity/census.py` (145 features exact,
+coords ≤8.53e-14°).
 
 ## Validation
 
@@ -253,15 +294,15 @@ With the workspace including this package:
 
 ```sh
 blood check
-blood test .          # workspace: 223 tests (this package: 26)
+blood test .          # workspace: 239 tests (this package: 32)
 blood lint landnav_kit
 ```
 
-Results in this environment: `blood check` ok; workspace `blood test .` 223/223 passed;
+Results in this environment: `blood check` ok; workspace `blood test .` 239/239 passed;
 `blood lint landnav_kit` 0 findings.
 
-> Note: both CI and `tools/verify_all.sh` currently lint all 16 targets, including
-> `landnav-verify`, `landnav-export`, `landnav-qa` and `landnav-prep`.
+> Note: both CI and `tools/verify_all.sh` lint all 17 targets, including
+> `landnav-verify`, `landnav-export`, `landnav-qa`, `landnav-prep` and `landnav-ingest`.
 
 ## Terrio parity
 
@@ -281,8 +322,8 @@ The Float32 aspect parity gap was fixed additively by `landnav-terrain.aspect_f3
 
 ## Known limitations
 
-- Classic single-band uncompressed or DEFLATE TIFF input only (from `landnav-raster`); BigTIFF,
-  multi-band and rotated rasters are rejected.
+- Classic single-band TIFF input only (uncompressed, Deflate or LZW, predictor 1/2/3 from
+  `landnav-raster`); BigTIFF, multi-band, PackBits/JPEG and rotated rasters are rejected.
 - `dem` requires a north-up raster (positive dx, negative dy, zero rotation).
 - `--kernel-version 3.13` is accepted but terrain arithmetic remains the 3.12 kernel (the core
   terrain package implements 3.12; `--multidirectional`/`--igor` are not exposed). `roughness`
@@ -297,6 +338,11 @@ The Float32 aspect parity gap was fixed additively by `landnav-terrain.aspect_f3
 - QA GeoPackage metadata covers the pipeline's feature-table subset and TIFF metadata assumes
   north-up single-band WGS 84 rasters; `--no-gdal` reproduces the GDAL-unavailable QA path
   (see [`docs/QA.md`](../../docs/QA.md)).
-- `prep` is offline-only over cached inputs (no live network fetch or raw Census grid
-  generation); export/QA/prep parity scripts are not committed `verify_all.sh` gates yet
-  (see [`docs/PREP.md`](../../docs/PREP.md)).
+- `prep` prefers cached inputs and falls back to live host DEM/OSM acquisition via `curl`
+  when caches are absent (`--skip-osm` forces cached OSM only); raw Census grid generation is
+  the separate `census-grid` command. Live transport requires `curl`; USGS 3DEP real-tile
+  end-to-end download was not run (format probed; LZW/predictor-3 decode fixtures + synthetic
+  tile validated), and intermediate `dem_tiles.vrt` is not written. Batch `declination` PNGs
+  require ImageMagick `magick`; `fetch-arcgis`/live transport error wording comes from `curl`.
+  Committed `parity/prep.py`, `parity/live_prep.py` and `parity/analyses.py` are wired into
+  `tools/verify_all.sh` when `landnav-maps` is present (see [`docs/PREP.md`](../../docs/PREP.md)).

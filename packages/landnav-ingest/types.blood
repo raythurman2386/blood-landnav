@@ -1,0 +1,17 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Shared error type and small numeric/string helpers for `landnav-ingest`.
+namespace landnav_ingest
+
+/// A user-facing ingestion failure.
+pub struct IngestError {
+    pub message: str
+}
+
+pub fn IngestError.message(e: IngestError) -> str {
+    e.message.clone()
+}
+
+pub fn empty_ingest() -> () {
+    ()
+}

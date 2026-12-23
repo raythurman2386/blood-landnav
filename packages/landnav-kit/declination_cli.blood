@@ -1,0 +1,190 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
+/// Batch declination diagram generation (`landnav-kit declination`), matching
+/// `landnav-maps/src/declination.rs::run`: config selection/skip/dedupe, SVG via the pure
+/// Blood generator, and host `magick -background none <svg> <png>` rasterization.
+namespace landnav_kit
+
+/// One unique declination asset selected from a sheet config.
+pub struct DeclAsset {
+    pub slug: str
+    pub asset: str
+    pub stem: str
+    pub decl: f64
+    pub conv: f64
+    pub gm: f64
+    pub year: str
+}
+
+priv fn decl_i64_to_string(v: i64) -> str {
+    let s: str = ""
+    std.text.push_i64(mut s, v)
+    s
+}
+
+priv fn decl_u64_to_string(v: u64) -> str {
+    let s: str = ""
+    std.text.push_u64(mut s, v)
+    s
+}
+
+/// Format `declination.year` the way `declination.rs::year_string` does.
+pub fn declination_year_string(raw: landnav_build.JValue, slug: str) -> str fails { KitError } {
+    match raw {
+        landnav_build.JValue.Int(i) => decl_i64_to_string(i),
+        landnav_build.JValue.Uint(u) => decl_u64_to_string(u),
+        landnav_build.JValue.Float(f) => {
+            if f == std.f64.floor(f) {
+                std.text.fmt_f64_fixed_ties_even(f, 1u64)
+            } else {
+                let s: str = ""
+                s.push_f64_shortest(f)
+                s
+            }
+        },
+        _ => fail KitError { message: "${slug}: declination.year must be a number" },
+    }
+}
+
+priv fn decl_number(decl: landnav_build.JValue, key: str, slug: str) -> f64 fails { KitError } {
+    match landnav_build.obj_get(decl, key) {
+        .Some(v) => match landnav_build.as_f64_opt(v) {
+            .Some(x) => x,
+            .None => fail KitError { message: "${slug}: declination.${key} must be a number" },
+        },
+        .None => fail KitError { message: "${slug}: declination.${key} must be a number" },
+    }
+}
+
+/// Extract one sheet's declination asset, or `None` when the config only references
+/// existing artwork (missing any of `decl`, `conv`, `gm`, `year`).
+pub fn declination_asset(cfg: landnav_build.JValue, slug: str) -> Option<DeclAsset> fails { KitError } {
+    let decl: landnav_build.JValue = match landnav_build.obj_get(cfg, "declination") {
+        .Some(v) => v,
+        .None => fail KitError { message: "${slug}: missing declination" },
+    }
+    let has_all: bool = landnav_build.obj_get(decl.clone(), "decl") is .Some(_)
+        && landnav_build.obj_get(decl.clone(), "conv") is .Some(_)
+        && landnav_build.obj_get(decl.clone(), "gm") is .Some(_)
+        && landnav_build.obj_get(decl.clone(), "year") is .Some(_)
+    if !has_all { return Option.None }
+    let asset: str = match landnav_build.obj_get(decl.clone(), "asset") {
+        .Some(v) => match landnav_build.as_str_opt(v) {
+            .Some(s) => s,
+            .None => fail KitError { message: "${slug}: declination.asset must be a string" },
+        },
+        .None => fail KitError { message: "${slug}: declination.asset must be a string" },
+    }
+    let decl_v: f64 = decl_number(decl.clone(), "decl", slug)?
+    let conv_v: f64 = decl_number(decl.clone(), "conv", slug)?
+    let gm_v: f64 = decl_number(decl.clone(), "gm", slug)?
+    let year_raw: landnav_build.JValue = match landnav_build.obj_get(decl.clone(), "year") {
+        .Some(v) => v,
+        .None => fail KitError { message: "${slug}: declination.year must be a number" },
+    }
+    let year: str = declination_year_string(year_raw, slug)?
+    let stem: str = if asset.ends_with(".png") {
+        asset[0u64..asset.len() - 4u64].clone()
+    } else {
+        asset.clone()
+    }
+    .Some(DeclAsset {
+        slug: slug.clone(),
+        asset: asset,
+        stem: stem,
+        decl: decl_v,
+        conv: conv_v,
+        gm: gm_v,
+        year: year,
+    })
+}
+
+priv fn decl_seen_has(items: Vec<str>, wanted: str) -> bool {
+    for a in items {
+        if a == wanted { return true }
+    }
+    false
+}
+
+/// Resolve asset plans for an ordered list of `(slug, config)` pairs, skipping configs
+/// without declination values and deduplicating shared `asset` names by first occurrence.
+pub fn collect_declination_assets(configs: Vec<(str, landnav_build.JValue)>) -> Vec<DeclAsset> fails { KitError } {
+    let out: Vec<DeclAsset> = Vec.new()
+    let seen: Vec<str> = Vec.new()
+    for pair in configs {
+        match declination_asset(pair.1.clone(), pair.0.clone())? {
+            .Some(a) => {
+                if !decl_seen_has(seen.clone(), a.asset.clone()) {
+                    seen.push(a.asset.clone())
+                    out.push(a)
+                }
+            },
+            .None => {},
+        }
+    }
+    out
+}
+
+/// Run `landnav-kit declination`: select configs, write SVGs and rasterize PNGs via magick.
+pub fn run_declination(spec: DeclinationSpec) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process } fails { KitError, std.sys.IoError } {
+    let root: str = po_resolve_root(spec.root)
+    let out_req: str = match spec.out {
+        Option.Some(p) => p,
+        Option.None => landnav_build.scripts_dir_for(root),
+    }
+    std.sys.Fs.make_dir_all(out_req)?
+    let out_dir: str = try {
+        std.sys.Fs.resolve(out_req)?
+    } catch {
+        std.sys.IoError { .. } => out_req.clone(),
+    }
+    let areas_dir: str = landnav_build.areas_dir_for(root)
+    let slugs: Vec<str> = Vec.new()
+    if spec.areas.len() == 0u64 {
+        let names: Vec<str> = po_list(areas_dir)
+        for n in names {
+            if n.ends_with(".json") {
+                slugs.push(n[0u64..n.len() - 5u64].clone())
+            }
+        }
+        slugs.sort()
+    } else {
+        for a in spec.areas { slugs.push(a.clone()) }
+    }
+    let sources: Vec<landnav_build.AreaSource> = po_read_area_sources(areas_dir)?
+    let configs: Vec<(str, landnav_build.JValue)> = Vec.new()
+    for slug in slugs {
+        let cfg: landnav_build.JValue = try {
+            landnav_build.load(slug.clone(), sources.clone(), areas_dir.clone())?
+        } catch {
+            landnav_build.BuildError { message } => fail KitError { message: message },
+        }
+        configs.push((slug.clone(), cfg))
+    }
+    let assets: Vec<DeclAsset> = collect_declination_assets(configs)?
+    for a in assets {
+        let svg_text: str = landnav_geo.declination_svg(a.decl, a.conv, a.gm, a.year.clone())
+        let svg_path: str = po_join(out_dir.clone(), "${a.stem}.svg")
+        let png_path: str = po_join(out_dir.clone(), "${a.stem}.png")
+        std.sys.Fs.write(svg_path.clone(), std.bytes.of_str(svg_text))?
+        let cmd = std.sys.command("magick")
+        std.sys.arg(mut cmd, "-background")
+        std.sys.arg(mut cmd, "none")
+        std.sys.arg(mut cmd, svg_path.clone())
+        std.sys.arg(mut cmd, png_path.clone())
+        let out: std.sys.Output = std.sys.Process.run_status(cmd)?
+        let code: i64 = match out.status {
+            std.sys.Exit.Code { code } => code.to_i64(),
+            _ => -1i64,
+        }
+        if code != 0i64 {
+            fail KitError { message: "magick failed for ${svg_path} with status ${code}" }
+        }
+        let png_bytes: Vec<u8> = std.sys.Fs.read(png_path.clone())?
+        let line: str = "${svg_path} -> ${png_path} (${png_bytes.len()} bytes)\n"
+        std.sys.Stdio.write_out(line)?
+    }
+    0u8
+}

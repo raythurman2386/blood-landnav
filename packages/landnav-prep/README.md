@@ -26,18 +26,26 @@ landnav-kit prep --config <area.json> [--root DIR] [--data-dir IN] [--out-dir OU
 ```
 
 Stages: `dem`, `contours`, `osm`, `census`, `hydro`, `terrain`, `viewshed`, `science` (see
-[`docs/PREP.md`](../../docs/PREP.md) for gating/outputs). All inputs are cached local files;
-no live network fetching occurs, and the host refuses implicit writes to `<root>/data`
+[`docs/PREP.md`](../../docs/PREP.md) for gating/outputs). Inputs are cache-first local files;
+when a required raw DEM/OSM source is absent, the host (`prep_run.blood`/`http_host.blood`)
+fetches it live with `curl` into `--out-dir` (never `<root>/data`), while the pure package
+performs no network or filesystem I/O. The host refuses implicit writes to `<root>/data`
 (require `--out-dir`, `--in-place`, or `--data-dir`). `--skip-existing` and `--force` are
-mutually exclusive; `--in-place` and `--out-dir` are mutually exclusive. Census raw grid
-generation is not implemented offline (only cached `census_housing.geojson` is copied when
+mutually exclusive; `--in-place` and `--out-dir` are mutually exclusive; `--skip-osm` forces
+cached OSM only. Census raw grid generation is the separate `landnav-kit census-grid`
+command (this prep stage only copies cached `census_housing.geojson` when
 `prep.census_grid` is enabled).
 
-Limitations: planning/host orchestration only; no external parity gate script yet;
-analysis stages inherit package limits (UTM, north-up, no nodata inside frame, etc.).
-`--force` is accepted for explicit overwrite semantics (default overwrite behavior).
+Limitations: planning/host orchestration only; committed gates `parity/prep.py`,
+`parity/live_prep.py` and `parity/analyses.py` validate prep orchestration, deterministic
+mock-HTTP live fetch and fresh official analysis outputs (see
+[`docs/PREP.md`](../../docs/PREP.md)); analysis stages inherit package limits (UTM,
+north-up, no nodata inside frame, etc.). Live transport requires `curl` and uses host
+process capability; raw Copernicus/SRTM/USGS formats were validated in development (raw
+tile fixtures are not committed). `--force` is accepted for explicit overwrite semantics
+(default overwrite behavior).
 
 ```sh
-blood test .               # workspace: 223 tests (this package: 5)
+blood test .               # workspace: 239 tests (this package: 5)
 blood lint landnav-prep
 ```

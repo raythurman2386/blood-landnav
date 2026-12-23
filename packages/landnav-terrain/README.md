@@ -38,9 +38,9 @@ DemGrid warp helpers. All functions operate on owned values (`DemGrid`) and do n
   - Full-map `tools/map-run` preflight: `rapa_nui` all six modes exact (0 mismatches across
     173,489 cells); `stone_mountain` aspect/TRI/roughness exact, slope/TPI within Float32
     tolerance, hillshade 287/2,254,068 cells ±1 LSB with default `--byte-abs 1`.
-  - Science prep parity (fresh official Rust): `rapa_nui` exact; `stone_mountain` ≤227
-    cells/ULP difference on the science pack; see
-    [`packages/landnav-analysis/README.md`](../landnav-analysis/README.md).
+  - Science prep parity via committed `parity/analyses.py` (fresh official Rust):
+    `rapa_nui` rasters exact; `stone_mountain` within Float32 tolerance (TPI 227 cells max
+    3.05e-5); see [`packages/landnav-analysis/README.md`](../landnav-analysis/README.md).
 
 ## Limitations
 
@@ -57,7 +57,7 @@ DemGrid warp helpers. All functions operate on owned values (`DemGrid`) and do n
 ## Tests and lints
 
 ```sh
-blood test .               # workspace: 223 tests (this package: 25)
+blood test .               # workspace: 239 tests (this package: 25)
 blood lint landnav-terrain
 ```
 

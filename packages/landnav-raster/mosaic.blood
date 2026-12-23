@@ -235,8 +235,22 @@ pub fn snap_bbox(bbox: [f64; 4], rx: f64, ry: f64) -> [f64; 4] {
 pub fn crop_snap_nearest(r: Raster, bbox: [f64; 4], thresh: bool) -> Raster fails { OpError } {
     let t = r.transform
     if t.rx != 0.0 || t.ry != 0.0 || !(t.dx > 0.0) || !(t.dy < 0.0) { fail OpError.UnsupportedTransform }
-    let rx = t.dx
-    let ry = 0.0 - t.dy
+    // `dem.rs::mosaic` rounds the VRT geotransform through gdalinfo's 16-decimal
+    // text representation before snapping the output grid.
+    let rx_raw = t.dx
+    let ry_raw = 0.0 - t.dy
+    let mut_rx = rx_raw
+    let mut_ry = ry_raw
+    if thresh {
+        let xs: str = std.text.fmt_f64_fixed_ties_even(std.f64.abs(rx_raw), 16u64)
+        let ys: str = std.text.fmt_f64_fixed_ties_even(std.f64.abs(ry_raw), 16u64)
+        let px: f64 = try { std.num.parse_f64(xs)? } catch { std.Malformed { .. } => rx_raw }
+        let py: f64 = try { std.num.parse_f64(ys)? } catch { std.Malformed { .. } => ry_raw }
+        if px > 0.0 { mut_rx = px }
+        if py > 0.0 { mut_ry = py }
+    }
+    let rx = mut_rx
+    let ry = mut_ry
     let sw = snap_bbox(bbox, rx, ry)
     let width = std.f64.round((sw[2] - sw[0]) / rx).max(1.0).to_u64()
     let height = std.f64.round((sw[3] - sw[1]) / ry).max(1.0).to_u64()

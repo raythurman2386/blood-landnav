@@ -116,7 +116,11 @@ pub fn format_convergence_dms(conv_deg: f64) -> str
 pub fn declination_svg(decl: f64, conv: f64, gm: f64, year: str) -> str
 pub fn wmm_declination_deg(lat: f64, lon: f64, year: i32, month: u32, day: u32) -> f64 fails { GeoError }
 pub fn wmm_declination_ordinal_deg(lat: f64, lon: f64, year: i32, ordinal: u16) -> f64 fails { GeoError }
+pub fn wmm_declination_uncertainty_ordinal_deg(lat: f64, lon: f64, year: i32, ordinal: u16)
+    -> f64 fails { GeoError }
 pub fn declination_year_span(lat: f64, lon: f64, year: i32) -> (f64, f64) fails { GeoError }
+pub fn declination_year_span_uncertainty(lat: f64, lon: f64, year: i32)
+    -> (f64, f64, f64) fails { GeoError }
 
 // Measure helpers (measure.blood)
 pub fn haversine_m(a_lat: f64, a_lon: f64, b_lat: f64, b_lon: f64) -> f64
@@ -203,10 +207,16 @@ assert landnav_geo.convergence_mils(conv) == 28i64
 - **Declination helpers and diagram**: `wmm_declination_deg` / `wmm_declination_ordinal_deg` /
   `declination_year_span` port WMM2020/WMM2025 (height 0, degrees east, valid 2020–2029) from
   `world_magnetic_model 1.2025.0`, matching the crate to <0.001° outside the singular dip pole
-  and matching all 33 sheet configs' audit spans. `declination_svg(decl, conv, gm, year)` is a
-  pure-Blood port of `src/declination.rs` and matches all 28 existing
-  `scripts/declination_*.svg` files byte-for-byte (`node parity/declination_svg.js`); PNG
-  rasterization remains a host/magick step.
+  and matching all 33 sheet configs' audit spans. `wmm_declination_uncertainty_ordinal_deg`
+  and `declination_year_span_uncertainty` reproduce the crate's location/date-dependent 1σ
+  uncertainty (horizontal intensity model used by `geo audit`). `declination_svg(decl, conv,
+  gm, year)` is a pure-Blood port of `src/declination.rs` and matches all 28 existing
+  `scripts/declination_*.svg` files byte-for-byte (`node parity/declination_svg.js`).
+  `landnav-kit geo audit` reproduces all six official checks and the human report byte-exact
+  for 33/33 configs (`parity/geo_declination.py`); batch `landnav-kit declination` writes the
+  28 unique SVGs and rasterizes PNGs via host ImageMagick `magick`, matching fresh official
+  PNGs pixel-identically (AE=0; 20 committed PNGs are stale relative to current ImageMagick
+  and reported separately).
 - **Measure helpers** take `(lat, lon)` degrees like the Blood types, while `map-core.js` takes
   `[lon, lat]` arrays. Formulas, operation order and `EARTH_RADIUS_M = 6371008.8` match
   `map-core.js`. Known conventions retained: the polygon area is the naive
@@ -273,7 +283,7 @@ blood build wasm --target wasm32-unknown-unknown --emit cdylib -o landnav_geo.wa
 
 ```sh
 blood check
-blood test .            # 40 tests: 14 behavior, 6 WMM/declination, 7 shrinking properties, 13 parity suites
+blood test .            # 41 tests: 14 behavior, 7 WMM/declination, 7 shrinking properties, 13 parity suites
 blood lint landnav-geo
 blood lint landnav-geo.wasm
 blood build wasm --target wasm32-unknown-unknown --emit cdylib -o landnav_geo.wasm
@@ -407,11 +417,12 @@ per-call Vec allocation).
 
 ## Known limitations
 
-- This document covers `landnav-geo` only; the wider workspace adds `landnav-raster`,
-  `landnav-terrain`, `landnav-viewshed`, `landnav-build`, `landnav-vector`, `landnav-osm`,
-  `landnav-hydro`, `landnav-analysis`, `landnav-verify`, `landnav-kit`, `landnav-kit-wasm`
-  and the offline `demo/` (see top-level [`README.md`](../README.md) and the
-  [documentation index](README.md)).
+- This document covers `landnav-geo` (plus host `geo audit`/batch declination) only; the
+  wider workspace adds `landnav-raster`, `landnav-terrain`, `landnav-viewshed`,
+  `landnav-build`, `landnav-vector`, `landnav-osm`, `landnav-hydro`, `landnav-analysis`,
+  `landnav-verify`, `landnav-export`, `landnav-qa`, `landnav-prep`, `landnav-ingest`,
+  `landnav-kit`, `landnav-kit-wasm` and the offline `demo/` (see top-level
+  [`README.md`](../README.md) and the [documentation index](README.md)).
 - MGRS covers lat/lon and UTM/UPS -> reference, parsing, canonical display and cell centers;
   there is no sub-cell offset/rectangle geometry API beyond the cell center. At precision 11
   (1 µm cells), a coordinate within ~2 nm of a cell boundary can differ by one last digit

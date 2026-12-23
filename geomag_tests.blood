@@ -493,3 +493,21 @@ test "WMM declination is finite and bounded for every day of 2024" {
         d += 1u16
     }
 }
+
+
+test "WMM declination uncertainty matches world_magnetic_model errors" {
+    let span: (f64, f64, f64) = declination_year_span_uncertainty(37.860342945, -83.597444784, 2026)?
+    assert near_wmm(span.0, -6.586751937866, 1.0e-4)
+    assert near_wmm(span.1, -6.553425788879, 1.0e-4)
+    assert near_wmm(span.2, 0.363, 0.001)
+    let unc2020: f64 = wmm_declination_uncertainty_ordinal_deg(37.860342945, -83.597444784, 2021i32, 1u16)?
+    assert unc2020 > 0.2 && unc2020 < 0.8
+    let bad: bool = try {
+        let _ = wmm_declination_uncertainty_ordinal_deg(0.0, 0.0, 2030i32, 1u16)?
+        false
+    } catch {
+        GeoError.BadDate => true,
+        _ => ?,
+    }
+    assert bad
+}

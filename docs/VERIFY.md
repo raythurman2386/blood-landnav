@@ -80,12 +80,14 @@ stream (`<DATA>`, `<SCRIPTS>`, `<PROJECT>` placeholders) to stdout or `--out`.
   ~1.8–2.0 s/~1.50 GiB (numbers vary slightly by run).
 - Package tests: 12 synthetic tests covering a passing minimal project, broken cases for every
   audit check, summary/diff/fixture helpers, path helpers, portabilize source stripping and
-  idempotence; `landnav-kit` has 26 host tests including verify/summarize/portabilize CLI
-  parsing and export command parsing.
+  idempotence; `landnav-kit` has 32 host tests including verify/summarize/portabilize CLI
+  parsing, export command parsing, data-ingestion parsers, geo audit and declination logic.
 
 ## Limitations
 
-- `materialize` (embedded vectors → GeoJSON/GeoPackage) is not implemented.
+- `landnav-verify` does not own `materialize`; `landnav-ingest` implements materialize,
+  ArcGIS pagination, Census grid preparation and read-only GeoPackage selection/reprojection,
+  with live network access only in `landnav-kit` via `curl`.
 - Malformed JSON/decode error detail strings use Blood messages (e.g. `invalid JSON`,
   `invalid UTF-8`, I/O kind) rather than serde_json line/column text; valid projects and
   structure messages match.
@@ -97,6 +99,6 @@ stream (`<DATA>`, `<SCRIPTS>`, `<PROJECT>` placeholders) to stdout or `--out`.
   `projects/`-dir output it is byte-identical to official and synthetic paths are tested.
 
 ```sh
-blood test .               # workspace: 223 tests (this package: 12)
+blood test .               # workspace: 239 tests (this package: 12)
 blood lint landnav-verify  # note: verify_all.sh lint loop omits landnav-verify/landnav-export; CI omits landnav-export
 ```

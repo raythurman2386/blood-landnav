@@ -5,8 +5,8 @@
 // SPDX-License-Identifier: MIT
 // Written for classic GeoTIFF behavior matching terrio 0.15.0 / GDAL 3.13.3 GTiff conventions.
 // See THIRD_PARTY_NOTICES.md.
-//! Classic single-band TIFF / GeoTIFF decoding: IFD tags, strips and tiles, no compression and
-//! Adobe Deflate (8), predictor 1 and integer predictor 2, little- and big-endian samples.
+//! Classic single-band TIFF / GeoTIFF decoding: IFD tags, strips and tiles, no compression,
+//! Adobe Deflate (8) and LZW (5), predictors 1/2/3, little- and big-endian samples.
 
 namespace landnav_raster
 
@@ -170,6 +170,181 @@ priv fn clipped_u16(v: u64) -> u16 {
     if v > 65_535u64 { 65_535u16 } else { v.to_u16() }
 }
 
+/// Undo TIFF floating-point predictor 3 (byte-plane horizontal differencing) on one
+/// decompressed strip or tile buffer, producing samples in file byte order.
+priv fn undo_predictor3(
+    chunk: [u8], chunk_cols: u64, chunk_rows: u64, bps: u64, little: bool,
+) -> Vec<u8> fails { RasterError } {
+    if bps == 0u64 || bps > 8u64 { fail RasterError.BadData }
+    let row_bytes: u64 = chunk_cols * bps
+    if row_bytes == 0u64 { fail RasterError.BadGeometry }
+    if chunk.len() != row_bytes * chunk_rows { fail RasterError.BadData }
+    let out: Vec<u8> = Vec.with_capacity<u8>(chunk.len())
+    let row: u64 = 0u64
+    while row < chunk_rows {
+        let row_start: u64 = row * row_bytes
+        let work: Vec<u8> = Vec.with_capacity<u8>(row_bytes)
+        let i: u64 = 0u64
+        while i < row_bytes {
+            work.push(chunk[row_start + i])
+            i += 1u64
+        }
+        // Undo horizontal differencing across the byte-plane concatenation (stride = 1).
+        let k: u64 = 1u64
+        while k < row_bytes {
+            let acc: u16 = work[k - 1u64].to_u16() + work[k].to_u16()
+            work[k] = (acc & 255u16).to_u8()
+            k += 1u64
+        }
+        let wc: u64 = chunk_cols
+        let count: u64 = 0u64
+        while count < wc {
+            let byte: u64 = 0u64
+            while byte < bps {
+                let idx: u64 = if little {
+                    (bps - byte - 1u64) * wc + count
+                } else {
+                    byte * wc + count
+                }
+                out.push(work[idx])
+                byte += 1u64
+            }
+            count += 1u64
+        }
+        row += 1u64
+    }
+    out
+}
+
+/// Decode one TIFF LZW (compression 5) chunk to exactly `expected` bytes.
+/// MSB-first codes, clear 256 / EOI 257, 9..12-bit early-change code width.
+priv fn lzw_decode(compressed: [u8], expected: u64) -> Vec<u8> fails { RasterError } {
+    let out: Vec<u8> = Vec.with_capacity<u8>(expected)
+    let prefix: [i32; 4096] = [-1i32; 4096]
+    let suffix: [u8; 4096] = [0u8; 4096]
+    let first: [u8; 4096] = [0u8; 4096]
+    let scratch: Vec<u8> = Vec.with_capacity<u8>(4096)
+    let i: u64 = 0u64
+    while i < 256u64 {
+        prefix[i] = -1i32
+        suffix[i] = i.to_u8()
+        first[i] = i.to_u8()
+        i += 1u64
+    }
+    let next: u64 = 258u64
+    let width: u64 = 9u64
+    let prev: i32 = -1i32
+    let byte_pos: u64 = 0u64
+    let bit_buf: u64 = 0u64
+    let bit_count: u64 = 0u64
+    while out.len() < expected {
+        // Read the next MSB-first code.
+        while bit_count < width {
+            if byte_pos >= compressed.len() { fail RasterError.Decompress }
+            bit_buf = (bit_buf << 8u64) | compressed[byte_pos].to_u64()
+            bit_count += 8u64
+            byte_pos += 1u64
+        }
+        let code_u: u64 = (bit_buf >> (bit_count - width)) & ((1u64 << width) - 1u64)
+        bit_count -= width
+        if bit_count == 0u64 {
+            bit_buf = 0u64
+        } else {
+            bit_buf = bit_buf & ((1u64 << bit_count) - 1u64)
+        }
+        let code: u64 = code_u
+        if code == 256u64 {
+            next = 258u64
+            width = 9u64
+            prev = -1i32
+            continue
+        }
+        if code == 257u64 {
+            break
+        }
+        if code > 4095u64 {
+            fail RasterError.Decompress
+        }
+        if prev < 0i32 {
+            if code >= 256u64 { fail RasterError.Decompress }
+            if out.len() >= expected { break }
+            out.push(code.to_u8())
+            prev = code.to_i32()
+            continue
+        }
+        let prev_code: u64 = prev.to_u64()
+        let mut_first: u8 = 0u8
+        if code < next {
+            mut_first = first[code]
+            // Reconstruct string for `code` into scratch, reversed.
+            scratch.clear()
+            let cur: i32 = code.to_i32()
+            while cur >= 0i32 {
+                let cu: u64 = cur.to_u64()
+                scratch.push(suffix[cu])
+                cur = prefix[cu]
+            }
+            let j: u64 = scratch.len()
+            while j > 0u64 {
+                j -= 1u64
+                if out.len() < expected { out.push(scratch[j]) }
+            }
+        } else if code == next {
+            mut_first = first[prev_code]
+            // Reconstruct prev string + first(prev).
+            scratch.clear()
+            let cur: i32 = prev
+            while cur >= 0i32 {
+                let cu: u64 = cur.to_u64()
+                scratch.push(suffix[cu])
+                cur = prefix[cu]
+            }
+            let j: u64 = scratch.len()
+            while j > 0u64 {
+                j -= 1u64
+                if out.len() < expected { out.push(scratch[j]) }
+            }
+            if out.len() < expected { out.push(mut_first) }
+        } else {
+            fail RasterError.Decompress
+        }
+        // Add dictionary entry prev + first(code) when table has room.
+        if next < 4096u64 {
+            prefix[next] = prev
+            suffix[next] = mut_first
+            first[next] = first[prev_code]
+            next += 1u64
+            if width < 12u64 && next > ((1u64 << width) - 2u64) {
+                width += 1u64
+            }
+        }
+        prev = code.to_i32()
+    }
+    if out.len() != expected { fail RasterError.Decompress }
+    out
+}
+
+/// Decode a compressed TIFF strip/tile chunk (1=none, 5=LZW, 8=Deflate) to `expected` bytes.
+priv fn decode_chunk(compression: u16, chunk: [u8], expected: u64) -> Vec<u8> fails { RasterError } {
+    if compression == 1u16 {
+        if chunk.len() < expected { fail RasterError.Truncated }
+        let out: Vec<u8> = Vec.with_capacity<u8>(expected)
+        let i: u64 = 0u64
+        while i < expected {
+            out.push(chunk[i])
+            i += 1u64
+        }
+        return out
+    }
+    if compression == 8u16 {
+        return inflate_chunk(chunk, expected)?
+    }
+    if compression == 5u16 {
+        return lzw_decode(chunk, expected)?
+    }
+    fail RasterError.UnsupportedCompression(compression)
+}
+
 /// Decode one strip or tile (already inflated when compressed) into the canonical little-endian
 /// raw sample buffer at the placement rectangle. Horizontal differencing (predictor 2) is applied
 /// across each full chunk row, including padding columns of an edge tile.
@@ -284,13 +459,21 @@ priv fn decode_strips(
         let count = counts[s]
         if off > bytes.len() || count > bytes.len() - off { fail RasterError.Truncated }
         let chunk = bytes[off..off + count]
-        if compression == 1u16 {
-            if count < expected { fail RasterError.Truncated }
-            place_chunk(chunk, spec, 0u64, row0, cols, cols, chunk_rows, cols, mut raw)?
+        let decoded: Vec<u8> = decode_chunk(compression, chunk, expected)?
+        let prepared: Vec<u8> = if spec.predictor == 3u16 {
+            undo_predictor3(decoded.view_of(), cols, chunk_rows, spec.bps, spec.little)?
         } else {
-            let inflated = inflate_chunk(chunk, expected)?
-            place_chunk(inflated.view_of(), spec, 0u64, row0, cols, cols, chunk_rows, cols, mut raw)?
+            decoded
         }
+        let spec2 = SampleSpec {
+            kind: spec.kind,
+            bits: spec.bits,
+            format: spec.format,
+            predictor: if spec.predictor == 3u16 { 1u16 } else { spec.predictor },
+            little: spec.little,
+            bps: spec.bps,
+        }
+        place_chunk(prepared.view_of(), spec2, 0u64, row0, cols, cols, chunk_rows, cols, mut raw)?
         s += 1u64
     }
 }
@@ -325,13 +508,21 @@ priv fn decode_tiles(
             let count = counts[idx]
             if off > bytes.len() || count > bytes.len() - off { fail RasterError.Truncated }
             let chunk = bytes[off..off + count]
-            if compression == 1u16 {
-                if count < expected { fail RasterError.Truncated }
-                place_chunk(chunk, spec, col0, row0, tw, valid_cols, valid_rows, cols, mut raw)?
+            let decoded: Vec<u8> = decode_chunk(compression, chunk, expected)?
+            let prepared: Vec<u8> = if spec.predictor == 3u16 {
+                undo_predictor3(decoded.view_of(), tw, tl, spec.bps, spec.little)?
             } else {
-                let inflated = inflate_chunk(chunk, expected)?
-                place_chunk(inflated.view_of(), spec, col0, row0, tw, valid_cols, valid_rows, cols, mut raw)?
+                decoded
             }
+            let spec2 = SampleSpec {
+                kind: spec.kind,
+                bits: spec.bits,
+                format: spec.format,
+                predictor: if spec.predictor == 3u16 { 1u16 } else { spec.predictor },
+                little: spec.little,
+                bps: spec.bps,
+            }
+            place_chunk(prepared.view_of(), spec2, col0, row0, tw, valid_cols, valid_rows, cols, mut raw)?
             tx += 1u64
         }
         ty += 1u64
@@ -585,11 +776,11 @@ pub fn parse_geotiff(bytes: [u8]) -> Raster fails { RasterError } {
     let planar = optional_uint(bytes, little, entries_start, entry_count, 284u16)? ?? 1u64
     if planar != 1u64 { fail RasterError.BadData }
     let compression = optional_uint(bytes, little, entries_start, entry_count, 259u16)? ?? 1u64
-    if compression != 1u64 && compression != 8u64 {
+    if compression != 1u64 && compression != 5u64 && compression != 8u64 {
         fail RasterError.UnsupportedCompression(clipped_u16(compression))
     }
     let predictor = optional_uint(bytes, little, entries_start, entry_count, 317u16)? ?? 1u64
-    if predictor != 1u64 && predictor != 2u64 {
+    if predictor != 1u64 && predictor != 2u64 && predictor != 3u64 {
         fail RasterError.UnsupportedPredictor(clipped_u16(predictor))
     }
     let bits = optional_uint(bytes, little, entries_start, entry_count, 258u16)? ?? 1u64
@@ -618,6 +809,9 @@ pub fn parse_geotiff(bytes: [u8]) -> Raster fails { RasterError } {
     }
     if predictor == 2u64 && format == 3u64 {
         fail RasterError.UnsupportedPredictor(2u16)
+    }
+    if predictor == 3u64 && format != 3u64 {
+        fail RasterError.UnsupportedPredictor(3u16)
     }
     let bps = bits / 8u64
     if cols > MAX_DECODED_BYTES / bps || rows > (MAX_DECODED_BYTES / bps) / cols {

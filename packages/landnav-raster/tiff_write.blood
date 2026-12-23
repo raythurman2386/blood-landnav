@@ -61,7 +61,7 @@ priv fn write_tiff(r: Raster, compression: u16) -> Vec<u8> {
     let north_up = t.rx == 0.0 && t.ry == 0.0 && t.dx > 0.0 && t.dy < 0.0
     let has_epsg = r.epsg is .Some(_)
     let point = r.pixel_is_point
-    let geokey_count: u64 = (if point { 1u64 } else { 0u64 }) + (if has_epsg { 1u64 } else { 0u64 })
+    let geokey_count: u64 = (if point { 1u64 } else { 0u64 }) + (if has_epsg { 2u64 } else { 0u64 })
     let has_geokeys = geokey_count > 0u64
     let epsg_code: u32 = match r.epsg {
         .Some(c) => c,
@@ -219,6 +219,13 @@ priv fn write_tiff(r: Raster, compression: u16) -> Vec<u8> {
         w.push_u16_le(1u16)
         w.push_u16_le(0u16)
         w.push_u16_le(geokey_count.to_u16())
+        if has_epsg {
+            w.push_u16_le(1024u16)
+            w.push_u16_le(0u16)
+            w.push_u16_le(1u16)
+            let model_type: u16 = if epsg_code >= 4000u32 && epsg_code <= 4999u32 { 2u16 } else { 1u16 }
+            w.push_u16_le(model_type)
+        }
         if point {
             w.push_u16_le(1025u16)
             w.push_u16_le(0u16)

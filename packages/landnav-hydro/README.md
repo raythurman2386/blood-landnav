@@ -65,14 +65,15 @@ size (the DEM is expected to be pre-warped at the processing resolution).
   watershed labeling, TWI/HAND analytic slope, end-to-end compute/errors, and embedded
   `hydro_richdem_reference.json` invariants (fill, max fill/volume/surface, D8 agreement,
   flow-accumulation acyclicity).
-- Validated against fresh official Rust `stone_mountain` (recorded in
-  [`AGENTS.md`](../../AGENTS.md)): flow_accum bit-exact, TWI 4 cells/ULP, HAND 1 cell/ULP,
-  stats byte-exact, streams/basins properties/counts exact, coordinates ≤3e-14°.
+- Validated by committed `parity/analyses.py` against fresh official Rust `stone_mountain`
+  (run in temp dirs, read-only maps): flow_accum bit-exact, TWI 8 cells (max 1.14e-5), HAND
+  2 cells (max 3.05e-5), stats JSON exact/≤1e-12, streams/basins properties/counts exact,
+  coordinates ≤2.84e-14°.
 - Limits: projected north-up single-band DEMs only; no automatic config warp in the CLI;
-  no `.rgis`/cartography integration; no standalone `tools/verify_all.sh` gate for this
-  parity evidence.
+  no `.rgis`/cartography integration; parity is checked through `parity/analyses.py` (wired
+  into `tools/verify_all.sh` when a `landnav-maps` checkout/official binary exists).
 
 ```sh
-blood test .               # workspace: 223 tests (this package: 8)
+blood test .               # workspace: 239 tests (this package: 8)
 blood lint landnav-hydro
 ```

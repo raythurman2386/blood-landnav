@@ -6,12 +6,54 @@ current working tree by area.
 
 ## Unreleased
 
+### Data ingestion, audit, live prep and parity gates
+
+- Added pure `landnav-ingest` (`caps: []`): `materialize.blood` (embedded project layers →
+  compact GeoJSON + contour GeoPackage with exact rows/WKB blobs), `arcgis.blood` (query
+  parameter order, response validation, duplicate-offset/truncation pagination state),
+  `sqlite_reader.blood` (read-only SQLite 3 B-trees/overflow/rowid-alias columns + GPKG WKB
+  and R-tree selection), `census.blood`/`census_geom.blood` (six-region selection, housing
+  classes, ACLF parse/join, Albers WKT1 → WGS 84 UTM reprojection, rotated-cell overlap),
+  `json.blood` (compact serde-style JSON/SHA-256); 6 tests. `landnav-export/zip.blood` adds
+  a classic ZIP reader/extractor (stored/DEFLATE, CRC-32/size checks; 9 export tests).
+- Added `landnav-kit materialize`, `fetch-arcgis` (host `curl`) and `census-grid` (cached
+  CONUS GPKG/ACLF cache or download/extract via `curl`; output
+  `<data-dir>/census_housing.geojson`), plus host parser/cache-reuse tests (`data_cli_tests`).
+  Parity: materialize GeoJSON/DEM bytes and contour GPKG rows/blobs exact on 4 sheets;
+  ArcGIS 11 mock-server cases exact (exit/stdout/errors/requests/output bytes); Census
+  145 features/order/properties/geometry structure exact with coordinates within 8.53e-14°
+  (tolerance ≤1e-12°) and download-free cache reuse.
+- Added `landnav-kit geo audit [slugs...] [--root DIR] [--json]` and batch `declination`
+  (`[--root DIR] [--area SLUG ...] [--out DIR]`), with WMM location/date-dependent 1σ
+  uncertainty (`geomag.blood` API + geomag test). Parity: 33/33 audit reports byte/exit-exact
+  (198 rows) against official; 28/28 signed SVGs byte-exact and 28/28 PNGs pixel-identical
+  (AE=0) to fresh official `magick` output (20 committed PNGs are stale vs current
+  ImageMagick and reported separately).
+- Live host-network preparation for `landnav-kit prep`: cache-first DEM acquisition for
+  Copernicus GLO-30/90, Skadi SRTM `.hgt.gz`/`.hgt` and USGS 3DEP (fallback, HEAD checks,
+  atomic downloads, source metadata), plus OSM Overpass/core-API fetch with retry, endpoint
+  fallback, splitting, dedupe and exact cache naming (`http_host.blood`, `prep_run.blood`;
+  host `curl` only). `landnav-raster` gains tiled/striped LZW + floating-point predictor-3
+  TIFF decoding, GDAL-rounded mosaic geotransform snap/crop and writer `GTModelType`+EPSG
+  GeoKeys. Real downloaded Copernicus (Mount Everest, Monte Capanne) and SRTM (Rapa Nui)
+  inputs reproduce official `dem_wgs84.tif` pixels with 0 diffs and exact `dem_source.json`;
+  USGS 3DEP COG format probed and LZW/predictor-3 covered by GDAL fixtures + synthetic
+  tiled tile; OSM mock-HTTP covers retry/split/fallback/cache rerun/offline part replay
+  (`parity/live_prep.py`), and cached-XML rehydration stays 7/7 caches + 11/11 GeoJSON
+  byte-exact.
+- Committed reproducible read-only `landnav-maps` parity gates under `parity/`:
+  `contours.py`, `osm.py`, `prep.py`, `analyses.py`, `exports.py`, `qa.py`,
+  `geo_declination.py`, `materialize.py`, `arcgis.py`, `census.py`, `live_prep.py` with
+  shared `parity_common.py`. Wired into `tools/verify_all.sh` (all 17 lint targets inside
+  the script); default full run ~4 minutes locally (233 s measured), `LANDNAV_VERIFY_SKIP_SLOW=1` skips QA parity
+  and field-pack export. `tools/verify_all.sh` passes end to end with **239/239** tests.
+
 ### Geodesy and declination (`landnav-geo`, `wasm/`)
 
 - Pure-Blood WGS 84 ↔ UTM/UPS (Karney n^6), MGRS squares/references/parse/cell centers, DMS
   parse/format with rollover, grid convergence, G-M angle/mils, haversine/bearing/area/path
-  length; 40 tests (behavior, shrinking properties, WMM, pinned parity suites) and 4,050
-  judged Rust/JS/`mgrs-convert` parity checks.
+  length; 41 tests (behavior, shrinking properties, WMM/uncertainty, pinned parity suites)
+  and 4,050 judged Rust/JS/`mgrs-convert` parity checks.
 - Added WMM2020/WMM2025 declination (`geomag.blood`: calendar/ordinal evaluation, year spans,
   height 0, years 2020–2029) matching `world_magnetic_model 1.2025.0`.
 - Added exact FM 3-25.26 declination diagram SVG generator (`declination_svg.blood`),
@@ -30,8 +72,9 @@ current working tree by area.
 
 - Pure raster model (`Raster`, `RasterData`, `GeoTransform`, `RasterError`, PixelIsPoint) and
   classic single-band GeoTIFF reader/writer: strips/tiles, little/big endian,
-  uncompressed/DEFLATE, predictor 1/2, U8/U16/I16/U32/I32/F32/F64, nodata, GeoKeys/EPSG;
-  bounds-safe sampling; 23 tests including shrinking properties.
+  uncompressed/DEFLATE/LZW, predictor 1/2/3 (floating-point byte-plane predictor 3),
+  U8/U16/I16/U32/I32/F32/F64, nodata, GeoKeys/EPSG; bounds-safe sampling; 25 tests
+  including shrinking properties and GDAL-generated LZW/predictor-3 fixtures.
 - DEM prep operations: `clamp_sea`, `write_feet`/`scale_linear`, `affine_values`,
   `raster_from_values`, `translate_projwin`, SRTM HGT/HGT.GZ reader (`hgt.blood`), offline
   DEM source planning + pretty `dem_source.json` (`dem_plan.blood`), VRT XML/in-memory mosaic
@@ -97,13 +140,14 @@ current working tree by area.
   parsing (bbox, units, contours/layers, DEM source/sea/legacy/tiles/fallback, OSM mode),
   `STAGES`/`StageMask`/`parse_only`, gated `PrepPlan`/`make_plan` resolution, offline DEM
   source plan helpers, and `prepare_hydro` (shared UTM warp + hydro outputs); 5 tests.
-- Added `landnav-kit prep` host orchestration (`prep_run.blood`) for staged offline prep:
-  `dem` (cached HGT/GZ/NAD83/tiles/prepared DEM, sea clamp/keep, feet), `contours`, `osm`
-  (cached XML/Overpass replay + vectorize, no live network), `census` (cached
-  `census_housing.geojson` only), `hydro`, `terrain`, `viewshed`, `science`; options
-  `--root`/`--config`/`--data-dir`/`--out-dir`/`--only`/`--science`/`--skip-existing`/
-  `--force`/`--skip-osm`/`--in-place`; refuses implicit writes into `<root>/data`. Host
-  tests expanded to 26.
+- Added `landnav-kit prep` host orchestration (`prep_run.blood`) for cache-first staged
+  prep with live host DEM/OSM fallback: `dem` (cached HGT/GZ/NAD83/tiles/prepared DEM or
+  live Copernicus/SRTM/USGS download, sea clamp/keep, feet), `contours`, `osm` (cached
+  XML/Overpass replay or live Overpass/core-API fetch + vectorize), `census` (cached
+  `census_housing.geojson`; raw grid is separate `census-grid`), `hydro`, `terrain`,
+  `viewshed`, `science`; options `--root`/`--config`/`--data-dir`/`--out-dir`/`--only`/
+  `--science`/`--skip-existing`/`--force`/`--skip-osm`/`--in-place`; refuses implicit writes
+  into `<root>/data`. Host tests expanded to 32 (see new data/audit sections above).
 
 ### Derivative export (`landnav-export`)
 
@@ -114,7 +158,8 @@ current working tree by area.
   preview selection and README/ZIP builder (`science_pack.blood`), GeoLibre format 0.2.0
   project builder/validator with inline GeoJSON, relief COG, styles, storymap, print layout
   and base-URL/path safety (`geolibre.blood`), and field-pack raster path rewriting,
-  manifest/checksums/`README_FIELD.md` (`field_pack.blood`); 8 tests.
+  manifest/checksums/`README_FIELD.md` (`field_pack.blood`); 9 tests including ZIP
+  reader/extractor roundtrip/CRC.
 - `landnav-kit` commands: `export science-pack`, `export geolibre`, `export field-pack`
   (host orchestration in `export_cli.blood`/`field_cli.blood`; no Python/QGIS/PDF generation
   inside the binary; prepared inputs required); host tests expanded to 23.
@@ -131,10 +176,12 @@ current working tree by area.
 - `landnav-kit` commands: `provenance show|check-all|summary`, `catalog [--json|--check]`,
   `qa <slug> [--out DIR] [--data-dir DIR] [--json] [--strict] [--root DIR] [--no-gdal]`
   (host wiring in `qa_cli.blood`); host tests expanded to 24.
-- Recorded parity: provenance `show` 33/33 byte-exact, `check-all`/`summary` byte-exact,
-  catalog JSON/summary/`--check` byte-exact on repo and temp repos, OSM QA 27/27 fresh and
-  26/27 committed reports (committed `mount_everest` predates a config layer reduction; fresh
-  official matches). `blood-lint.json` allows the clone-heavy JValue DOM lint advice.
+- Parity (committed `parity/qa.py`, official scripts read-only at runtime): provenance
+  `show` 33/33 byte-exact, `check-all`/`summary` byte/exit exact, catalog JSON/summary/
+  `--check` byte/exit exact on repo and partial/LFS/broken-registry temp repos, OSM QA 27/27
+  fresh and 26/27 committed reports (committed `mount_everest` predates a config layer
+  reduction; fresh official matches), plus missing-GDAL/empty-strict/synthetic paths.
+  `blood-lint.json` allows the clone-heavy JValue DOM lint advice.
 
 ### Verification, summary and portabilize (`landnav-verify`)
 
@@ -173,7 +220,7 @@ current working tree by area.
 
 ### Documentation and assets
 
-- Rewrote top-level `README.md` with centered banner/logo, single package table (223
+- Rewrote top-level `README.md` with centered banner/logo, single package table (239
   tests), quick start (generic + local `/tmp/opencode` env), CLI overview, validation/parity
   evidence, capability limits and asset/license links.
 - Added documentation index (`docs/README.md`) and subsystem pages: `ARCHITECTURE.md`,
@@ -190,17 +237,19 @@ current working tree by area.
   asset inventory/provenance in `docs/ASSETS.md`.
 - Added banner, light/dark/icon logo PNG/SVG variants and social-preview SVG/PNG under
   `assets/` (commit `da9bd5e`; referenced from README/docs).
-- Updated `AGENTS.md` (capability rules, exact checks, current 223-test counts, parity
+- Updated `AGENTS.md` (capability rules, exact checks, current 239-test counts, parity
   status, docs map) and this changelog.
 
 ### Verification summary (current tree)
 
-- `blood check`, `blood test .` (**223/223**), all package lints, native CLI + both WASM
+- `blood check`, `blood test .` (**239/239**), all 17 package lints, native CLI + both WASM
   builds, 45/45 terrio CLI and WASM parity (strict), 4,050/4,050 geodetic checks, PROJ
   accuracy, 28/28 declination SVGs, 29/29 build fixtures (33/33 configs), 29/29 verify audit/
-  summarize/portabilize/fixture parity, and `tools/verify_all.sh` pass on this environment.
-  (`landnav-export`/`landnav-qa`/`landnav-prep` have unit/host tests; QA parity was a
-  scratch run and export/prep have no external parity gate script yet.)
+  summarize/portabilize/fixture parity, plus the committed `landnav-maps` gates
+  (`parity/contours.py`, `parity/osm.py`, `parity/prep.py`, `parity/analyses.py`,
+  `parity/exports.py`, `parity/qa.py`, `parity/geo_declination.py`, `parity/materialize.py`,
+  `parity/arcgis.py`, `parity/census.py`, `parity/live_prep.py`); `tools/verify_all.sh`
+  passes end to end on this environment (~4 minutes, 233 s measured).
 
 ## 0.1.0
 

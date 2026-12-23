@@ -1,0 +1,22 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
+/// `landnav-ingest`: pure ports of the `landnav-maps` data-ingestion utilities
+/// (`materialize`, `fetch-arcgis` pagination logic, `census-grid` GPKG/ACLF join).
+///
+/// Pure (`caps: []`), no FFI or runtime dependencies. The `landnav-kit` host owns all
+/// filesystem, network transport (curl), environment and stdio capability.
+Package {
+    name: "landnav-ingest"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    deps: [
+        Dep { name: "landnav-geo", source: .Path { path: "../.." } }
+        Dep { name: "landnav-build", source: .Path { path: "../landnav-build" } }
+        Dep { name: "landnav-vector", source: .Path { path: "../landnav-vector" } }
+        Dep { name: "landnav-export", source: .Path { path: "../landnav-export" } }
+    ]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

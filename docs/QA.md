@@ -49,25 +49,30 @@ landnav-kit qa <slug> [--out DIR] [--data-dir DIR] [--json] [--strict] [--root D
 
 ## Parity and limitations
 
-Recorded parity (from the package README; the parity script was a local scratch
-`/tmp/opencode/qa-scratch/parity.py`, not a committed repo gate):
+Committed gate `parity/qa.py` generates all expectations read-only from the official
+`landnav-maps/scripts/{provenance,sheet_catalog,osm_qa}.py` at runtime (no stored scratch
+oracles) and checks:
 
-- provenance `show`: 33/33 byte-exact; `check-all`/`summary` byte-exact.
-- catalog JSON/summary/`--check`: byte-exact on the repo and temporary partial/LFS/broken-
-  registry repos.
-- OSM QA: 27/27 fresh official reports and 26/27 committed `dist/qa` reports byte-exact; the
-  committed `dist/qa/mount_everest/osm_qa.json` predates a layer-stack reduction in
-  `areas/mount_everest.json` while fresh official output matches Blood.
+- provenance `show` 33/33 byte-exact; `check-all`/`summary` byte/exit exact; kansas_city
+  blocked (3 unknown sources); synthetic `maxar_open_data` temp repo show/check-all blocked
+  exact.
+- catalog JSON/summary/`--check` byte/exit exact on the repo and temporary partial,
+  Git-LFS-pointer and broken-registry repos (sanitized errors, no temp-path leak).
+- OSM QA 27/27 fresh official reports byte-exact and 26/27 committed `dist/qa` reports
+  byte-exact; the committed `dist/qa/mount_everest/osm_qa.json` predates a layer-stack
+  reduction in `areas/mount_everest.json` while fresh official output matches Blood;
+  missing-GDAL path exact, `--strict` empty-data exit 1 with 12 missing layers and no path
+  leak, and synthetic invalid-geometry / zero-name reports exact.
 
 Limitations: GeoPackage metadata extraction covers the feature-table subset used by this
 pipeline (standard `gpkg_contents`/`gpkg_geometry_columns` and simple attribute tables);
 GeoTIFF metadata assumes a north-up single-band raster with WGS 84 transform (matching all
 repo DEMs); `--no-gdal` intentionally reproduces the GDAL-unavailable path. The root
 `blood-lint.json` allows clone-heavy JValue DOM access perf advice for this port.
-`tools/verify_all.sh` and CI do not yet lint `landnav-qa`; run `blood lint landnav-qa`
-separately.
+`tools/verify_all.sh` and CI lint all 17 targets including `landnav-qa` and
+`landnav-ingest`; `LANDNAV_VERIFY_SKIP_SLOW=1` skips this gate in `verify_all.sh`.
 
 ```sh
-blood test .               # workspace: 223 tests (this package: 10)
+blood test .               # workspace: 239 tests (this package: 10)
 blood lint landnav-qa      # 0 findings
 ```

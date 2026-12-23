@@ -3,8 +3,9 @@
 Pure-Blood (`caps: []`, no FFI, no runtime dependencies) port of the `landnav-maps` OSM
 pipeline: OSM XML parsing, cache/Overpass/core-API planning, XML merge and cache
 filtering/building, military filtering, and byte-compatible GeoJSON vectorization. No network
-or filesystem access lives here; planning returns URLs/plans and the `landnav-kit` host
-reads/writes cache files.
+or filesystem access lives here; planning returns URLs/plans, and the `landnav-kit` host
+reads/writes cache files and performs live Overpass/core-API fetches (`http_host.blood`,
+`prep_run.blood`, via `curl`).
 
 ## Layout
 
@@ -38,18 +39,22 @@ malformed/missing.
 
 ## Parity and limitations
 
-- Verified against `landnav-maps`: 195/195 `os_*.json` cache files byte-exact; 305/311
-  committed GeoJSONs byte-exact, with the remaining six differing only by ≤2 ULP in
-  Python-compensated averaged `sites` points (recorded in [`AGENTS.md`](../../AGENTS.md)).
+- Committed `parity/osm.py` validates against `landnav-maps`: 195/195 `os_*.json` cache
+  files byte-exact; 311/311 layers exact (305 byte-exact, 6 `sites.geojson` semantic within
+  1e-12°, max 1.42e-14°; remaining six differ only by ≤2 ULP in Python-compensated averaged
+  `sites` points). `parity/prep.py` also checks XML-only replay for four areas.
 - Planning/URL/query functions match the canonical Python/Rust ordering and hashing
-  (Overpass part filenames `os_<name>_<i>_<sha1-10>.json`), but this package performs no
-  network requests and does not implement the actual fetch/download loop; `import-cache`
-  reads local cached XML only.
+  (Overpass part filenames `os_<name>_<i>_<sha1-10>.json`). This pure package performs no
+  network requests; the host `landnav-kit` owns the live fetch loop in `prep --only osm`
+  (`core_api` 5×5 tile/split retries, `overpass` endpoint fallback/retry/part caches,
+  `overpass+core_api` fallback; env test hooks `LANDNAV_OVERPASS_ENDPOINTS`,
+  `LANDNAV_OSM_API_BASE`, `LANDNAV_FETCH_SLEEP_MS`), covered deterministically by
+  `parity/live_prep.py`. `import-cache` reads local cached XML only.
 - XML parser covers OSM `<node>/<way>/<nd>/<tag>` data and common entities/numeric references;
   it is not a general XML parser (no DTDs/namespaces/comments semantics beyond scanning).
 - GeoJSON output is compact Python-style JSON; no GeoJSON/OSM reader beyond the cache parser.
 
 ```sh
-blood test .               # workspace: 223 tests (this package: 12)
+blood test .               # workspace: 239 tests (this package: 12)
 blood lint landnav-osm
 ```

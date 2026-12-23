@@ -6,14 +6,15 @@
   from the anomalyco/blood release and checks `SHA256SUMS.txt`).
 - **Clang + lld** for `wasm32-unknown-unknown` builds (`BLOOD_CC` points at clang).
 - **Python 3 stdlib** for `tools/terrio-parity`, `tools/map-run`, `tools/verify`, and
-  `parity/build_commands.py`; no third-party Python packages required.
+  `parity/*.py`; no third-party Python packages required.
 - **Node.js** for geodetic/demo parity and JS glue; `demo/landnav_kit.wasm` and fixtures are
   committed.
 - Optional: **terrio 0.15.0** on PATH (fixture regeneration, fresh map-run references);
   **PROJ `cs2cs` 9.9.1** (accuracy check); a local read-only
-  `/mnt/development/landnav-maps` checkout (build/project parity, declination SVGs, map-run).
-  `parity/accuracy_proj.js` and `parity/declination_svg.js` skip cleanly (exit 0) when their
-  external requirement is absent.
+  `/mnt/development/landnav-maps` checkout (build/project/contour/OSM/prep/analyses/export/
+  QA/declination parity, map-run). `parity/accuracy_proj.js`, `parity/declination_svg.js`,
+  `parity/analyses.py` and the new maps parity gates skip cleanly (exit 0 with `SKIP:`) when
+  their external requirement is absent.
 
 ## Toolchain environment
 
@@ -38,20 +39,20 @@ Blood 0.0.19 source/docs are at `/tmp/opencode/blood-src` (`docs/guide/`, `blood
 cd /mnt/development/blood-landnav
 blood pkg fetch
 blood check
-blood test .                         # 223/223 workspace tests (some cached)
+blood test .                         # 239/239 workspace tests (some cached)
 sh tools/verify_all.sh               # full local validation chain
 ```
 
-Lints (all 16 package names; run each `blood lint <name>`):
+Lints (all 17 package names; run each `blood lint <name>`):
 
 ```text
 landnav-geo  landnav-geo.wasm  landnav-raster  landnav-terrain  landnav-viewshed
 landnav-build  landnav-vector  landnav-osm  landnav-hydro  landnav-analysis
-landnav-prep  landnav-export  landnav-qa  landnav-verify
+landnav-prep  landnav-export  landnav-qa  landnav-verify  landnav-ingest
 landnav_kit  landnav-kit-wasm
 ```
 
-Both CI and `tools/verify_all.sh` list all 16 lint targets.
+Both CI and `tools/verify_all.sh` list all 17 lint targets.
 
 Builds:
 
@@ -73,28 +74,33 @@ point `parity/run_parity.js` at the fresh file).
 
 `.github/workflows/ci.yml` runs on push to `main`, pull requests and manual dispatch with
 Ubuntu, pinned Blood 0.0.19 and Clang/lld: `blood pkg fetch`, `blood check`, `blood test .`,
-the 16 lint targets (including `landnav-export`/`landnav-qa`/`landnav-prep`), the geo + kit WASM
-builds, the kit CLI
-build, CLI terrio parity, geodetic parity (`node parity/run_parity.js`), and strict demo smoke
-(`node demo/smoke.js --strict`).
+the 17 lint targets (including `landnav-export`/`landnav-qa`/`landnav-prep`/
+`landnav-ingest`), the geo + kit WASM builds, the kit CLI build, CLI terrio parity, geodetic
+parity (`node parity/run_parity.js`), and strict demo smoke (`node demo/smoke.js --strict`).
 
 `tools/verify_all.sh` locally adds the `landnav-maps`-dependent gates when
 `${LANDNAV_MAPS_ROOT:-/mnt/development/landnav-maps}/areas` exists:
-`parity/build_commands.py` (29/29 fixtures; run `--all-configs` manually for 33/33 configs)
-and `tools/verify/parity.py` (audit/summarize/portabilize/fixture). It also runs
-`node parity/accuracy_proj.js` and `node parity/declination_svg.js`. Neither CI nor
-`verify_all.sh` runs `tools/map-run/run_map.py` or `bench/` drivers; those are manual
-acceptance/benchmark tools.
+`parity/build_commands.py` (29/29 fixtures; run `--all-configs` manually for 33/33 configs),
+`tools/verify/parity.py` (audit/summarize/portabilize/fixture), and `parity/contours.py`,
+`parity/osm.py`, `parity/prep.py`, `parity/analyses.py`, `parity/exports.py`,
+`parity/qa.py`, `parity/geo_declination.py`, `parity/materialize.py`, `parity/arcgis.py`,
+`parity/census.py`, `parity/live_prep.py` (read-only on maps; skip cleanly when their
+checkout/official oracle is absent except build/verify which report missing inputs). It also
+runs `node parity/accuracy_proj.js` and `node parity/declination_svg.js`. Set
+`LANDNAV_VERIFY_SKIP_SLOW=1` to skip the QA parity gate and the field-pack export section
+(the full default run takes ~4 minutes locally, 233 s measured). Neither CI nor `verify_all.sh` runs
+`tools/map-run/run_map.py` or `bench/` drivers; those are manual acceptance/benchmark tools.
 
 ## Capability rules (must preserve)
 
 - Pure kernel packages (`landnav-geo`, `landnav-raster`, `landnav-terrain`,
   `landnav-viewshed`, `landnav-build`, `landnav-vector`, `landnav-osm`, `landnav-hydro`,
-  `landnav-analysis`, `landnav-prep`, `landnav-export`, `landnav-qa`, `landnav-verify`)
-  remain `caps: []`, FFI-free, no runtime deps; `verify` is test-only.
+  `landnav-analysis`, `landnav-prep`, `landnav-export`, `landnav-qa`, `landnav-verify`,
+  `landnav-ingest`) remain `caps: []`, FFI-free, no runtime deps; `verify` is test-only.
 - `packages/landnav-kit` is the only native host with `[.Fs, .Stdio, .Env, .Process]`;
-  keep parsers and conversions pure and tested. `.Process` is used only for non-dry-run
-  `build` to invoke `rustgis-cli`.
+  keep parsers and conversions pure and tested. `.Process` is used only for host tools:
+  `rustgis-cli` (non-dry-run `build`), `magick` (batch declination PNGs), and `curl` (live
+  DEM/OSM fetch, `fetch-arcgis`, Census cache download).
 - `packages/landnav-kit-wasm` and `wasm/` are the only packages with
   `ffi: Ffi { symbols: [...] }`; `@export` functions only there.
 - Never edit `/mnt/development/landnav-maps` from this repository; viewer integration stays
@@ -118,6 +124,10 @@ acceptance/benchmark tools.
 - Build fixtures: `python3 parity/build_commands.py --kit <kit> --root <maps>
   [--all-configs] [--via-env]`.
 - Project verify: `python3 tools/verify/parity.py --kit <kit> --root <maps> --work <tmp>`.
+- Maps parity gates: `python3 parity/{contours,osm,prep,analyses,exports,qa,geo_declination,
+  materialize,arcgis,census,live_prep}.py --kit <kit> --landnav-maps <maps> [--work <tmp>]
+  [--keep-work]` (shared options/helpers in `parity/parity_common.py`; see
+  `parity/README.md` and `docs/PARITY.md`).
 - Map acceptance: `python3 tools/map-run/run_map.py --slug <slug> --kit <kit>
   --out <dir>` (read-only on maps; optional `--viewshed` with a projected DEM); three-way
   Python/Rust/Blood build comparison: `python3 tools/map-run/three_way.py --kit <kit>

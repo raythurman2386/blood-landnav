@@ -33,11 +33,13 @@ landnav-kit catalog [--json | --check] [--root DIR]
 landnav-kit qa <slug> [--out DIR] [--data-dir DIR] [--json] [--strict] [--root DIR] [--no-gdal]
 ```
 
-Parity (`/tmp/opencode/qa-scratch/parity.py`): 33/33 provenance `show` outputs byte-exact,
-`check-all`/`summary` byte-exact, catalog JSON/summary/`--check` byte-exact on the repo and
-temp repos (partial, LFS, broken registry), OSM QA 27/27 fresh official reports and 26/27
-committed `dist/qa` reports byte-exact. The committed `dist/qa/mount_everest/osm_qa.json`
-predates a layer-stack reduction in `areas/mount_everest.json`; fresh official matches Blood.
+Parity: committed gate `parity/qa.py` (read-only `landnav-maps` scripts run at runtime)
+checks provenance `show` 33/33 byte-exact, `check-all`/`summary` byte/exit exact, synthetic
+maxar blocked exact, catalog JSON/summary/`--check` byte/exit exact on the repo and temp
+partial/LFS/broken-registry repos, OSM QA 27/27 fresh official reports and 26/27 committed
+`dist/qa` reports byte-exact (committed `mount_everest` predates a layer-stack reduction in
+`areas/mount_everest.json`; fresh official matches Blood), plus missing-GDAL/empty-strict/
+synthetic invalid/zero-name paths. See [`docs/QA.md`](../../docs/QA.md).
 
 Limitations: GeoPackage metadata extraction implements the subset used by this pipeline's
 feature tables (standard GeoPackage `gpkg_contents`/`gpkg_geometry_columns` and simple
@@ -46,6 +48,6 @@ transform (all repo DEMs). `--no-gdal` intentionally reproduces the GDAL-unavail
 The root `blood-lint.json` allows clone-heavy JValue DOM access perf advice.
 
 ```sh
-blood test .               # workspace: 223 tests (this package: 10)
+blood test .               # workspace: 239 tests (this package: 10)
 blood lint landnav-qa      # 0 findings
 ```

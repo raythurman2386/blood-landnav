@@ -435,8 +435,20 @@ priv fn execute(cmd: Command) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.E
                 .ParseLatLon { text } => geo_parse_latlon_json(text)?,
                 .Wmm { lat, lon, year } => geo_wmm_span_json(lat, lon, year)?,
                 .WmmDate { lat, lon, year, month, day } => geo_wmm_date_json(lat, lon, year, month, day)?,
+                .Audit(spec) => {
+                    let code: u8 = run_geo_audit(spec)?
+                    return code
+                },
             }
             write_line(text)?
+            0u8
+        },
+        .GeoAudit(spec) => {
+            let code: u8 = run_geo_audit(spec)?
+            code
+        },
+        .Declination(spec) => {
+            run_declination(spec)?
             0u8
         },
         .Build(spec) => {
@@ -546,6 +558,18 @@ priv fn execute(cmd: Command) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.E
         .Portabilize(spec) => run_portabilize(spec)?,
         .VerifyPipeline(spec) => run_verify_pipeline(spec)?,
         .Fixture(spec) => run_fixture(spec)?,
+        .Materialize(spec) => {
+            run_materialize(spec)?
+            0u8
+        },
+        .FetchArcgis(spec) => {
+            run_fetch_arcgis(spec)?
+            0u8
+        },
+        .CensusGrid(spec) => {
+            run_census_grid(spec)?
+            0u8
+        },
     }
 }
 

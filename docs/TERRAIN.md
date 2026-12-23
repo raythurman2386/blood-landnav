@@ -144,17 +144,19 @@ Verified evidence in this tree:
   (0 mismatches/173,489 cells); `stone_mountain` geodetic 6/6, aspect/TRI/roughness exact,
   slope/TPI within Float32 tolerance, hillshade 287/2,254,068 cells ±1 LSB with default
   `--byte-abs 1`; projected `utm_obstacle` viewshed exact.
-- Recorded fresh-official prep parity (from `AGENTS.md`, not re-run by `verify_all.sh`):
-  viewshed raster exact on `stone_mountain`; viewshed/terrain stats byte-exact; cliffs
-  77/77, depressions 257/257, coordinates ≤2.8e-14°; science `rapa_nui` exact, `stone_mountain`
-  ≤227 cells/ULP. Hydrology on fresh official `stone_mountain`: flow_accum bit-exact, TWI
-  4 cells/ULP, HAND 1 cell/ULP, stats byte-exact, streams/basins property/count exact with
-  coordinates ≤3e-14°.
+- Committed `parity/analyses.py` gate (fresh official Rust `landnav`, run in temp dirs):
+  `stone_mountain` viewshed raster exact, terrain/viewshed stats JSON exact/≤1e-12,
+  cliffs 77/77, depressions 257/257, coordinates ≤2.84e-14°; terrain aspect/slope/TRI
+  within Float32 tolerance (6/6/18 cells); hydro flow_accum exact, TWI 8 cells (max
+  1.14e-5), HAND 2 cells (max 3.05e-5), stats JSON exact/≤1e-12, streams/basins
+  property/count exact with coordinates ≤2.84e-14°; science `rapa_nui` rasters exact and
+  `stone_mountain` within Float32 tolerance (TPI 227 cells max 3.05e-5).
 - Tests: terrain 25, viewshed 12 (including embedded terrio CLI parity), analysis 7, hydro 8
   (including embedded `hydro_richdem_reference.json` invariants).
 
 Limits: GDAL 3.12 arithmetic only (no 3.13 kernel/multidirectional/igor); projected north-up
 single-band DEMs for viewshed/hydro; prep inputs require no nodata inside the map frame;
 UTM EPSG 326xx/327xx only for analysis reprojection; hydrology prototype is not wired to
-automatic config warp or `.rgis` cartography; no standalone parity gate for
-analysis/hydro in `tools/verify_all.sh`.
+automatic config warp or `.rgis` cartography. `parity/analyses.py` and `parity/prep.py` are
+wired into `tools/verify_all.sh` when a `landnav-maps` checkout and official Rust binary are
+present (optional gates skip cleanly when absent).

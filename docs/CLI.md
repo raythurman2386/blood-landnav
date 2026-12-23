@@ -155,10 +155,12 @@ landnav-kit geo gm <decl_deg> <conv_deg>
 landnav-kit geo parse-latlon "<lat DMS>  <lon DMS>"
 landnav-kit geo wmm <lat> <lon> <year>
 landnav-kit geo wmm-date <lat> <lon> <year> <month> <day>
+landnav-kit geo audit [slugs...] [--root DIR] [--json]
 landnav-kit declination-svg <decl> <conv> <gm> <year> <out.svg>
+landnav-kit declination [--root DIR] [--area SLUG ...] [--out DIR]
 ```
 
-All `geo` subcommands print JSON to stdout:
+The helper `geo` subcommands print JSON to stdout:
 
 - `utm`: `{zone, north, easting, northing, mgrs}` (MGRS precision 5)
 - `mgrs`: `{mgrs, precision}` (default precision 5; 0..11)
@@ -171,8 +173,44 @@ All `geo` subcommands print JSON to stdout:
 - `wmm`: `{min_deg, max_deg}` — WMM declination span across the calendar year (years 2020–2029)
 - `wmm-date`: `{declination_deg}` — WMM declination for the given date (years 2020–2029)
 
+`geo audit` reports the six geodetic checks per sheet (declination/WMM, convergence, G-M
+angle, collar text, MGRS square, corner DMS) in the same human-readable format and exit
+semantics as `landnav geo`; `--json` emits `{passed,total,ok,sheets:[{slug,ok,checks}]}`.
+Unknown slugs fail with `error: unknown area slug: <slug>`.
+
 `declination-svg` writes the exact FM 3-25.26 prong diagram SVG for the supplied values/year
-(`year` is a non-empty string label).
+(`year` is a non-empty string label). Batch `declination` generates all configured sheets'
+unique `declination_*` SVGs and rasterizes PNGs via ImageMagick `magick -background none`;
+configs without `decl`/`conv`/`gm`/`year` are skipped, shared asset names are deduplicated by
+first occurrence, `--out` defaults to `<root>/scripts`, and `--area`/`--slug` restricts the
+selected configs.
+
+## `materialize`, `fetch-arcgis` and `census-grid`
+
+```text
+landnav-kit materialize <area> <reference.rgis> <target-dir> [--root DIR] [--data-dir DIR]
+landnav-kit fetch-arcgis <url> <W> <S> <E> <N> <out> [--root DIR]
+landnav-kit census-grid [--root DIR] [--data-dir DIR] [--cache-dir DIR] <area>
+```
+
+- `materialize`: exports each configured non-relief layer embedded in the reference project
+  to `<target-dir>/<config filename>` (compact GeoJSON, or a GeoPackage with a pure SQLite
+  writer for `.gpkg` layers), copies the relief DEM from the resolved data directory, and
+  prints `<file>: <n> features` lines plus `materialized into <target>`. Rejects Git LFS
+  pointer reference files and missing packaged DEMs with explicit errors. Pass a scratch
+  `--root`/`--data-dir` and target to keep `landnav-maps` untouched.
+- `fetch-arcgis`: pages a FeatureServer/MapServer layer (query params `where=1=1`,
+  `outFields=*`, bbox envelope WGS 84, `f=geojson`) through `curl`, 1000 features per page,
+  max 100 pages. Stops when `exceededTransferLimit` (top-level or `properties`) is false or a
+  page is empty; refuses a repeated first-feature offset; fails on ArcGIS `error` objects,
+  non-JSON, missing `features`, HTTP ≥400, or truncation; writes compact GeoJSON atomically
+  and prints `<out>: <n> features`.
+- `census-grid`: selects the 2026 Census Statistical Grid region from the area frame bbox,
+  uses the cached regional GeoPackage + ACLF file (`--cache-dir`, else
+  `LANDNAV_CENSUS_CACHE`, else `<root>/data/_cache/census_grid`; downloads/extracts via
+  `curl` only if absent), filters/joins/reprojects cells and writes
+  `<data-dir>/census_housing.geojson`; prints `census grid <region>: <cells> cells (...) ->
+  census_housing.geojson`.
 
 ## `build`
 
@@ -207,7 +245,8 @@ landnav-kit prep <slug> --root <landnav-maps> [--data-dir IN] [--out-dir OUT] \
 landnav-kit prep --config <area.json> [--root DIR] [--data-dir IN] [--out-dir OUT] ...
 ```
 
-Staged offline prep orchestration over cached local inputs (no live network fetch). Stages:
+Staged prep orchestration over local cached inputs first, with live DEM/OSM fetch fallback
+when caches are absent (`--skip-osm` forces cached OSM only). Stages:
 `dem`, `contours`, `osm`, `hydro`, `terrain`, `viewshed`, `science`, `census` (`--only all`
 or a comma-separated subset). Without `--only`, analysis stages run only when enabled in
 `prep.*` config; an explicit `--only` subset runs selected analysis stages with defaults;
@@ -216,7 +255,11 @@ and `--config` are mutually exclusive; `--config` cannot take a separate slug. O
 directory: `--out-dir` or `--in-place` (input dir); if neither is given, `--data-dir` is used
 as output; otherwise the command fails rather than implicitly writing `<root>/data`.
 `--skip-existing` and `--force` are mutually exclusive; `--in-place` and `--out-dir` are
-mutually exclusive. `--skip-osm` requires cached `os_*.json` inputs (else fails).
+mutually exclusive. `--skip-osm` requires cached `os_*.json` inputs (else fails). OSM core API
+XML tiles retry and split on "too many nodes"; Overpass modes fetch split-query parts with
+endpoint fallback/retry and deduplicate; `overpass+core_api` falls back to the OSM core API.
+Deterministic test overrides: `LANDNAV_OSM_API_BASE`, `LANDNAV_OVERPASS_ENDPOINTS`, and
+`LANDNAV_FETCH_SLEEP_MS=0` (no sleeps).
 
 Outputs per stage: DEM (`dem_wgs84.tif`, non-legacy `dem_source.json`, optional `dem_ft.tif`
 for `units == "feet"`); contours (intermediate + index GeoPackages using layer filenames
@@ -308,23 +351,27 @@ See [`QA.md`](QA.md) and [`packages/landnav-qa/README.md`](../packages/landnav-q
 
 ## Known CLI limits
 
-- Classic single-band GeoTIFF input only; non-north-up terrain rasters and non-projected/
-  rotated viewshed rasters are rejected.
+- Classic single-band GeoTIFF input only (uncompressed, Deflate or LZW; predictor 1/2/3);
+  non-north-up terrain rasters and non-projected/rotated viewshed rasters are rejected.
 - `--kernel-version 3.13` is accepted but arithmetic stays the 3.12 kernel; `--threads` is
   accepted but unused; `roughness` ignores `--compute-edges` (core has no edge option).
 - Geographic scale derivation assumes WGS 84 degree units for any geographic EPSG because
   the raster model stores only the EPSG code, not full CRS WKT.
 - `geo`/WMM use WGS 84 only; WMM valid years are 2020–2029 and height 0 m; no geoid models.
-- No remote OSM/DEM fetching, no `materialize`/GPKG-vector readers; non-dry-run `build`
+- `materialize`/GPKG output covers embedded vectors/contour line layers (read-only Census
+  GPKG uses the pure SQLite reader; no generic GPKG writing/RTree); non-dry-run `build`
   saves/portabilizes a `.rgis` only when `rustgis-cli` is installed on PATH.
+- Live network access is limited to `prep` DEM/OSM fetch, `fetch-arcgis` and `census-grid`
+  downloads via `curl`; all can be driven with local mock/cached inputs.
 - Export commands require prepared bundles/artifacts and do not invoke `export_web.py`,
   `export_qgis.py`, `science_pack.py`, QGIS or PDF engines; ZIP DEFLATE member streams are
   valid but not byte-identical to zlib (container bytes differ).
 - QA GeoPackage metadata covers the feature-table subset used by the pipeline and TIFF
   metadata assumes north-up single-band WGS 84 rasters; `--no-gdal` intentionally reproduces
-  the GDAL-unavailable path. Export/QA/prep parity scripts are not yet committed
-  `verify_all.sh` gates.
-- `prep` is offline-only over cached DEM tiles/HGT/OSM XML/Overpass parts/prepared DEMs; it
-  does not fetch network data or generate raw Census grids (cached
-  `census_housing.geojson` only). `--force` is accepted for explicit overwrite semantics
-  (same as default) and is rejected together with `--skip-existing`.
+  the GDAL-unavailable path. Parity scripts (including export/QA/prep/new data commands) are
+  committed `parity/` gates wired into `verify_all.sh`.
+- `prep` prefers cached DEM tiles/HGT/OSM XML/Overpass parts/prepared DEMs and fetches live
+  only when caches are absent; its `census` stage copies cached `census_housing.geojson`
+  (raw Census grid generation is the separate `census-grid` command). `--force` is accepted
+  for explicit overwrite semantics (same as default) and is rejected together with
+  `--skip-existing`.

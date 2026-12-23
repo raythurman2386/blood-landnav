@@ -3,9 +3,12 @@
 `packages/landnav-prep` (`caps: []`, no FFI, no runtime dependencies) ports the
 `landnav-maps` prep-stage planning (`src/prep.rs`, `scripts/prep_area.py`): config parsing,
 stage masks/plans, offline DEM source planning/sea rules, and the shared UTM-warp +
-hydrology preparation wrapper. All filesystem/stdio/env work and the `landnav-kit prep`
-command live in `packages/landnav-kit/prep_run.blood` plus `args.blood`/`main.blood`.
-Package API summary: [`packages/landnav-prep/README.md`](../packages/landnav-prep/README.md).
+hydrology preparation wrapper. Pure decoding/cache/merge/vectorization stays in the pure
+packages (`landnav-raster`, `landnav-osm`, `landnav-prep`, `landnav-vector`). All
+filesystem/stdio/env and host live-network work lives in `packages/landnav-kit`
+(`prep_run.blood`, `http_host.blood`, `args.blood`, `main.blood`), using `curl` through
+`.Process` with no FFI added to any pure package. Package API summary:
+[`packages/landnav-prep/README.md`](../packages/landnav-prep/README.md).
 
 ## Package layout
 
@@ -43,24 +46,54 @@ Options and semantics (verified in `args.blood`/`prep_run.blood`):
 - `--skip-existing` skips writing outputs that already exist; `--force` is mutually
   exclusive with it (normal runs overwrite/refresh outputs); `--skip-osm` requires the full
   cached `os_*.json` set in the input (otherwise fails with missing cache names).
-- All inputs are cached/local: **no live network fetches** occur. Missing cached DEM/OSM
-  inputs fail with explicit messages.
+- Inputs are cached/local first; live host DEM/OSM fetch runs only when caches/raw sources
+  are absent (`--skip-osm` forces cached OSM only and never requests network). Missing
+  inputs fail with explicit messages (or the live fetch error when network/transport fails).
+  Deterministic mock tests set `LANDNAV_OSM_API_BASE`, `LANDNAV_OVERPASS_ENDPOINTS` and
+  `LANDNAV_FETCH_SLEEP_MS=0`; `curl` must be on `PATH` for live fetches.
+
+### Live acquisition (host-owned transport)
+
+- **DEM sources**: Copernicus GLO-30/90 (cached `cop30_tileList.txt`/`cop90_tileList.txt`,
+  1° bbox cells, ocean gap detection/GLO-90 rejection, HEAD checks, atomic `.part` download,
+  decode tiled Deflate/LZW + predictor 3, in-memory mosaic, GDAL-rounded snap/crop); Skadi
+  SRTM `.hgt.gz`/`.hgt` (HEAD check, gunzip, HGT cache reuse, crop, `-32768` nodata); USGS
+  3DEP 1/3″ (`usgs_tileList`/`usgs_auto`/legacy single/tiles, tiled LZW + predictor-3
+  Float32, in-memory mosaic, `translate_projwin`, NAD83→WGS 84 warp with Hawaii Helmert);
+  legacy SRTM/USGS paths retained. Downloads land in `--out-dir` (never `<root>/data`),
+  source fallback follows the official candidate chain, and non-legacy sources write exact
+  pretty `dem_source.json` (`family`, `kind`, `requested`, `tiles`, `gaps`, `sea`,
+  `vertical_datum`, `fallback_from`). `prep.units == "feet"` writes exact `dem_ft.tif`.
+- **OSM sources**: `core_api` (canonical 5×5 bbox tiles, recursive SW/SE/NW/NE splits on
+  HTTP 400 `too many nodes` up to depth 5, per-tile XML cache
+  `osm_api_<w6>_<s6>_<e6>_<n6>.xml`, 4 attempts with `3*(attempt+1)` s retries, pure XML
+  parse/merge/filter, cache build only for missing `os_*.json`); `overpass` (pure query
+  groups/split hashes, POST `data=<urlencode_plus(query)>`, official 3-endpoint fallback with
+  2 attempts each and retry sleeps, remark rejection, per-part caches
+  `os_<name>_<i>_<sha1-10>.json`, `(type,id)` dedupe, exact caches); `overpass+core_api`
+  (Overpass failure after first failing group logs fallback and runs core API; both failing
+  is an error; core failure after successful Overpass is logged and tolerated).
+- Raw tile/XML/part caches are reused from input/output directories, and reruns with complete
+  caches issue no HTTP requests. DNS/transport errors map to explicit failure messages.
 
 ### Stages and outputs
 
-1. **dem**: builds/writes `dem_wgs84.tif` from cached input (legacy `srtm`/`usgs`/
-   `copernicus`: cached HGT/HGT.GZ/NAD83/prepared DEM; non-legacy: cached tile listings and
-   Copernicus/Skadi/USGS tiles or prepared `dem_wgs84.tif`), applies sea `clamp`/`keep`,
-   writes `dem_source.json` for non-legacy sources (removes stale one for legacy), and
-   writes `dem_ft.tif` when `prep.units == "feet"`.
+1. **dem**: builds/writes `dem_wgs84.tif` from cached input or live download (legacy
+   `srtm`/`usgs`/`copernicus`: cached HGT/HGT.GZ/NAD83/prepared DEM; non-legacy: cached tile
+   listings and Copernicus/Skadi/USGS tiles or prepared `dem_wgs84.tif`), applies sea
+   `clamp`/`keep`, writes `dem_source.json` for non-legacy sources (removes stale one for
+   legacy), and writes `dem_ft.tif` when `prep.units == "feet"`.
 2. **contours**: requires `prep.interval`, `prep.index_levels` and `Intermediate Contours`/
    `Index Contours` layer filenames; writes intermediate/index contour GeoPackages from
    `dem_ft.tif` (feet) or `dem_wgs84.tif` (metres).
-3. **osm**: copies valid cached `os_*.json` from input, replays cached core API XML tiles or
-   Overpass part replies per `prep.osm` (`core_api`, `overpass`, `overpass+core_api`), then
-   vectorizes caches to GeoJSON layers (five line layers + present area layers).
+3. **osm**: copies valid cached `os_*.json` from input, uses cached core API XML tiles or
+   Overpass part replies, or live host fetches, per `prep.osm` (`core_api`, `overpass`,
+   `overpass+core_api`), honoring `skip_osm`, `split_queries`, `railway`, `veg_tags`, `sites`
+   and `military_extra`, then vectorizes caches to GeoJSON layers (five line layers + present
+   area layers).
 4. **census** (config-gated): copies cached `census_housing.geojson`; raw Census ACLF/GPKG
-   generation is not implemented offline.
+   generation is the separate `landnav-kit census-grid <area>` command (see
+   [`CLI.md`](CLI.md)).
 5. **hydro**: warps the prepared DEM to the UTM map frame and writes
    `hydro_flow_accum.tif`, `hydro_twi.tif`, `hydro_hand.tif`, configured streams/basins
    GeoJSON filenames, and `hydro_stats.json`.
@@ -73,18 +106,26 @@ Options and semantics (verified in `args.blood`/`prep_run.blood`):
 
 ## Capability, tests and limitations
 
-- Pure package (`caps: []`); host `landnav-kit` owns all file/dir/stdio/env access and
-  refuses implicit writes into `<root>/data`.
-- 5 pure unit tests; `landnav-kit` adds `prep` parser/flag tests. There is no committed
-  external parity gate for prep orchestration yet.
-- Offline-only by design: cached DEM tiles/HGT/Overpass parts/XML required; no network
-  fetching and no Census raw-grid generation. `--force` is accepted for explicit overwrite
-  semantics (and rejected with `--skip-existing`), matching the default overwrite behavior.
+- Pure package (`caps: []`); host `landnav-kit` owns all file/dir/stdio/env/process access,
+  refuses implicit writes into `<root>/data`, and keeps live network transport in
+  `http_host.blood` (`curl`).
+- 5 pure unit tests; `landnav-kit` adds `prep` parser/flag tests. Committed external gates:
+  `parity/prep.py`, `parity/osm.py`, `parity/contours.py`, `parity/analyses.py`,
+  `parity/live_prep.py` (deterministic mock HTTP) and `parity/census.py` (cached grid).
+- Cached inputs are preferred; live network fetch is a fallback for DEM/OSM when caches are
+  absent (raw Census grid generation is the separate `landnav-kit census-grid` command).
+  `--force` is accepted for explicit overwrite semantics (and rejected with
+  `--skip-existing`), matching the default overwrite behavior.
+- Real Copernicus/SRTM downloads were verified pixel-exact in development (Mount Everest,
+  Monte Capanne, Rapa Nui); raw tile fixtures are not committed. USGS 3DEP COG format was
+  probed and its LZW/predictor-3 decoding is covered by pure fixtures and a synthetic tiled
+  tile; the intermediate `dem_tiles.vrt` is not written (in-memory mosaic is used). Output
+  GeoTIFFs match pixels/transform/EPSG/nodata/type but use single-strip DEFLATE blocking.
 - Hydro/terrain/viewshed/science stages reuse the pure packages' limits (projected/north-up
   rasters, UTM target, no nodata inside frame, etc. — see
   [`TERRAIN.md`](TERRAIN.md)).
 
 ```sh
-blood test .               # workspace: 223 tests (this package: 5)
+blood test .               # workspace: 239 tests (this package: 5)
 blood lint landnav-prep    # 0 findings
 ```

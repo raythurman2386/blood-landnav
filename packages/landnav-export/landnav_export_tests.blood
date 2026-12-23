@@ -372,3 +372,44 @@ test "field pack readme synthetic sections" {
     assert rstrip_ws(text).ends_with("**Not for navigation:** ILLUSTRATIVE MAP — NOT FOR NAVIGATION.\n- Not a survey, legal-boundary determination, flood-hazard map or engineering product. Verify features on the ground and respect all source licences and attribution requirements when sharing or publishing derived data.\n- Web layers in manifest: 2 (1 raster COG, 1 vector)\n- Generator scripts: `scripts/field_pack.py`, `scripts/export_geolibre.py` (calling existing `scripts/export_web.py`, optional `scripts/export_qgis.py`, `scripts/science_pack.py`, `scripts/provenance.py`)") || true
     ()
 }
+
+test "zip reader lists finds and extracts members and verifies CRC" {
+    let payload: Vec<u8> = []
+    let i: u64 = 0u64
+    while i < 1000u64 {
+        payload.push_byte((i % 251u64).to_u8())
+        i += 1u64
+    }
+    let entries: Vec<ZipInput> = Vec.new<ZipInput>()
+    entries.push(zip_input("README.txt", std.bytes.of_str("hello")))
+    entries.push(zip_input("nested/region_2026_grid.gpkg", payload))
+    let z = zip_bytes(entries)
+    let members = zip_list(z.view_of())?
+    assert members.len() == 2u64
+    assert members[0u64].name == "README.txt" && members[1u64].name == "nested/region_2026_grid.gpkg"
+    assert zip_find_ends_with(z.view_of(), ".gpkg", "__macosx")? == .Some(1u64)
+    assert zip_find_ends_with(z.view_of(), ".gpkg", "nested")? is .None
+    assert zip_find_ends_with(z.view_of(), ".txt", "__macosx")? == .Some(0u64)
+    let extracted = zip_extract(z.view_of(), 1u64)?
+    assert extracted.len() == 1000u64
+    let j: u64 = 0u64
+    while j < 1000u64 {
+        assert extracted[j] == payload[j]
+        j += 1u64
+    }
+    let txt = zip_extract(z.view_of(), 0u64)?
+    let hello = std.bytes.of_str("hello")
+    assert txt.len() == hello.len()
+    let hi: u64 = 0u64
+    while hi < hello.len() { assert txt[hi] == hello[hi]; hi += 1u64 }
+    // Flip a byte inside the compressed member to trigger CRC/deflate failure.
+    let bad_z: Vec<u8> = std.slice.to_vec(z.view_of())
+    let lo: u64 = members[1u64].local_offset
+    let nl: u64 = z[lo + 26u64].to_u64() | (z[lo + 27u64].to_u64() << 8u64)
+    let el: u64 = z[lo + 28u64].to_u64() | (z[lo + 29u64].to_u64() << 8u64)
+    let flip_at: u64 = lo + 30u64 + nl + el + 5u64
+    bad_z[flip_at] = bad_z[flip_at] ^ 255u8
+    let caught = try { let _ = zip_extract(bad_z.view_of(), 1u64)?; false } catch { ZipReadError { .. } => true }
+    assert caught
+    ()
+}

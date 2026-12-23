@@ -11,18 +11,25 @@ layout are in [`packages/landnav-raster/README.md`](../packages/landnav-raster/R
   transform: GeoTransform, pixel_is_point: bool }` with `GeoTransform { x0, dx, rx, y0, ry, dy }`
   in GDAL convention; `RasterData` supports `U8`, `U16`, `I16`, `U32`, `I32`, `F32`, `F64`.
 - `parse_geotiff(bytes) -> Raster fails { RasterError }` reads classic single-band TIFF:
-  little/big endian, strips or tiles, uncompressed or Adobe Deflate (8), predictor 1 and
-  integer predictor 2, 8/16/32-bit integer and 32/64-bit float, `GDAL_NODATA`,
+  little/big endian, strips or tiles, uncompressed, Adobe Deflate (8) or LZW (5), predictor
+  1, integer horizontal predictor 2, and floating-point byte-plane predictor 3 (for 32/64-bit
+  float samples), 8/16/32-bit integer and 32/64-bit float, `GDAL_NODATA`,
   `ModelPixelScale`/`ModelTiepoint`/`ModelTransformation`, GeoKey EPSG and
   `GTRasterTypeGeoKey` PixelIsPoint (stored in `transform` using GDAL's corner convention).
+  The tiled Deflate/LZW + predictor-3 Float32 combinations used by Copernicus GLO-30 and
+  USGS 3DEP COGs are covered by GDAL-generated fixtures.
 - `write_geotiff(r)` / `write_geotiff_deflate(r)` emit classic little-endian single-band
-  single-strip GeoTIFFs; the kit uses the Deflate variant for outputs (except the browser
-  demo WASM adapter, which writes uncompressed so JS can decode without inflate).
+  single-strip GeoTIFFs with `GTModelTypeGeoKey` + EPSG GeoKey (and optional PixelIsPoint);
+  the kit uses the Deflate variant for outputs (except the browser demo WASM adapter, which
+  writes uncompressed so JS can decode without inflate).
 - `Raster.sample`/`values_f64`/`data_type` are bounds-safe and never trap on ragged buffers.
 
-Limits: no BigTIFF, multi-band, overviews, or compression other than 1 (none)/8 (Deflate)
-(LZW/PackBits/JPEG/WebP are rejected; the writer emits single-strip classic TIFF, uncompressed
-or Deflate), no rotated terrain input, no general CRS catalog.
+Limits: no BigTIFF, multi-band, overviews, or compression other than 1 (none), 5 (LZW) and
+8 (Deflate); PackBits/JPEG/WebP are rejected. The writer emits single-strip classic TIFF,
+uncompressed or Deflate (output blocking differs from terrio's `BLOCKYSIZE` multi-strip
+layout while pixels/transform/EPSG/nodata match). No rotated terrain input, no general CRS
+catalog, and no network access in the pure package (host `landnav-kit prep` owns live DEM
+downloads).
 
 ## DEM preparation ops
 
@@ -43,12 +50,13 @@ or Deflate), no rotated terrain input, no general CRS catalog.
 selects the candidate family/chain (Copernicus GLO-30/GLO-90, Skadi SRTM, USGS 3DEP 1/3″,
 `auto`, fallback, sea `clamp`/`keep`), names 1° tiles/URLs, records gaps/requested/fallback
 from optional cached tile-list text, and `dem_source_json(plan)` formats the pretty JSON.
-No network access happens here.
+No network access happens here; host `landnav-kit prep` downloads missing tiles/rasters.
 
 `mosaic.blood`: `vrt_xml(VrtSpec)` renders a `gdalbuildvrt`-style VRT (WGS 84/NAD83 WKT),
 `mosaic_rasters` merges same-CRS north-up tiles in memory (finest resolution, first valid
 source wins, gaps nodata), `snap_bbox` / `crop_snap_nearest` match `dem.rs::snap` and
-nearest-sampled mosaic crops.
+nearest-sampled mosaic crops, including the official 16-decimal GDAL geotransform rounding
+before snap (`thresh=true`).
 
 ## Warp and resampling
 
@@ -93,10 +101,11 @@ tile listings.
 
 ## Tests, parity and limits
 
-- 23 tests (`landnav_raster_tests.blood` 10, `prep_tests.blood` 10, `property_tests.blood`
-  3): every data type round-trip, deflate/predictor/tile/big-endian fixtures, malformed
-  classification, PixelIsPoint, arbitrary bytes never trap, mutated/truncated TIFF never
-  traps, random rasters round-trip, clamp/feet/translate/NAD83/warp/VRT/mosaic constants.
+- 25 tests (`landnav_raster_tests.blood` 12, `prep_tests.blood` 10, `property_tests.blood`
+  3): every data type round-trip, deflate/predictor/tile/big-endian fixtures, tiled/striped
+  LZW + predictor-3 Float32 fixtures, malformed classification, PixelIsPoint, arbitrary
+  bytes never trap, mutated/truncated TIFF never traps, random rasters round-trip,
+  clamp/feet/translate/NAD83/warp/VRT/mosaic constants.
 - Measured parity (recorded in [`AGENTS.md`](../AGENTS.md) /
   [`packages/landnav-kit/README.md`](../packages/landnav-kit/README.md), read-only against
   `landnav-maps`): feet 0 pixel diff on `slade`/`fort_sill`; clamp-sea 0 diff on
@@ -106,9 +115,10 @@ tile listings.
 - The 45/45 terrio terrain/viewshed parity cases and `dump` checks exercise this reader/writer
   through the CLI and WASM demo.
 - Not implemented: generic CRS/geoid models, arbitrary projection support, raster algebra
-  beyond the prep ops, remote tile fetching, GDAL VRT reading, BigTIFF/multi-band.
+  beyond the prep ops, live network fetching in the pure package, GDAL VRT reading,
+  BigTIFF/multi-band, PackBits/JPEG compression.
 
 ```sh
-blood test .          # workspace: 223 tests
+blood test .          # workspace: 239 tests
 blood lint landnav-raster
 ```

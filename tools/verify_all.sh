@@ -5,6 +5,11 @@
 #   export LD_LIBRARY_PATH=/tmp/opencode/clang-root/usr/lib64
 #   export BLOOD_CC=/tmp/opencode/clang-root/bin/clang
 #   export HOME=/tmp/opencode/blood-home
+# Optional:
+#   LANDNAV_MAPS_ROOT=/path/to/landnav-maps   # skipped cleanly when areas/ is absent
+#   LANDNAV_VERIFY_TMP=/path/to/verify-tmp    # scratch outputs
+#   LANDNAV_VERIFY_SKIP_SLOW=1                # skip the two slowest optional gates
+#                                             # (QA parity + field-pack export section)
 set -euo pipefail
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$root"
@@ -16,7 +21,7 @@ blood check
 echo "== blood test . =="
 blood test .
 echo "== lints =="
-for pkg in landnav-geo landnav-geo.wasm landnav-raster landnav-terrain landnav-viewshed landnav-build landnav-vector landnav-osm landnav-hydro landnav-analysis landnav-verify landnav-export landnav-qa landnav-prep landnav_kit landnav-kit-wasm; do
+for pkg in landnav-geo landnav-geo.wasm landnav-raster landnav-terrain landnav-viewshed landnav-build landnav-vector landnav-osm landnav-hydro landnav-analysis landnav-verify landnav-export landnav-qa landnav-prep landnav-ingest landnav_kit landnav-kit-wasm; do
   blood lint "$pkg"
 done
 
@@ -34,11 +39,54 @@ echo "== demo smoke (WASM strict) =="
 node demo/smoke.js --strict --out "$tmp/kit-wasm-out"
 
 maps_root=${LANDNAV_MAPS_ROOT:-/mnt/development/landnav-maps}
+skip_slow=${LANDNAV_VERIFY_SKIP_SLOW:-0}
 if [ -d "$maps_root/areas" ]; then
   echo "== build command parity =="
   python3 parity/build_commands.py --kit "$tmp/bin/landnav-kit" --root "$maps_root" | tail -n 2
   echo "== project verification parity =="
-  python3 tools/verify/parity.py --kit "$tmp/bin/landnav-kit" | tail -n 4
+  python3 tools/verify/parity.py --kit "$tmp/bin/landnav-kit" \
+    --root "$maps_root" --work "$tmp/verify-parity" | tail -n 4
+  echo "== contour/GeoPackage parity =="
+  python3 parity/contours.py --kit "$tmp/bin/landnav-kit" \
+    --landnav-maps "$maps_root" --work "$tmp/gates-contours"
+  echo "== OSM cache/vector parity =="
+  python3 parity/osm.py --kit "$tmp/bin/landnav-kit" \
+    --landnav-maps "$maps_root" --work "$tmp/gates-osm"
+  echo "== offline prep parity =="
+  python3 parity/prep.py --kit "$tmp/bin/landnav-kit" \
+    --landnav-maps "$maps_root" --work "$tmp/gates-prep"
+  echo "== analysis stage parity =="
+  python3 parity/analyses.py --kit "$tmp/bin/landnav-kit" \
+    --landnav-maps "$maps_root" --work "$tmp/gates-analyses"
+  echo "== geo audit/declination parity =="
+  python3 parity/geo_declination.py --kit "$tmp/bin/landnav-kit" \
+    --landnav-maps "$maps_root" --work "$tmp/gates-geo-declination"
+  echo "== materialize parity =="
+  python3 parity/materialize.py --kit "$tmp/bin/landnav-kit" \
+    --landnav-maps "$maps_root" --work "$tmp/gates-materialize"
+  echo "== ArcGIS fetch parity =="
+  python3 parity/arcgis.py --kit "$tmp/bin/landnav-kit" \
+    --landnav-maps "$maps_root" --work "$tmp/gates-arcgis"
+  echo "== census grid parity =="
+  python3 parity/census.py --kit "$tmp/bin/landnav-kit" \
+    --landnav-maps "$maps_root" --work "$tmp/gates-census"
+  echo "== live prep OSM parity =="
+  python3 parity/live_prep.py --kit "$tmp/bin/landnav-kit" \
+    --landnav-maps "$maps_root" --work "$tmp/gates-live-prep"
+  if [ "$skip_slow" = "1" ]; then
+    echo "== export parity: science/geolibre (field-pack skipped) =="
+    python3 parity/exports.py --kit "$tmp/bin/landnav-kit" \
+      --landnav-maps "$maps_root" --work "$tmp/gates-exports" \
+      --sections science,geolibre
+    echo "== QA parity skipped (LANDNAV_VERIFY_SKIP_SLOW=1) =="
+  else
+    echo "== export pack parity =="
+    python3 parity/exports.py --kit "$tmp/bin/landnav-kit" \
+      --landnav-maps "$maps_root" --work "$tmp/gates-exports"
+    echo "== QA provenance/catalog/OSM QA parity =="
+    python3 parity/qa.py --kit "$tmp/bin/landnav-kit" \
+      --landnav-maps "$maps_root" --work "$tmp/gates-qa"
+  fi
 fi
 
 echo "== geodetic parity =="

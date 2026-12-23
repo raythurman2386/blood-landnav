@@ -4,6 +4,8 @@ Part of the [LandNav Field Kit documentation](../docs/README.md); overall gates 
 tolerances in [`docs/PARITY.md`](../docs/PARITY.md), geodetic conventions in
 [`docs/GEODETIC.md`](../docs/GEODETIC.md).
 
+## Geodetic / build fixtures
+
 - `extract_fixtures.py` — reads `/mnt/development/landnav-maps` (areas, `landnav geo`,
   `map-core.js`) and the Rust `oracle-rs` crate; writes `fixtures/{sheets,edge_cases,js_cases}.json`.
   `fixtures/` also holds the committed `sheets.json`, `edge_cases.json` and `js_cases.json`
@@ -29,5 +31,79 @@ tolerances in [`docs/PARITY.md`](../docs/PARITY.md), geodetic conventions in
   run parity.
 
 The fixtures are committed snapshots so `node parity/run_parity.js` and `blood test .` work
-without a `landnav-maps` checkout or Rust toolchain. `build_commands.py` and
-`declination_svg.js` need `landnav-maps`; `accuracy_proj.js` needs PROJ.
+without a `landnav-maps` checkout or Rust toolchain.
+
+## `landnav-maps` parity gates
+
+These gates are Python 3 standard-library only, **read-only** on the
+`--landnav-maps` checkout (default `LANDNAV_MAPS_ROOT` or
+`/mnt/development/landnav-maps`) and write only under `--work` (freshly created and removed
+at exit unless `--keep-work`). Each accepts `--kit` (built `landnav-kit`) and
+`--landnav-maps` (alias `--root`) and prints `PASS`/`FAIL` check rows, exiting non-zero on a
+real mismatch; a missing checkout or required official script/binary prints `SKIP:` and
+exits 0.
+
+- `parity_common.py` — shared argument/workdir/check/TIFF/GPKG/GeoJSON helpers.
+- `contours.py` — all configured contour GeoPackages via `landnav-kit contours`:
+  **58/58** unique current-config committed GPKGs match schema/features/attributes/geometry
+  blobs exactly (66 config outputs; 3 unreferenced legacy maps files reported).
+- `osm.py` — all area caches/layers via `prep --only osm`: **195/195** `os_*.json` caches
+  byte-exact; **311/311** GeoJSON layers exact (**305** byte-exact + **6** `sites.geojson`
+  semantic within 1e-12°, max 1.42e-14°).
+- `prep.py` — offline orchestration: `dem_source.json` for all 33 configs (**33/33** exact;
+  14 generated, 19 legacy/absent); staged DEM/contours/OSM outputs exact for `rapa_nui`
+  (21/21), `monte_capanne` (22/22), `slade` (20/20), `fort_sill` (20/20) and
+  `stone_mountain` non-analysis stages (22/22); XML-only OSM replay for `rapa_nui`,
+  `yosemite`, `table_mountain`, `niagara_escarpment` (`18/18` files each; yosemite emits two
+  known sites files absent from committed data); missing cached DEM/OSM errors,
+  `--skip-existing` preservation and `--skip-existing`+`--force` rejection.
+- `analyses.py` — compares `prep --only hydro,terrain,viewshed` (`stone_mountain`) and
+  `--only science` (`rapa_nui`/`stone_mountain`) against fresh outputs from the official
+  `target/release/landnav` binary generated in temp dirs (skips cleanly if absent):
+  `stone_mountain` hydro flow_accum exact / TWI 8 cells / HAND 2 cells, terrain
+  aspect/slope/TRI 6/6/18 cells within Float32 tolerance, viewshed exact; `rapa_nui` science
+  rasters exact; `stone_mountain` science within Float32 tolerance (TPI 227 cells); stats
+  JSON keys exact with numeric tolerance 1e-12; GeoJSON properties/coords within 1e-12°.
+- `exports.py` — `export science-pack` (**26/26** file trees/READMs byte-exact and ZIP
+  members/content/structure exact); `export geolibre` (**26/26** byte-exact); `export
+  field-pack` (**26/26** trees/manifest/checksums/README/rgis/geolibre byte-exact and ZIP
+  member order/content/structure exact; raw DEFLATE container bytes differ by design).
+  `--sections science,geolibre,field` selects a subset.
+- `qa.py` — provenance `show` 33/33 byte-exact, `check-all`/`summary` byte/exit exact,
+  kansas_city blocked, synthetic maxar show/check-all exact; catalog JSON/summary/`--check`
+  byte/exit exact on the repo plus temp partial/LFS/broken-registry repos; OSM QA 27/27
+  fresh official reports byte-exact, 26/27 committed reports exact (known stale
+  `mount_everest`), missing-GDAL path exact, `--strict` empty-data exit 1 without path leak,
+  and synthetic invalid-geometry/zero-name reports exact.
+- `geo_declination.py` — `geo audit --root MAPS` human report byte/exit-exact vs official
+  `landnav geo` for all **33/33** configs (198 check rows), plus single-sheet `--json` and
+  unknown-slug errors; batch `declination` **28/28** SVGs byte-exact vs committed
+  `scripts/declination_*.svg`, **28/28** PNGs pixel-identical (ImageMagick AE=0) vs a fresh
+  official run (20/28 committed PNGs are stale and reported separately as informational),
+  and synthetic `--area` dedupe/skip/error edges.
+- `materialize.py` — Blood vs official `landnav materialize` on `devils_tower`,
+  `devils_tower_sheet`, `rapa_nui` and `stone_mountain`: exit/stdout/file set exact, DEM and
+  GeoJSON bytes exact, contour GeoPackage schema/rows/geometry blobs exact (fixed timestamps
+  and RTree auxiliary tables ignored), plus LFS-pointer and missing-DEM error paths.
+- `arcgis.py` — local 127.0.0.1 mock ArcGIS server (Python stdlib; no external network):
+  single-page, 2500-feature 3-page pagination with alternating `exceededTransferLimit`,
+  duplicate-offset refusal, error object, non-JSON, missing `features`, HTTP 500, empty
+  page, 100-page truncation, trailing-slash/zero-bbox query formatting; compares exit,
+  stdout, normalized stderr, output bytes and every request path/query string.
+- `census.py` — cached `stone_mountain_thematic_prototype` census grid (reads the 2.6 GB
+  CONUS GeoPackage/ACLF cache in place, outputs to scratch `--data-dir`): fresh official vs
+  Blood exit/stdout exact, **145** features/order, property and key order exact, geometry
+  structure exact, **1450** coordinates max abs diff 8.53e-14° (**<= 1e-12° documented
+  tolerance**); symlink-only cache reuse rerun is download-free and byte-identical.
+- `live_prep.py` — deterministic mock-HTTP tests for `prep --only osm` using
+  `LANDNAV_OSM_API_BASE`/`LANDNAV_OVERPASS_ENDPOINTS`/`LANDNAV_FETCH_SLEEP_MS=0`:
+  `core_api` retry/split/cache rerun, Overpass endpoint fallback/retry/split/dedupe and
+  offline part-cache replay, `overpass+core_api` fallback, hard-failure and `remark` errors
+  (8 checks, no live network).
+
+`tools/verify_all.sh` runs all of these when `${LANDNAV_MAPS_ROOT:-/mnt/development/landnav-maps}/areas`
+exists (in addition to `tools/verify/parity.py`). Set `LANDNAV_VERIFY_SKIP_SLOW=1` to skip
+the two slowest optional gates (`qa.py` and the field-pack section of `exports.py`); the new
+geo/declination, materialize, ArcGIS, census and live-prep gates are fast (~5 s, ~7 s,
+~1 s, ~4 s, ~1 s) and run by default. `accuracy_proj.js` needs PROJ `cs2cs`; the optional
+gates skip cleanly when their external inputs or official binary are absent.

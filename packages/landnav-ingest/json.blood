@@ -1,0 +1,130 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
+/// Serde_json-compatible compact JSON, Python-style JSON (through `landnav_build`), SHA-256
+/// hex and path-stem helpers shared by the ingestion ports.
+namespace landnav_ingest
+
+priv fn push_hex_digit(mut out: str, d: u32) {
+    let v: u32 = d & 15u32
+    if v < 10u32 {
+        out.push_scalar(48u32 + v)
+    } else {
+        out.push_scalar(97u32 + (v - 10u32))
+    }
+}
+
+pub fn json_escape_utf8(mut out: str, text: str) {
+    out.push("\"")
+    for c in text.chars() {
+        if c == 0x22u32 {
+            out.push("\\\"")
+        } else if c == 0x5cu32 {
+            out.push("\\\\")
+        } else if c == 0x08u32 {
+            out.push("\\b")
+        } else if c == 0x0cu32 {
+            out.push("\\f")
+        } else if c == 0x0au32 {
+            out.push("\\n")
+        } else if c == 0x0du32 {
+            out.push("\\r")
+        } else if c == 0x09u32 {
+            out.push("\\t")
+        } else if c < 0x20u32 {
+            out.push("\\u00")
+            push_hex_digit(mut out, (c >> 4u32) & 15u32)
+            push_hex_digit(mut out, c & 15u32)
+        } else {
+            out.push_scalar(c)
+        }
+    }
+    out.push("\"")
+}
+
+priv fn write_serde_value(mut out: str, v: landnav_build.JValue) {
+    match v {
+        landnav_build.JValue.Null => out.push("null"),
+        landnav_build.JValue.Bool(b) => out.push(if b { "true" } else { "false" }),
+        landnav_build.JValue.Int(i) => out.push_i64(i),
+        landnav_build.JValue.Uint(u) => out.push_u64(u),
+        landnav_build.JValue.Float(f) => out.push_f64_shortest(f),
+        landnav_build.JValue.Str(s) => json_escape_utf8(mut out, s),
+        landnav_build.JValue.Arr(items) => {
+            out.push("[")
+            let i: u64 = 0u64
+            while i < items.len() {
+                if i > 0u64 { out.push(",") }
+                write_serde_value(mut out, items[i].clone())
+                i += 1u64
+            }
+            out.push("]")
+        },
+        landnav_build.JValue.Obj(rows) => {
+            out.push("{")
+            let i: u64 = 0u64
+            while i < rows.len() {
+                if i > 0u64 { out.push(",") }
+                json_escape_utf8(mut out, rows[i].0.clone())
+                out.push(":")
+                write_serde_value(mut out, rows[i].1.clone())
+                i += 1u64
+            }
+            out.push("}")
+        },
+    }
+}
+
+/// Compact serde_json `to_string` representation (UTF-8 raw, no spaces, insertion order).
+pub fn serde_json_utf8(v: landnav_build.JValue) -> str {
+    let out: str = ""
+    write_serde_value(mut out, v)
+    out
+}
+
+/// SHA-256 of a byte slice as lowercase hex.
+pub fn sha256_hex(data: [u8]) -> str {
+    let digest: [u8; 32] = std.crypto.sha256(data)
+    let out: str = ""
+    for b in digest {
+        push_hex_digit(mut out, (b.to_u32() >> 4u32) & 15u32)
+        push_hex_digit(mut out, b.to_u32() & 15u32)
+    }
+    out
+}
+
+/// Rust `Path::file_stem` for POSIX paths.
+pub fn file_stem(path: str) -> str {
+    let idx: u64 = try { std.text.rfind(path, "/")? } catch { NotFound { .. } => path.len() }
+    let base: str = if idx < path.len() { path[idx + 1u64..path.len()].clone() } else { path.clone() }
+    if base.len() == 0u64 { return base }
+    let dot: u64 = try { std.text.rfind(base, ".")? } catch { NotFound { .. } => base.len() }
+    if dot == 0u64 || dot >= base.len() {
+        base
+    } else {
+        base[0u64..dot].clone()
+    }
+}
+
+/// Escape a string the way Rust `{:?}` does for the simple paths/identifiers used in errors.
+pub fn debug_str(s: str) -> str {
+    let out: str = "\""
+    for c in s.chars() {
+        if c == 0x22u32 {
+            out.push("\\\"")
+        } else if c == 0x5cu32 {
+            out.push("\\\\")
+        } else if c == 0x0au32 {
+            out.push("\\n")
+        } else if c == 0x0du32 {
+            out.push("\\r")
+        } else if c == 0x09u32 {
+            out.push("\\t")
+        } else {
+            out.push_scalar(c)
+        }
+    }
+    out.push("\"")
+    out
+}

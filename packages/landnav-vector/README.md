@@ -20,10 +20,11 @@ Hosts own file I/O; all functions take/return values and bytes.
 ## Parity
 
 - Contour/polygonize output is pinned to terrio/GDAL semantics in the pure tests.
-- `landnav-kit contours` uses `contour_gpkg`; 58/58 committed contour GeoPackages in the
-  `landnav-maps` working set match feature, coordinate and geometry blobs exactly (validation
-  recorded in [`AGENTS.md`](../../AGENTS.md)). The CLI also supports a second index-level
-  GeoPackage via `--index-levels`/`--index-out`.
+- `landnav-kit contours` uses `contour_gpkg`; committed `parity/contours.py` gates 58/58
+  unique current-config contour GeoPackages in the `landnav-maps` working set (schema,
+  features, attributes and geometry blobs exact; 66 config outputs, 3 unreferenced legacy
+  files ignored). The CLI also supports a second index-level GeoPackage via
+  `--index-levels`/`--index-out`.
 - Hydro/analysis use `polygonize_raster` for watershed/depression polygons; see
   [`docs/OSM_VECTOR.md`](../../docs/OSM_VECTOR.md).
 
@@ -53,6 +54,6 @@ exclusive. GeoJSON output is available through the library serializers; the CLI 
   follows terrio/GDAL flags.
 
 ```sh
-blood test .               # workspace: 223 tests (this package: 21)
+blood test .               # workspace: 239 tests (this package: 21)
 blood lint landnav-vector
 ```

@@ -1,0 +1,489 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
+/// Geodetic audit for sheet configs (`landnav-kit geo audit`), matching
+/// `landnav-maps/src/geo.rs` checks, tolerances, report rows and exit semantics.
+namespace landnav_kit
+
+/// One geodetic check result for a sheet.
+pub struct AuditCheck {
+    pub label: str
+    pub ok: bool
+    pub detail: str
+}
+
+/// All checks for one sheet.
+pub struct SheetAudit {
+    pub slug: str
+    pub ok: bool
+    pub checks: Vec<AuditCheck>
+}
+
+const DECL_ROUNDING_TOL_DEG: f64 = 0.06
+const CONV_TOL_DEG: f64 = 0.02
+const GM_TOL_DEG: f64 = 0.06
+const TEXT_TOL_DEG: f64 = 0.011
+const CORNER_TOL_ARCSEC: f64 = 0.3
+
+priv fn audit_check(label: str, ok: bool, detail: str) -> AuditCheck {
+    AuditCheck { label: label.clone(), ok: ok, detail: detail.clone() }
+}
+
+priv fn fixed_plain(x: f64, decimals: u64) -> str {
+    std.text.fmt_f64_fixed_ties_even(x, decimals)
+}
+
+priv fn fixed_signed(x: f64, decimals: u64) -> str {
+    let s: str = std.text.fmt_f64_fixed_ties_even(x, decimals)
+    if s.starts_with("-") || s.starts_with("+") { return s }
+    let out: str = "+"
+    out.push(s)
+    out
+}
+
+priv fn debug_quote(s: str) -> str {
+    let out: str = "\""
+    for c: u32 in s.chars() {
+        if c == 92u32 { out.push("\\\\") }
+        else if c == 34u32 { out.push("\\\"") }
+        else if c == 10u32 { out.push("\\n") }
+        else if c == 13u32 { out.push("\\r") }
+        else if c == 9u32 { out.push("\\t") }
+        else if c < 32u32 || c == 127u32 {
+            out.push("\\u{")
+            let hex: str = ""
+            let shift: u32 = 28u32
+            let started: bool = false
+            while shift <= 28u32 {
+                let d: u32 = (c >> shift) & 15u32
+                if d != 0u32 || started || shift == 0u32 {
+                    let ascii: u32 = if d < 10u32 { 48u32 + d } else { 87u32 + d }
+                    hex.push_scalar(ascii)
+                    started = true
+                }
+                if shift == 0u32 { break }
+                shift = shift - 4u32
+            }
+            out.push(hex)
+            out.push("}")
+        } else {
+            out.push_scalar(c)
+        }
+    }
+    out.push("\"")
+    out
+}
+
+priv fn field_number(decl: landnav_build.JValue, key: str, slug: str) -> f64 fails { KitError } {
+    match landnav_build.obj_get(decl, key) {
+        .Some(v) => match landnav_build.as_f64_opt(v) {
+            .Some(x) => x,
+            .None => fail KitError { message: "${slug}: declination.${key} must be a number" },
+        },
+        .None => fail KitError { message: "${slug}: declination.${key} must be a number" },
+    }
+}
+
+priv fn year_of(v: landnav_build.JValue, slug: str) -> i32 fails { KitError } {
+    let raw: landnav_build.JValue = match landnav_build.obj_get(v, "year") {
+        .Some(y) => y,
+        .None => fail KitError { message: "${slug}: declination.year missing" },
+    }
+    let iv: Option<i64> = landnav_build.as_i64_opt(raw.clone())
+    match iv {
+        .Some(y) => return y.to_i32(),
+        .None => {},
+    }
+    let fv: Option<f64> = landnav_build.as_f64_opt(raw.clone())
+    match fv {
+        .Some(f) => {
+            if f == std.f64.floor(f) { return f.to_i32() }
+        },
+        .None => {},
+    }
+    fail KitError { message: "${slug}: declination.year must be an integer year" }
+}
+
+priv fn geo_error_message(e: landnav_geo.GeoError) -> str {
+    match e {
+        landnav_geo.GeoError.BadLatitude => "invalid latitude",
+        landnav_geo.GeoError.BadLongitude => "invalid longitude",
+        landnav_geo.GeoError.BadZone => "invalid UTM zone",
+        landnav_geo.GeoError.BadPrecision => "invalid precision",
+        landnav_geo.GeoError.BadEasting => "invalid easting",
+        landnav_geo.GeoError.BadNorthing => "invalid northing",
+        landnav_geo.GeoError.OutsideMgrsExtent => "outside MGRS extent",
+        landnav_geo.GeoError.BadMgrs => "invalid MGRS",
+        landnav_geo.GeoError.BadDate => "invalid date",
+        landnav_geo.GeoError.NonFinite => "non-finite coordinate",
+    }
+}
+
+priv fn utm_zone_north_from_crs(crs: str) -> Option<(u8, bool)> {
+    if !crs.starts_with("EPSG:") { return .None }
+    let code_s: str = crs[5u64..crs.len()].clone()
+    let code: i64 = try {
+        std.num.parse_i64(code_s)?
+    } catch {
+        std.Malformed { .. } | std.Overflow { .. } => return .None,
+    }
+    if code >= 32601i64 && code <= 32660i64 {
+        return .Some(((code - 32600i64).to_u8(), true))
+    }
+    if code >= 32701i64 && code <= 32760i64 {
+        return .Some(((code - 32700i64).to_u8(), false))
+    }
+    .None
+}
+
+priv fn round1(x: f64) -> f64 {
+    std.f64.round(std.f64.abs(x) * 10.0) / 10.0
+}
+
+priv fn gm_is_ws(b: u8) -> bool {
+    b == 32u8 || (b >= 9u8 && b <= 13u8)
+}
+
+priv fn gm_skip_ws(s: str, at: u64) -> u64 {
+    let i: u64 = at
+    while i < s.len() && gm_is_ws(s.byte(i)) { i += 1u64 }
+    i
+}
+
+priv fn gm_parse_num(s: str, at: u64) -> Option<(f64, u64)> {
+    let i: u64 = gm_skip_ws(s, at)
+    let start: u64 = i
+    let mut_p: u64 = i
+    while mut_p < s.len() {
+        let b: u8 = s.byte(mut_p)
+        if b < 48u8 || b > 57u8 { break }
+        mut_p += 1u64
+    }
+    if mut_p == start { return .None }
+    if mut_p < s.len() && s.byte(mut_p) == 46u8 {
+        mut_p += 1u64
+        let frac_start: u64 = mut_p
+        while mut_p < s.len() {
+            let b: u8 = s.byte(mut_p)
+            if b < 48u8 || b > 57u8 { break }
+            mut_p += 1u64
+        }
+        if mut_p == frac_start { return .None }
+    }
+    let tok: str = s[start..mut_p].clone()
+    let v: f64 = try {
+        std.num.parse_f64(tok)?
+    } catch {
+        std.Malformed { .. } => return .None,
+    }
+    .Some((v, mut_p))
+}
+
+priv fn gm_parse_angle(s: str, at: u64) -> Option<(f64, str, u64)> {
+    let num: (f64, u64) = gm_parse_num(s, at)?
+    let mut_p: u64 = gm_skip_ws(s, num.1)
+    if mut_p + 2u64 > s.len() || s.byte(mut_p) != 0xc2u8 || s.byte(mut_p + 1u64) != 0xb0u8 { return .None }
+    mut_p = gm_skip_ws(s, mut_p + 2u64)
+    if mut_p >= s.len() { return .None }
+    let h: u8 = s.byte(mut_p)
+    let hs: str = if h == 69u8 { "E" } else if h == 87u8 { "W" } else { return .None }
+    .Some((num.0, hs, mut_p + 1u64))
+}
+
+priv fn parse_gm_text(text: str) -> Option<(f64, str, f64, str)> {
+    let start: u64 = try { std.text.find(text, "G-M ANGLE")? } catch { NotFound { .. } => return .None }
+    let first: (f64, str, u64) = gm_parse_angle(text, start + 9u64)?
+    let mn: u64 = try { std.text.find_from(text, "MAGNETIC NORTH", first.2)? } catch { NotFound { .. } => return .None }
+    let second: (f64, str, u64) = gm_parse_angle(text, mn + 14u64)?
+    .Some((first.0, first.1, second.0, second.1))
+}
+
+/// Audit one validated/defaulted area config, returning the six geodetic checks in
+/// official order.
+pub fn audit_config(cfg: landnav_build.JValue, slug: str) -> Vec<AuditCheck> fails { KitError } {
+    let center: landnav_build.JValue = match landnav_build.obj_get(cfg, "center") {
+        .Some(v) if landnav_build.is_obj(v.clone()) => v,
+        _ => fail KitError { message: "${slug}: center missing" },
+    }
+    let ce: f64 = match landnav_build.obj_get(center, "e") {
+        .Some(v) => match landnav_build.as_f64_opt(v) { .Some(x) => x, .None => fail KitError { message: "${slug}: center.e missing" } },
+        .None => fail KitError { message: "${slug}: center.e missing" },
+    }
+    let cn: f64 = match landnav_build.obj_get(center, "n") {
+        .Some(v) => match landnav_build.as_f64_opt(v) { .Some(x) => x, .None => fail KitError { message: "${slug}: center.n missing" } },
+        .None => fail KitError { message: "${slug}: center.n missing" },
+    }
+    let lat: f64 = match landnav_build.obj_get(center, "lat") {
+        .Some(v) => match landnav_build.as_f64_opt(v) { .Some(x) => x, .None => fail KitError { message: "${slug}: center.lat missing" } },
+        .None => fail KitError { message: "${slug}: center.lat missing" },
+    }
+    let lon: f64 = match landnav_build.obj_get(center, "lon") {
+        .Some(v) => match landnav_build.as_f64_opt(v) { .Some(x) => x, .None => fail KitError { message: "${slug}: center.lon missing" } },
+        .None => fail KitError { message: "${slug}: center.lon missing" },
+    }
+    let crs: str = match landnav_build.obj_get(cfg, "crs") {
+        .Some(v) => match landnav_build.as_str_opt(v) { .Some(s) => s, .None => fail KitError { message: "${slug}: crs missing" } },
+        .None => fail KitError { message: "${slug}: crs missing" },
+    }
+    let decl: landnav_build.JValue = match landnav_build.obj_get(cfg, "declination") {
+        .Some(v) => v,
+        .None => fail KitError { message: "${slug}: declination missing" },
+    }
+    let decl_v: f64 = field_number(decl.clone(), "decl", slug)?
+    let conv_v: f64 = field_number(decl.clone(), "conv", slug)?
+    let gm_v: f64 = field_number(decl.clone(), "gm", slug)?
+    let year: i32 = year_of(decl.clone(), slug)?
+
+    let checks: Vec<AuditCheck> = []
+
+    if year < 2020i32 || year > 2029i32 {
+        checks.push(audit_check("declination (WMM)", false, "year ${year} is outside the WMM2020/WMM2025 validity range 2020-2029"))
+    } else {
+        let span: (f64, f64, f64) = try {
+            landnav_geo.declination_year_span_uncertainty(lat, lon, year)?
+        } catch {
+            e => fail KitError { message: "WMM model at (${lat}, ${lon}) for ${year}: ${geo_error_message(e)}" },
+        }
+        let lo: f64 = span.0
+        let hi: f64 = span.1
+        let unc: f64 = span.2
+        let ok: bool = decl_v >= lo - DECL_ROUNDING_TOL_DEG && decl_v <= hi + DECL_ROUNDING_TOL_DEG
+        let detail: str = "config ${fixed_signed(decl_v, 3u64)}°, WMM ${year} span ${fixed_signed(lo, 3u64)}°..${fixed_signed(hi, 3u64)}° (1σ ±${fixed_plain(unc, 3u64)}°)"
+        checks.push(audit_check("declination (WMM)", ok, detail))
+    }
+
+    // Grid convergence from the sheet's UTM CRS and center.
+    let zn: Option<(u8, bool)> = utm_zone_north_from_crs(crs.clone())
+    match zn {
+        .Some(pair) => {
+            let expected: f64 = try {
+                landnav_geo.grid_convergence_deg(pair.0, pair.1, ce, cn)?
+            } catch {
+                e => fail KitError { message: "inverse projection ${crs}: ${geo_error_message(e)}" },
+            }
+            let delta: f64 = conv_v - expected
+            let ok: bool = std.f64.abs(delta) <= CONV_TOL_DEG
+            let detail: str = "config ${fixed_signed(conv_v, 4u64)}°, computed ${fixed_signed(expected, 4u64)}° (Δ ${fixed_signed(delta, 4u64)}°)"
+            checks.push(audit_check("grid convergence", ok, detail))
+        },
+        .None => checks.push(audit_check("grid convergence", false, "unsupported CRS: ${crs}")),
+    }
+
+    let gm_calc: f64 = decl_v - conv_v
+    let gm_ok: bool = std.f64.abs(gm_v - gm_calc) <= GM_TOL_DEG
+    checks.push(audit_check(
+        "G-M angle",
+        gm_ok,
+        "config ${fixed_signed(gm_v, 3u64)}°, decl−conv ${fixed_signed(gm_calc, 3u64)}°",
+    ))
+
+    let text: str = match landnav_build.obj_get(decl.clone(), "gm_text") {
+        .Some(v) => match landnav_build.as_str_opt(v) { .Some(s) => s, .None => "" },
+        .None => "",
+    }
+    match parse_gm_text(text.clone()) {
+        .Some(parsed) => {
+            let gm_t: f64 = parsed.0
+            let gm_h: str = parsed.1
+            let decl_t: f64 = parsed.2
+            let decl_h: str = parsed.3
+            let want_gm_h: str = if gm_v < 0.0 { "W" } else { "E" }
+            let want_decl_h: str = if decl_v < 0.0 { "W" } else { "E" }
+            let ok: bool = std.f64.abs(gm_t - round1(gm_v)) <= TEXT_TOL_DEG
+                && std.f64.abs(decl_t - round1(decl_v)) <= TEXT_TOL_DEG
+                && gm_h == want_gm_h
+                && decl_h == want_decl_h
+            let detail: str = "text G-M ${fixed_plain(gm_t, 1u64)}° ${gm_h}, ${fixed_plain(decl_t, 1u64)}° ${decl_h}; values ${fixed_signed(gm_v, 3u64)}°, ${fixed_signed(decl_v, 3u64)}°"
+            checks.push(audit_check("declination text", ok, detail))
+        },
+        .None => checks.push(audit_check("declination text", false, "could not parse gm_text ${debug_quote(text.clone())}")),
+    }
+
+    let configured_square: str = match landnav_build.obj_get(cfg.clone(), "mgrs_square") {
+        .Some(v) => match landnav_build.as_str_opt(v) { .Some(s) => s, .None => "" },
+        .None => "",
+    }
+    let mgrs_ok: bool = false
+    let actual_square: str = ""
+    let mgrs_failed: bool = false
+    let mgrs_err: str = ""
+    let mgrs_res: str = try {
+        landnav_geo.mgrs_square(lat, lon)?
+    } catch {
+        e => {
+            mgrs_failed = true
+            mgrs_err = geo_error_message(e)
+            ""
+        },
+    }
+    if mgrs_failed {
+        checks.push(audit_check("MGRS square", false, mgrs_err.clone()))
+    } else {
+        actual_square = mgrs_res
+        let want: str = landnav_geo.normalize_mgrs_square(configured_square.clone())
+        let got: str = landnav_geo.normalize_mgrs_square(actual_square.clone())
+        mgrs_ok = want == got
+        let detail: str = "config ${debug_quote(configured_square.clone())}, computed ${debug_quote(actual_square.clone())}"
+        checks.push(audit_check("MGRS square", mgrs_ok, detail))
+    }
+
+    // Neatline corners: config labels are NW, NE, SW, SE.
+    let labels: Vec<landnav_build.JValue> = match landnav_build.obj_get(cfg.clone(), "corner_labels") {
+        .Some(v) => match landnav_build.as_arr_opt(v) { .Some(a) => a, .None => Vec.new() },
+        .None => Vec.new(),
+    }
+    let bounds: [f64; 4] = try {
+        landnav_hydro.frame_rect(cfg.clone())?
+    } catch {
+        e => fail KitError { message: landnav_hydro.HydroError.message(e) },
+    }
+    let corners_ok: bool = labels.len() == 4u64
+    let max_diff: f64 = 0.0
+    if corners_ok {
+        let pair_opt: Option<(u8, bool)> = utm_zone_north_from_crs(crs.clone())
+        match pair_opt {
+            .None => corners_ok = false,
+            .Some(pair) => {
+                let corner_pts: [f64; 8] = [bounds[0], bounds[3], bounds[2], bounds[3], bounds[0], bounds[1], bounds[2], bounds[1]]
+                let li: u64 = 0u64
+                while li < 4u64 && corners_ok {
+                    let label_text: str = match landnav_build.as_str_opt(labels[li].clone()) {
+                        .Some(s) => s,
+                        .None => "",
+                    }
+                    let parsed: Option<landnav_geo.LatLon> = if label_text.len() > 0u64 { landnav_geo.parse_latlon_dms(label_text) } else { Option.None }
+                    match parsed {
+                        .None => corners_ok = false,
+                        .Some(ll) => {
+                            let ce_i: f64 = corner_pts[li * 2u64]
+                            let cn_i: f64 = corner_pts[li * 2u64 + 1u64]
+                            let exp: landnav_geo.LatLon = try {
+                                landnav_geo.utm_inverse_fixed_zone(pair.0, pair.1, ce_i, cn_i)?
+                            } catch {
+                                e => fail KitError { message: "${slug}: inverse corner projection: ${geo_error_message(e)}" },
+                            }
+                            let dlat: f64 = (ll.lat - exp.lat) * 3600.0
+                            let dlon: f64 = (ll.lon - exp.lon) * 3600.0
+                            let d: f64 = std.f64.max(std.f64.abs(dlat), std.f64.abs(dlon))
+                            if d > max_diff { max_diff = d }
+                            if d > CORNER_TOL_ARCSEC { corners_ok = false }
+                        },
+                    }
+                    li += 1u64
+                }
+            },
+        }
+    }
+    checks.push(audit_check("corner DMS labels", corners_ok, "${fixed_plain(max_diff, 2u64)}″ max deviation"))
+    checks
+}
+
+/// Human-readable report text and exit code (0 all pass, 1 any fail).
+pub fn format_audit_report(sheets: Vec<SheetAudit>) -> (str, u8) {
+    let out: str = ""
+    let passed: u64 = 0u64
+    let all_ok: bool = true
+    for sheet in sheets.clone() {
+        out.push("\n== ${sheet.slug}\n")
+        for c in sheet.checks.clone() {
+            out.push("  ${if c.ok { "PASS" } else { "FAIL" }}  ${c.label}  [${c.detail}]\n")
+        }
+        if sheet.ok { passed += 1u64 } else { all_ok = false }
+    }
+    out.push("\n${passed}/${sheets.clone().len()} sheets passed geodetic audit\n")
+    (out, if all_ok { 0u8 } else { 1u8 })
+}
+
+/// Deterministic compact JSON payload for `geo audit --json`.
+pub fn audit_report_json(sheets: Vec<SheetAudit>) -> str {
+    let root_rows: Vec<(str, landnav_build.JValue)> = Vec.new()
+    let total: u64 = sheets.len()
+    let passed: u64 = 0u64
+    let sheet_vals: Vec<landnav_build.JValue> = Vec.new()
+    for sheet in sheets.clone() {
+        if sheet.ok { passed += 1u64 }
+        let check_vals: Vec<landnav_build.JValue> = Vec.new()
+        for c in sheet.checks.clone() {
+            check_vals.push(landnav_build.jobj([
+                ("label", landnav_build.jstr(c.label.clone())),
+                ("ok", landnav_build.jbool(c.ok)),
+                ("detail", landnav_build.jstr(c.detail.clone())),
+            ]))
+        }
+        sheet_vals.push(landnav_build.jobj([
+            ("slug", landnav_build.jstr(sheet.slug.clone())),
+            ("ok", landnav_build.jbool(sheet.ok)),
+            ("checks", landnav_build.jarr(check_vals)),
+        ]))
+    }
+    landnav_build.obj_put(mut root_rows, "passed", landnav_build.juint(passed))
+    landnav_build.obj_put(mut root_rows, "total", landnav_build.juint(total))
+    landnav_build.obj_put(mut root_rows, "ok", landnav_build.jbool(passed == total))
+    landnav_build.obj_put(mut root_rows, "sheets", landnav_build.jarr(sheet_vals))
+    landnav_build.py_json_dumps(landnav_build.JValue.Obj(root_rows), false)
+}
+
+priv fn str_list_contains(items: Vec<str>, wanted: str) -> bool {
+    for s in items {
+        if s == wanted { return true }
+    }
+    false
+}
+
+/// Run the geodetic audit for the requested slugs (or all area configs).
+pub fn run_geo_audit(spec: GeoAuditSpec) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { KitError, std.sys.IoError } {
+    let root: str = po_resolve_root(spec.root)
+    let areas_dir: str = landnav_build.areas_dir_for(root)
+    let names: Vec<str> = po_list(areas_dir)
+    let all_slugs: Vec<str> = []
+    for n in names {
+        if n.ends_with(".json") {
+            all_slugs.push(n[0u64..n.len() - 5u64].clone())
+        }
+    }
+    all_slugs.sort()
+    for a in spec.areas.clone() {
+        if !str_list_contains(all_slugs.clone(), a.clone()) {
+            fail KitError { message: "unknown area slug: ${a}" }
+        }
+    }
+    let selected: Vec<str> = []
+    if spec.areas.len() == 0u64 {
+        for s in all_slugs { selected.push(s.clone()) }
+    } else {
+        let sorted: Vec<str> = []
+        for a in spec.areas { sorted.push(a.clone()) }
+        sorted.sort()
+        for s in sorted {
+            if selected.len() == 0u64 || selected[selected.len() - 1u64] != s {
+                selected.push(s.clone())
+            }
+        }
+    }
+    let sources: Vec<landnav_build.AreaSource> = po_read_area_sources(areas_dir)?
+    let sheets: Vec<SheetAudit> = []
+    for slug in selected {
+        let cfg: landnav_build.JValue = try {
+            landnav_build.load(slug.clone(), sources.clone(), areas_dir.clone())?
+        } catch {
+            landnav_build.BuildError { message } => fail KitError { message: message },
+        }
+        let checks: Vec<AuditCheck> = audit_config(cfg, slug.clone())?
+        let mut_ok: bool = true
+        for c in checks.clone() {
+            if !c.ok { mut_ok = false }
+        }
+        sheets.push(SheetAudit { slug: slug.clone(), ok: mut_ok, checks: checks.clone() })
+    }
+    if spec.json {
+        let json: str = audit_report_json(sheets.clone())
+        let line: str = "${json}\n"
+        std.sys.Stdio.write_out(line)?
+    } else {
+        let report: (str, u8) = format_audit_report(sheets.clone())
+        std.sys.Stdio.write_out(report.0)?
+    }
+    let report2: (str, u8) = format_audit_report(sheets)
+    report2.1
+}

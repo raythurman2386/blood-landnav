@@ -18,13 +18,13 @@ only; features not present in the source are not documented as available.
 
 | Page | What it covers |
 |---|---|
-| [`GEODETIC.md`](GEODETIC.md) | `landnav-geo`: UTM/UPS, MGRS, DMS, convergence, G-M/mils, WMM declination, declination SVG, measure helpers, geodetic parity/benchmarks, `landnav_geo.wasm` |
+| [`GEODETIC.md`](GEODETIC.md) | `landnav-geo`: UTM/UPS, MGRS, DMS, convergence, G-M/mils, WMM declination + uncertainty, declination SVG/batch host commands, `geo audit`, measure helpers, geodetic parity/benchmarks, `landnav_geo.wasm` |
 | [`RASTER.md`](RASTER.md) | `landnav-raster`: raster model, classic GeoTIFF reader/writer, DEM prep (clamp/feet/translate/HGT), source planning, VRT/mosaic, warps |
 | [`TERRAIN.md`](TERRAIN.md) | `landnav-terrain`, `landnav-viewshed`, `landnav-analysis`, `landnav-hydro`: terrain metrics, science pack, viewshed, prep outputs, hydrology |
-| [`OSM_VECTOR.md`](OSM_VECTOR.md) | `landnav-vector` and `landnav-osm`: contours, polygonize, GeoJSON, GeoPackage writer, OSM XML/cache planning/vectorization |
+| [`OSM_VECTOR.md`](OSM_VECTOR.md) | `landnav-vector` and `landnav-osm`: contours, polygonize, GeoJSON, GeoPackage writers, OSM XML/cache planning/vectorization, host live fetch |
 | [`EXPORT.md`](EXPORT.md) | `landnav-export`: science pack, GeoLibre project format 0.2.0, field delivery pack, deterministic ZIP, provenance/formatting helpers |
 | [`QA.md`](QA.md) | `landnav-qa`: provenance registry/show/check-all/summary, sheet/delivery catalog, OSM/vector QA reports, embedded SQLite/GPKG metadata reader |
-| [`PREP.md`](PREP.md) | `landnav-prep` + `landnav-kit prep`: staged offline prep planning/orchestration (DEM, contours, OSM, census, hydro, terrain, viewshed, science) |
+| [`PREP.md`](PREP.md) | `landnav-prep` + `landnav-kit prep`: staged prep planning/orchestration with cache-first live DEM/OSM host fetchers (DEM, contours, OSM, census, hydro, terrain, viewshed, science) |
 | [`BUILD_COMMANDS.md`](BUILD_COMMANDS.md) | `landnav-build`: pure build command-stream port and `landnav-kit build` |
 | [`VERIFY.md`](VERIFY.md) | `landnav-verify`: project audit, summary/diff, fixture gate, portabilize, JSON parser |
 | [`WASM_SPIKE.md`](WASM_SPIKE.md) | WASM feasibility findings and ABI decisions (historical spike notes; current sizes in README/package docs) |
@@ -45,6 +45,7 @@ only; features not present in the source are not documented as available.
 - [`packages/landnav-export`](../packages/landnav-export/README.md)
 - [`packages/landnav-qa`](../packages/landnav-qa/README.md)
 - [`packages/landnav-verify`](../packages/landnav-verify/README.md)
+- [`packages/landnav-ingest`](../packages/landnav-ingest/README.md)
 - [`packages/landnav-kit`](../packages/landnav-kit/README.md)
 - [`packages/landnav-kit-wasm`](../packages/landnav-kit-wasm/README.md)
 
@@ -54,7 +55,7 @@ only; features not present in the source are not documented as available.
 - [`tools/terrio-parity/README.md`](../tools/terrio-parity/README.md) — 45 terrio 0.15.0 reference cases, tolerances and harness
 - [`tools/verify/README.md`](../tools/verify/README.md) — `landnav-verify` parity gate
 - [`tools/map-run/README.md`](../tools/map-run/README.md) — repeatable map-level acceptance harness
-- [`parity/README.md`](../parity/README.md) — geodetic parity/stress/PROJ/declination-SVG/build-command harness
+- [`parity/README.md`](../parity/README.md) — geodetic parity/stress/PROJ/declination-SVG/build-command harness and read-only `landnav-maps` parity gates
 - [`bench/README.md`](../bench/README.md) — geodetic matrix and map-pipeline speed comparisons
 - [`AGENTS.md`](../AGENTS.md) — concise operating rules for future agents
 - [`CHANGELOG.md`](../CHANGELOG.md) — capability summary by package/area

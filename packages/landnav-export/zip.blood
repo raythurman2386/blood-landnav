@@ -119,3 +119,172 @@ pub fn zip_bytes(entries: Vec<ZipInput>) -> Vec<u8> {
     vpush_u16_le(mut out, 0u16)
     out
 }
+
+// ---------------------------------------------------------------- reader / extractor
+
+/// A user-facing ZIP read failure.
+pub struct ZipReadError {
+    pub message: str
+}
+
+pub fn ZipReadError.message(e: ZipReadError) -> str {
+    e.message.clone()
+}
+
+pub struct ZipMemberInfo {
+    pub name: str
+    pub method: u16
+    pub crc32: u32
+    pub compressed_size: u64
+    pub uncompressed_size: u64
+    pub local_offset: u64
+}
+
+priv fn zr_fail(msg: str) -> () fails { ZipReadError } {
+    fail ZipReadError { message: msg.clone() }
+}
+
+priv fn zr_u16(data: [u8], at: u64) -> u16 {
+    (data[at].to_u64() | (data[at + 1u64].to_u64() << 8u64)).to_u16()
+}
+priv fn zr_u32(data: [u8], at: u64) -> u32 {
+    (data[at].to_u64() | (data[at + 1u64].to_u64() << 8u64)
+        | (data[at + 2u64].to_u64() << 16u64) | (data[at + 3u64].to_u64() << 24u64)).to_u32()
+}
+priv fn zr_u64(data: [u8], at: u64) -> u64 {
+    data[at].to_u64() | (data[at + 1u64].to_u64() << 8u64)
+        | (data[at + 2u64].to_u64() << 16u64) | (data[at + 3u64].to_u64() << 24u64)
+        | (data[at + 4u64].to_u64() << 32u64) | (data[at + 5u64].to_u64() << 40u64)
+        | (data[at + 6u64].to_u64() << 48u64) | (data[at + 7u64].to_u64() << 56u64)
+}
+
+priv fn zr_eocd(data: [u8]) -> u64 fails { ZipReadError } {
+    if data.len() < 22u64 { zr_fail("zip archive is truncated")?; return 0u64 }
+    let min_at: u64 = if data.len() > 65557u64 { data.len() - 65557u64 } else { 0u64 }
+    let at: u64 = data.len() - 22u64
+    loop {
+        if data[at] == 0x50u8 && data[at + 1u64] == 0x4bu8 && data[at + 2u64] == 0x05u8 && data[at + 3u64] == 0x06u8 {
+            return at
+        }
+        if at == min_at { break }
+        at -= 1u64
+    }
+    zr_fail("zip archive has no end-of-central-directory record")?
+    0u64
+}
+
+/// List the central-directory members of a ZIP archive (classic single-disk records).
+pub fn zip_list(data: [u8]) -> Vec<ZipMemberInfo> fails { ZipReadError } {
+    let eocd: u64 = zr_eocd(data)?
+    let count: u64 = zr_u16(data, eocd + 10u64).to_u64()
+    let cd_size: u64 = zr_u32(data, eocd + 12u64).to_u64()
+    let cd_at: u64 = zr_u32(data, eocd + 16u64).to_u64()
+    if cd_at + cd_size > data.len() {
+        zr_fail("zip central directory is out of bounds")?
+        return Vec.new<ZipMemberInfo>()
+    }
+    let out: Vec<ZipMemberInfo> = Vec.with_capacity<ZipMemberInfo>(count)
+    let at: u64 = cd_at
+    let i: u64 = 0u64
+    while i < count {
+        if at + 46u64 > data.len() || zr_u32(data, at) != 0x02014b50u32 {
+            zr_fail("zip central directory entry is malformed")?
+            break
+        }
+        let method: u16 = zr_u16(data, at + 10u64)
+        let crc: u32 = zr_u32(data, at + 16u64)
+        let csize: u64 = zr_u32(data, at + 20u64).to_u64()
+        let usize_: u64 = zr_u32(data, at + 24u64).to_u64()
+        let nlen: u64 = zr_u16(data, at + 28u64).to_u64()
+        let elen: u64 = zr_u16(data, at + 30u64).to_u64()
+        let clen: u64 = zr_u16(data, at + 32u64).to_u64()
+        let loff: u64 = zr_u32(data, at + 42u64).to_u64()
+        if at + 46u64 + nlen > data.len() {
+            zr_fail("zip central directory name is truncated")?
+            break
+        }
+        let name_bytes: [u8] = data[at + 46u64..at + 46u64 + nlen]
+        let name: str = std.text.from_utf8_lossy(name_bytes)
+        if csize == 0xffff_ffffu64 || usize_ == 0xffff_ffffu64 || loff == 0xffff_ffffu64 {
+            zr_fail("ZIP64 archives are not supported")?
+            break
+        }
+        out.push(ZipMemberInfo {
+            name, method, crc32: crc, compressed_size: csize,
+            uncompressed_size: usize_, local_offset: loff,
+        })
+        at += 46u64 + nlen + elen + clen
+        i += 1u64
+    }
+    out
+}
+
+/// Extract member `index` from a classic ZIP archive, verifying size and CRC-32.
+pub fn zip_extract(data: [u8], index: u64) -> Vec<u8> fails { ZipReadError } {
+    let members: Vec<ZipMemberInfo> = zip_list(data)?
+    if index >= members.len() {
+        zr_fail("zip member index out of range")?
+        return Vec.new<u8>()
+    }
+    let m = members[index].clone()
+    let lo: u64 = m.local_offset
+    if lo + 30u64 > data.len() || zr_u32(data, lo) != 0x04034b50u32 {
+        zr_fail("zip local header is malformed")?
+        return Vec.new<u8>()
+    }
+    let nlen: u64 = zr_u16(data, lo + 26u64).to_u64()
+    let elen: u64 = zr_u16(data, lo + 28u64).to_u64()
+    let start: u64 = lo + 30u64 + nlen + elen
+    if start + m.compressed_size > data.len() {
+        zr_fail("zip entry payload is truncated")?
+        return Vec.new<u8>()
+    }
+    let comp: [u8] = data[start..start + m.compressed_size]
+    if m.method == 0u16 {
+        if m.compressed_size != m.uncompressed_size {
+            zr_fail("stored zip entry size mismatch")?
+            return Vec.new<u8>()
+        }
+        let out: Vec<u8> = Vec.with_capacity<u8>(m.compressed_size)
+        out.push_bytes(comp)
+        if std.hash.crc32(out.view_of()) != m.crc32 {
+            zr_fail("zip entry CRC mismatch")?
+            return Vec.new<u8>()
+        }
+        return out
+    }
+    if m.method != 8u16 {
+        zr_fail("unsupported zip compression method")?
+        return Vec.new<u8>()
+    }
+    let out: Vec<u8> = try {
+        std.compress.deflate.inflate_raw(comp, m.uncompressed_size)?
+    } catch {
+        _ => {
+            zr_fail("zip entry DEFLATE stream is malformed")?
+            Vec.new<u8>()
+        },
+    }
+    if out.len() != m.uncompressed_size {
+        zr_fail("zip entry uncompressed size mismatch")?
+    }
+    if std.hash.crc32(out.view_of()) != m.crc32 {
+        zr_fail("zip entry CRC mismatch")?
+    }
+    out
+}
+
+/// Index of the first member whose lowercased name ends with `suffix` and does not contain
+/// `exclude` (both ASCII-lowercased), or None.
+pub fn zip_find_ends_with(data: [u8], suffix: str, exclude: str) -> Option<u64> fails { ZipReadError } {
+    let members: Vec<ZipMemberInfo> = zip_list(data)?
+    let i: u64 = 0u64
+    while i < members.len() {
+        let lower: str = std.text.ascii_lower_str(members[i].name.clone())
+        if std.text.ends_with(lower.clone(), suffix) && !lower.contains(exclude.clone()) {
+            return Option.Some(i)
+        }
+        i += 1u64
+    }
+    Option.None
+}
