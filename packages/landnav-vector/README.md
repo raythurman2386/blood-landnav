@@ -59,6 +59,6 @@ exclusive. GeoJSON output is available through the library serializers; the CLI 
   follows terrio/GDAL flags.
 
 ```sh
-blood test .               # workspace: 258 tests (this package: 24)
+blood test .               # workspace: 286 tests (this package: 24)
 blood lint landnav-vector
 ```

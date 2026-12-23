@@ -1,0 +1,239 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Explicit valid-pixel mask, NaN and numeric nodata hole tests for terrain gradients and
+/// the terrain science pack.
+namespace landnav_terrain
+
+priv fn t_close(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+priv fn t_plane(size: u64, hole_idx: i64, hole_val: f64, use_mask: bool) -> DemGrid {
+    let vals: Vec<f64> = Vec.with_capacity<f64>(size * size)
+    let mask_bits: Vec<bool> = Vec.with_capacity<bool>(size * size)
+    let r: u64 = 0u64
+    while r < size {
+        let c: u64 = 0u64
+        while c < size {
+            vals.push(10.0 * c.to_f64())
+            mask_bits.push(true)
+            c += 1u64
+        }
+        r += 1u64
+    }
+    if hole_idx >= 0i64 {
+        let h = hole_idx.to_u64()
+        vals[h] = hole_val
+        if use_mask { mask_bits[h] = false }
+    }
+    let g = DemGrid {
+        cols: size, rows: size, cell_x: 10.0, cell_y: 10.0,
+        values: vals, nodata: .Some(-9999.0),
+        mask: if use_mask { .Some(mask_bits) } else { .None },
+    }
+    g
+}
+
+test "masked holes do not act as valid gradient neighbours" {
+    // 7x7 east plane z=10*col has exact 45 degree slope. Centre (3,3) is a mask hole.
+    let hole = 3u64 * 7u64 + 3u64
+    let huge = t_plane(7u64, 24i64, 5000.0, true)
+    let tiny = t_plane(7u64, 24i64, -100.0, true)
+    let nodata_grid = t_plane(7u64, 24i64, -9999.0, false)
+    // The masked cells themselves are invalid.
+    let s0 = slope(huge, SlopeOptions.default())?
+    assert s0.values[hole] == -9999.0
+    // Any interior window touching the hole is invalid without compute_edges.
+    assert s0.values[2u64 * 7u64 + 2u64] == -9999.0
+    assert s0.values[2u64 * 7u64 + 4u64] == -9999.0
+    assert s0.values[4u64 * 7u64 + 2u64] == -9999.0
+    // Far interior cells still see the plane and are exactly 45 degrees.
+    assert t_close(s0.values[1u64 * 7u64 + 1u64], 45.0, 1e-9)
+    assert t_close(s0.values[1u64 * 7u64 + 5u64], 45.0, 1e-9)
+    assert t_close(s0.values[5u64 * 7u64 + 1u64], 45.0, 1e-9)
+    // Stored value under the mask never leaks into any output.
+    let s_tiny = slope(tiny, SlopeOptions.default())?
+    let s_nd = slope(nodata_grid, SlopeOptions { compute_edges: false, ..SlopeOptions.default() })?
+    let i: u64 = 0u64
+    while i < 49u64 {
+        assert s0.values[i] == s_tiny.values[i]
+        i += 1u64
+    }
+    // Numeric nodata (-9999) and an explicit mask hole produce the same scientific output.
+    // (Only the stored hole value differs; compare all cells except the hole's own sentinel
+    // representation: both are -9999 for slope.)
+    let j: u64 = 0u64
+    while j < 49u64 {
+        assert s0.values[j] == s_nd.values[j]
+        j += 1u64
+    }
+
+    // With compute_edges true, hole values are still never read; neighbours follow the
+    // documented GDAL/terrio centre-replacement rule and outputs are independent of the
+    // masked underlying value.
+    let se_h = slope(huge, SlopeOptions { compute_edges: true, ..SlopeOptions.default() })?
+    let se_t = slope(tiny, SlopeOptions { compute_edges: true, ..SlopeOptions.default() })?
+    let se_nd = slope(nodata_grid, SlopeOptions { compute_edges: true, ..SlopeOptions.default() })?
+    let k: u64 = 0u64
+    while k < 49u64 {
+        assert se_h.values[k] == se_t.values[k]
+        assert se_h.values[k] == se_nd.values[k]
+        k += 1u64
+    }
+    assert se_h.values[hole] == -9999.0
+    assert se_h.mask is .Some(_)
+
+    // Hillshade, aspect, TRI, roughness, TPI and float variants share the same rule.
+    let hs = hillshade(huge, HillshadeOptions.default())?
+    assert hs.values[hole] == -9999.0
+    assert hs.values[2u64 * 7u64 + 3u64] == -9999.0
+    let hs_t = hillshade(tiny, HillshadeOptions { compute_edges: true, ..HillshadeOptions.default() })?
+    let hs_nd = hillshade(nodata_grid, HillshadeOptions { compute_edges: true, ..HillshadeOptions.default() })?
+    let hk: u64 = 0u64
+    while hk < 49u64 {
+        assert hs_t.values[hk] == hs_nd.values[hk]
+        hk += 1u64
+    }
+    let asp = aspect(huge, AspectOptions { compute_edges: true, zero_for_flat: true, ..AspectOptions.default() })?
+    assert asp.values[hole] == -9999.0
+    let asp32 = aspect_f32(huge, AspectOptions { compute_edges: true, zero_for_flat: true, ..AspectOptions.default() })?
+    assert asp32.values[hole] == -9999.0
+    let sl32 = slope_f32(huge, SlopeOptions.default())?
+    assert sl32.values[2u64 * 7u64 + 2u64] == -9999.0
+    let tr = tri(huge, TriOptions.default())?
+    assert tr.values[hole] == -9999.0
+    let tr32 = tri_f32(huge, TriOptions { compute_edges: true, ..TriOptions.default() })?
+    assert tr32.values[hole] == -9999.0
+    let ro = roughness(huge)?
+    assert ro.values[hole] == -9999.0 && ro.values[2u64 * 7u64 + 2u64] == -9999.0
+    let tp = tpi(huge, 1u64)?
+    assert tp.values[hole] == -9999.0 && tp.values[2u64 * 7u64 + 2u64] == -9999.0
+    assert t_close(tp.values[1u64 * 7u64 + 1u64], 0.0, 1e-9)
+    // A NaN sample with numeric nodata behaves like a mask hole.
+    let nan_grid = t_plane(7u64, 24i64, std.f64.NAN, false)
+    let s_nan = slope(nan_grid, SlopeOptions.default())?
+    let nk: u64 = 0u64
+    while nk < 49u64 {
+        assert s_nan.values[nk] == s0.values[nk]
+        nk += 1u64
+    }
+}
+
+test "science pack excludes masked holes from windows routing and summaries" {
+    let size = 9u64
+    let vals: Vec<f64> = Vec.with_capacity<f64>(size * size)
+    let bits: Vec<bool> = Vec.with_capacity<bool>(size * size)
+    let r: u64 = 0u64
+    while r < size {
+        let c: u64 = 0u64
+        while c < size {
+            vals.push(10.0 * c.to_f64() + 2.0 * r.to_f64())
+            bits.push(true)
+            c += 1u64
+        }
+        r += 1u64
+    }
+    let hole = 4u64 * size + 4u64
+    vals[hole] = 5000.0
+    bits[hole] = false
+    let g = DemGrid {
+        cols: size, rows: size, cell_x: 10.0, cell_y: 10.0,
+        values: vals, nodata: .Some(-9999.0), mask: .Some(bits.clone()),
+    }
+    let hs = science_hillshade(g)?
+    assert hs.values[hole] == -9999.0
+    assert hs.values[3u64 * size + 3u64] == -9999.0
+    assert hs.values[4u64 * size + 3u64] == -9999.0
+    assert std.f64.is_finite(hs.values[2u64 * size + 2u64])
+    assert hs.values[2u64 * size + 2u64] != -9999.0
+    let cur = science_curvature(g)?
+    assert cur.values[hole] == -9999.0
+    assert cur.values[3u64 * size + 4u64] == -9999.0
+    assert cur.values[2u64 * size + 2u64] == cur.values[1u64 * size + 1u64]
+    let tpi = science_tpi_radius(g, 1u64)?
+    assert tpi.values[hole] == -9999.0
+    assert tpi.values[3u64 * size + 3u64] == -9999.0
+    assert tpi.values[2u64 * size + 2u64] != -9999.0
+    // Replace the underlying hole value; no science output changes anywhere.
+    let vals2: Vec<f64> = Vec.with_capacity<f64>(size * size)
+    let r2: u64 = 0u64
+    while r2 < size {
+        let c2: u64 = 0u64
+        while c2 < size {
+            vals2.push(10.0 * c2.to_f64() + 2.0 * r2.to_f64())
+            c2 += 1u64
+        }
+        r2 += 1u64
+    }
+    vals2[hole] = -100.0
+    let g2 = DemGrid {
+        cols: size, rows: size, cell_x: 10.0, cell_y: 10.0,
+        values: vals2, nodata: .Some(-9999.0), mask: .Some(bits.clone()),
+    }
+    let hs2 = science_hillshade(g2)?
+    let k: u64 = 0u64
+    while k < size * size {
+        assert hs2.values[k] == hs.values[k]
+        k += 1u64
+    }
+
+    // Priority-Flood: hole is an open drain, not a barrier; no fake depression/fill around it.
+    let flat_vals: Vec<f64> = Vec.filled<f64>(25u64, 10.0)
+    let flat_bits: Vec<bool> = Vec.with_capacity<bool>(25u64)
+    let fi: u64 = 0u64
+    while fi < 25u64 {
+        flat_bits.push(fi != 12u64)
+        fi += 1u64
+    }
+    let flat = DemGrid {
+        cols: 5u64, rows: 5u64, cell_x: 10.0, cell_y: 10.0,
+        values: flat_vals, nodata: .Some(-9999.0), mask: .Some(flat_bits),
+    }
+    let pf = priority_flood(flat)?
+    assert std.f64.is_nan(pf[12u64])
+    let pfi: u64 = 0u64
+    while pfi < 25u64 {
+        if pfi != 12u64 { assert pf[pfi] == 10.0 }
+        pfi += 1u64
+    }
+    let fd = fill_depth(flat)?
+    assert fd.values[12u64] == -9999.0
+    assert fd.values[0u64] == 0.0 && fd.values[6u64] == 0.0
+    let opts = DepressionOptions { min_depth_m: 0.01, min_cells: 1u64, origin_x: 0.0, origin_y: 0.0 }
+    let pack = science_pack(flat, opts)?
+    assert pack.fill_depth_stats.cells_filled == 0u64
+    assert pack.fill_depth_stats.total_volume_m3 == 0.0
+    assert pack.depression_stats.count == 0u64
+    assert pack.hillshade.values[12u64] == -9999.0
+    assert std.f64.is_finite(pack.hillshade_summary.p50)
+
+    // D8 no flow through nodata/masked holes.
+    let dv: Vec<f64> = [
+        8.0, 7.0, 6.0,
+        5.0, 1.0, 4.0,
+        3.0, 2.0, 0.5,
+    ]
+    let dg = DemGrid {
+        cols: 3u64, rows: 3u64, cell_x: 10.0, cell_y: 10.0,
+        values: dv, nodata: .Some(-9999.0),
+        mask: .Some([true, true, true, true, false, true, true, true, true]),
+    }
+    let rec = d8_receivers(dg)?
+    assert rec[4u64] == NO_RECEIVER
+    let ri: u64 = 0u64
+    while ri < 9u64 {
+        if ri != 4u64 { assert rec[ri] != 4u64 }
+        ri += 1u64
+    }
+    let wet = wetness_indices(dg)?
+    assert wet.accumulation[4u64] == 0u64
+    assert wet.spi.values[4u64] == -9999.0
+    assert wet.spi.values[1u64] == -9999.0
+    assert wet.cti.values[4u64] == -9999.0
+    assert std.f64.is_nan(wet.filled[4u64])
+    // Conditioning/depression components skip holes and accept NaN at masked cells.
+    let cond = condition(dg)?
+    assert std.f64.is_nan(cond.filled[4u64])
+    let dep = depression_components(dg, cond.filled_exact, cond.depth, opts)?
+    assert dep.labels[4u64] == 0u64
+}

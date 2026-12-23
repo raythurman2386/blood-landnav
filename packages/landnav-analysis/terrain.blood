@@ -30,12 +30,13 @@ priv fn gradient_alg(g: TerrainGradient) -> landnav_terrain.GradientAlg {
     }
 }
 
-priv fn sorted_f32(vals: Vec<f32>) -> Vec<f64> {
+priv fn sorted_f32(vals: Vec<f32>, valid: Vec<bool>) -> Vec<f64> {
     let v: Vec<f64> = Vec.with_capacity<f64>(vals.len())
     let i: u64 = 0u64
     while i < vals.len() {
         let x: f64 = vals[i].to_f64()
-        if std.f64.is_finite(x) { v.push(x) }
+        let ok = i < valid.len() && valid[i]
+        if ok && std.f64.is_finite(x) { v.push(x) }
         i += 1u64
     }
     v.sort_unstable_by(|a: f64, b: f64| -> std.Ordering {
@@ -67,6 +68,7 @@ priv fn f32_raster(
     rows: u64,
     gt: landnav_raster.GeoTransform,
     epsg: Option<u32>,
+    mask: Option<Vec<bool>>,
 ) -> landnav_raster.Raster {
     landnav_raster.Raster {
         cols,
@@ -76,6 +78,7 @@ priv fn f32_raster(
         epsg,
         transform: gt,
         pixel_is_point: false,
+        mask: mask.clone(),
     }
 }
 
@@ -124,15 +127,17 @@ pub fn prepare_terrain_with_options(
     let cell_area: f64 = gt.dx * std.f64.abs(gt.dy)
     let target_epsg: u32 = config_epsg(cfg)?
     let epsg_opt: Option<u32> = warped.epsg
-    let nodata_count: u64 = count_nodata(warped)
-    if nodata_count > 0u64 {
-        fail analysis_error("terrain: DEM has $nodata_count nodata cells inside the map frame; fill or crop first")
-    }
     let elev: Vec<f64> = landnav_raster.Raster.values_f64(warped)
+    let phys_nd: Option<f64> = match landnav_raster.Raster.physical_nodata(warped) {
+        Option.Some(x) => Option.Some(x),
+        Option.None => warped.nodata,
+    }
     let grid: landnav_terrain.DemGrid = try {
-        landnav_terrain.grid(
-            cols, rows, wd.resolution, wd.resolution, elev, warped.nodata,
+        let g0 = landnav_terrain.grid(
+            cols, rows, wd.resolution, wd.resolution, elev, phys_nd,
         )?
+        g0.mask = warped.mask.clone()
+        g0
     } catch {
         e => fail analysis_error("terrain: ${landnav_terrain.TerrainError.message(e)}"),
     }
@@ -166,23 +171,38 @@ pub fn prepare_terrain_with_options(
         e => fail analysis_error("terrain: computing TRI: ${landnav_terrain.TerrainError.message(e)}"),
     }
     let n: u64 = cols * rows
+    let valid_bits: Vec<bool> = Vec.with_capacity<bool>(n)
     let slope_vals: Vec<f32> = Vec.with_capacity<f32>(n)
     let aspect_vals: Vec<f32> = Vec.with_capacity<f32>(n)
     let tri_vals: Vec<f32> = Vec.with_capacity<f32>(n)
+    let any_invalid = false
     let i: u64 = 0u64
     while i < n {
-        slope_vals.push(slope_grid.values[i].to_f32())
-        aspect_vals.push(aspect_grid.values[i].to_f32())
-        tri_vals.push(tri_grid.values[i].to_f32())
+        let ok = landnav_terrain.cell_valid(slope_grid, i)
+            && landnav_terrain.cell_valid(aspect_grid, i)
+            && landnav_terrain.cell_valid(tri_grid, i)
+        valid_bits.push(ok)
+        if ok {
+            slope_vals.push(slope_grid.values[i].to_f32())
+            aspect_vals.push(aspect_grid.values[i].to_f32())
+            tri_vals.push(tri_grid.values[i].to_f32())
+        } else {
+            any_invalid = true
+            slope_vals.push(-9999.0f32)
+            aspect_vals.push(-9999.0f32)
+            tri_vals.push(-9999.0f32)
+        }
         i += 1u64
     }
+    let preserve_mask: bool = warped.mask is .Some(_) || any_invalid
+    let out_mask: Option<Vec<bool>> = if preserve_mask { .Some(valid_bits.clone()) } else { .None }
 
     let slope_threshold: f32 = opts.cliff_deg.to_f32()
     let labels: Vec<i32> = Vec.with_capacity<i32>(n)
     let steep_cells: u64 = 0u64
     let j: u64 = 0u64
     while j < n {
-        if slope_vals[j] >= slope_threshold {
+        if valid_bits[j] && slope_vals[j] >= slope_threshold {
             labels.push(1i32)
             steep_cells += 1u64
         } else {
@@ -198,6 +218,7 @@ pub fn prepare_terrain_with_options(
         epsg: epsg_opt,
         transform: gt,
         pixel_is_point: false,
+        mask: out_mask.clone(),
     }
     let poly: landnav_vector.PolygonLayer = try {
         landnav_vector.polygonize_raster(label_raster, landnav_vector.PolygonizeOptions {
@@ -226,8 +247,8 @@ pub fn prepare_terrain_with_options(
     let root: landnav_build.JValue = feature_collection_json(CLIFFS_LAYER, features)
     let cliffs_geojson: str = compact_json(root)
 
-    let slope_sorted: Vec<f64> = sorted_f32(slope_vals)
-    let tri_sorted: Vec<f64> = sorted_f32(tri_vals)
+    let slope_sorted: Vec<f64> = sorted_f32(slope_vals, valid_bits.clone())
+    let tri_sorted: Vec<f64> = sorted_f32(tri_vals, valid_bits.clone())
     let stats_rows: Vec<(str, landnav_build.JValue)> = Vec.with_capacity<(str, landnav_build.JValue)>(9u64)
     obj_push(mut stats_rows, "resolution_m", landnav_build.jfloat(wd.resolution))
     obj_push(mut stats_rows, "cols", landnav_build.jint(cols.to_i64()))
@@ -259,9 +280,9 @@ pub fn prepare_terrain_with_options(
     let stats_text: str = pretty_json(landnav_build.jobj(stats_rows))
     let stats_json: str = "$stats_text\n"
 
-    let slope_raster: landnav_raster.Raster = f32_raster(slope_vals, cols, rows, gt, epsg_opt)
-    let aspect_raster: landnav_raster.Raster = f32_raster(aspect_vals, cols, rows, gt, epsg_opt)
-    let tri_raster: landnav_raster.Raster = f32_raster(tri_vals, cols, rows, gt, epsg_opt)
+    let slope_raster: landnav_raster.Raster = f32_raster(slope_vals, cols, rows, gt, epsg_opt, out_mask.clone())
+    let aspect_raster: landnav_raster.Raster = f32_raster(aspect_vals, cols, rows, gt, epsg_opt, out_mask.clone())
+    let tri_raster: landnav_raster.Raster = f32_raster(tri_vals, cols, rows, gt, epsg_opt, out_mask.clone())
 
     TerrainPrepResult {
         slope: slope_raster,

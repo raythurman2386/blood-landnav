@@ -1,0 +1,233 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Hole-aware hydrology tests: no flow through nodata/mask holes, no fake depressions,
+/// output mask propagation and crop propagation.
+namespace landnav_hydro
+
+priv fn h_f32(vals: Vec<f64>) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity<f32>(vals.len())
+    for v in vals { out.push(v.to_f32()) }
+    out
+}
+
+priv fn h_bowl(n: u64) -> Vec<f64> {
+    let out: Vec<f64> = Vec.with_capacity<f64>(n * n)
+    let r: u64 = 0u64
+    while r < n {
+        let c: u64 = 0u64
+        while c < n {
+            let dx = c.to_f64() - (n.to_f64() / 2.0);
+            let dy = r.to_f64() - (n.to_f64() / 2.0);
+            out.push(120.0 - c.to_f64() * 2.5 - r.to_f64() * 1.5 + dx * dx * 0.4 + dy * dy * 0.4);
+            c += 1u64
+        }
+        r += 1u64
+    }
+    out
+}
+
+priv fn h_raster(cols: u64, rows: u64, values: Vec<f64>, mask: Option<Vec<bool>>) -> landnav_raster.Raster {
+    landnav_raster.Raster {
+        cols, rows,
+        data: landnav_raster.RasterData.F32(h_f32(values)),
+        nodata: .Some(-9999.0),
+        epsg: .Some(32616u32),
+        transform: landnav_raster.GeoTransform {
+            x0: 500000.0, dx: 10.0, rx: 0.0,
+            y0: 4000070.0, ry: 0.0, dy: -10.0,
+        },
+        pixel_is_point: false,
+        mask: mask.clone(),
+    }
+}
+
+priv fn h_opts() -> HydroOptions {
+    HydroOptions {
+        stream_threshold_km2: 0.0001,
+        min_basin_km2: 0.0001,
+        resolution_m: .None,
+        buffer_km: 0.0,
+        intermediates: false,
+    }
+}
+
+test "hydro numeric nodata holes exclude flow and mark outputs invalid" {
+    let n = 7u64
+    let total = n * n
+    let hole = 3u64 * n + 3u64
+    let vals = h_bowl(n)
+    vals[hole] = -9999.0
+    let r = h_raster(n, n, vals, .None)
+    let res = compute(r, h_opts())?
+    match res.mask {
+        Option.Some(m) => {
+            assert m.len() == total
+            assert !m[hole]
+            let i: u64 = 0u64
+            while i < total {
+                if i != hole { assert m[i] }
+                i += 1u64
+            }
+        },
+        Option.None => assert false,
+    }
+    assert res.acc[hole] == 0u64
+    assert res.receivers[hole] == NO_RECEIVER
+    assert !res.is_stream[hole]
+    assert res.stream_order[hole] == 0u8
+    assert res.final_label[hole] == 0i32
+    assert std.f64.is_nan(res.filled[hole])
+    assert std.f32.is_nan(res.twi[hole])
+    assert std.f32.is_nan(res.hand[hole])
+    let i: u64 = 0u64
+    while i < total {
+        if i != hole {
+            assert res.receivers[i] != hole
+            assert std.f64.is_finite(res.filled[i])
+            assert std.f32.is_finite(res.twi[i])
+            assert std.f32.is_finite(res.hand[i])
+        }
+        i += 1u64
+    }
+    let hole_center = cell_center(res.transform, n, hole)
+    let si: u64 = 0u64
+    while si < res.segments.len() {
+        let seg = res.segments[si]
+        let ci: u64 = 0u64
+        while ci < seg.coords.len() {
+            let not_hole = seg.coords[ci].x != hole_center.x || seg.coords[ci].y != hole_center.y
+            assert not_hole
+            ci += 1u64
+        }
+        si += 1u64
+    }
+
+    let acc = flow_accum_raster(res.clone())
+    assert acc.mask is Option.Some(_)
+    assert landnav_raster.Raster.values_f64(acc)[hole] == -9999.0
+    let twi = twi_raster(res.clone())
+    assert twi.mask is Option.Some(_)
+    assert landnav_raster.Raster.values_f64(twi)[hole] == -9999.0
+    let hand = hand_raster(res.clone())
+    assert hand.mask is Option.Some(_)
+    assert landnav_raster.Raster.values_f64(hand)[hole] == -9999.0
+    let filled = filled_raster(res.clone())
+    assert filled.mask is Option.Some(_)
+    assert landnav_raster.Raster.values_f64(filled)[hole] == -9999.0
+    let fdir = fdir_raster(res.clone())
+    assert fdir.mask is Option.Some(_)
+    assert landnav_raster.Raster.values_f64(fdir)[hole] == 0.0
+    let order = stream_order_raster(res.clone())
+    assert order.mask is Option.Some(_)
+    assert landnav_raster.Raster.values_f64(order)[hole] == 0.0
+    let labels = basin_label_raster(res.clone())
+    assert labels.mask is Option.Some(_)
+    assert landnav_raster.Raster.values_f64(labels)[hole] == 0.0
+}
+
+test "explicit mask overrides underlying hole values and unchanged valid flow fields" {
+    let n = 5u64
+    let total = n * n
+    let hole = 2u64 * n + 2u64
+    let a = h_bowl(n)
+    let b = h_bowl(n)
+    a[hole] = 1.0e8
+    b[hole] = -1.0e8
+    let bits: Vec<bool> = Vec.with_capacity<bool>(total)
+    let i: u64 = 0u64
+    while i < total {
+        bits.push(i != hole)
+        i += 1u64
+    }
+    let ra = h_raster(n, n, a, Option.Some(bits.clone()))
+    let rb = h_raster(n, n, b, Option.Some(bits))
+    let oa = compute(ra, h_opts())?
+    let ob = compute(rb, h_opts())?
+    assert oa.acc == ob.acc
+    let k: u64 = 0u64
+    while k < total {
+        if k != hole {
+            assert oa.filled[k] == ob.filled[k]
+            assert oa.twi[k] == ob.twi[k]
+            assert oa.hand[k] == ob.hand[k]
+            assert oa.final_label[k] == ob.final_label[k]
+            assert oa.receivers[k] == ob.receivers[k]
+            assert oa.acc[k] == ob.acc[k]
+            assert oa.receivers[k] != hole
+        }
+        k += 1u64
+    }
+    // A flat DEM with one masked hole must not create fake fill or depressions around it.
+    let flat_vals: Vec<f64> = Vec.filled<f64>(total, 50.0)
+    let rf = h_raster(n, n, flat_vals, {
+        let fb: Vec<bool> = Vec.with_capacity<bool>(total)
+        let fi: u64 = 0u64
+        while fi < total {
+            fb.push(fi != hole)
+            fi += 1u64
+        }
+        Option.Some(fb)
+    })
+    // Flat terrain has no downhill D8 receivers, so there are no stream cells at any
+    // positive threshold; the cleanup fill must still be zero around the hole if computed.
+    let flat_opt: Option<HydroResult> = try {
+        Option.Some(compute(rf, HydroOptions { stream_threshold_km2: 0.0001, min_basin_km2: 0.0001, resolution_m: .None, buffer_km: 0.0, intermediates: false })?)
+    } catch { HydroError { message } => {
+        assert message.contains("no stream cells at threshold")
+        Option.None
+    } }
+    match flat_opt {
+        Option.Some(fr) => {
+            // Flat + hole may route by the tiny 1e-4 m epsilon gradient; there must be no
+            // large depression fill or rim created by treating the hole as a barrier.
+            assert fr.stats.max_fill_m < 0.01
+            match fr.mask {
+                Option.Some(m) => assert !m[hole] && m[0u64],
+                Option.None => assert false,
+            }
+            assert fr.receivers[hole] == NO_RECEIVER
+        },
+        Option.None => {},
+    }
+}
+
+test "hydro refuses an all-masked DEM and crop preserves mask and metadata" {
+    let n = 3u64
+    let total = n * n
+    let vals = h_bowl(n)
+    let bits: Vec<bool> = Vec.filled<bool>(total, false)
+    let r = h_raster(n, n, vals, Option.Some(bits))
+    let msg = try {
+        let _ = compute(r, h_opts())?
+        ""
+    } catch {
+        e => HydroError.message(e)
+    }
+    assert msg == "hydro: DEM has no valid cells inside the analysis frame"
+
+    let src = landnav_raster.Raster {
+        cols: 3u64, rows: 2u64,
+        data: landnav_raster.RasterData.F32([1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0]),
+        nodata: .Some(-9999.0),
+        epsg: .Some(32616u32),
+        transform: landnav_raster.GeoTransform {
+            x0: 100.0, dx: 10.0, rx: 0.0, y0: 300.0, ry: 0.0, dy: -10.0,
+        },
+        pixel_is_point: false,
+        mask: Option.Some([true, false, true, true, true, false]),
+        scale: 0.5, offset: 10.0,
+    }
+    let c = crop_raster_pixels(src, 1u64, 0u64, 2u64, 2u64)?
+    assert c.cols == 2u64 && c.rows == 2u64
+    match c.mask {
+        Option.Some(m) => assert m == [false, true, true, false],
+        Option.None => assert false,
+    }
+    assert c.scale == 0.5 && c.offset == 10.0
+    assert c.transform.x0 == 110.0 && c.transform.y0 == 300.0
+    let cv = landnav_raster.Raster.values_f64(c)
+    assert cv[0u64] == -9999.0 * 0.5 + 10.0
+    assert cv[1u64] == 3.0 * 0.5 + 10.0
+    assert cv[2u64] == 5.0 * 0.5 + 10.0
+    assert cv[3u64] == -9999.0 * 0.5 + 10.0
+}

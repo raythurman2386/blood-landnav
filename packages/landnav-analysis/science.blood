@@ -60,11 +60,26 @@ priv fn raster_from_science_grid(
     epsg: Option<u32>,
     gt: landnav_raster.GeoTransform,
 ) -> landnav_raster.Raster {
-    let vals: Vec<f32> = Vec.with_capacity<f32>(g.values.len())
+    let n: u64 = g.cols * g.rows
+    let vals: Vec<f32> = Vec.with_capacity<f32>(n)
+    let valid_bits: Vec<bool> = Vec.with_capacity<bool>(n)
+    let any_invalid = false
     let i: u64 = 0u64
-    while i < g.values.len() {
-        vals.push(g.values[i].to_f32())
+    while i < n {
+        let ok = landnav_terrain.cell_valid(g, i) && std.f64.is_finite(g.values[i])
+        valid_bits.push(ok)
+        if ok {
+            vals.push(g.values[i].to_f32())
+        } else {
+            any_invalid = true
+            vals.push(-9999.0f32)
+        }
         i += 1u64
+    }
+    let mask: Option<Vec<bool>> = if any_invalid || g.mask is .Some(_) {
+        .Some(valid_bits)
+    } else {
+        .None
     }
     landnav_raster.Raster {
         cols: g.cols,
@@ -74,6 +89,7 @@ priv fn raster_from_science_grid(
         epsg: epsg,
         transform: gt,
         pixel_is_point: false,
+        mask: mask,
     }
 }
 
@@ -94,13 +110,15 @@ pub fn prepare_science(
     let cell_area: f64 = gt.dx * std.f64.abs(gt.dy)
     let target_epsg: u32 = config_epsg(cfg)?
     let epsg_opt: Option<u32> = warped.epsg
-    let nodata_count: u64 = count_nodata(warped)
-    if nodata_count > 0u64 {
-        fail analysis_error("science: DEM has $nodata_count nodata cells inside the map frame; fill or crop the DEM first")
-    }
     let elev: Vec<f64> = landnav_raster.Raster.values_f64(warped)
+    let phys_nd: Option<f64> = match landnav_raster.Raster.physical_nodata(warped) {
+        Option.Some(x) => Option.Some(x),
+        Option.None => warped.nodata,
+    }
     let grid: landnav_terrain.DemGrid = try {
-        landnav_terrain.grid(cols, rows, resolution, resolution, elev, warped.nodata)?
+        let g0 = landnav_terrain.grid(cols, rows, resolution, resolution, elev, phys_nd)?
+        g0.mask = warped.mask.clone()
+        g0
     } catch {
         e => fail analysis_error("science: ${landnav_terrain.TerrainError.message(e)}"),
     }

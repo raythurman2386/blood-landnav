@@ -38,15 +38,6 @@ pub fn OpError.message(e: OpError) -> str {
     }
 }
 
-priv fn nodata_matches(v: f64, nd: Option<f64>) -> bool {
-    match nd {
-        .Some(n) => {
-            if std.f64.is_nan(n) { std.f64.is_nan(v) } else { v == n }
-        },
-        .None => false,
-    }
-}
-
 priv fn clamp_to_0_i16(x: i16) -> i16 {
     if x < 0i16 { 0i16 } else { x }
 }
@@ -119,6 +110,9 @@ pub fn clamp_sea(r: Raster) -> Raster {
         epsg: r.epsg,
         transform: r.transform,
         pixel_is_point: false,
+        mask: r.mask.clone(),
+        scale: r.scale,
+        offset: r.offset,
     }
 }
 
@@ -190,7 +184,7 @@ pub fn raster_from_values(
         },
         .F64 => RasterData.F64(values),
     }
-    Raster { cols, rows, data, nodata, epsg, transform, pixel_is_point }
+    Raster { cols, rows, data, nodata, epsg, transform, pixel_is_point, mask: .None, scale: template.scale, offset: template.offset }
 }
 
 /// Linear rescaling of every sample exactly as `gdal_translate -scale s1 s2 d1 d2`
@@ -258,7 +252,11 @@ pub fn scale_linear(r: Raster, src_min: f64, src_max: f64, dst_min: f64, dst_max
             RasterData.F64(out)
         },
     }
-    Raster { cols: r.cols, rows: r.rows, data, nodata: r.nodata, epsg: r.epsg, transform: r.transform, pixel_is_point: r.pixel_is_point }
+    Raster {
+        cols: r.cols, rows: r.rows, data, nodata: r.nodata, epsg: r.epsg,
+        transform: r.transform, pixel_is_point: r.pixel_is_point,
+        mask: r.mask.clone(), scale: r.scale, offset: r.offset,
+    }
 }
 
 /// Convert a metre DEM to feet using the exact official scale
@@ -313,9 +311,12 @@ pub fn translate_projwin(r: Raster, ulx: f64, uly: f64, lrx: f64, lry: f64, resa
     let g5 = t.dy * (ys / oh.to_f64())
     let out_gt = GeoTransform { x0: g0, dx: g1, rx: 0.0, y0: g3, ry: 0.0, dy: g5 }
     let values: Vec<f64> = Vec.with_capacity<f64>(ow * oh)
+    let out_valid: Vec<bool> = Vec.with_capacity<bool>(ow * oh)
     let fill = match r.nodata { .Some(nd) => nd, .None => 0.0 }
     let n = r.cols * r.rows
-    let all = Raster.values_f64(r)
+    let all = Raster.raw_values_f64(r)
+    let valid = Raster.valid_mask(r)
+    let explicit: bool = match r.mask { .Some(m) => m.len() == cell_count(r), .None => false }
     let j: u64 = 0u64
     while j < oh {
         let i: u64 = 0u64
@@ -325,12 +326,19 @@ pub fn translate_projwin(r: Raster, ulx: f64, uly: f64, lrx: f64, lry: f64, resa
                 let sy = yoff + (j.to_f64() + 0.5) * ys / oh.to_f64()
                 let cx = std.f64.floor(sx)
                 let cy = std.f64.floor(sy)
+                let ok = false
                 if cx >= 0.0 && cy >= 0.0 && cx < r.cols.to_f64() && cy < r.rows.to_f64() {
                     let idx = cy.to_u64() * r.cols + cx.to_u64()
-                    if idx < n { values.push(all[idx]) } else { values.push(fill) }
+                    if idx < n && idx < valid.len() && valid[idx] {
+                        values.push(all[idx])
+                        ok = true
+                    } else {
+                        values.push(fill)
+                    }
                 } else {
                     values.push(fill)
                 }
+                out_valid.push(ok)
             } else {
                 let sx = xoff + (i.to_f64() + 0.5) * xs / ow.to_f64() - 0.5
                 let sy = yoff + (j.to_f64() + 0.5) * ys / oh.to_f64() - 0.5
@@ -348,18 +356,29 @@ pub fn translate_projwin(r: Raster, ulx: f64, uly: f64, lrx: f64, lry: f64, resa
                     let wgt = c[2]
                     if cx >= 0.0 && cy >= 0.0 && cx < r.cols.to_f64() && cy < r.rows.to_f64() {
                         let idx = cy.to_u64() * r.cols + cx.to_u64()
-                        if idx < n {
+                        if idx < n && idx < valid.len() && valid[idx] {
                             let v = all[idx]
-                            let bad = match r.nodata { .Some(nd) => v == nd, .None => false }
-                            if !bad { acc += v * wgt; div += wgt }
+                            acc += v * wgt
+                            div += wgt
                         }
                     }
                 }
-                if div < 1.0e-5 { values.push(fill) } else if div == 1.0 { values.push(acc) } else { values.push(acc / div) }
+                if div < 1.0e-5 {
+                    values.push(fill)
+                    out_valid.push(false)
+                } else if div == 1.0 {
+                    values.push(acc)
+                    out_valid.push(true)
+                } else {
+                    values.push(acc / div)
+                    out_valid.push(true)
+                }
             }
             i += 1u64
         }
         j += 1u64
     }
-    raster_from_values(r, ow, oh, move values, out_gt, r.nodata, r.epsg, r.pixel_is_point)
+    let out = raster_from_values(r, ow, oh, move values, out_gt, r.nodata, r.epsg, r.pixel_is_point)
+    if explicit { out.mask = .Some(out_valid) }
+    out
 }

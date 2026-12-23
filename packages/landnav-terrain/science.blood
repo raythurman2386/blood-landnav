@@ -171,8 +171,27 @@ pub struct ScienceResult {
     pub depression_stats: DepressionStats
 }
 
-/// Require a complete grid: non-empty, matching buffer, positive finite spacing, all samples
-/// finite and not equal to a numeric nodata sentinel.
+/// Resolved per-cell validity (explicit mask AND finite AND not numeric nodata).
+priv fn sci_valid_mask(g: DemGrid) -> Vec<bool> {
+    let n = g.cols * g.rows
+    let out: Vec<bool> = Vec.with_capacity<bool>(n)
+    let i: u64 = 0u64
+    while i < n {
+        out.push(cell_valid(g, i))
+        i += 1u64
+    }
+    out
+}
+
+/// Sentinel written into invalid/non-computed output cells.
+priv fn sci_out_nodata(g: DemGrid) -> f64 {
+    if g.nodata is .Some(nd) { nd } else { std.f64.NAN }
+}
+
+/// Require a valid grid (non-empty, matching buffer, positive finite spacing) with at
+/// least one valid sample. Invalid holes (explicit mask, numeric nodata, non-finite) are
+/// allowed when at least one cell is usable; an all-non-finite grid reports NonFinite
+/// and an all-nodata/masked grid reports NoValidCells.
 priv fn validate_science_grid(g: DemGrid) -> () fails { TerrainError } {
     if g.cols == 0u64 || g.rows == 0u64 { fail TerrainError.EmptyGrid }
     if g.cols > std.u64.MAX / g.rows { fail TerrainError.BadGrid }
@@ -182,30 +201,42 @@ priv fn validate_science_grid(g: DemGrid) -> () fails { TerrainError } {
         fail TerrainError.BadGrid
     }
     if !(g.cell_x > 0.0) || !(g.cell_y > 0.0) { fail TerrainError.BadGrid }
-    let saw_nonfinite = false
-    let saw_nodata = false
-    let i: u64 = 0
+    let any_finite = false
+    let any_valid = false
+    let i: u64 = 0u64
     while i < n {
-        let v = g.values[i]
-        if !std.f64.is_finite(v) {
-            saw_nonfinite = true
-        } else if g.nodata is .Some(nd) && v == nd {
-            saw_nodata = true
-        }
-        i += 1
+        if std.f64.is_finite(g.values[i]) { any_finite = true }
+        if cell_valid(g, i) { any_valid = true }
+        i += 1u64
     }
-    if saw_nonfinite { fail TerrainError.NonFinite }
-    if saw_nodata { fail TerrainError.NoValidCells }
+    if !any_valid {
+        if !any_finite { fail TerrainError.NonFinite }
+        fail TerrainError.NoValidCells
+    }
 }
 
 priv fn output_grid(g: DemGrid, move values: Vec<f64>) -> DemGrid {
+    let n = g.cols * g.rows
+    let nd = sci_out_nodata(g)
+    let out: Vec<f64> = Vec.with_capacity<f64>(n)
+    let i: u64 = 0u64
+    while i < n {
+        let v: f64 = if i < values.len() && cell_valid(g, i) && std.f64.is_finite(values[i]) {
+            values[i]
+        } else {
+            nd
+        }
+        out.push(v)
+        i += 1u64
+    }
     DemGrid {
         cols: g.cols,
         rows: g.rows,
         cell_x: g.cell_x,
         cell_y: g.cell_y,
-        values,
+        values: out,
         nodata: g.nodata,
+        mask: g.mask.clone(),
     }
 }
 
@@ -337,9 +368,12 @@ priv fn heap_pop(mut heap: Vec<u64>, filled: Vec<f64>) -> Option<u64> {
     .Some(root)
 }
 
-/// Priority-Flood fill with the given epsilon gradient; boundary cells seed the heap and each
-/// cell pops in (elevation, index) order, matching `hydro.rs::priority_flood_with_eps`.
-priv fn priority_flood_values(cols: u64, rows: u64, elev: Vec<f64>, eps: f64) -> Vec<f64> {
+/// Priority-Flood fill with the given epsilon gradient; valid boundary cells (frame edge
+/// or adjacent to an invalid hole) seed the heap and each cell pops in (elevation, index)
+/// order, matching `hydro.rs::priority_flood_with_eps`. Invalid cells are excluded and
+/// remain NaN in the returned buffer; holes are treated as open drains, not barriers, so
+/// they never create fake depression rims.
+priv fn priority_flood_values(cols: u64, rows: u64, elev: Vec<f64>, valid: Vec<bool>, eps: f64) -> Vec<f64> {
     let n = cols * rows
     let filled = elev.clone()
     let visited: Vec<bool> = Vec.with_capacity<bool>(n)
@@ -353,10 +387,28 @@ priv fn priority_flood_values(cols: u64, rows: u64, elev: Vec<f64>, eps: f64) ->
     while r < rows {
         let c: u64 = 0u64
         while c < cols {
-            if r == 0u64 || r + 1u64 == rows || c == 0u64 || c + 1u64 == cols {
-                let i = r * cols + c
+            let i = r * cols + c
+            if valid[i] {
+                let boundary = r == 0u64 || r + 1u64 == rows || c == 0u64 || c + 1u64 == cols
+                let on_hole = false
+                if !boundary {
+                    let k: u64 = 0u64
+                    while k < 8u64 && !on_hole {
+                        let nr = r.to_i64() + D8_DY[k]
+                        let nc = c.to_i64() + D8_DX[k]
+                        if nr >= 0i64 && nc >= 0i64 && nr < rows.to_i64() && nc < cols.to_i64() {
+                            if !valid[nr.to_u64() * cols + nc.to_u64()] { on_hole = true }
+                        }
+                        k += 1u64
+                    }
+                }
+                if boundary || on_hole {
+                    visited[i] = true
+                    heap_push(mut heap, filled, i)
+                }
+            } else {
+                filled[i] = std.f64.NAN
                 visited[i] = true
-                heap_push(mut heap, filled, i)
             }
             c += 1u64
         }
@@ -377,7 +429,7 @@ priv fn priority_flood_values(cols: u64, rows: u64, elev: Vec<f64>, eps: f64) ->
                     && nr < rows.to_i64() && nc < cols.to_i64()
                 {
                     let j = nr.to_u64() * cols + nc.to_u64()
-                    if !visited[j] {
+                    if valid[j] && !visited[j] {
                         visited[j] = true
                         if filled[j] < floor { filled[j] = floor }
                         heap_push(mut heap, filled, j)
@@ -395,24 +447,31 @@ priv fn priority_flood_values(cols: u64, rows: u64, elev: Vec<f64>, eps: f64) ->
 /// Priority-Flood depression fill with a 1e-4 m epsilon gradient across flats for D8 routing.
 pub fn priority_flood(g: DemGrid) -> Vec<f64> fails { TerrainError } {
     validate_science_grid(g)?
-    priority_flood_values(g.cols, g.rows, g.values, FLAT_EPS)
+    let valid = sci_valid_mask(g)
+    priority_flood_values(g.cols, g.rows, g.values, valid, FLAT_EPS)
 }
 
 /// Exact zero-epsilon Priority-Flood fill for fill depth and spill elevations.
 pub fn priority_flood_flat(g: DemGrid) -> Vec<f64> fails { TerrainError } {
     validate_science_grid(g)?
-    priority_flood_values(g.cols, g.rows, g.values, 0.0)
+    let valid = sci_valid_mask(g)
+    priority_flood_values(g.cols, g.rows, g.values, valid, 0.0)
 }
 
 priv fn condition_core(g: DemGrid) -> ConditionedGrid {
     let n = g.cols * g.rows
-    let filled = priority_flood_values(g.cols, g.rows, g.values, FLAT_EPS)
-    let filled_exact = priority_flood_values(g.cols, g.rows, g.values, 0.0)
+    let valid = sci_valid_mask(g)
+    let filled = priority_flood_values(g.cols, g.rows, g.values, valid.clone(), FLAT_EPS)
+    let filled_exact = priority_flood_values(g.cols, g.rows, g.values, valid.clone(), 0.0)
     let depth: Vec<f64> = Vec.with_capacity<f64>(n)
     let i: u64 = 0u64
     while i < n {
-        let d = filled_exact[i] - g.values[i]
-        depth.push(if d > 0.0 { d } else { 0.0 })
+        if valid[i] {
+            let d = filled_exact[i] - g.values[i]
+            depth.push(if d > 0.0 { d } else { 0.0 })
+        } else {
+            depth.push(std.f64.NAN)
+        }
         i += 1u64
     }
     ConditionedGrid { filled, filled_exact, depth }
@@ -427,10 +486,14 @@ pub fn condition(g: DemGrid) -> ConditionedGrid fails { TerrainError } {
 // ------------------------------------------------------------------ terrain derivatives
 
 /// Horn (1981) science hillshade with linearly extrapolated edges, 0..=255 Float32 values.
+/// Invalid/masked cells output nodata; any valid cell whose 3x3 window (including the
+/// extrapolated edge neighbours) touches an invalid cell outputs nodata instead of using
+/// the hole as a valid elevation neighbour.
 pub fn science_hillshade(g: DemGrid) -> DemGrid fails { TerrainError } {
     validate_science_grid(g)?
     let cols = g.cols
     let rows = g.rows
+    let valid = sci_valid_mask(g)
     let cx = std.f64.max(g.cell_x, 1e-9)
     let cy = std.f64.max(g.cell_y, 1e-9)
     let az = HILLSHADE_AZIMUTH_DEG * SCI_D2R
@@ -442,9 +505,11 @@ pub fn science_hillshade(g: DemGrid) -> DemGrid fails { TerrainError } {
     let prows = rows + 2u64
     let total_pad = pcols * prows
     let pad: Vec<f64> = Vec.with_capacity<f64>(total_pad)
+    let pad_ok: Vec<bool> = Vec.with_capacity<bool>(total_pad)
     let q: u64 = 0u64
     while q < total_pad {
         pad.push(0.0)
+        pad_ok.push(false)
         q += 1u64
     }
     // Interior rows, horizontally extrapolated (`sample_col`).
@@ -465,7 +530,15 @@ pub fn science_hillshade(g: DemGrid) -> DemGrid fails { TerrainError } {
             } else {
                 g.values[base + c0.to_u64()]
             }
+            let ok: bool = if c0 < 0i64 {
+                if cols > 1u64 { valid[base] && valid[base + 1u64] } else { valid[base] }
+            } else if c0 >= cols.to_i64() {
+                if cols > 1u64 { valid[base + cols - 1u64] && valid[base + cols - 2u64] } else { valid[base + cols - 1u64] }
+            } else {
+                valid[base + c0.to_u64()]
+            }
             pad[pbase + (c0 + 1i64).to_u64()] = val
+            pad_ok[pbase + (c0 + 1i64).to_u64()] = ok
             c0 += 1i64
         }
         r += 1u64
@@ -478,13 +551,25 @@ pub fn science_hillshade(g: DemGrid) -> DemGrid fails { TerrainError } {
         } else {
             pad[pcols + pc]
         }
+        let top_ok: bool = if rows > 1u64 {
+            pad_ok[pcols + pc] && pad_ok[2u64 * pcols + pc]
+        } else {
+            pad_ok[pcols + pc]
+        }
         pad[pc] = top
+        pad_ok[pc] = top_ok
         let bottom: f64 = if rows > 1u64 {
             2.0 * pad[rows * pcols + pc] - pad[(rows - 1u64) * pcols + pc]
         } else {
             pad[rows * pcols + pc]
         }
+        let bottom_ok: bool = if rows > 1u64 {
+            pad_ok[rows * pcols + pc] && pad_ok[(rows - 1u64) * pcols + pc]
+        } else {
+            pad_ok[rows * pcols + pc]
+        }
         pad[(rows + 1u64) * pcols + pc] = bottom
+        pad_ok[(rows + 1u64) * pcols + pc] = bottom_ok
         pc += 1u64
     }
     let out: Vec<f64> = Vec.with_capacity<f64>(cols * rows)
@@ -493,20 +578,28 @@ pub fn science_hillshade(g: DemGrid) -> DemGrid fails { TerrainError } {
         let cc: u64 = 0u64
         while cc < cols {
             let k = (rr + 1u64) * pcols + (cc + 1u64)
-            let nw = pad[k - pcols - 1u64]
-            let n = pad[k - pcols]
-            let ne = pad[k - pcols + 1u64]
-            let w = pad[k - 1u64]
-            let e = pad[k + 1u64]
-            let sw = pad[k + pcols - 1u64]
-            let s = pad[k + pcols]
-            let se = pad[k + pcols + 1u64]
-            let gx = ((ne + 2.0 * e + se) - (nw + 2.0 * w + sw)) / (8.0 * cx)
-            let gy_north = ((nw + 2.0 * n + ne) - (sw + 2.0 * s + se)) / (8.0 * cy)
-            let norm = (gx * gx + gy_north * gy_north + 1.0).sqrt()
-            let illum = (-gx * light_e - gy_north * light_n + light_z) / norm
-            let clamped: f64 = if illum <= 0.0 { 0.0 } else if illum >= 1.0 { 1.0 } else { illum }
-            out.push((clamped * 255.0).to_f32().to_f64())
+            let all_ok = pad_ok[k - pcols - 1u64] && pad_ok[k - pcols] && pad_ok[k - pcols + 1u64]
+                && pad_ok[k - 1u64] && pad_ok[k] && pad_ok[k + 1u64]
+                && pad_ok[k + pcols - 1u64] && pad_ok[k + pcols] && pad_ok[k + pcols + 1u64]
+            let value: f64 = if !all_ok {
+                std.f64.NAN
+            } else {
+                let nw = pad[k - pcols - 1u64]
+                let n = pad[k - pcols]
+                let ne = pad[k - pcols + 1u64]
+                let w = pad[k - 1u64]
+                let e = pad[k + 1u64]
+                let sw = pad[k + pcols - 1u64]
+                let s = pad[k + pcols]
+                let se = pad[k + pcols + 1u64]
+                let gx = ((ne + 2.0 * e + se) - (nw + 2.0 * w + sw)) / (8.0 * cx)
+                let gy_north = ((nw + 2.0 * n + ne) - (sw + 2.0 * s + se)) / (8.0 * cy)
+                let norm = (gx * gx + gy_north * gy_north + 1.0).sqrt()
+                let illum = (-gx * light_e - gy_north * light_n + light_z) / norm
+                let clamped: f64 = if illum <= 0.0 { 0.0 } else if illum >= 1.0 { 1.0 } else { illum }
+                (clamped * 255.0).to_f32().to_f64()
+            }
+            out.push(value)
             cc += 1u64
         }
         rr += 1u64
@@ -515,12 +608,15 @@ pub fn science_hillshade(g: DemGrid) -> DemGrid fails { TerrainError } {
 }
 
 /// Zevenbergen–Thorne total curvature `(N+S+E+W-4C)/L^2` in 1/m, Float32 values; edge
-/// neighbours are linearly extrapolated so planes stay zero at the frame edge.
+/// neighbours are linearly extrapolated so planes stay zero at the frame edge. Invalid
+/// cells and cells whose required (including extrapolated) neighbours include a hole
+/// output nodata instead of treating the hole as elevation.
 pub fn science_curvature(g: DemGrid) -> DemGrid fails { TerrainError } {
     validate_science_grid(g)?
     let cols = g.cols
     let rows = g.rows
     let n = cols * rows
+    let valid = sci_valid_mask(g)
     let cell = std.f64.max((g.cell_x + g.cell_y) / 2.0, 1e-9)
     let inv = 1.0 / (cell * cell)
     let out: Vec<f64> = Vec.with_capacity<f64>(n)
@@ -537,12 +633,26 @@ pub fn science_curvature(g: DemGrid) -> DemGrid fails { TerrainError } {
             } else {
                 z
             }
+            let zn_ok: bool = if r > 0u64 {
+                valid[i - cols]
+            } else if rows > 1u64 {
+                valid[i + cols]
+            } else {
+                valid[i]
+            }
             let zs: f64 = if r + 1u64 < rows {
                 g.values[i + cols]
             } else if r > 0u64 {
                 2.0 * z - g.values[i - cols]
             } else {
                 z
+            }
+            let zs_ok: bool = if r + 1u64 < rows {
+                valid[i + cols]
+            } else if r > 0u64 {
+                valid[i - cols]
+            } else {
+                valid[i]
             }
             let zw: f64 = if c > 0u64 {
                 g.values[i - 1u64]
@@ -551,6 +661,13 @@ pub fn science_curvature(g: DemGrid) -> DemGrid fails { TerrainError } {
             } else {
                 z
             }
+            let zw_ok: bool = if c > 0u64 {
+                valid[i - 1u64]
+            } else if cols > 1u64 {
+                valid[i + 1u64]
+            } else {
+                valid[i]
+            }
             let ze: f64 = if c + 1u64 < cols {
                 g.values[i + 1u64]
             } else if c > 0u64 {
@@ -558,7 +675,18 @@ pub fn science_curvature(g: DemGrid) -> DemGrid fails { TerrainError } {
             } else {
                 z
             }
-            out.push(((zn + zs + zw + ze - 4.0 * z) * inv).to_f32().to_f64())
+            let ze_ok: bool = if c + 1u64 < cols {
+                valid[i + 1u64]
+            } else if c > 0u64 {
+                valid[i - 1u64]
+            } else {
+                valid[i]
+            }
+            if !valid[i] || !zn_ok || !zs_ok || !zw_ok || !ze_ok {
+                out.push(std.f64.NAN)
+            } else {
+                out.push(((zn + zs + zw + ze - 4.0 * z) * inv).to_f32().to_f64())
+            }
             c += 1u64
         }
         r += 1u64
@@ -567,26 +695,34 @@ pub fn science_curvature(g: DemGrid) -> DemGrid fails { TerrainError } {
 }
 
 /// Weiss (2001) TPI with a clipped square window of the given radius in cells, Float32 metres.
-/// Radius 0 (only the centre cell) yields zeros.
+/// Radius 0 (only the centre cell) yields zeros. Invalid cells, and any valid cell whose
+/// clipped window contains an invalid cell, output nodata.
 pub fn science_tpi_radius(g: DemGrid, radius: u64) -> DemGrid fails { TerrainError } {
     validate_science_grid(g)?
     let cols = g.cols
     let rows = g.rows
+    let valid = sci_valid_mask(g)
     let stride = cols + 1u64
     let integral: Vec<f64> = Vec.with_capacity<f64>(stride * (rows + 1u64))
+    let bad_integral: Vec<f64> = Vec.with_capacity<f64>(stride * (rows + 1u64))
     let q: u64 = 0u64
     while q < stride * (rows + 1u64) {
         integral.push(0.0)
+        bad_integral.push(0.0)
         q += 1u64
     }
     let r: u64 = 0u64
     while r < rows {
         let row_sum = 0.0
+        let bad_sum: f64 = 0.0
         let c: u64 = 0u64
         while c < cols {
-            row_sum += g.values[r * cols + c]
+            let idx = r * cols + c
+            if valid[idx] { row_sum += g.values[idx] } else { bad_sum += 1.0 }
             integral[(r + 1u64) * stride + c + 1u64] =
                 integral[r * stride + c + 1u64] + row_sum
+            bad_integral[(r + 1u64) * stride + c + 1u64] =
+                bad_integral[r * stride + c + 1u64] + bad_sum
             c += 1u64
         }
         r += 1u64
@@ -602,19 +738,25 @@ pub fn science_tpi_radius(g: DemGrid, radius: u64) -> DemGrid fails { TerrainErr
             let c0 = cc.saturating_sub(radius)
             let c1_raw = cc.saturating_add(radius).saturating_add(1u64)
             let c1 = if c1_raw < cols { c1_raw } else { cols }
+            let i = rr * cols + cc
+            let bad_count = bad_integral[r1 * stride + c1]
+                - bad_integral[r0 * stride + c1]
+                - bad_integral[r1 * stride + c0]
+                + bad_integral[r0 * stride + c0]
             let total = integral[r1 * stride + c1]
                 - integral[r0 * stride + c1]
                 - integral[r1 * stride + c0]
                 + integral[r0 * stride + c0]
             let count = (r1 - r0) * (c1 - c0)
-            let i = rr * cols + cc
-            let val: f64 = if count > 1u64 {
+            let val: f64 = if !valid[i] || bad_count > 0.0 {
+                std.f64.NAN
+            } else if count > 1u64 {
                 let mean = (total - g.values[i]) / (count - 1u64).to_f64()
-                g.values[i] - mean
+                (g.values[i] - mean).to_f32().to_f64()
             } else {
                 0.0
             }
-            out.push(val.to_f32().to_f64())
+            out.push(val)
             cc += 1u64
         }
         rr += 1u64
@@ -630,6 +772,7 @@ pub fn science_tpi(g: DemGrid) -> DemGrid fails { TerrainError } {
 priv fn tan_slope_values(g: DemGrid, filled: Vec<f64>) -> Vec<f64> {
     let cols = g.cols
     let rows = g.rows
+    let valid = sci_valid_mask(g)
     let cell_x = std.f64.max(std.f64.abs(g.cell_x), 1e-9)
     let cell_y = std.f64.max(std.f64.abs(g.cell_y), 1e-9)
     let out: Vec<f64> = Vec.with_capacity<f64>(cols * rows)
@@ -645,10 +788,19 @@ priv fn tan_slope_values(g: DemGrid, filled: Vec<f64>) -> Vec<f64> {
             let ce_raw = c + 1u64
             let ce = if ce_raw < cols { ce_raw } else { cols - 1u64 }
             let dx: f64 = if c > 0u64 && c + 1u64 < cols { 2.0 * cell_x } else { cell_x }
-            let gx = (filled[r * cols + ce] - filled[r * cols + cw]) / dx
-            let gy_north = (filled[rn * cols + c] - filled[rs * cols + c]) / dy
-            let tangent = (gx * gx + gy_north * gy_north).sqrt()
-            out.push(if tangent > 1e-4 { tangent } else { 1e-4 })
+            let i = r * cols + c
+            let n_idx = rn * cols + c
+            let s_idx = rs * cols + c
+            let w_idx = r * cols + cw
+            let e_idx = r * cols + ce
+            if !valid[i] || !valid[n_idx] || !valid[s_idx] || !valid[w_idx] || !valid[e_idx] {
+                out.push(std.f64.NAN)
+            } else {
+                let gx = (filled[e_idx] - filled[w_idx]) / dx
+                let gy_north = (filled[n_idx] - filled[s_idx]) / dy
+                let tangent = (gx * gx + gy_north * gy_north).sqrt()
+                out.push(if tangent > 1e-4 { tangent } else { 1e-4 })
+            }
             c += 1u64
         }
         r += 1u64
@@ -656,7 +808,7 @@ priv fn tan_slope_values(g: DemGrid, filled: Vec<f64>) -> Vec<f64> {
     out
 }
 
-priv fn d8_receivers_values(cols: u64, rows: u64, filled: Vec<f64>) -> Vec<u64> {
+priv fn d8_receivers_values(cols: u64, rows: u64, filled: Vec<f64>, valid: Vec<bool>) -> Vec<u64> {
     let n = cols * rows
     let rec: Vec<u64> = Vec.with_capacity<u64>(n)
     let q: u64 = 0u64
@@ -669,6 +821,10 @@ priv fn d8_receivers_values(cols: u64, rows: u64, filled: Vec<f64>) -> Vec<u64> 
         let c: u64 = 0u64
         while c < cols {
             let i = r * cols + c
+            if !valid[i] {
+                c += 1u64
+                continue
+            }
             let z = filled[i]
             let best = NO_RECEIVER
             let best_slope = 0.0
@@ -680,12 +836,14 @@ priv fn d8_receivers_values(cols: u64, rows: u64, filled: Vec<f64>) -> Vec<u64> 
                     && nr < rows.to_i64() && nc < cols.to_i64()
                 {
                     let j = nr.to_u64() * cols + nc.to_u64()
-                    let drop = z - filled[j]
-                    if drop > 0.0 {
-                        let slope = drop / D8_DIST[k]
-                        if slope > best_slope {
-                            best_slope = slope
-                            best = j
+                    if valid[j] {
+                        let drop = z - filled[j]
+                        if drop > 0.0 {
+                            let slope = drop / D8_DIST[k]
+                            if slope > best_slope {
+                                best_slope = slope
+                                best = j
+                            }
                         }
                     }
                 }
@@ -704,7 +862,8 @@ priv fn d8_receivers_values(cols: u64, rows: u64, filled: Vec<f64>) -> Vec<u64> 
 /// ties resolved in the fixed E, SE, S, SW, W, NW, N, NE scan order.
 pub fn d8_receivers(filled_grid: DemGrid) -> Vec<u64> fails { TerrainError } {
     validate_science_grid(filled_grid)?
-    d8_receivers_values(filled_grid.cols, filled_grid.rows, filled_grid.values)
+    let valid = sci_valid_mask(filled_grid)
+    d8_receivers_values(filled_grid.cols, filled_grid.rows, filled_grid.values, valid)
 }
 
 /// Cell indices ordered by elevation descending, ties by ascending index (Rust
@@ -757,28 +916,65 @@ pub fn flow_accumulation(order_desc: Vec<u64>, receivers: Vec<u64>) -> Vec<u64> 
     acc
 }
 
+/// D8 contributing-cell accumulation restricted to valid cells; invalid cells start at 0
+/// and neither receive nor pass flow. Identical to [[flow_accumulation]] when all cells
+/// are valid.
+pub fn flow_accumulation_masked(
+    order_desc: Vec<u64>, receivers: Vec<u64>, valid: Vec<bool>,
+) -> Vec<u64> {
+    let n = receivers.len()
+    let acc: Vec<u64> = Vec.with_capacity<u64>(n)
+    let i: u64 = 0u64
+    while i < n {
+        if i < valid.len() && valid[i] { acc.push(1u64) } else { acc.push(0u64) }
+        i += 1u64
+    }
+    let k: u64 = 0u64
+    while k < order_desc.len() {
+        let i = order_desc[k]
+        if i < n && i < valid.len() && valid[i] {
+            let r = receivers[i]
+            if r != NO_RECEIVER && r < n && r < valid.len() && valid[r] {
+                acc[r] = acc[r].saturating_add(acc[i])
+            }
+        }
+        k += 1u64
+    }
+    acc
+}
+
 priv fn wetness_core(g: DemGrid, move filled: Vec<f64>) -> WetnessGrids {
     let cols = g.cols
     let rows = g.rows
     let n = cols * rows
+    let valid = sci_valid_mask(g)
     let cell_size = std.f64.max((std.f64.abs(g.cell_x) + std.f64.abs(g.cell_y)) / 2.0, 1e-9)
     let tan = tan_slope_values(g, filled)
-    let receivers = d8_receivers_values(cols, rows, filled)
-    let order = sorted_descending(filled)
-    let acc = flow_accumulation(order, receivers)
+    let receivers = d8_receivers_values(cols, rows, filled, valid.clone())
+    let all_order = sorted_descending(filled);
+    let order: Vec<u64> = Vec.with_capacity<u64>(all_order.len())
+    for idx in all_order {
+        if idx < valid.len() && valid[idx] { order.push(idx) }
+    }
+    let acc = flow_accumulation_masked(order, receivers, valid.clone())
     let spi_vals: Vec<f64> = Vec.with_capacity<f64>(n)
     let cti_vals: Vec<f64> = Vec.with_capacity<f64>(n)
     let i: u64 = 0u64
     while i < n {
-        let raw_area = acc[i].to_f64() * cell_size
-        let specific_area = if raw_area > 1e-6 { raw_area } else { 1e-6 }
-        let t = if tan[i] > 1e-4 { tan[i] } else { 1e-4 }
-        let spi_arg = specific_area * t
-        let cti_arg = specific_area / t
-        let spi_v = (if spi_arg > 1e-6 { spi_arg } else { 1e-6 }).ln()
-        let cti_v = (if cti_arg > 1e-6 { cti_arg } else { 1e-6 }).ln()
-        spi_vals.push(spi_v.to_f32().to_f64())
-        cti_vals.push(cti_v.to_f32().to_f64())
+        if !valid[i] || !std.f64.is_finite(tan[i]) {
+            spi_vals.push(std.f64.NAN)
+            cti_vals.push(std.f64.NAN)
+        } else {
+            let raw_area = acc[i].to_f64() * cell_size
+            let specific_area = if raw_area > 1e-6 { raw_area } else { 1e-6 }
+            let t = if tan[i] > 1e-4 { tan[i] } else { 1e-4 }
+            let spi_arg = specific_area * t
+            let cti_arg = specific_area / t
+            let spi_v = (if spi_arg > 1e-6 { spi_arg } else { 1e-6 }).ln()
+            let cti_v = (if cti_arg > 1e-6 { cti_arg } else { 1e-6 }).ln()
+            spi_vals.push(spi_v.to_f32().to_f64())
+            cti_vals.push(cti_v.to_f32().to_f64())
+        }
         i += 1u64
     }
     WetnessGrids {
@@ -798,10 +994,10 @@ pub fn wetness_from_filled(g: DemGrid, filled: Vec<f64>) -> WetnessGrids fails {
     if filled.len() != g.cols * g.rows { fail TerrainError.BadGrid }
     let i: u64 = 0u64
     while i < filled.len() {
-        if !std.f64.is_finite(filled[i]) { fail TerrainError.NonFinite }
+        if cell_valid(g, i) && !std.f64.is_finite(filled[i]) { fail TerrainError.NonFinite }
         i += 1u64
     }
-    wetness_core(g, move filled.clone())
+    wetness_core(g, filled.clone())
 }
 
 /// Priority-Flood condition the DEM and compute SPI/CTI with D8 flow accumulation.
@@ -839,7 +1035,7 @@ pub fn fill_depth_from_values(g: DemGrid, depth: Vec<f64>) -> DemGrid fails { Te
     if depth.len() != g.cols * g.rows { fail TerrainError.BadGrid }
     let i: u64 = 0u64
     while i < depth.len() {
-        if !std.f64.is_finite(depth[i]) { fail TerrainError.NonFinite }
+        if cell_valid(g, i) && !std.f64.is_finite(depth[i]) { fail TerrainError.NonFinite }
         i += 1u64
     }
     output_grid(g, move depth_grid_values(depth))
@@ -854,6 +1050,7 @@ pub fn fill_depth(g: DemGrid) -> DemGrid fails { TerrainError } {
 
 priv fn fill_depth_stats_core(g: DemGrid, depth: Vec<f64>, min_depth_m: f64) -> FillDepthStats {
     let n = depth.len()
+    let valid = sci_valid_mask(g)
     let cell_area = g.cell_x * g.cell_y
     let d32: Vec<f64> = Vec.with_capacity<f64>(n)
     let cells_filled = 0u64
@@ -861,6 +1058,10 @@ priv fn fill_depth_stats_core(g: DemGrid, depth: Vec<f64>, min_depth_m: f64) -> 
     let total_volume = 0.0
     let i: u64 = 0u64
     while i < n {
+        if i >= valid.len() || !valid[i] {
+            i += 1u64
+            continue
+        }
         let d = depth[i]
         d32.push(d.to_f32().to_f64())
         if d > 0.0 { cells_filled += 1u64 }
@@ -890,7 +1091,7 @@ pub fn fill_depth_stats_from(g: DemGrid, depth: Vec<f64>, min_depth_m: f64) -> F
     if !std.f64.is_finite(min_depth_m) { fail TerrainError.BadOptions }
     let i: u64 = 0u64
     while i < depth.len() {
-        if !std.f64.is_finite(depth[i]) { fail TerrainError.NonFinite }
+        if cell_valid(g, i) && !std.f64.is_finite(depth[i]) { fail TerrainError.NonFinite }
         i += 1u64
     }
     fill_depth_stats_core(g, depth, min_depth_m)
@@ -913,6 +1114,7 @@ priv fn label_depressions_core(
     let cols = g.cols
     let rows = g.rows
     let n = cols * rows
+    let valid = sci_valid_mask(g)
     let cell_area = g.cell_x * g.cell_y
     let labels: Vec<u64> = Vec.with_capacity<u64>(n)
     let seen: Vec<bool> = Vec.with_capacity<bool>(n)
@@ -928,7 +1130,7 @@ priv fn label_depressions_core(
     let next_id = 1u64
     let start = 0u64
     while start < n {
-        if seen[start] || depth[start] < o.min_depth_m {
+        if seen[start] || !valid[start] || depth[start] < o.min_depth_m {
             start += 1u64
         } else {
             cells.clear()
@@ -953,7 +1155,7 @@ priv fn label_depressions_core(
                                 && nr < rows.to_i64() && nc < cols.to_i64()
                             {
                                 let j = nr.to_u64() * cols + nc.to_u64()
-                                if !seen[j] && depth[j] >= o.min_depth_m {
+                                if valid[j] && !seen[j] && depth[j] >= o.min_depth_m {
                                     seen[j] = true
                                     stack.push(j)
                                 }
@@ -1029,7 +1231,7 @@ pub fn depression_components(
     if filled_exact.len() != n || depth.len() != n { fail TerrainError.BadGrid }
     let i: u64 = 0u64
     while i < n {
-        if !std.f64.is_finite(filled_exact[i]) || !std.f64.is_finite(depth[i]) {
+        if cell_valid(g, i) && (!std.f64.is_finite(filled_exact[i]) || !std.f64.is_finite(depth[i])) {
             fail TerrainError.NonFinite
         }
         i += 1u64
@@ -1100,6 +1302,18 @@ pub fn depression_stats(deps: Vec<Depression>, o: DepressionOptions) -> Depressi
     }
 }
 
+/// Percentile summary over valid cells of a science output grid (invalid/sentinel skipped).
+priv fn summary_of_grid(g: DemGrid) -> RasterSummary {
+    let n = g.cols * g.rows
+    let vals: Vec<f64> = Vec.with_capacity<f64>(n)
+    let i: u64 = 0u64
+    while i < n {
+        if cell_valid(g, i) { vals.push(g.values[i]) }
+        i += 1u64
+    }
+    raster_summary(vals)
+}
+
 /// Compute the full science pack in one conditioning pass, including all rasters, component
 /// labels/attributes and summary statistics.
 pub fn science_pack(g: DemGrid, o: DepressionOptions) -> ScienceResult fails { TerrainError } {
@@ -1119,11 +1333,11 @@ pub fn science_pack(g: DemGrid, o: DepressionOptions) -> ScienceResult fails { T
     let labeled = label_depressions_core(g, cond.filled_exact, cond.depth, o)
     let fill_stats = fill_depth_stats_core(g, cond.depth, o.min_depth_m)
     let dep_stats = depression_stats(labeled.depressions, o)
-    let hs_sum = raster_summary(hillshade.values)
-    let cur_sum = raster_summary(curvature.values)
-    let tpi_sum = raster_summary(tpi.values)
-    let spi_sum = raster_summary(wet.spi.values)
-    let cti_sum = raster_summary(wet.cti.values)
+    let hs_sum = summary_of_grid(hillshade)
+    let cur_sum = summary_of_grid(curvature)
+    let tpi_sum = summary_of_grid(tpi)
+    let spi_sum = summary_of_grid(wet.spi)
+    let cti_sum = summary_of_grid(wet.cti)
     ScienceResult {
         hillshade,
         curvature,

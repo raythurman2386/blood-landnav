@@ -373,15 +373,30 @@ test "compute builds rasters, stats, geojson and reports errors" {
     assert stats.contains("\"twi\": {")
     assert stats.contains("\"hand_m\": {")
 
-    // Nodata inside the frame is refused with the official message.
+    // Nodata holes are excluded from flow instead of being treated as elevation.
     let bad = elev.clone()
     bad[0u64] = -9999.0
     let bad_raster = test_raster(cols, rows, bad, .Some(-9999.0), tref)
-    let nodata_msg = try {
-        let _ = compute(bad_raster, opts)?
-        ""
-    } catch { e => HydroError.message(e) }
-    assert nodata_msg == "hydro: DEM has 1 nodata cells inside the map frame; fill or crop the DEM first"
+    let holed = compute(bad_raster, opts)?
+    match holed.mask {
+        Option.Some(m) => {
+            assert m.len() == n && !m[0u64]
+            let k2: u64 = 1u64
+            while k2 < n {
+                assert m[k2]
+                k2 += 1u64
+            }
+        },
+        Option.None => assert false,
+    }
+    assert holed.acc[0u64] == 0u64
+    assert holed.receivers[0u64] == NO_RECEIVER
+    assert !holed.is_stream[0u64]
+    let k3: u64 = 1u64
+    while k3 < n {
+        assert holed.receivers[k3] != 0u64
+        k3 += 1u64
+    }
 
     // Impossible stream threshold is refused.
     let high = HydroOptions { stream_threshold_km2: 1000.0, min_basin_km2: 1.0, resolution_m: .None, buffer_km: 0.0, intermediates: false }

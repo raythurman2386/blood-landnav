@@ -867,12 +867,28 @@ pub fn contour_dem_grid(
     g: landnav_terrain.DemGrid, transform: landnav_raster.GeoTransform,
     epsg: Option<u32>, opts: ContourOptions,
 ) -> ContourLayer fails { VectorError } {
-    contour_from_values(g.cols, g.rows, g.values, false, g.nodata, epsg, transform, opts)?
+    let n = g.cols * g.rows
+    let vals: Vec<f64> = Vec.with_capacity<f64>(n)
+    let nd = g.nodata
+    let i: u64 = 0u64
+    while i < n {
+        if landnav_terrain.cell_valid(g, i) {
+            vals.push(g.values[i])
+        } else {
+            vals.push(if nd is .Some(v) { v } else { std.f64.NAN })
+        }
+        i += 1u64
+    }
+    contour_from_values(g.cols, g.rows, vals, false, nd, epsg, transform, opts)?
 }
 
 /// Contour a raster band into line features matching terrio/GDAL.
 pub fn contour_raster(r: landnav_raster.Raster, opts: ContourOptions) -> ContourLayer fails { VectorError } {
     let is_f32 = landnav_raster.Raster.data_type(r) is .F32
     let values = landnav_raster.Raster.values_f64(r)
-    contour_from_values(r.cols, r.rows, values, is_f32, r.nodata, r.epsg, r.transform, opts)?
+    let phys_nd: Option<f64> = match landnav_raster.Raster.physical_nodata(r) {
+        Option.Some(x) => Option.Some(x),
+        Option.None => r.nodata,
+    }
+    contour_from_values(r.cols, r.rows, values, is_f32, phys_nd, r.epsg, r.transform, opts)?
 }

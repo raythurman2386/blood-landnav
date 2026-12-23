@@ -1,0 +1,99 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Mask propagation through prep hydro orchestration (warp, buffered crop, outputs).
+namespace landnav_prep
+
+priv fn pm_cfg() -> landnav_build.JValue {
+    landnav_build.jparse_trusted("{\"crs\":\"EPSG:32617\",\"center\":{\"e\":329274,\"n\":4429673,\"lat\":40.0,\"lon\":-83.0},\"scale\":20000,\"prep\":{\"hydro\":true,\"bbox\":[-83.02,39.99,-82.98,40.01]},\"layers\":[[\"Derived Streams\",\"hydro_streams.geojson\"],[\"Watersheds\",\"hydro_basins.geojson\"]]}")
+}
+
+priv fn pm_count(mask: Option<Vec<bool>>) -> (u64, u64) {
+    match mask {
+        Option.Some(m) => {
+            let f = 0u64
+            let t = 0u64
+            let i: u64 = 0u64
+            while i < m.len() {
+                if m[i] { t += 1u64 } else { f += 1u64 }
+                i += 1u64
+            }
+            (f, t)
+        },
+        Option.None => (0u64, 0u64),
+    }
+}
+
+test "prepare_hydro propagates masked holes through buffered warp crop and outputs" {
+    let n = 31u64
+    let vals: Vec<f32> = Vec.with_capacity<f32>(n * n)
+    let bits: Vec<bool> = Vec.with_capacity<bool>(n * n)
+    let r = 0u64
+    while r < n {
+        let c = 0u64
+        while c < n {
+            let dx = 0.5 - c.to_f64() / 30.0
+            let h = c.to_f64() * 0.02 + 100.0 - (dx * dx) * 40.0
+            vals.push(h.to_f32())
+            let in_hole = r >= 13u64 && r <= 16u64 && c >= 13u64 && c <= 16u64
+            bits.push(!in_hole)
+            c += 1u64
+        }
+        r += 1u64
+    }
+    let src = landnav_raster.Raster {
+        cols: n, rows: n,
+        data: landnav_raster.RasterData.F32(vals),
+        nodata: .None, epsg: .Some(4326u32),
+        transform: landnav_raster.GeoTransform {
+            x0: -83.02, dx: 0.04 / 30.0, rx: 0.0,
+            y0: 40.01, ry: 0.0, dy: -0.02 / 30.0,
+        },
+        pixel_is_point: false,
+        mask: Option.Some(bits),
+    }
+    let ob = landnav_hydro.HydroOptions {
+        stream_threshold_km2: 0.02,
+        min_basin_km2: 0.05,
+        resolution_m: .None,
+        buffer_km: 0.2,
+        intermediates: true,
+    }
+    let rb: HydroPrepResult = prepare_hydro(pm_cfg(), src, ob)?
+    assert rb.buffer_km == 0.2
+    assert rb.flow_accum.mask is Option.Some(_)
+    let (ff, ft) = pm_count(rb.flow_accum.mask)
+    assert ff > 0u64 && ft > 0u64
+    assert rb.twi.mask is Option.Some(_)
+    assert rb.hand.mask is Option.Some(_)
+    assert rb.filled is Option.Some(_)
+    assert rb.fdir is Option.Some(_)
+    assert rb.stream_order is Option.Some(_)
+    assert rb.basin_label is Option.Some(_)
+    match rb.filled {
+        Option.Some(x) => {
+            let (z, ok) = pm_count(x.mask)
+            assert z > 0u64 && ok > 0u64
+        },
+        Option.None => assert false,
+    }
+    match rb.fdir {
+        Option.Some(x) => {
+            let (z, ok) = pm_count(x.mask)
+            assert z > 0u64 && ok > 0u64
+            // Invalid cells serialize as fdir 0.
+            let vals_f = landnav_raster.Raster.values_f64(x)
+            let m = match x.mask {
+                Option.Some(mm) => mm,
+                Option.None => Vec.new<bool>(),
+            }
+            let i: u64 = 0u64
+            while i < vals_f.len() {
+                if !m[i] { assert vals_f[i] == 0.0 }
+                i += 1u64
+            }
+        },
+        Option.None => assert false,
+    }
+    assert rb.flow_accum.cols == rb.cols && rb.flow_accum.rows == rb.rows
+    assert rb.filled_cells <= rb.cols * rb.rows
+}

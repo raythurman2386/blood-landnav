@@ -281,8 +281,8 @@ test "flat terrain with curvature hides distant cells and is symmetric" {
     }
 }
 
-test "numeric nodata is treated as elevation" {
-    let values: Vec<f64> = [0.0, 0.0, 0.0, 0.0, -9999.0, 0.0, 0.0, 0.0, 0.0]
+test "numeric nodata holes are respected by default and legacy option is explicit" {
+    let values: Vec<f64> = [0.0, 0.0, 0.0, 0.0, 1.0e6, 0.0, 0.0, 0.0, 0.0]
     let g_none = DemGrid {
         cols: 3u64,
         rows: 3u64,
@@ -296,8 +296,8 @@ test "numeric nodata is treated as elevation" {
         rows: 3u64,
         cell_x: 10.0,
         cell_y: 10.0,
-        values,
-        nodata: .Some(-9999.0),
+        values: values.clone(),
+        nodata: .Some(1.0e6),
     }
     let o = ViewshedOptions {
         observer_x: 5.0,
@@ -305,15 +305,54 @@ test "numeric nodata is treated as elevation" {
         curvature_coefficient: .Some(0.0),
         ..ViewshedOptions.default()
     }
-    let a = viewshed(g_none, o)?
-    let b = viewshed(g_nd, o)?
-    assert b.nodata == .Some(-9999.0)
-    let i: u64 = 0u64
-    while i < 9u64 {
-        assert a.values[i] == b.values[i]
-        i += 1u64
+    // Scientific default: the numeric nodata hole is invalid, not a 1e6 wall or visible cell.
+    let sci = viewshed(g_nd, o)?
+    assert sci.nodata == .Some(1.0e6)
+    let mask = match sci.mask {
+        .Some(m) => m,
+        .None => {
+            assert false
+            Vec.new<bool>()
+        },
     }
+    assert mask.len() == 9u64
+    assert mask[4u64] == false
+    assert sci.values[4u64] == 1.0e6
+    assert sci.values[8u64] == 255.0
+
+    // A finite 1e6 peak at the centre does block the far corner.
+    let wall = viewshed(g_none, o)?
+    assert wall.values[8u64] == 0.0
+
+    // Explicit mask hole with an ordinary stored value behaves the same as nodata.
+    let masked = DemGrid {
+        cols: 3u64,
+        rows: 3u64,
+        cell_x: 10.0,
+        cell_y: 10.0,
+        values: values,
+        nodata: .None,
+        mask: .Some([true, true, true, true, false, true, true, true, true]),
+    }
+    let m = viewshed(masked, o)?
+    let mm = match m.mask {
+        .Some(x) => x,
+        .None => {
+            assert false
+            Vec.new<bool>()
+        },
+    }
+    assert !mm[4u64]
+    assert std.f64.is_nan(m.values[4u64])
+    assert m.values[8u64] == 255.0
+
+    // Legacy compat switch treats numeric nodata as elevation as GDAL/terrio did.
+    let legacy = viewshed(g_nd, ViewshedOptions { nodata_as_elevation: true, ..o })?
+    assert legacy.mask is .None
+    // Legacy observes the 1e6 nodata value as a blocking elevation.
+    assert legacy.values[8u64] == 0.0
 }
+
 
 test "cumulative reduces to single observer when spacing exceeds dimensions" {
     let values: Vec<f64> = [
@@ -371,13 +410,23 @@ test "invalid grids and options fail with specific errors" {
     let huge = DemGrid { cols: std.u64.MAX, rows: std.u64.MAX, cell_x: 1.0, cell_y: 1.0, values: [0.0], nodata: .None }
     assert err_of(huge, default) == .Some(TerrainError.BadGrid)
 
+    // Scientific default treats partial NaN/Inf as invalid holes, not valid elevations.
     let nonfinite_values: Vec<f64> = [0.0, 0.0, 0.0, 0.0, std.f64.NAN, 0.0, 0.0, 0.0, 0.0]
     let nonfinite = DemGrid { cols: 3u64, rows: 3u64, cell_x: 1.0, cell_y: 1.0, values: nonfinite_values, nodata: .None }
-    assert err_of(nonfinite, default) == .Some(TerrainError.NonFinite)
-
+    assert err_of(nonfinite, default) is .None
+    let hole = viewshed(nonfinite, ViewshedOptions { observer_x: 5.0, observer_y: -5.0, ..default })?
+    match hole.mask {
+        .Some(m) => assert !m[4u64],
+        .None => assert false,
+    }
     let inf_values: Vec<f64> = [0.0, 0.0, 0.0, 0.0, std.f64.INFINITY, 0.0, 0.0, 0.0, 0.0]
     let inf_grid = DemGrid { cols: 3u64, rows: 3u64, cell_x: 1.0, cell_y: 1.0, values: inf_values, nodata: .None }
-    assert err_of(inf_grid, default) == .Some(TerrainError.NonFinite)
+    assert err_of(inf_grid, default) is .None
+    // Legacy mode still refuses non-finite samples, and an all-non-finite grid is NonFinite.
+    let legacy_opts = ViewshedOptions { nodata_as_elevation: true, ..default }
+    assert err_of(nonfinite, legacy_opts) == .Some(TerrainError.NonFinite)
+    let all_nan = DemGrid { cols: 3u64, rows: 3u64, cell_x: 1.0, cell_y: 1.0, values: [std.f64.NAN, std.f64.NAN, std.f64.NAN, std.f64.NAN, std.f64.NAN, std.f64.NAN, std.f64.NAN, std.f64.NAN, std.f64.NAN], nodata: .None }
+    assert err_of(all_nan, default) == .Some(TerrainError.NonFinite)
 
     let valid = dem(3u64, 3u64, 1.0, zeros(9u64))
     assert err_of(valid, ViewshedOptions { observer_x: std.f64.NAN, ..default }) == .Some(TerrainError.BadOptions)

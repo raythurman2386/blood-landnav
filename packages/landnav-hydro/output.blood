@@ -5,6 +5,13 @@
 //! Output builders for hydrology rasters, WGS 84 GeoJSON and `hydro_stats.json`.
 namespace landnav_hydro
 
+priv fn result_valid(res: HydroResult, i: u64) -> bool {
+    match res.mask {
+        .Some(m) => if m.len() == res.cols * res.rows { m[i] } else { true },
+        .None => true,
+    }
+}
+
 priv fn geo_error_msg(e: landnav_geo.GeoError) -> str {
     match e {
         .BadLatitude => "bad latitude",
@@ -164,12 +171,14 @@ pub fn basins_geojson(res: HydroResult) -> str fails { HydroError } {
     landnav_build.py_json_dumps(landnav_build.JValue.Obj(root), false)
 }
 
-/// Flow accumulation in cells as a Float32 raster (nodata -9999, map CRS).
+/// Flow accumulation in cells as a Float32 raster (nodata -9999, map CRS). Invalid holes
+/// are -9999 and the result carries the analysis mask when holes are present.
 pub fn flow_accum_raster(res: HydroResult) -> landnav_raster.Raster {
-    let floats: Vec<f32> = Vec.with_capacity<f32>(res.acc.len())
+    let n: u64 = res.cols * res.rows
+    let floats: Vec<f32> = Vec.with_capacity<f32>(n)
     let i: u64 = 0u64
-    while i < res.acc.len() {
-        floats.push(res.acc[i].to_f32())
+    while i < n {
+        if result_valid(res, i) { floats.push(res.acc[i].to_f32()) } else { floats.push(-9999.0f32) }
         i += 1u64
     }
     landnav_raster.Raster {
@@ -180,41 +189,18 @@ pub fn flow_accum_raster(res: HydroResult) -> landnav_raster.Raster {
         epsg: res.epsg,
         transform: res.transform,
         pixel_is_point: false,
+        mask: res.mask.clone(),
     }
 }
 
 /// Topographic Wetness Index as a Float32 raster (nodata -9999, map CRS).
 pub fn twi_raster(res: HydroResult) -> landnav_raster.Raster {
-    landnav_raster.Raster {
-        cols: res.cols,
-        rows: res.rows,
-        data: landnav_raster.RasterData.F32(res.twi.clone()),
-        nodata: .Some(-9999.0),
-        epsg: res.epsg,
-        transform: res.transform,
-        pixel_is_point: false,
-    }
-}
-
-/// Height Above Nearest Drainage as a Float32 raster (nodata -9999, map CRS).
-pub fn hand_raster(res: HydroResult) -> landnav_raster.Raster {
-    landnav_raster.Raster {
-        cols: res.cols,
-        rows: res.rows,
-        data: landnav_raster.RasterData.F32(res.hand.clone()),
-        nodata: .Some(-9999.0),
-        epsg: res.epsg,
-        transform: res.transform,
-        pixel_is_point: false,
-    }
-}
-
-/// Conditioned/filled DEM as a Float32 raster (nodata -9999, map CRS).
-pub fn filled_raster(res: HydroResult) -> landnav_raster.Raster {
-    let vals: Vec<f32> = Vec.with_capacity<f32>(res.filled.len())
+    let n: u64 = res.cols * res.rows
+    let vals: Vec<f32> = Vec.with_capacity<f32>(n)
     let i: u64 = 0u64
-    while i < res.filled.len() {
-        vals.push(res.filled[i].to_f32())
+    while i < n {
+        let v = res.twi[i]
+        if result_valid(res, i) && std.f32.is_finite(v) { vals.push(v) } else { vals.push(-9999.0f32) }
         i += 1u64
     }
     landnav_raster.Raster {
@@ -225,10 +211,56 @@ pub fn filled_raster(res: HydroResult) -> landnav_raster.Raster {
         epsg: res.epsg,
         transform: res.transform,
         pixel_is_point: false,
+        mask: res.mask.clone(),
+    }
+}
+
+/// Height Above Nearest Drainage as a Float32 raster (nodata -9999, map CRS).
+pub fn hand_raster(res: HydroResult) -> landnav_raster.Raster {
+    let n: u64 = res.cols * res.rows
+    let vals: Vec<f32> = Vec.with_capacity<f32>(n)
+    let i: u64 = 0u64
+    while i < n {
+        let v = res.hand[i]
+        if result_valid(res, i) && std.f32.is_finite(v) { vals.push(v) } else { vals.push(-9999.0f32) }
+        i += 1u64
+    }
+    landnav_raster.Raster {
+        cols: res.cols,
+        rows: res.rows,
+        data: landnav_raster.RasterData.F32(vals),
+        nodata: .Some(-9999.0),
+        epsg: res.epsg,
+        transform: res.transform,
+        pixel_is_point: false,
+        mask: res.mask.clone(),
+    }
+}
+
+/// Conditioned/filled DEM as a Float32 raster (nodata -9999, map CRS).
+pub fn filled_raster(res: HydroResult) -> landnav_raster.Raster {
+    let n: u64 = res.cols * res.rows
+    let vals: Vec<f32> = Vec.with_capacity<f32>(n)
+    let i: u64 = 0u64
+    while i < n {
+        let v = res.filled[i]
+        if result_valid(res, i) && std.f64.is_finite(v) { vals.push(v.to_f32()) } else { vals.push(-9999.0f32) }
+        i += 1u64
+    }
+    landnav_raster.Raster {
+        cols: res.cols,
+        rows: res.rows,
+        data: landnav_raster.RasterData.F32(vals),
+        nodata: .Some(-9999.0),
+        epsg: res.epsg,
+        transform: res.transform,
+        pixel_is_point: false,
+        mask: res.mask.clone(),
     }
 }
 
 priv fn d8_code_for_cell(res: HydroResult, i: u64) -> u8 {
+    if !result_valid(res, i) { return 0u8 }
     let receiver: u64 = res.receivers[i]
     if receiver == NO_RECEIVER || receiver >= res.receivers.len() { return 0u8 }
     let cols = res.cols
@@ -266,32 +298,49 @@ pub fn fdir_raster(res: HydroResult) -> landnav_raster.Raster {
         epsg: res.epsg,
         transform: res.transform,
         pixel_is_point: false,
+        mask: res.mask.clone(),
     }
 }
 
 /// Strahler stream order as a UInt8 raster (0 = non-stream; nodata 0; map CRS).
 pub fn stream_order_raster(res: HydroResult) -> landnav_raster.Raster {
+    let n: u64 = res.cols * res.rows
+    let vals: Vec<u8> = Vec.with_capacity<u8>(n)
+    let i: u64 = 0u64
+    while i < n {
+        if result_valid(res, i) { vals.push(res.stream_order[i]) } else { vals.push(0u8) }
+        i += 1u64
+    }
     landnav_raster.Raster {
         cols: res.cols,
         rows: res.rows,
-        data: landnav_raster.RasterData.U8(res.stream_order.clone()),
+        data: landnav_raster.RasterData.U8(vals),
         nodata: .Some(0.0),
         epsg: res.epsg,
         transform: res.transform,
         pixel_is_point: false,
+        mask: res.mask.clone(),
     }
 }
 
 /// Major watershed label raster as Int32 (0 = unassigned; nodata 0; map CRS).
 pub fn basin_label_raster(res: HydroResult) -> landnav_raster.Raster {
+    let n: u64 = res.cols * res.rows
+    let vals: Vec<i32> = Vec.with_capacity<i32>(n)
+    let i: u64 = 0u64
+    while i < n {
+        if result_valid(res, i) { vals.push(res.final_label[i]) } else { vals.push(0i32) }
+        i += 1u64
+    }
     landnav_raster.Raster {
         cols: res.cols,
         rows: res.rows,
-        data: landnav_raster.RasterData.I32(res.final_label.clone()),
+        data: landnav_raster.RasterData.I32(vals),
         nodata: .Some(0.0),
         epsg: res.epsg,
         transform: res.transform,
         pixel_is_point: false,
+        mask: res.mask.clone(),
     }
 }
 
@@ -396,6 +445,26 @@ pub fn crop_raster_pixels(
             landnav_raster.RasterData.F64(out)
         },
     }
+    let out_mask: Option<Vec<bool>> = match r.mask {
+        .Some(m) => {
+            if m.len() == r.cols * r.rows {
+                let bits: Vec<bool> = Vec.with_capacity<bool>(out_cols * out_rows)
+                let rr: u64 = 0u64
+                while rr < out_rows {
+                    let cc: u64 = 0u64
+                    while cc < out_cols {
+                        bits.push(m[(row0 + rr) * r.cols + col0 + cc])
+                        cc += 1u64
+                    }
+                    rr += 1u64
+                }
+                .Some(bits)
+            } else {
+                .None
+            }
+        },
+        .None => .None,
+    }
     let t = r.transform
     let nt = landnav_raster.GeoTransform {
         x0: t.x0 + col0.to_f64() * t.dx,
@@ -413,6 +482,9 @@ pub fn crop_raster_pixels(
         epsg: r.epsg,
         transform: nt,
         pixel_is_point: r.pixel_is_point,
+        mask: out_mask,
+        scale: r.scale,
+        offset: r.offset,
     }
 }
 

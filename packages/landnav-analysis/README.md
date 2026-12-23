@@ -15,7 +15,7 @@ Transverse Mercator via `landnav_geo.proj_tmerc_*`), GeoJSON and JSON serializer
 | `terrain.blood` | `TerrainPrepResult` and `prepare_terrain` (None when `prep.terrain` disabled), `prepare_terrain_force`, `prepare_terrain_with_options`: slope/aspect/TRI Float32 rasters, cliff polygons, `terrain_stats.json` |
 | `viewshed.blood` | `ViewshedPrepResult`, `prepare_viewshed` / `prepare_viewshed_force` / `prepare_viewshed_with_options`: observer resolution (configured, highest peak from `peaks.geojson`, or map center), NORMAL/DEM/GROUND/CUMULATIVE modes, max-distance crop and mask, visible polygons and stats |
 | `science.blood` | `SciencePrepResult`, `prepare_science`: six Float32 rasters (hillshade, curvature, TPI r5, SPI, CTI, fill depth), depression polygons and ordered `science_stats.json` |
-| Tests | `analysis_tests.blood` (7 tests): option parsing/validation, frame/layer/EPSG/resolution helpers, synthetic terrain/viewshed/science cases, peak selection, crop/DEM masking |
+| Tests | `analysis_tests.blood` (7 tests) + `mask_tests.blood` (2 tests): option parsing/validation, frame/layer/EPSG/resolution helpers, synthetic terrain/viewshed/science cases, peak selection, crop/DEM masking, and mask/scale-offset propagation through warp/terrain/viewshed/science |
 
 ## Config options
 
@@ -54,8 +54,12 @@ Outputs written into `--out-dir` (default: resolved data directory):
   `science_spi.tif`, `science_cti.tif`, `science_fill_depth.tif`, configured depressions
   filename (`science_depressions.geojson` default), `science_stats.json`.
 
-The source DEM must be geographic (`dem_wgs84.tif`) for warping to the map UTM frame and must
-have no nodata cells inside the frame (the command fails with an explicit error otherwise).
+The source DEM must be geographic (`dem_wgs84.tif`) for warping to the map UTM frame. Band
+scale/offset is applied to physical values; explicit masks and nodata/NaN holes propagate
+through the warp and are honored by terrain/viewshed/science/hydro: hole-affected cells are
+marked invalid in output rasters (mask + nodata/NaN) and excluded from polygons and stats
+(no nodata-as-elevation, no flow through holes). An all-invalid footprint still fails with
+an explicit error from the underlying kernel.
 
 ## Parity and limitations
 
@@ -67,8 +71,10 @@ have no nodata cells inside the frame (the command fails with an explicit error 
   science within Float32 tolerance (TPI 227 cells). See
   [`docs/TERRAIN.md`](../../docs/TERRAIN.md) for context.
 - Only UTM target CRSs (`EPSG:32601..32660` / `EPSG:32701..32760`) are supported for frame
-  reprojection; analysis requires projected UTM map frames and no nodata cells inside the
-  frame.
+  reprojection; analysis requires projected UTM map frames. Band scale/offset and explicit
+  masks/nodata/NaN holes propagate through warp and analysis; hole-affected cells are marked
+  invalid (conservatively any window touching a hole is invalid; no gap-fill/interpolation)
+  and an all-invalid footprint fails explicitly.
 - No `.rgis`/cartography output here; this package returns pure product values and strings.
 - Viewshed observer defaults are highest peak from `peaks.geojson` (or map center), matching
   the official prep behavior; DEM-warp resolution is derived from the source or overridden.
@@ -76,6 +82,6 @@ have no nodata cells inside the frame (the command fails with an explicit error 
   checkout with `target/release/landnav` is available (skips cleanly otherwise).
 
 ```sh
-blood test .               # workspace: 258 tests (this package: 7)
+blood test .               # workspace: 286 tests (this package: 9)
 blood lint landnav-analysis
 ```

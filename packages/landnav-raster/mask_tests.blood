@@ -1,0 +1,267 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Valid-pixel masks, numeric nodata/NaN handling, GeoTIFF internal masks and band
+/// scale/offset tests for `landnav-raster`.
+namespace landnav_raster
+
+priv fn m_near(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+priv fn m_gt() -> GeoTransform {
+    GeoTransform { x0: 0.0, dx: 1.0, rx: 0.0, y0: 2.0, ry: 0.0, dy: -1.0 }
+}
+
+test "explicit mask is separate from numeric nodata and NaN" {
+    let t = m_gt()
+    let r = Raster {
+        cols: 2u64, rows: 2u64,
+        data: RasterData.F32([1.0f32, 2.0, 3.0, 4.0]),
+        nodata: .None, epsg: .None, transform: t, pixel_is_point: false,
+        mask: .Some([true, false, true, true]),
+    }
+    let vm = r.valid_mask()
+    assert vm == [true, false, true, true]
+    let vals = Raster.values_f64(r)
+    assert vals.len() == 4u64
+    assert vals[0u64] == 1.0 && std.f64.is_nan(vals[1u64]) && vals[2u64] == 3.0 && vals[3u64] == 4.0
+    assert r.sample(0u64, 0u64) == 1.0
+    assert std.f64.is_nan(r.sample(1u64, 0u64))
+    assert r.raw_sample(1u64, 0u64) == 2.0
+
+    // Numeric nodata sentinel becomes the invalid fallback in physical values.
+    let rn = Raster {
+        cols: 2u64, rows: 2u64,
+        data: RasterData.F32([1.0f32, 2.0, 3.0, 4.0]),
+        nodata: .Some(-9999.0), epsg: .None, transform: t, pixel_is_point: false,
+        mask: .Some([true, false, true, true]),
+    }
+    let vn = Raster.values_f64(rn)
+    assert vn[0u64] == 1.0 && vn[1u64] == -9999.0 && vn[2u64] == 3.0 && vn[3u64] == 4.0
+    assert rn.sample(1u64, 0u64) == -9999.0
+    assert rn.raw_sample(1u64, 0u64) == 2.0
+
+    // NaN is invalid whether or not a numeric nodata is declared.
+    let nan = std.f64.NAN
+    let rg = Raster {
+        cols: 2u64, rows: 2u64,
+        data: RasterData.F32([1.0f32, 2.0, nan.to_f32(), 4.0]),
+        nodata: .Some(-9999.0), epsg: .None, transform: t, pixel_is_point: false,
+    }
+    assert rg.valid_mask() == [true, true, false, true]
+    let vg = Raster.values_f64(rg)
+    assert vg[0u64] == 1.0 && vg[1u64] == 2.0 && vg[2u64] == -9999.0 && vg[3u64] == 4.0
+    // A numeric sentinel cell is invalid even with no explicit mask.
+    let rs = Raster {
+        cols: 2u64, rows: 2u64,
+        data: RasterData.F32([1.0f32, -9999.0f32, 3.0, 4.0]),
+        nodata: .Some(-9999.0), epsg: .None, transform: t, pixel_is_point: false,
+    }
+    assert rs.valid_mask() == [true, false, true, true]
+    assert rs.sample(1u64, 0u64) == -9999.0
+}
+
+test "band scale and offset produce physical values and round-trip in GDAL metadata" {
+    let t = m_gt()
+    let r = Raster {
+        cols: 2u64, rows: 2u64,
+        data: RasterData.F32([0.0f32, 100.0, 250.0, -9999.0]),
+        nodata: .Some(-9999.0), epsg: .Some(4326u32), transform: t, pixel_is_point: false,
+        scale: 0.25, offset: 100.0,
+    }
+    assert r.scale_offset_valid()
+    assert r.physical_nodata() == .Some(-2399.75)
+    let vals = Raster.values_f64(r)
+    assert m_near(vals[0u64], 100.0, 1e-12)
+    assert m_near(vals[1u64], 125.0, 1e-12)
+    assert m_near(vals[2u64], 162.5, 1e-12)
+    assert m_near(vals[3u64], -2399.75, 1e-12)
+    // Raw storage stays unscaled, including raw nodata.
+    assert r.raw_sample(0u64, 0u64) == 0.0
+    assert r.raw_sample(0u64, 1u64) == 250.0
+    assert r.raw_sample(1u64, 1u64) == -9999.0
+    let s20 = r.sample(0u64, 1u64)
+    assert s20 == 162.5
+    let s11 = r.sample(1u64, 1u64)
+    assert s11 == -2399.75
+
+    for bytes in [write_geotiff(r), write_geotiff_deflate(r)] {
+        let p = parse_geotiff(bytes.view_of())?
+        assert p.scale == 0.25 && p.offset == 100.0
+        assert p.nodata == .Some(-9999.0)
+        assert p.raw_sample(0u64, 1u64) == 250.0
+        assert p.sample(0u64, 1u64) == 162.5
+        let pv = Raster.values_f64(p)
+        assert m_near(pv[1u64], 125.0, 1e-12)
+        assert m_near(pv[3u64], -2399.75, 1e-12)
+    }
+    // Non-finite scale/offset cannot produce physical values; cells fall back invalid.
+    let bad = Raster {
+        cols: 1u64, rows: 1u64,
+        data: RasterData.F32([5.0f32]), nodata: .None, epsg: .None, transform: t,
+        pixel_is_point: false, scale: std.f64.NAN, offset: 0.0,
+    }
+    assert !bad.scale_offset_valid()
+    assert std.f64.is_nan(bad.values_f64()[0u64])
+}
+
+test "internal GeoTIFF mask round-trips and combines with nodata" {
+    let t = m_gt()
+    let r = Raster {
+        cols: 3u64, rows: 2u64,
+        data: RasterData.F32([1.0f32, 2.0, 3.0, 4.0, -9999.0, 6.0]),
+        nodata: .Some(-9999.0), epsg: .Some(4326u32), transform: t, pixel_is_point: false,
+        mask: .Some([true, false, true, true, true, true]),
+    }
+    let bits = write_geotiff(r)
+    let p = parse_geotiff(bits.view_of())?
+    assert p.mask is .Some(_)
+    let m = match p.mask {
+        .Some(v) => v,
+        .None => Vec.new<bool>(),
+    }
+    assert m == [true, false, true, true, true, true]
+    // Explicit mask false and numeric nodata both resolve invalid.
+    let vm = p.valid_mask()
+    assert vm == [true, false, true, true, false, true]
+    let vals = Raster.values_f64(p)
+    assert vals[0u64] == 1.0 && vals[1u64] == -9999.0 && vals[4u64] == -9999.0 && vals[5u64] == 6.0
+    let d = parse_geotiff(write_geotiff_deflate(r).view_of())?
+    assert d == p
+    // No-mask rasters keep no mask after writing/parsing.
+    let plain = Raster {
+        cols: 1u64, rows: 1u64, data: RasterData.U8([7u8]), nodata: .None,
+        epsg: .None, transform: t, pixel_is_point: false,
+    }
+    assert parse_geotiff(write_geotiff(plain).view_of())?.mask is .None
+}
+
+test "translate mosaic and linear ops propagate masks and scale metadata" {
+    let t = m_gt()
+    let r = Raster {
+        cols: 4u64, rows: 3u64,
+        data: RasterData.F32([0.0f32, 1.0, 2.0, 3.0, 10.0, 11.0, 12.0, 13.0, 20.0, 21.0, 22.0, 23.0]),
+        nodata: .Some(-9999.0), epsg: .Some(4326u32), transform: t, pixel_is_point: false,
+        mask: .Some([
+            true, true, true, true,
+            true, false, true, true,
+            true, true, true, true,
+        ]),
+        scale: 0.5, offset: 10.0,
+    }
+    // Nearest crop keeps the masked hole and scale/offset metadata.
+    let crop = translate_projwin(r, 1.0, 2.0, 3.0, 0.0, .Nearest)?
+    assert crop.cols == 2u64 && crop.rows == 2u64
+    let cm = match crop.mask {
+        .Some(v) => v,
+        .None => Vec.new<bool>(),
+    }
+    assert cm == [true, true, false, true]
+    let cv = Raster.values_f64(crop)
+    assert cv[0u64] == 10.5
+    assert cv[1u64] == 11.0
+    assert cv[2u64] == -9999.0 * 0.5 + 10.0
+    assert cv[3u64] == 16.0
+    assert crop.scale == 0.5 && crop.offset == 10.0
+    // Bilinear crop skips the masked tap and renormalises from valid neighbours.
+    let big = Raster {
+        cols: 3u64, rows: 3u64,
+        data: RasterData.F32([10.0f32, 10.0, 10.0, 10.0, 1000.0, 10.0, 10.0, 10.0, 10.0]),
+        nodata: .None, epsg: .Some(4326u32),
+        transform: GeoTransform { x0: 0.0, dx: 1.0, rx: 0.0, y0: 3.0, ry: 0.0, dy: -1.0 },
+        pixel_is_point: false,
+        mask: .Some([true, true, true, true, false, true, true, true, true]),
+    }
+    let bc = translate_projwin(big, 0.0, 3.0, 3.0, 0.0, .Bilinear)?
+    assert bc.mask is .Some(_)
+    let bv = Raster.values_f64(bc)
+    let bi: u64 = 0u64
+    while bi < bv.len() {
+        assert m_near(bv[bi], 10.0, 1e-9) || std.f64.is_nan(bv[bi])
+        bi += 1u64
+    }
+    let mut_ok = false
+    for v in bv {
+        if m_near(v, 10.0, 1e-9) { mut_ok = true }
+    }
+    assert mut_ok
+
+    // clamp_sea, scale_linear and write_feet preserve the explicit mask and metadata.
+    let c = clamp_sea(r)
+    assert c.mask is .Some(_) && c.scale == 0.5 && c.offset == 10.0
+    let s = scale_linear(r, 0.0, 1.0, 0.0, 2.0)
+    assert s.mask is .Some(_) && s.scale == 0.5 && s.offset == 10.0
+    let f = write_feet(r)
+    assert f.mask is .Some(_) && f.scale == 0.5 && f.offset == 10.0
+
+    // Mosaic skips a masked tile cell so the next tile's valid value wins; gaps stay masked.
+    let t1 = Raster {
+        cols: 2u64, rows: 2u64, data: RasterData.F32([1.0f32, 2.0, 3.0, 4.0]),
+        nodata: .Some(-9999.0), epsg: .Some(4326u32),
+        transform: GeoTransform { x0: 0.0, dx: 1.0, rx: 0.0, y0: 2.0, ry: 0.0, dy: -1.0 },
+        pixel_is_point: false,
+        mask: .Some([true, false, true, true]),
+    }
+    let t2 = Raster {
+        cols: 2u64, rows: 2u64, data: RasterData.F32([5.0f32, 6.0, 7.0, 8.0]),
+        nodata: .Some(-9999.0), epsg: .Some(4326u32),
+        transform: GeoTransform { x0: 1.0, dx: 1.0, rx: 0.0, y0: 2.0, ry: 0.0, dy: -1.0 },
+        pixel_is_point: false,
+        mask: .Some([true, true, true, true]),
+    }
+    let m = mosaic_rasters([t1.clone(), t2], t1, .None)?
+    let mm = match m.mask {
+        .Some(v) => v,
+        .None => Vec.new<bool>(),
+    }
+    assert mm.len() == 6u64
+    assert mm == [true, true, true, true, true, true]
+    let mv = Raster.values_f64(m)
+    assert mv[0u64] == 1.0 && mv[1u64] == 5.0 && mv[2u64] == 6.0 && mv[3u64] == 3.0 && mv[4u64] == 4.0 && mv[5u64] == 8.0
+}
+
+test "NAD83 warp and HGT nodata propagate validity" {
+    let vals: Vec<f32> = Vec.with_capacity<f32>(9u64)
+    let i: u64 = 0u64
+    while i < 9u64 {
+        vals.push(0.0f32)
+        i += 1u64
+    }
+    let src = Raster {
+        cols: 3u64, rows: 3u64, data: RasterData.F32(vals),
+        nodata: .None, epsg: .Some(4269u32),
+        transform: GeoTransform { x0: -83.7, dx: 1.0e-4, rx: 0.0, y0: 37.96, ry: 0.0, dy: -1.0e-4 },
+        pixel_is_point: false,
+        mask: .Some([true, true, true, true, false, true, true, true, true]),
+        scale: 0.5, offset: 10.0,
+    }
+    let out = warp_nad83_to_wgs84(src, .Nearest, 0.125)?
+    assert out.scale == 0.5 && out.offset == 10.0
+    match out.mask {
+        .Some(m) => {
+            assert m.len() == 9u64
+            assert !m[4u64]
+            assert m[0u64] && m[8u64]
+        },
+        .None => assert false,
+    }
+    let ov = Raster.values_f64(out)
+    assert m_near(ov[0u64], 10.0, 1e-12)
+    assert std.f64.is_nan(ov[4u64])
+
+    // HGT (-32768 sentinel) resolves that sample as invalid, not 0 / valid elevation.
+    let n: u64 = 1201u64 * 1201u64
+    let raw = Vec.zeroed_u8(n * 2u64)
+    // First sample big-endian -32768 = 0x8000; rest are zero elevation.
+    raw[0u64] = 0x80u8
+    raw[1u64] = 0x00u8
+    let h = parse_hgt("N37W120.hgt", raw.view_of())?
+    assert h.nodata == .Some(-32768.0)
+    assert h.mask is .None
+    let hv = h.valid_mask()
+    assert hv.len() == n
+    assert !hv[0u64] && hv[1u64] && hv[n - 1u64]
+    assert h.sample(0u64, 0u64) == -32768.0
+    assert h.sample(1u64, 0u64) == 0.0
+    assert Raster.values_f64(h)[0u64] == -32768.0
+}

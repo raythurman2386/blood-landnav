@@ -150,7 +150,7 @@ priv fn validate_grid(g: DemGrid) fails { TerrainError } {
     while i < g.values.len() {
         let v = g.values[i]
         if std.f64.is_finite(v) { any_finite = true }
-        if is_valid(v, g.nodata) { any_valid = true }
+        if cell_valid(g, i) { any_valid = true }
         i += 1
     }
     if !any_valid {
@@ -499,7 +499,8 @@ priv fn eval_checked(g: DemGrid, op: WindowOp, w: [f64; 9], edges: bool, dst_nd:
 }
 
 priv fn row_value(g: DemGrid, y: u64, x: u64) -> f64 {
-    g.values[g.cols * y + x]
+    let idx = g.cols * y + x
+    if cell_valid(g, idx) { g.values[idx] } else { std.f64.NAN }
 }
 
 priv fn min_u64(a: u64, b: u64) -> u64 {
@@ -598,6 +599,7 @@ priv fn run_3x3(g: DemGrid, op: WindowOp, edges: bool, dst_nd: f64) -> DemGrid {
         cell_y: g.cell_y,
         values: out,
         nodata: g.nodata,
+        mask: g.mask.clone(),
     }
 }
 
@@ -661,6 +663,7 @@ pub fn aspect_f32(g: DemGrid, o: AspectOptions) -> DemGrid fails { TerrainError 
         cell_y: g.cell_y,
         values: out,
         nodata: g.nodata,
+        mask: g.mask.clone(),
     }
 }
 
@@ -700,6 +703,7 @@ pub fn slope_f32(g: DemGrid, o: SlopeOptions) -> DemGrid fails { TerrainError } 
         cell_y: g.cell_y,
         values: out,
         nodata: g.nodata,
+        mask: g.mask.clone(),
     }
 }
 
@@ -781,6 +785,7 @@ pub fn tri_f32(g: DemGrid, o: TriOptions) -> DemGrid fails { TerrainError } {
         cell_y: g.cell_y,
         values: out,
         nodata: g.nodata,
+        mask: g.mask.clone(),
     }
 }
 
@@ -912,6 +917,7 @@ pub fn tpi(g: DemGrid, radius: u64) -> DemGrid fails { TerrainError } {
         cell_y: g.cell_y,
         values: out,
         nodata: g.nodata,
+        mask: g.mask.clone(),
     }
 }
 

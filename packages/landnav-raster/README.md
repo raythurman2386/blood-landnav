@@ -8,20 +8,28 @@ resampling/warp. Hosts own all file and network I/O; bytes go in and out.
 
 | File | Contents |
 |---|---|
-| `landnav_raster.blood` | `DataType`, `RasterData`, `GeoTransform`, `Raster` (`cols`, `rows`, `data`, `nodata`, `epsg`, `transform`, `pixel_is_point`), `RasterError`, `Raster.data_type`, `Raster.values_f64`, `Raster.sample` |
-| `tiff_parse.blood` | `parse_geotiff(bytes) -> Raster fails { RasterError }`: classic single-band TIFF/GeoTIFF, strips or tiles, little/big endian, uncompressed, Adobe Deflate (8) or LZW (5), predictor 1/2/3 (including floating-point byte-plane predictor 3 for 32/64-bit floats), 8/16/32-bit integer and 32/64-bit float, `GDAL_NODATA`, `ModelPixelScale`/`ModelTiepoint`/`ModelTransformation` (including rotated PixelIsPoint), EPSG GeoKeys, `GTRasterType` PixelIsPoint |
-| `tiff_write.blood` | `write_geotiff(r) -> Vec<u8>` (one uncompressed strip), `write_geotiff_deflate(r)` (multi-strip Adobe Deflate with official `dem.rs` `BLOCKYSIZE` budget via `deflate_block_rows`) and `write_geotiff_deflate_default(r)` (terrio default 64 KiB budget via `terrio_deflate_block_rows`): classic little-endian single-band GeoTIFF with block arrays and `GTModelType` + EPSG GeoKeys |
+| `landnav_raster.blood` | `DataType`, `RasterData`, `GeoTransform`, `Raster` (`cols`, `rows`, `data`, `nodata`, `epsg`, `transform`, `pixel_is_point`, optional `mask`, band `scale`/`offset`), `RasterError`, `Raster.data_type`, validity helpers (`valid_mask`, `is_valid_cell`, `cell_count`, `nodata_matches`, `physical_nodata`, `scale_offset_valid`), raw/physical readers (`raw_values_f64`, `raw_sample`, `values_f64`, `sample`, `sampling_values_f64`) |
+| `tiff_parse.blood` | `parse_geotiff(bytes) -> Raster fails { RasterError }`: classic single-band TIFF/GeoTIFF, strips or tiles, little/big endian, uncompressed, Adobe Deflate (8) or LZW (5), predictor 1/2/3 (including floating-point byte-plane predictor 3 for 32/64-bit floats), 8/16/32-bit integer and 32/64-bit float, `GDAL_NODATA`, `ModelPixelScale`/`ModelTiepoint`/`ModelTransformation` (including rotated PixelIsPoint), EPSG GeoKeys, `GTRasterType` PixelIsPoint, `GDAL_METADATA` `SCALE`/`OFFSET`, GDAL internal mask IFDs (`NewSubfileType` bit 4) |
+| `tiff_write.blood` | `write_geotiff(r) -> Vec<u8>` (one uncompressed strip), `write_geotiff_deflate(r)` (multi-strip Adobe Deflate with official `dem.rs` `BLOCKYSIZE` budget via `deflate_block_rows`) and `write_geotiff_deflate_default(r)` (terrio default 64 KiB budget via `terrio_deflate_block_rows`): classic little-endian single-band GeoTIFF with block arrays, `GTModelType` + EPSG GeoKeys, optional `GDAL_METADATA` scale/offset and appended uncompressed 8-bit internal mask IFD when `mask` is present |
 | `ops.blood` | `clamp_sea` (negative/NaN/nodata → 0, clears nodata), `round_half_up`, `raster_from_values`, `scale_linear`, `write_feet` (exact `landnav-maps` 0..1000 m → 0..3280.839895013 ft scale), `affine_values`, `translate_projwin` (GDAL `-projwin` nearest/bilinear semantics), `Resampling`, `OpError` |
 | `hgt.blood` | SRTM HGT tile reader: `base_name`, `hgt_origin`, `parse_hgt`, `parse_hgt_gz` (big-endian Int16, 3601²/1201² etc., pixel-is-point georeferencing), `HgtError` |
 | `dem_plan.blood` | Offline DEM source planning: `PlanError`, `family`, `vertical_datum`, `terrain_credit`, `is_legacy`, `in_us`, `candidates`, `DemRequest`, `planned_family`, `sea_mode`, `ns`/`ew`, `cells`, `cop_name`/`cop_url`, `skadi_url`, `usgs_url`, `url_basename`, `token_in_list`, `SourcePlan`, `plan_offline`, `dem_source_json` |
 | `mosaic.blood` | `VrtTile`, `VrtSpec`, `vrt_xml`, `mosaic_rasters` (cap `MAX_MOSAIC_CELLS = 500_000_000`), `snap_bbox`, `crop_snap_nearest` (GDAL 16-decimal geotransform rounding before snap/crop) |
 | `warp.blood` | `WarpKind`, `sample_nearest`, `sample_bilinear_four`, `sample_bilinear_scaled`, `axis_range_scale`, `is_hawaii`, `nad83_to_wgs84`, `wgs84_to_nad83`, `warp_geographic_to_utm`, `suggested_nad83_to_wgs84_grid`, `warp_nad83_to_wgs84` (GDAL 3.12 kernel scales, approximate row transformer, Hawaii Helmert / null NAD83→WGS84) |
-| Tests | `landnav_raster_tests.blood` (17), `prep_tests.blood` (10), `property_tests.blood` (3): 30 tests total |
+| Tests | `landnav_raster_tests.blood` (17), `prep_tests.blood` (10), `property_tests.blood` (3), `mask_tests.blood` (5): 35 tests total |
 
 ## Guarantees and parity
 
 - Reading/writing round-trips every `RasterData` type; arbitrary/mutated/truncated bytes and
   random rasters are covered by properties and never trap.
+- `mask: Option<Vec<bool>>` is an explicit valid-pixel mask separate from the numeric
+  nodata sentinel (default `.None`; malformed lengths ignored). Effective validity is mask
+  AND finite AND not nodata (NaN-aware). `scale`/`offset` default to identity; stored samples
+  and nodata remain raw, `values_f64`/`sample` return physical values (`raw*scale+offset`)
+  for valid cells and physical nodata/NaN at invalid/masked cells. Internal GeoTIFF mask
+  and GDAL metadata `SCALE`/`OFFSET` parse/write round-trip; crop/translate/mosaic/warp and
+  clamp/scale/feet propagate masks and metadata (bilinear renormalizes valid weights);
+  HGT keeps its `-32768` nodata sentinel and resolves it through `valid_mask`.
 - `clamp_sea` / `write_feet` / `warp_nad83_to_wgs84` / `warp_utm` / `plan-dem` feed the
   `landnav-kit` DEM prep commands; see measured parity in
   [`packages/landnav-kit/README.md`](../landnav-kit/README.md):
@@ -67,4 +75,4 @@ blood test packages/landnav-raster   # or `blood test .` at the workspace root
 blood lint landnav-raster
 ```
 
-Both pass with 0 findings; workspace total is 258 tests.
+Both pass with 0 findings; workspace total is 286 tests.

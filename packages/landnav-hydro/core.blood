@@ -96,6 +96,9 @@ pub struct HydroResult {
     pub twi: Vec<f32>
     pub hand: Vec<f32>
     pub stats: HydroStats
+    /// Explicit valid-pixel mask when the input had holes (mask/nodata/NaN). `.None`
+    /// for a fully valid DEM. Invalid cells never receive/pass flow; outputs propagate it.
+    pub mask: Option<Vec<bool>> = .None
 }
 
 // Neighbour order matches `hydro.rs`: E, SE, S, SW, W, NW, N, NE.
@@ -129,12 +132,25 @@ pub fn stream_orders(
     acc: Vec<u64>,
     threshold_cells: u64,
 ) -> (Vec<bool>, Vec<u8>, u64) {
+    let valid: Vec<bool> = Vec.filled<bool>(receivers.len(), true)
+    stream_orders_masked(order_desc, receivers, acc, threshold_cells, valid)
+}
+
+/// Strahler ordering restricted to valid cells; holes are never stream cells.
+pub fn stream_orders_masked(
+    order_desc: Vec<u64>,
+    receivers: Vec<u64>,
+    acc: Vec<u64>,
+    threshold_cells: u64,
+    valid: Vec<bool>,
+) -> (Vec<bool>, Vec<u8>, u64) {
     let n: u64 = receivers.len()
     let is_stream: Vec<bool> = Vec.with_capacity<bool>(n)
     let stream_cells: u64 = 0u64
     let ai: u64 = 0u64
     while ai < n {
-        let s: bool = acc[ai] >= threshold_cells
+        let ok_cell = ai < valid.len() && valid[ai]
+        let s: bool = ok_cell && acc[ai] >= threshold_cells
         if s { stream_cells += 1u64 }
         is_stream.push(s)
         ai += 1u64
@@ -145,7 +161,7 @@ pub fn stream_orders(
     let oi: u64 = 0u64
     while oi < order_desc.len() {
         let i = order_desc[oi]
-        if is_stream[i] {
+        if i < n && is_stream[i] {
             let my: u8 = if max_in[i] == 0u8 {
                 1u8
             } else if count_in[i] >= 2u8 {
@@ -285,6 +301,20 @@ pub fn label_watersheds(
     receivers: Vec<u64>,
     min_cells: u64,
 ) -> (Vec<i32>, Vec<u64>, u64) fails { HydroError } {
+    let valid: Vec<bool> = Vec.filled<bool>(cols * rows, true)
+    label_watersheds_masked(cols, rows, order_desc, receivers, min_cells, valid)?
+}
+
+/// Watershed labeling restricted to valid cells; holes stay label 0, never receive flow,
+/// and BFS sliver merging never crosses them.
+pub fn label_watersheds_masked(
+    cols: u64,
+    rows: u64,
+    order_desc: Vec<u64>,
+    receivers: Vec<u64>,
+    min_cells: u64,
+    valid: Vec<bool>,
+) -> (Vec<i32>, Vec<u64>, u64) fails { HydroError } {
     let n: u64 = cols * rows
     let no_basin: u32 = 0xffff_ffffu32
     let basin_cell: Vec<u32> = Vec.filled<u32>(n, no_basin)
@@ -293,8 +323,9 @@ pub fn label_watersheds(
     while oi > 0u64 {
         oi -= 1u64
         let i = order_desc[oi]
+        if i >= n || i >= valid.len() || !valid[i] { continue }
         let r = receivers[i]
-        if r == NO_RECEIVER || r >= n {
+        if r == NO_RECEIVER || r >= n || r >= valid.len() || !valid[r] || basin_cell[r] == no_basin {
             let id: u32 = basin_outlets.len().to_u32()
             basin_outlets.push(i)
             basin_cell[i] = id
@@ -308,6 +339,10 @@ pub fn label_watersheds(
     let basin_cells: Vec<u64> = Vec.filled<u64>(basin_outlets.len(), 0u64)
     let bi: u64 = 0u64
     while bi < basin_cell.len() {
+        if bi < valid.len() && !valid[bi] {
+            bi += 1u64
+            continue
+        }
         let b = basin_cell[bi]
         if b == no_basin {
             fail HydroError { message: "hydro: internal error assigning basin labels" }
@@ -357,7 +392,11 @@ pub fn label_watersheds(
     let final_label: Vec<i32> = Vec.with_capacity<i32>(n)
     let li: u64 = 0u64
     while li < n {
-        final_label.push(basin_to_final[basin_cell[li].to_u64()])
+        if li < valid.len() && !valid[li] {
+            final_label.push(0i32)
+        } else {
+            final_label.push(basin_to_final[basin_cell[li].to_u64()])
+        }
         li += 1u64
     }
     let queue: Vec<u64> = Vec.with_capacity<u64>(n)
@@ -375,28 +414,28 @@ pub fn label_watersheds(
         let c = i % cols
         if c > 0u64 {
             let j = i - 1u64
-            if final_label[j] == 0i32 {
+            if valid[j] && final_label[j] == 0i32 {
                 final_label[j] = label
                 queue.push(j)
             }
         }
         if c + 1u64 < cols {
             let j = i + 1u64
-            if final_label[j] == 0i32 {
+            if valid[j] && final_label[j] == 0i32 {
                 final_label[j] = label
                 queue.push(j)
             }
         }
         if r > 0u64 {
             let j = i - cols
-            if final_label[j] == 0i32 {
+            if valid[j] && final_label[j] == 0i32 {
                 final_label[j] = label
                 queue.push(j)
             }
         }
         if r + 1u64 < rows {
             let j = i + cols
-            if final_label[j] == 0i32 {
+            if valid[j] && final_label[j] == 0i32 {
                 final_label[j] = label
                 queue.push(j)
             }
@@ -414,6 +453,20 @@ pub fn compute_twi(
     filled: Vec<f64>,
     acc: Vec<u64>,
 ) -> Vec<f32> {
+    let valid: Vec<bool> = Vec.filled<bool>(cols * rows, true)
+    compute_twi_masked(cols, rows, gt, filled, acc, valid)
+}
+
+/// TWI restricted to valid cells; holes yield NaN and do not contribute as neighbours.
+/// Boundary and hole-adjacent cells use one-sided differences over valid cells only.
+pub fn compute_twi_masked(
+    cols: u64,
+    rows: u64,
+    gt: landnav_raster.GeoTransform,
+    filled: Vec<f64>,
+    acc: Vec<u64>,
+    valid: Vec<bool>,
+) -> Vec<f32> {
     let n: u64 = cols * rows
     let twi: Vec<f32> = Vec.with_capacity<f32>(n)
     let r: u64 = 0u64
@@ -421,14 +474,23 @@ pub fn compute_twi(
         let c: u64 = 0u64
         while c < cols {
             let i = r * cols + c
+            if !valid[i] || !std.f64.is_finite(filled[i]) {
+                twi.push(std.f32.NAN)
+                c += 1u64
+                continue
+            }
             let z = filled[i]
-            let zl: f64 = if c > 0u64 { filled[i - 1u64] } else { z }
-            let zr: f64 = if c + 1u64 < cols { filled[i + 1u64] } else { z }
-            let zu: f64 = if r > 0u64 { filled[i - cols] } else { z }
-            let zd: f64 = if r + 1u64 < rows { filled[i + cols] } else { z }
-            let dx: f64 = if c > 0u64 && c + 1u64 < cols { 2.0 * gt.dx } else { gt.dx }
+            let l_ok = c > 0u64 && valid[i - 1u64] && std.f64.is_finite(filled[i - 1u64])
+            let r_ok = c + 1u64 < cols && valid[i + 1u64] && std.f64.is_finite(filled[i + 1u64])
+            let u_ok = r > 0u64 && valid[i - cols] && std.f64.is_finite(filled[i - cols])
+            let d_ok = r + 1u64 < rows && valid[i + cols] && std.f64.is_finite(filled[i + cols])
+            let zl: f64 = if l_ok { filled[i - 1u64] } else { z }
+            let zr: f64 = if r_ok { filled[i + 1u64] } else { z }
+            let zu: f64 = if u_ok { filled[i - cols] } else { z }
+            let zd: f64 = if d_ok { filled[i + cols] } else { z }
+            let dx: f64 = if l_ok && r_ok { 2.0 * gt.dx } else { gt.dx }
             let ady: f64 = std.f64.abs(gt.dy)
-            let dy: f64 = if r > 0u64 && r + 1u64 < rows { 2.0 * ady } else { ady }
+            let dy: f64 = if u_ok && d_ok { 2.0 * ady } else { ady }
             let gx: f64 = (zr - zl) / dx
             let gy: f64 = (zd - zu) / dy
             let slope_raw: f64 = std.f64.sqrt(gx * gx + gy * gy)
@@ -453,18 +515,36 @@ pub fn compute_hand(
     filled: Vec<f64>,
     is_stream: Vec<bool>,
 ) -> Vec<f32> {
+    let valid: Vec<bool> = Vec.filled<bool>(receivers.len(), true)
+    compute_hand_masked(order_desc, receivers, filled, is_stream, valid)
+}
+
+/// HAND restricted to valid cells; holes yield NaN and never pass drainage downstream.
+pub fn compute_hand_masked(
+    order_desc: Vec<u64>,
+    receivers: Vec<u64>,
+    filled: Vec<f64>,
+    is_stream: Vec<bool>,
+    valid: Vec<bool>,
+) -> Vec<f32> {
     let n: u64 = receivers.len()
     let drain_elev: Vec<f64> = Vec.filled<f64>(n, std.f64.NAN)
-    let hand: Vec<f32> = Vec.filled<f32>(n, 0.0_f32)
+    let hand: Vec<f32> = Vec.with_capacity<f32>(n)
+    let hi: u64 = 0u64
+    while hi < n {
+        if hi < valid.len() && valid[hi] { hand.push(0.0f32) } else { hand.push(std.f32.NAN) }
+        hi += 1u64
+    }
     let oi: u64 = order_desc.len()
     while oi > 0u64 {
         oi -= 1u64
         let i = order_desc[oi]
-        if is_stream[i] || receivers[i] == NO_RECEIVER || receivers[i] >= n {
+        if i >= n || i >= valid.len() || !valid[i] { continue }
+        let r = receivers[i]
+        if is_stream[i] || r == NO_RECEIVER || r >= n || r >= valid.len() || !valid[r] {
             drain_elev[i] = filled[i]
             hand[i] = 0.0_f32
         } else {
-            let r = receivers[i]
             let de = drain_elev[r]
             if std.f64.is_finite(de) {
                 drain_elev[i] = de
@@ -486,8 +566,9 @@ priv fn make_dem_grid(
     cell_y: f64,
     move values: Vec<f64>,
     nodata: Option<f64>,
+    mask: Option<Vec<bool>>,
 ) -> landnav_terrain.DemGrid {
-    landnav_terrain.DemGrid { cols, rows, cell_x, cell_y, values, nodata }
+    landnav_terrain.DemGrid { cols, rows, cell_x, cell_y, values, nodata, mask: mask.clone() }
 }
 
 /// Sort Float32 samples as f64 (finite samples only), matching `hydro::sorted_f64`.
@@ -539,7 +620,11 @@ pub fn quantiles_sorted(sorted: Vec<f64>) -> HydroQuantiles {
 /// Run the full hydrology core on a projected, north-up DEM raster.
 ///
 /// The grid is expected to be the already-warpt map-frame DEM (bilinear WGS84 -> UTM at the
-/// processing resolution). No nodata/non-finite sample may remain in the frame.
+/// processing resolution). Numeric nodata, explicit mask holes and non-finite samples are
+/// excluded from conditioning, routing, accumulation, watershed labeling and TWI/HAND:
+/// water never flows through or into holes, and holes act as open drains rather than
+/// elevation barriers so they do not manufacture depressions. Outputs carry the explicit
+/// valid-pixel mask when holes are present.
 pub fn compute(r: landnav_raster.Raster, opts: HydroOptions) -> HydroResult fails { HydroError } {
     let t = r.transform
     if r.cols == 0u64 || r.rows == 0u64 {
@@ -569,21 +654,29 @@ pub fn compute(r: landnav_raster.Raster, opts: HydroOptions) -> HydroResult fail
     if elev.len() != n {
         fail HydroError { message: "hydro: projected DEM sample count does not match dimensions" }
     }
-    let nodata_count: u64 = 0u64
-    let i: u64 = 0u64
-    while i < n {
-        let v = elev[i]
-        let is_nd = match r.nodata {
-            Option.Some(nd) => v == nd,
-            Option.None => false,
-        }
-        if !std.f64.is_finite(v) || is_nd { nodata_count += 1u64 }
-        i += 1u64
+    let valid: Vec<bool> = landnav_raster.Raster.valid_mask(r)
+    if valid.len() != n {
+        fail HydroError { message: "hydro: projected DEM sample count does not match dimensions" }
     }
-    if nodata_count > 0u64 {
-        fail HydroError {
-            message: "hydro: DEM has $nodata_count nodata cells inside the map frame; fill or crop the DEM first"
+    let any_invalid = false
+    let valid_count = 0u64
+    let vi: u64 = 0u64
+    while vi < n {
+        if valid[vi] {
+            valid_count += 1u64
+        } else {
+            any_invalid = true
+            elev[vi] = std.f64.NAN
         }
+        vi += 1u64
+    }
+    if valid_count == 0u64 {
+        fail HydroError { message: "hydro: DEM has no valid cells inside the analysis frame" }
+    }
+    let mask_opt: Option<Vec<bool>> = if any_invalid {
+        .Some(valid.clone())
+    } else {
+        r.mask
     }
     let resolution_m: f64 = match opts.resolution_m {
         Option.Some(v) => v,
@@ -594,7 +687,7 @@ pub fn compute(r: landnav_raster.Raster, opts: HydroOptions) -> HydroResult fail
     let cell_y: f64 = std.f64.abs(t.dy)
 
     // Condition with the shared landnav-terrain Priority-Flood + epsilon primitive.
-    let dem_grid = make_dem_grid(cols, rows, cell_x, cell_y, move elev.clone(), r.nodata)
+    let dem_grid = make_dem_grid(cols, rows, cell_x, cell_y, elev.clone(), r.nodata, mask_opt.clone())
     let filled: Vec<f64> = try {
         landnav_terrain.priority_flood(dem_grid)?
     } catch {
@@ -602,34 +695,40 @@ pub fn compute(r: landnav_raster.Raster, opts: HydroOptions) -> HydroResult fail
     }
     let filled_cells: u64 = 0u64
     let max_fill: f64 = 0.0
-    i = 0u64
-    while i < n {
-        let d: f64 = filled[i] - elev[i]
-        if d > 1e-6 {
-            filled_cells += 1u64
-            max_fill = std.f64.max(max_fill, d)
+    let fi: u64 = 0u64
+    while fi < n {
+        if valid[fi] {
+            let d: f64 = filled[fi] - elev[fi]
+            if d > 1e-6 {
+                filled_cells += 1u64
+                max_fill = std.f64.max(max_fill, d)
+            }
         }
-        i += 1u64
+        fi += 1u64
     }
-    let filled_grid = make_dem_grid(cols, rows, cell_x, cell_y, move filled.clone(), r.nodata)
+    let filled_grid = make_dem_grid(cols, rows, cell_x, cell_y, filled.clone(), r.nodata, mask_opt.clone())
     let receivers: Vec<u64> = try {
         landnav_terrain.d8_receivers(filled_grid)?
     } catch {
         e => fail HydroError { message: "hydro: ${landnav_terrain.TerrainError.message(e)}" },
     }
-    let order_desc: Vec<u64> = landnav_terrain.sorted_descending(filled)
-    let acc: Vec<u64> = landnav_terrain.flow_accumulation(order_desc, receivers)
+    let all_order: Vec<u64> = landnav_terrain.sorted_descending(filled)
+    let order_desc: Vec<u64> = Vec.with_capacity<u64>(all_order.len())
+    for idx in all_order {
+        if idx < valid.len() && valid[idx] { order_desc.push(idx) }
+    }
+    let acc: Vec<u64> = landnav_terrain.flow_accumulation_masked(order_desc, receivers, valid.clone())
     let max_acc: u64 = 0u64
-    i = 0u64
-    while i < n {
-        if acc[i] > max_acc { max_acc = acc[i] }
-        i += 1u64
+    let ai: u64 = 0u64
+    while ai < n {
+        if valid[ai] && acc[ai] > max_acc { max_acc = acc[ai] }
+        ai += 1u64
     }
     let threshold_f: f64 = (opts.stream_threshold_km2 * 1e6) / cell_area
     let threshold_ceil: f64 = std.f64.ceil(threshold_f)
     let threshold_cells: u64 = if threshold_ceil < 1.0 { 1u64 } else { threshold_ceil.to_u64() }
     let (is_stream, stream_order, stream_cells) =
-        stream_orders(order_desc, receivers, acc, threshold_cells)
+        stream_orders_masked(order_desc, receivers, acc, threshold_cells, valid.clone())
     if stream_cells == 0u64 {
         let max_area: f64 = max_acc.to_f64() * cell_area / 1e6
         let area_text: str = std.text.fmt_f64_fixed_ties_even(max_area, 2u64)
@@ -638,10 +737,10 @@ pub fn compute(r: landnav_raster.Raster, opts: HydroOptions) -> HydroResult fail
         }
     }
     let max_order: u64 = 0u64
-    i = 0u64
-    while i < n {
-        if stream_order[i].to_u64() > max_order { max_order = stream_order[i].to_u64() }
-        i += 1u64
+    let oi: u64 = 0u64
+    while oi < n {
+        if valid[oi] && stream_order[oi].to_u64() > max_order { max_order = stream_order[oi].to_u64() }
+        oi += 1u64
     }
     let segments = trace_streams(cols, rows, t, receivers, is_stream, stream_order, acc)
     let total_len: f64 = 0.0
@@ -656,21 +755,23 @@ pub fn compute(r: landnav_raster.Raster, opts: HydroOptions) -> HydroResult fail
     let min_ceil: f64 = std.f64.ceil(min_f)
     let min_cells: u64 = if min_ceil < 1.0 { 1u64 } else { min_ceil.to_u64() }
     let (final_label, final_outlets, basin_count) =
-        label_watersheds(cols, rows, order_desc, receivers, min_cells)?
+        label_watersheds_masked(cols, rows, order_desc, receivers, min_cells, valid.clone())?
     let final_cells: Vec<u64> = Vec.filled<u64>(basin_count + 1u64, 0u64)
     let final_max_order: Vec<u8> = Vec.filled<u8>(basin_count + 1u64, 0u8)
-    i = 0u64
-    while i < n {
-        let f = final_label[i].to_u64()
-        final_cells[f] += 1u64
-        if stream_order[i] > final_max_order[f] {
-            final_max_order[f] = stream_order[i]
+    let li: u64 = 0u64
+    while li < n {
+        if valid[li] {
+            let f = final_label[li].to_u64()
+            final_cells[f] += 1u64
+            if stream_order[li] > final_max_order[f] {
+                final_max_order[f] = stream_order[li]
+            }
         }
-        i += 1u64
+        li += 1u64
     }
 
-    let twi: Vec<f32> = compute_twi(cols, rows, t, filled, acc)
-    let hand: Vec<f32> = compute_hand(order_desc, receivers, filled, is_stream)
+    let twi: Vec<f32> = compute_twi_masked(cols, rows, t, filled.clone(), acc.clone(), valid.clone())
+    let hand: Vec<f32> = compute_hand_masked(order_desc.clone(), receivers.clone(), filled.clone(), is_stream.clone(), valid.clone())
 
     // Polygonize final watershed labels and enrich with basin metadata.
     let label_raster = landnav_raster.Raster {
@@ -705,20 +806,20 @@ pub fn compute(r: landnav_raster.Raster, opts: HydroOptions) -> HydroResult fail
         else { std.Ordering.Equal }
     })
     let basins: Vec<HydroBasin> = Vec.with_capacity<HydroBasin>(poly_feats.len())
-    let fi: u64 = 0u64
-    while fi < poly_feats.len() {
-        let id_i: i64 = poly_feats[fi].value.to_i64()
+    let bfi: u64 = 0u64
+    while bfi < poly_feats.len() {
+        let id_i: i64 = poly_feats[bfi].value.to_i64()
         if id_i > 0i64 && id_i.to_u64() <= basin_count {
             let id: u64 = id_i.to_u64()
             let outlet = cell_center(t, cols, final_outlets[id - 1u64])
-            let ext_src = poly_feats[fi].exterior.view_of()
+            let ext_src = poly_feats[bfi].exterior.view_of()
             let exterior: Vec<HydroCoord> = Vec.with_capacity<HydroCoord>(ext_src.len())
             let ei: u64 = 0u64
             while ei < ext_src.len() {
                 exterior.push(HydroCoord { x: ext_src[ei].x, y: ext_src[ei].y })
                 ei += 1u64
             }
-            let holes_src = poly_feats[fi].holes
+            let holes_src = poly_feats[bfi].holes
             let holes: Vec<Vec<HydroCoord>> = Vec.with_capacity<Vec<HydroCoord>>(holes_src.len())
             let hi: u64 = 0u64
             while hi < holes_src.len() {
@@ -744,7 +845,7 @@ pub fn compute(r: landnav_raster.Raster, opts: HydroOptions) -> HydroResult fail
                 holes,
             })
         }
-        fi += 1u64
+        bfi += 1u64
     }
 
     // Stats for docs/tests and quick sanity checks.
@@ -763,7 +864,7 @@ pub fn compute(r: landnav_raster.Raster, opts: HydroOptions) -> HydroResult fail
         max_stream_order: max_order,
         stream_segments: segments.len(),
         stream_length_km: total_stream_km,
-        drainage_density_km_per_km2: total_stream_km / (n.to_f64() * cell_area / 1e6),
+        drainage_density_km_per_km2: total_stream_km / (valid_count.to_f64() * cell_area / 1e6),
         max_accumulation_cells: max_acc,
         max_contributing_area_km2: max_acc.to_f64() * cell_area / 1e6,
         min_basin_km2: opts.min_basin_km2,
@@ -793,5 +894,6 @@ pub fn compute(r: landnav_raster.Raster, opts: HydroOptions) -> HydroResult fail
         twi,
         hand,
         stats,
+        mask: mask_opt,
     }
 }

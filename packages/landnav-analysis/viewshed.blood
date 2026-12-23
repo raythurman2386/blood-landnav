@@ -325,16 +325,18 @@ pub fn prepare_viewshed_with_options(
             },
         }
     }
-    let nodata_count: u64 = count_nodata(warped)
-    if nodata_count > 0u64 {
-        fail analysis_error("viewshed: DEM has nodata cells inside the map frame; fill or crop first")
-    }
     let elev: Vec<f64> = landnav_raster.Raster.values_f64(warped)
+    let phys_nd: Option<f64> = match landnav_raster.Raster.physical_nodata(warped) {
+        Option.Some(x) => Option.Some(x),
+        Option.None => warped.nodata,
+    }
+    let warped_valid: Vec<bool> = landnav_raster.Raster.valid_mask(warped)
     let cell_y: f64 = 0.0 - gt.dy
     let out_cols: u64 = 0u64
     let out_rows: u64 = 0u64
     let out_gt: landnav_raster.GeoTransform = gt
     let raw: Vec<f64> = Vec.new<f64>()
+    let out_mask: Option<Vec<bool>> = .None
 
     if cumulative {
         let full_grid: landnav_viewshed.DemGrid = landnav_viewshed.DemGrid {
@@ -343,7 +345,8 @@ pub fn prepare_viewshed_with_options(
             cell_x: gt.dx,
             cell_y: cell_y,
             values: elev.clone(),
-            nodata: .None,
+            nodata: phys_nd,
+            mask: warped.mask.clone(),
         }
         let vopts: landnav_viewshed.ViewshedOptions = landnav_viewshed.ViewshedOptions {
             observer_x: observer_e - gt.x0,
@@ -363,6 +366,7 @@ pub fn prepare_viewshed_with_options(
         out_rows = rows
         out_gt = gt
         raw = out.values.clone()
+        out_mask = out.mask.clone()
     } else {
         let px_f: f64 = (observer_e - gt.x0) / gt.dx
         let py_f: f64 = (observer_n - gt.y0) / gt.dy
@@ -377,6 +381,26 @@ pub fn prepare_viewshed_with_options(
         let nw: u64 = crop.x1 - crop.x0
         let nh: u64 = crop.y1 - crop.y0
         let cropped: Vec<f64> = Vec.with_capacity<f64>(nw * nh)
+        let cropped_mask: Option<Vec<bool>> = match warped.mask {
+            .Some(m) => {
+                if m.len() == cols * rows {
+                    let bits: Vec<bool> = Vec.with_capacity<bool>(nw * nh)
+                    let yy: u64 = crop.y0
+                    while yy < crop.y1 {
+                        let xx: u64 = crop.x0
+                        while xx < crop.x1 {
+                            bits.push(m[yy * cols + xx])
+                            xx += 1u64
+                        }
+                        yy += 1u64
+                    }
+                    .Some(bits)
+                } else {
+                    .None
+                }
+            },
+            .None => .None,
+        }
         let yy: u64 = crop.y0
         while yy < crop.y1 {
             let xx: u64 = crop.x0
@@ -406,7 +430,8 @@ pub fn prepare_viewshed_with_options(
             cell_x: gt.dx,
             cell_y: cell_y,
             values: cropped,
-            nodata: .None,
+            nodata: phys_nd,
+            mask: cropped_mask,
         }
         let vopts: landnav_viewshed.ViewshedOptions = landnav_viewshed.ViewshedOptions {
             observer_x: px_loc * gt.dx,
@@ -426,17 +451,26 @@ pub fn prepare_viewshed_with_options(
         out_rows = nh
         out_gt = new_gt
         raw = out.values.clone()
+        out_mask = out.mask.clone()
     }
 
     let out_cells: u64 = out_cols * out_rows
+    let out_valid_bits: Vec<bool> = match out_mask {
+        .Some(m) => if m.len() == out_cells { m.clone() } else { Vec.filled<bool>(out_cells, true) },
+        .None => Vec.filled<bool>(out_cells, true),
+    }
     // Raster output.
     let output_raster: landnav_raster.Raster = match opts.mode {
         .Normal | .Cumulative => {
             let bytes: Vec<u8> = Vec.with_capacity<u8>(out_cells)
             let i: u64 = 0u64
             while i < out_cells {
-                let clipped: f64 = std.f64.clamp(std.f64.floor(raw[i] + 0.5), 0.0, 255.0)
-                bytes.push(clipped.to_u8())
+                if out_valid_bits[i] {
+                    let clipped: f64 = std.f64.clamp(std.f64.floor(raw[i] + 0.5), 0.0, 255.0)
+                    bytes.push(clipped.to_u8())
+                } else {
+                    bytes.push(0u8)
+                }
                 i += 1u64
             }
             landnav_raster.Raster {
@@ -447,6 +481,7 @@ pub fn prepare_viewshed_with_options(
                 epsg: epsg_opt,
                 transform: out_gt,
                 pixel_is_point: false,
+                mask: out_mask.clone(),
             }
         },
         .Ground | .Dem => {
@@ -456,7 +491,11 @@ pub fn prepare_viewshed_with_options(
             let masked: Vec<f64> = Vec.with_capacity<f64>(out_cells)
             let i: u64 = 0u64
             while i < out_cells {
-                if mask[i] { masked.push(raw[i]) } else { masked.push(std.f64.NAN) }
+                if mask[i] && out_valid_bits[i] {
+                    masked.push(raw[i])
+                } else {
+                    masked.push(std.f64.NAN)
+                }
                 i += 1u64
             }
             landnav_raster.Raster {
@@ -467,6 +506,7 @@ pub fn prepare_viewshed_with_options(
                 epsg: epsg_opt,
                 transform: out_gt,
                 pixel_is_point: false,
+                mask: out_mask.clone(),
             }
         },
     }
@@ -484,25 +524,35 @@ pub fn prepare_viewshed_with_options(
         let c: u64 = 0u64
         while c < out_cols {
             let i: u64 = r * out_cols + c
-            let ok_range: bool = in_range[i]
-            let visible: bool = match opts.mode {
-                .Normal => raw[i] > 0.5,
-                .Cumulative => raw[i] > 0.5,
-                .Ground => ok_range && raw[i] <= 1e-9,
-                .Dem => {
-                    if !ok_range {
-                        false
-                    } else {
-                        let fr: i64 = y0 + r.to_i64()
-                        let fc: i64 = x0 + c.to_i64()
-                        if fr >= 0i64 && fc >= 0i64 && fr < rows.to_i64() && fc < cols.to_i64() {
-                            let orig: f64 = elev[fr.to_u64() * cols + fc.to_u64()]
-                            raw[i] <= orig + 1e-6
-                        } else {
+            let ok_range: bool = in_range[i] && out_valid_bits[i]
+            let visible: bool = if !out_valid_bits[i] {
+                false
+            } else {
+                match opts.mode {
+                    .Normal => raw[i] > 0.5,
+                    .Cumulative => raw[i] > 0.5,
+                    .Ground => ok_range && raw[i] <= 1e-9,
+                    .Dem => {
+                        if !ok_range {
                             false
+                        } else {
+                            let fr: i64 = y0 + r.to_i64()
+                            let fc: i64 = x0 + c.to_i64()
+                            if fr >= 0i64 && fc >= 0i64 && fr < rows.to_i64() && fc < cols.to_i64() {
+                                let fi = fr.to_u64() * cols + fc.to_u64()
+                                let orig_ok = fi < warped_valid.len() && warped_valid[fi]
+                                if orig_ok {
+                                    let orig: f64 = elev[fi]
+                                    raw[i] <= orig + 1e-6
+                                } else {
+                                    false
+                                }
+                            } else {
+                                false
+                            }
                         }
-                    }
-                },
+                    },
+                }
             }
             if visible {
                 labels.push(1i32)
@@ -522,6 +572,7 @@ pub fn prepare_viewshed_with_options(
         epsg: epsg_opt,
         transform: out_gt,
         pixel_is_point: false,
+        mask: out_mask.clone(),
     }
     let poly: landnav_vector.PolygonLayer = try {
         landnav_vector.polygonize_raster(label_raster, landnav_vector.PolygonizeOptions {

@@ -753,6 +753,160 @@ priv fn raw_to_typed(move raw: Vec<u8>, kind: u8) -> RasterData {
     RasterData.F64(out)
 }
 
+
+/// Find a literal byte needle within `bytes[start..end]` (empty needle matches start).
+priv fn find_bytes(bytes: [u8], start: u64, end: u64, needle: str) -> Option<u64> {
+    let nl = needle.len()
+    if nl == 0u64 { return .Some(start) }
+    if nl > end || start > end - nl { return .None }
+    let last = end - nl
+    let i = start
+    while i <= last {
+        let ok = true
+        let j: u64 = 0u64
+        while j < nl {
+            if bytes[i + j] != needle.byte(j) { ok = false; break }
+            j += 1u64
+        }
+        if ok { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+/// Parse GDAL style band SCALE/OFFSET items from a GDAL_METADATA XML tag
+/// (`<Item name="SCALE" ...>...</Item>`). Missing items leave defaults 1/0.
+priv fn parse_gdal_metadata_scale_offset(
+    bytes: [u8], little: bool, entries_start: u64, entry_count: u64,
+) -> (f64, f64) fails { RasterError } {
+    let tr = match find_tag(bytes, little, entries_start, entry_count, 42112u16)? {
+        .Some(t) => t,
+        .None => return (1.0, 0.0),
+    }
+    if tr.typ != 2u16 { fail RasterError.BadTag }
+    let start = tr.data_off
+    let end = tr.data_off + tr.byte_len
+    let scale: f64 = 1.0
+    let offset: f64 = 0.0
+    let parsed_scale = false
+    let parsed_offset = false
+    match find_bytes(bytes, start, end, "name=\"SCALE\"") {
+        .Some(at) => {
+            let gt = match find_bytes(bytes, at, end, ">") { .Some(v) => v + 1u64, .None => fail RasterError.BadTag }
+            let close = match find_bytes(bytes, gt, end, "</Item>") { .Some(v) => v, .None => fail RasterError.BadTag }
+            let a = gt
+            let b = close
+            while a < b && ascii_ws(bytes[a]) { a += 1u64 }
+            while b > a && ascii_ws(bytes[b - 1u64]) { b -= 1u64 }
+            if a >= b { fail RasterError.BadData }
+            scale = try { std.num.parse_f64_bytes(bytes[a..b])? } catch {
+                std.Malformed { .. } => fail RasterError.BadData,
+            }
+            if !std.f64.is_finite(scale) { fail RasterError.BadData }
+            parsed_scale = true
+        },
+        .None => {},
+    }
+    match find_bytes(bytes, start, end, "name=\"OFFSET\"") {
+        .Some(at) => {
+            let gt = match find_bytes(bytes, at, end, ">") { .Some(v) => v + 1u64, .None => fail RasterError.BadTag }
+            let close = match find_bytes(bytes, gt, end, "</Item>") { .Some(v) => v, .None => fail RasterError.BadTag }
+            let a = gt
+            let b = close
+            while a < b && ascii_ws(bytes[a]) { a += 1u64 }
+            while b > a && ascii_ws(bytes[b - 1u64]) { b -= 1u64 }
+            if a >= b { fail RasterError.BadData }
+            offset = try { std.num.parse_f64_bytes(bytes[a..b])? } catch {
+                std.Malformed { .. } => fail RasterError.BadData,
+            }
+            if !std.f64.is_finite(offset) { fail RasterError.BadData }
+            parsed_offset = true
+        },
+        .None => {},
+    }
+    if !parsed_scale && !parsed_offset { (1.0, 0.0) } else { (scale, offset) }
+}
+
+/// Decode a classic TIFF mask IFD (NewSubfileType bit 4) into a row-major valid mask.
+/// Returns `.None` when `ifd_off` is not a mask; fails on malformed mask data.
+priv fn parse_mask_ifd(
+    bytes: [u8], little: bool, ifd_off: u64, main_cols: u64, main_rows: u64,
+) -> Option<Vec<bool>> fails { RasterError } {
+    if ifd_off == 0u64 { return .None }
+    if ifd_off < 8u64 { fail RasterError.BadTag }
+    if ifd_off > bytes.len() || bytes.len() - ifd_off < 2u64 { fail RasterError.Truncated }
+    let entry_count = read_u16_at(bytes, ifd_off, little)?.to_u64()
+    let entries_start = ifd_off + 2u64
+    let tail_len = entry_count * 12u64 + 4u64
+    if entries_start > bytes.len() || bytes.len() - entries_start < tail_len { fail RasterError.Truncated }
+    let sub = optional_uint(bytes, little, entries_start, entry_count, 254u16)? ?? 0u64
+    if (sub & 4u64) == 0u64 { return .None }
+    let cols = required_uint(bytes, little, entries_start, entry_count, 256u16)?
+    let rows = required_uint(bytes, little, entries_start, entry_count, 257u16)?
+    if cols != main_cols || rows != main_rows { fail RasterError.BadData }
+    let samples = optional_uint(bytes, little, entries_start, entry_count, 277u16)? ?? 1u64
+    if samples != 1u64 { fail RasterError.BadData }
+    let planar = optional_uint(bytes, little, entries_start, entry_count, 284u16)? ?? 1u64
+    if planar != 1u64 { fail RasterError.BadData }
+    let compression = optional_uint(bytes, little, entries_start, entry_count, 259u16)? ?? 1u64
+    if compression != 1u64 && compression != 5u64 && compression != 8u64 {
+        fail RasterError.BadData
+    }
+    let bits = optional_uint(bytes, little, entries_start, entry_count, 258u16)? ?? 8u64
+    if bits != 8u64 { fail RasterError.BadData }
+    let format = optional_uint(bytes, little, entries_start, entry_count, 339u16)? ?? 1u64
+    if format != 1u64 { fail RasterError.BadData }
+    let predictor = optional_uint(bytes, little, entries_start, entry_count, 317u16)? ?? 1u64
+    if predictor != 1u64 && predictor != 2u64 { fail RasterError.BadData }
+    let spec = SampleSpec {
+        kind: 0u8, bits: 8u16, format: 1u16, predictor: predictor.to_u16(), little, bps: 1u64,
+    }
+    let n = cols * rows
+    let raw = Vec.zeroed_u8(n)
+    let tr_tw = find_tag(bytes, little, entries_start, entry_count, 322u16)?
+    let tr_tl = find_tag(bytes, little, entries_start, entry_count, 323u16)?
+    let tr_to = find_tag(bytes, little, entries_start, entry_count, 324u16)?
+    let tr_tc = find_tag(bytes, little, entries_start, entry_count, 325u16)?
+    let use_tiles = tr_tw is .Some(_) || tr_tl is .Some(_) || tr_to is .Some(_) || tr_tc is .Some(_)
+    if use_tiles {
+        if tr_tw is .None || tr_tl is .None || tr_to is .None || tr_tc is .None { fail RasterError.BadGeometry }
+        decode_tiles(bytes, little, entries_start, entry_count, cols, rows, spec, compression.to_u16(), mut raw)?
+    } else {
+        decode_strips(bytes, little, entries_start, entry_count, cols, rows, spec, compression.to_u16(), mut raw)?
+    }
+    let out: Vec<bool> = Vec.with_capacity<bool>(n)
+    let i: u64 = 0u64
+    while i < n {
+        out.push(raw[i] != 0u8)
+        i += 1u64
+    }
+    .Some(out)
+}
+
+/// Scan the IFD chain after the main image for a GDAL internal mask IFD.
+priv fn parse_internal_mask(
+    bytes: [u8], little: bool, first_next: u64, main_cols: u64, main_rows: u64,
+) -> Option<Vec<bool>> fails { RasterError } {
+    let next = first_next
+    let hops: u64 = 0u64
+    while next != 0u64 && hops < 8u64 {
+        if next > bytes.len() || bytes.len() - next < 2u64 { fail RasterError.Truncated }
+        let cnt = read_u16_at(bytes, next, little)?.to_u64()
+        let start = next + 2u64
+        let tail = cnt * 12u64 + 4u64
+        if start > bytes.len() || bytes.len() - start < tail { fail RasterError.Truncated }
+        let after = start + cnt * 12u64
+        let following = read_u32_at(bytes, after, little)?.to_u64()
+        match parse_mask_ifd(bytes, little, next, main_cols, main_rows)? {
+            .Some(m) => return .Some(m),
+            .None => {},
+        }
+        next = following
+        hops += 1u64
+    }
+    .None
+}
+
 /// Parse a classic single-band TIFF/GeoTIFF byte buffer into a [[Raster]].
 pub fn parse_geotiff(bytes: [u8]) -> Raster fails { RasterError } {
     if bytes.len() < 2u64 { fail RasterError.NotTiff }
@@ -855,9 +1009,15 @@ pub fn parse_geotiff(bytes: [u8]) -> Raster fails { RasterError } {
         .Some(tr) => .Some(parse_nodata(bytes, tr)?),
         .None => .None,
     }
+    let (scale, offset) = parse_gdal_metadata_scale_offset(bytes, little, entries_start, entry_count)?
     let epsg = parse_epsg(bytes, little, entries_start, entry_count)?
     let point = parse_pixel_is_point(bytes, little, entries_start, entry_count)?
     let transform = parse_transform(bytes, little, entries_start, entry_count, point)?
+    let next_ifd = read_u32_at(bytes, entries_start + entry_count * 12u64, little)?.to_u64()
+    let mask = parse_internal_mask(bytes, little, next_ifd, cols, rows)?
     let data = raw_to_typed(move raw, kind)
-    Raster { cols, rows, data, nodata, epsg, transform, pixel_is_point: point }
+    Raster {
+        cols, rows, data, nodata, epsg, transform, pixel_is_point: point,
+        mask, scale, offset,
+    }
 }

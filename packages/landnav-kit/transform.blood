@@ -86,8 +86,14 @@ pub fn raster_to_terrain_grid(
     let cell_x = t.dx * scales.x
     let cell_y = (0.0 - t.dy) * scales.y
     let values = landnav_raster.Raster.values_f64(r)
+    let phys_nd: Option<f64> = match landnav_raster.Raster.physical_nodata(r) {
+        Option.Some(x) => Option.Some(x),
+        Option.None => r.nodata,
+    }
     try {
-        landnav_terrain.grid(r.cols, r.rows, cell_x, cell_y, values, r.nodata)?
+        let g0 = landnav_terrain.grid(r.cols, r.rows, cell_x, cell_y, values, phys_nd)?
+        g0.mask = r.mask.clone()
+        g0
     } catch {
         e => fail terrain_error(e),
     }
@@ -110,15 +116,37 @@ pub fn terrain_output_raster(
     epsg: Option<u32>,
     transform: landnav_raster.GeoTransform,
 ) -> landnav_raster.Raster {
+    let n: u64 = out.cols * out.rows
+    let valid_bits: Vec<bool> = Vec.with_capacity<bool>(n)
+    let any_invalid = false
+    let i: u64 = 0u64
+    while i < n {
+        let ok = landnav_terrain.cell_valid(out, i);
+        valid_bits.push(ok);
+        if !ok { any_invalid = true }
+        i += 1u64
+    }
+    let out_mask: Option<Vec<bool>> = if any_invalid || out.mask is .Some(_) {
+        .Some(valid_bits.clone())
+    } else {
+        .None
+    }
     if mode is .Hillshade {
-        let bytes: Vec<u8> = Vec.with_capacity<u8>(out.cols * out.rows)
-        for v in out.values {
-            if terrain_cell_invalid(v, out.nodata) {
+        let bytes: Vec<u8> = Vec.with_capacity<u8>(n)
+        let i: u64 = 0u64
+        while i < n {
+            if !valid_bits[i] {
                 bytes.push(0u8)
             } else {
-                let clamped = std.f64.clamp(std.f64.floor(v + 0.5), 0.0, 255.0)
-                bytes.push(clamped.to_u8())
+                let v = out.values[i]
+                if terrain_cell_invalid(v, out.nodata) {
+                    bytes.push(0u8)
+                } else {
+                    let clamped = std.f64.clamp(std.f64.floor(v + 0.5), 0.0, 255.0)
+                    bytes.push(clamped.to_u8())
+                }
             }
+            i += 1u64
         }
         return landnav_raster.Raster {
             cols: out.cols,
@@ -128,19 +156,22 @@ pub fn terrain_output_raster(
             epsg,
             transform,
             pixel_is_point: false,
+            mask: out_mask,
         }
     }
-    let floats: Vec<f32> = Vec.with_capacity<f32>(out.cols * out.rows)
+    let floats: Vec<f32> = Vec.with_capacity<f32>(n)
     let zero_flat = mode is .Aspect && zero_for_flat
-    for v in out.values {
-        let mapped: f64 = if zero_flat {
-            if terrain_cell_invalid(v, out.nodata) { 0.0 } else { v }
-        } else if terrain_cell_invalid(v, out.nodata) {
-            -9999.0
+    let i: u64 = 0u64
+    while i < n {
+        let mapped: f64 = if !valid_bits[i] {
+            if zero_flat { 0.0 } else { -9999.0 }
+        } else if terrain_cell_invalid(out.values[i], out.nodata) {
+            if zero_flat { 0.0 } else { -9999.0 }
         } else {
-            v
+            out.values[i]
         }
         floats.push(mapped.to_f32())
+        i += 1u64
     }
     landnav_raster.Raster {
         cols: out.cols,
@@ -150,6 +181,7 @@ pub fn terrain_output_raster(
         epsg,
         transform,
         pixel_is_point: false,
+        mask: out_mask,
     }
 }
 
@@ -306,10 +338,18 @@ priv fn viewshed_om(om: OmOption) -> landnav_viewshed.ViewshedMode {
 }
 
 priv fn raster_from_normal(out: landnav_viewshed.DemGrid, epsg: Option<u32>, transform: landnav_raster.GeoTransform) -> landnav_raster.Raster {
-    let bytes: Vec<u8> = Vec.with_capacity<u8>(out.cols * out.rows)
-    for v in out.values {
-        let clamped = std.f64.clamp(std.f64.floor(v + 0.5), 0.0, 255.0)
-        bytes.push(clamped.to_u8())
+    let n: u64 = out.cols * out.rows
+    let bytes: Vec<u8> = Vec.with_capacity<u8>(n)
+    let i: u64 = 0u64
+    while i < n {
+        let ok = landnav_viewshed.cell_valid(out, i)
+        if ok {
+            let clamped = std.f64.clamp(std.f64.floor(out.values[i] + 0.5), 0.0, 255.0)
+            bytes.push(clamped.to_u8())
+        } else {
+            bytes.push(0u8)
+        }
+        i += 1u64
     }
     landnav_raster.Raster {
         cols: out.cols,
@@ -319,12 +359,18 @@ priv fn raster_from_normal(out: landnav_viewshed.DemGrid, epsg: Option<u32>, tra
         epsg,
         transform,
         pixel_is_point: false,
+        mask: out.mask.clone(),
     }
 }
 
 priv fn raster_from_f64(out: landnav_viewshed.DemGrid, epsg: Option<u32>, transform: landnav_raster.GeoTransform) -> landnav_raster.Raster {
-    let values: Vec<f64> = Vec.with_capacity<f64>(out.cols * out.rows)
-    for v in out.values { values.push(v) }
+    let n: u64 = out.cols * out.rows
+    let values: Vec<f64> = Vec.with_capacity<f64>(n)
+    let i: u64 = 0u64
+    while i < n {
+        if landnav_viewshed.cell_valid(out, i) { values.push(out.values[i]) } else { values.push(std.f64.NAN) }
+        i += 1u64
+    }
     landnav_raster.Raster {
         cols: out.cols,
         rows: out.rows,
@@ -333,6 +379,7 @@ priv fn raster_from_f64(out: landnav_viewshed.DemGrid, epsg: Option<u32>, transf
         epsg,
         transform,
         pixel_is_point: false,
+        mask: out.mask.clone(),
     }
 }
 
@@ -359,6 +406,10 @@ pub fn run_viewshed(spec: ViewshedSpec, r: landnav_raster.Raster) -> landnav_ras
         fail KitError { message: "viewshed requires a finite north-up geotransform" }
     }
     let source_values = landnav_raster.Raster.values_f64(r)
+    let phys_nd: Option<f64> = match landnav_raster.Raster.physical_nodata(r) {
+        Option.Some(x) => Option.Some(x),
+        Option.None => r.nodata,
+    }
     if spec.om is .Accum {
         let g = landnav_viewshed.DemGrid {
             cols: r.cols,
@@ -366,7 +417,8 @@ pub fn run_viewshed(spec: ViewshedSpec, r: landnav_raster.Raster) -> landnav_ras
             cell_x: t.dx,
             cell_y: 0.0 - t.dy,
             values: source_values,
-            nodata: r.nodata,
+            nodata: phys_nd,
+            mask: r.mask.clone(),
         }
         let o = landnav_viewshed.ViewshedOptions {
             observer_x: spec.ox - t.x0,
@@ -389,6 +441,22 @@ pub fn run_viewshed(spec: ViewshedSpec, r: landnav_raster.Raster) -> landnav_ras
     let nw = crop.x1 - crop.x0
     let nh = crop.y1 - crop.y0
     let cropped: Vec<f64> = Vec.with_capacity<f64>(nw * nh)
+    let cropped_mask: Option<Vec<bool>> = match r.mask {
+        .Some(m) => if m.len() == r.cols * r.rows {
+            let bits: Vec<bool> = Vec.with_capacity<bool>(nw * nh)
+            let yy = crop.y0
+            while yy < crop.y1 {
+                let xx = crop.x0
+                while xx < crop.x1 {
+                    bits.push(m[yy * r.cols + xx])
+                    xx += 1u64
+                }
+                yy += 1u64
+            }
+            .Some(bits)
+        } else { .None },
+        .None => .None,
+    }
     let yy = crop.y0
     while yy < crop.y1 {
         let xx = crop.x0
@@ -422,7 +490,8 @@ pub fn run_viewshed(spec: ViewshedSpec, r: landnav_raster.Raster) -> landnav_ras
         cell_x: t.dx,
         cell_y,
         values: cropped,
-        nodata: r.nodata,
+        nodata: phys_nd,
+        mask: cropped_mask,
     }
     let o = landnav_viewshed.ViewshedOptions {
         observer_x: px * t.dx,

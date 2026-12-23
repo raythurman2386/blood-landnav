@@ -187,6 +187,16 @@ pub fn mosaic_rasters(tiles: Vec<Raster>, template: Raster, fill_nodata: Option<
     let fill = match fill_nodata { .Some(nd) => nd, .None => match first.nodata { .Some(nd) => nd, .None => 0.0 } }
     let out_vals: Vec<f64> = Vec.with_capacity<f64>(n)
     let filled: Vec<u8> = Vec.zeroed_u8(n)
+    let explicit_mask = false
+    let ti_e: u64 = 0u64
+    while ti_e < tiles.len() {
+        let tr = tiles[ti_e]
+        match tr.mask {
+            .Some(m) => if m.len() == cell_count(tr) { explicit_mask = true },
+            .None => {},
+        }
+        ti_e += 1u64
+    }
     let k = 0u64
     while k < n {
         out_vals.push(fill)
@@ -197,7 +207,7 @@ pub fn mosaic_rasters(tiles: Vec<Raster>, template: Raster, fill_nodata: Option<
     while ti < tiles.len() {
         let r = tiles[ti]
         let gt = r.transform
-        let vals = Raster.values_f64(r)
+        let vals = Raster.sampling_values_f64(r)
         let col_off = std.f64.round((gt.x0 - x_min) / res_x).to_i64()
         let row_off = std.f64.round((y_max - gt.y0) / res_y).to_i64()
         let j = 0u64
@@ -211,7 +221,7 @@ pub fn mosaic_rasters(tiles: Vec<Raster>, template: Raster, fill_nodata: Option<
                         let src_idx = j * r.cols + i2
                         let dst_idx = oy.to_u64() * cols + ox.to_u64()
                         let v = vals[src_idx]
-                        let is_nd = match r.nodata { .Some(nd) => v == nd, .None => false }
+                        let is_nd = !std.f64.is_finite(v) || nodata_matches(v, r.nodata)
                         if filled[dst_idx] == 0u8 && !is_nd {
                             out_vals[dst_idx] = v
                             filled[dst_idx] = 1u8
@@ -224,7 +234,17 @@ pub fn mosaic_rasters(tiles: Vec<Raster>, template: Raster, fill_nodata: Option<
         }
         ti += 1u64
     }
-    raster_from_values(template, cols, rows, move out_vals, out_gt, template.nodata, template.epsg, false)
+    let out = raster_from_values(template, cols, rows, move out_vals, out_gt, template.nodata, template.epsg, false)
+    if explicit_mask {
+        let out_mask: Vec<bool> = Vec.with_capacity<bool>(n)
+        let mi: u64 = 0u64
+        while mi < n {
+            out_mask.push(filled[mi] == 1u8)
+            mi += 1u64
+        }
+        out.mask = .Some(out_mask)
+    }
+    out
 }
 
 /// Snap a bbox outward to whole source pixels (pixel-is-point grid), as `dem.rs::snap`.
@@ -262,9 +282,11 @@ pub fn crop_snap_nearest(r: Raster, bbox: [f64; 4], thresh: bool) -> Raster fail
     let height = std.f64.round((sw[3] - sw[1]) / ry).max(1.0).to_u64()
     if width > 100_000_000u64 || height > 100_000_000u64 || width > 100_000_000u64 / height { fail OpError.TooManyCells }
     let out_gt = GeoTransform { x0: sw[0], dx: rx, rx: 0.0, y0: sw[3], ry: 0.0, dy: 0.0 - ry }
-    let vals = Raster.values_f64(r)
+    let vals = Raster.sampling_values_f64(r)
     let fill = match r.nodata { .Some(nd) => nd, .None => 0.0 }
     let out_vals: Vec<f64> = Vec.with_capacity<f64>(width * height)
+    let out_valid: Vec<bool> = Vec.with_capacity<bool>(width * height)
+    let explicit: bool = match r.mask { .Some(m) => m.len() == cell_count(r), .None => false }
     let j = 0u64
     while j < height {
         let i = 0u64
@@ -275,15 +297,24 @@ pub fn crop_snap_nearest(r: Raster, bbox: [f64; 4], thresh: bool) -> Raster fail
             let sy = (wy - t.y0) / t.dy
             let cx = std.f64.floor(sx)
             let cy = std.f64.floor(sy)
+            let ok = false
             if cx >= 0.0 && cy >= 0.0 && cx < r.cols.to_f64() && cy < r.rows.to_f64() {
                 let idx = cy.to_u64() * r.cols + cx.to_u64()
-                if idx < vals.len() { out_vals.push(vals[idx]) } else { out_vals.push(fill) }
+                if idx < vals.len() && std.f64.is_finite(vals[idx]) && !nodata_matches(vals[idx], r.nodata) {
+                    out_vals.push(vals[idx])
+                    ok = true
+                } else {
+                    out_vals.push(fill)
+                }
             } else {
                 out_vals.push(fill)
             }
+            out_valid.push(ok)
             i += 1u64
         }
         j += 1u64
     }
-    raster_from_values(r, width, height, move out_vals, out_gt, r.nodata, r.epsg, false)
+    let out = raster_from_values(r, width, height, move out_vals, out_gt, r.nodata, r.epsg, false)
+    if explicit { out.mask = .Some(out_valid) }
+    out
 }

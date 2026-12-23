@@ -562,23 +562,14 @@ pub fn warp_dem_for_analysis_buffered(
     WarpedDem { raster: warped, resolution: resolution, buffer_px: buffer_px }
 }
 
-/// Count nodata/non-finite samples in a raster (returns 0 for a fully valid raster).
+/// Count invalid/unusable samples in a raster (numeric nodata, NaN/non-finite, explicit
+/// mask holes and ragged missing cells all count; returns 0 for a fully valid raster).
 pub fn count_nodata(r: landnav_raster.Raster) -> u64 {
-    let vals: Vec<f64> = landnav_raster.Raster.values_f64(r)
-    let nd: Option<f64> = r.nodata
+    let valid: Vec<bool> = landnav_raster.Raster.valid_mask(r)
     let count: u64 = 0u64
     let i: u64 = 0u64
-    while i < vals.len() {
-        let v: f64 = vals[i]
-        let bad: bool = if !std.f64.is_finite(v) {
-            true
-        } else {
-            match nd {
-                Option.Some(n) => if std.f64.is_nan(n) { std.f64.is_nan(v) } else { v == n },
-                Option.None => false,
-            }
-        }
-        if bad { count += 1u64 }
+    while i < valid.len() {
+        if !valid[i] { count += 1u64 }
         i += 1u64
     }
     count

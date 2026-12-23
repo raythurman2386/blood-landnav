@@ -1,0 +1,167 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Mask and band scale/offset propagation through analysis prep (warp, count_nodata,
+/// terrain, viewshed, science).
+namespace landnav_analysis
+
+priv fn am_cfg(extra: str) -> landnav_build.JValue {
+    let text = "{\"crs\":\"EPSG:32631\",\"center\":{\"e\":500000,\"n\":0,\"lon\":3,\"lat\":0},\"scale\":500,\"layers\":[[\"Cliffs\",\"terrain_cliffs.geojson\"],[\"Viewshed\",\"viewshed_visible.geojson\"]],\"prep\":{}${extra}}"
+    landnav_build.jparse_trusted(text)
+}
+
+priv fn am_raster(raw: f64, scale: f64, offset: f64, with_hole: bool) -> landnav_raster.Raster {
+    let cols = 41u64
+    let rows = 41u64
+    let n = cols * rows
+    let vals: Vec<f32> = Vec.with_capacity<f32>(n)
+    let bits: Vec<bool> = Vec.with_capacity<bool>(n)
+    let i: u64 = 0u64
+    while i < n {
+        vals.push(raw.to_f32())
+        let rr = i / cols
+        let cc = i % cols
+        let in_hole = rr >= 17u64 && rr <= 21u64 && cc >= 23u64 && cc <= 27u64
+        bits.push(if with_hole { !in_hole } else { true })
+        i += 1u64
+    }
+    landnav_raster.Raster {
+        cols: cols, rows: rows,
+        data: landnav_raster.RasterData.F32(vals),
+        nodata: .Some(-9999.0),
+        epsg: .Some(4326u32),
+        transform: landnav_raster.GeoTransform {
+            x0: 2.998, dx: 0.0001, rx: 0.0,
+            y0: 0.002, ry: 0.0, dy: -0.0001,
+        },
+        pixel_is_point: false,
+        mask: if with_hole { Option.Some(bits) } else { Option.None },
+        scale: scale, offset: offset,
+    }
+}
+
+priv fn am_count_false(mask: Option<Vec<bool>>) -> (u64, u64) {
+    match mask {
+        Option.Some(m) => {
+            let f = 0u64
+            let t = 0u64
+            let i: u64 = 0u64
+            while i < m.len() {
+                if m[i] { t += 1u64 } else { f += 1u64 }
+                i += 1u64
+            }
+            (f, t)
+        },
+        Option.None => (0u64, 0u64),
+    }
+}
+
+test "count_nodata counts mask holes numeric nodata and NaN uniformly" {
+    let t = landnav_raster.GeoTransform { x0: 0.0, dx: 1.0, rx: 0.0, y0: 3.0, ry: 0.0, dy: -1.0 }
+    let r = landnav_raster.Raster {
+        cols: 3u64, rows: 2u64,
+        data: landnav_raster.RasterData.F32([1.0f32, -9999.0, std.f64.NAN.to_f32(), 2.0, 3.0, 4.0]),
+        nodata: .Some(-9999.0), epsg: .None, transform: t, pixel_is_point: false,
+        mask: Option.Some([true, true, true, true, false, true]),
+    }
+    assert count_nodata(r) == 3u64
+    let ok = landnav_raster.Raster {
+        cols: 2u64, rows: 1u64,
+        data: landnav_raster.RasterData.F32([1.0f32, 2.0]),
+        nodata: .Some(-9999.0), epsg: .None,
+        transform: landnav_raster.GeoTransform { x0: 0.0, dx: 1.0, rx: 0.0, y0: 1.0, ry: 0.0, dy: -1.0 },
+        pixel_is_point: false,
+    }
+    assert count_nodata(ok) == 0u64
+}
+
+test "warp and terrain viewshed science honor masks and band scale offset" {
+    // Projected conversion test using flat physical elevation 205 = raw 100 * 2 + 5.
+    let src = am_raster(100.0, 2.0, 5.0, true)
+    let cfg = am_cfg("")
+    let wd: WarpedDem = warp_dem_for_analysis_buffered(cfg, src, Option.None, 100.0)?
+    assert wd.buffer_px > 0u64
+    assert wd.raster.mask is Option.Some(_)
+    let (wf, wt) = am_count_false(wd.raster.mask)
+    assert wf > 0u64 && wt > 0u64
+    assert count_nodata(wd.raster) == wf
+    // Scale/offset metadata is preserved through warp; physical values are 205.
+    assert wd.raster.scale == 2.0 && wd.raster.offset == 5.0
+    let phys = landnav_raster.Raster.values_f64(wd.raster)
+    let vm = landnav_raster.Raster.valid_mask(wd.raster)
+    let seen = false
+    let pi: u64 = 0u64
+    while pi < phys.len() {
+        if vm[pi] {
+            assert std.f64.abs(phys[pi] - 205.0) < 1e-9
+            seen = true
+        } else {
+            assert std.f64.abs(phys[pi] - (-19993.0)) < 1e-9
+        }
+        pi += 1u64
+    }
+    assert seen
+
+    // Terrain prep accepts the warped mask hole and propagates invalid cells.
+    let res_t: TerrainPrepResult = prepare_terrain_force(cfg, src)?
+    assert res_t.slope.mask is Option.Some(_)
+    let (tf, tt) = am_count_false(res_t.slope.mask)
+    assert tf > 0u64 && tt > 0u64
+    assert res_t.aspect.mask is Option.Some(_)
+    assert res_t.tri.mask is Option.Some(_)
+    assert res_t.stats_json.contains("\"resolution_m\": 10.0")
+
+    // Viewshed Normal accepts holes, marks them invalid and never counts them visible.
+    let res_v: ViewshedPrepResult = prepare_viewshed_with_options(
+        cfg, src, Option.None,
+        ViewshedPrepOptions {
+            observer_e: Option.Some(500000.0),
+            observer_n: Option.Some(0.0),
+            observer_height: 2.0,
+            max_distance_m: 0.0,
+            resolution_m: Option.None,
+            mode: .Normal,
+            observer_spacing: 10u64,
+            curvature_coefficient: Option.Some(0.0),
+        },
+    )?
+    assert res_v.viewshed.mask is Option.Some(_)
+    let (vf, vt) = am_count_false(res_v.viewshed.mask)
+    assert vf > 0u64 && vt > 0u64
+    assert count_nodata(res_v.viewshed) == vf
+    assert res_v.stats_json.contains("\"visible_cells\": ")
+
+    // Dem viewshed uses physical elevation 205, not raw 100.
+    let res_dem: ViewshedPrepResult = prepare_viewshed_with_options(
+        cfg, src, Option.None,
+        ViewshedPrepOptions {
+            observer_e: Option.Some(500000.0),
+            observer_n: Option.Some(0.0),
+            observer_height: 2.0,
+            max_distance_m: 0.0,
+            resolution_m: Option.None,
+            mode: .Dem,
+            observer_spacing: 10u64,
+            curvature_coefficient: Option.Some(0.0),
+        },
+    )?
+    let dv = landnav_raster.Raster.values_f64(res_dem.viewshed)
+    let saw_phys = false
+    let saw_nan = false
+    for v in dv {
+        if std.f64.is_nan(v) { saw_nan = true }
+        else if std.f64.abs(v - 205.0) < 1e-6 { saw_phys = true }
+    }
+    assert saw_phys && saw_nan
+
+    // Science pack accepts holes, marks invalid cells and keeps summaries finite.
+    let res_s: SciencePrepResult = prepare_science(cfg, src)?
+    assert res_s.hillshade.mask is Option.Some(_)
+    let (sf, st) = am_count_false(res_s.hillshade.mask)
+    assert sf > 0u64 && st > 0u64
+    assert res_s.curvature.mask is Option.Some(_)
+    assert res_s.tpi.mask is Option.Some(_)
+    assert res_s.spi.mask is Option.Some(_)
+    assert res_s.cti.mask is Option.Some(_)
+    assert res_s.fill_depth.mask is Option.Some(_)
+    assert res_s.stats_json.contains("\"p50\":")
+}

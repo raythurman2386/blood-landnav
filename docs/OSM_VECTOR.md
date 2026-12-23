@@ -124,7 +124,7 @@ GeoJSON/OSM reader exists. `parity/prep.py` additionally checks XML-only cache r
 four areas and cache/vector behavior in `tools/verify_all.sh`.
 
 ```sh
-blood test .         # workspace: 269 tests (vector 24, osm 12)
+blood test .         # workspace: 286 tests (vector 24, osm 12)
 blood lint landnav-vector
 blood lint landnav-osm
 ```

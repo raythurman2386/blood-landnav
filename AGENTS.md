@@ -1,7 +1,7 @@
 # AGENTS.md — Blood LandNav Field Kit
 
 Workspace project (`workspace.blood`) with a pure-Blood geospatial kernel, native CLI host,
-C-ABI WASM adapters, parity fixtures, and an offline browser demo. Current tree: **269
+C-ABI WASM adapters, parity fixtures, and an offline browser demo. Current tree: **286
 workspace tests**, all lints clean, `tools/verify_all.sh` passing.
 
 ## First rules
@@ -48,7 +48,7 @@ Blood 0.0.19 source/docs: `/tmp/opencode/blood-src` (`docs/guide/`, `blood guide
 ```sh
 blood pkg fetch
 blood check
-blood test .          # 269 tests across all members (some cached)
+blood test .          # 286 tests across all members (some cached)
 blood lint landnav-geo
 blood lint landnav-geo.wasm
 blood lint landnav-raster
@@ -113,7 +113,9 @@ smoke; it has no `landnav-maps` checkout.
   `tiff_write.blood`, `ops.blood` (clamp-sea/feet/translate/scale), `hgt.blood`,
   `dem_plan.blood` (offline plan + `dem_source.json`), `mosaic.blood` (VRT/in-memory, cap
   500M cells), `warp.blood` (GDAL 3.12 kernels, NAD83/WGS84 Hawaii Helmert, geographic→UTM,
-  suggested grid); tests 30 (`landnav_raster_tests`, `prep_tests`, `property_tests`).
+  suggested grid); explicit `mask` + band `scale`/`offset` (GeoTIFF internal mask IFD and
+  `GDAL_METADATA` SCALE/OFFSET read/write, propagated through raster ops); tests 35
+  (`landnav_raster_tests`, `prep_tests`, `property_tests`, `mask_tests`).
   Classic single-band TIFF only (Deflate/LZW, predictor 1/2/3, tiled/striped, rotated
   PixelIsPoint round-trip); `Raster.pixel_is_point` tracks GTRasterType point grids;
   writer emits uncompressed single-strip or multi-strip DEFLATE with official `dem.rs`
@@ -124,12 +126,15 @@ smoke; it has no `landnav-maps` checkout.
   `dem_nad83`/`dem_wgs84`/`dem_ft` legacy + `usgs_auto`; `dem_source.json` byte-exact).
 - **`packages/landnav-terrain`**: `types.blood` shared `DemGrid`/`TerrainError`;
   `dem.blood` ops incl. `aspect_f32`/`slope_f32`/`tri_f32`; `science.blood` official science
-  pack; `warp.blood` DemGrid UTM warp/resample; tests 25. Do not break option/API names.
+  pack; `warp.blood` DemGrid UTM warp/resample; `DemGrid.mask` + hole-aware gradients/science
+  (holes excluded from windows, Priority-Flood drains, D8/accumulation/summaries); tests 27. Do not break option/API names.
   GDAL 3.12 arithmetic only (`--kernel-version 3.13` accepted but 3.12 used).
 - **`packages/landnav-viewshed`**: own `DemGrid` contract (independent of terrain);
-  `viewshed.blood` NORMAL/DEM/GROUND + `viewshed_cumulative`; tests 12 incl. embedded terrio
-  CLI parity. Observer coords top-left-relative projected metres (north-positive y);
-  numeric nodata treated as elevation; pure output never cropped.
+  `viewshed.blood` NORMAL/DEM/GROUND + `viewshed_cumulative`; tests 16 incl. embedded terrio
+  CLI parity and hole/legacy tests. Observer coords top-left-relative projected metres
+  (north-positive y); scientific default respects nodata/mask/NaN holes (transparent, not
+  visible, outputs masked/invalid); legacy numeric-nodata-as-elevation only via explicit
+  `ViewshedOptions.nodata_as_elevation`; pure output never cropped.
 - **`packages/landnav-build`**: pure build command-stream port (`json.blood`,
   `config.blood`, `defaults.blood`, `dem.blood`, `cartography.blood`, `stream.blood`,
   `build.blood`, tests 11). Adds the Blood-only `county` sheet profile (`frame_size_km`, `scale`-derived page/frame/collar/page-orientation geometry). `python3 parity/build_commands.py --all-configs` pins 29/29
@@ -156,7 +161,7 @@ smoke; it has no `landnav-maps` checkout.
   max 1.42e-14°; remaining 6 differ only ≤2 ULP in Python-compensated averaged `sites`
   points).
 - **`packages/landnav-hydro`**: official hydrology prototype on projected DEMs
-  (`options.blood`, `core.blood`, `output.blood`; tests 8). Priority-Flood/D8/accumulation,
+  (`options.blood`, `core.blood`, `output.blood`; tests 11 incl. mask/hole tests). Priority-Flood/D8/accumulation,
   Strahler/reach tracing, sliver BFS watershed merge, TWI/HAND, GeoJSON/stats; optional
   intermediate rasters (`prep.hydro.intermediates` / `hydro --intermediates`:
   `hydro_filled.tif`, `hydro_fdir.tif` ESRI D8 codes, `hydro_stream_order.tif`,
@@ -164,16 +169,17 @@ smoke; it has no `landnav-maps` checkout.
   by committed `parity/analyses.py` against fresh official Rust `stone_mountain`: flow_accum
   bit-exact, TWI 8 cells (max 1.14e-5), HAND 2 cells (max 3.05e-5), stats JSON exact/≤1e-12,
   streams/basins properties/counts exact (coords ≤2.84e-14°).
-  `compute()` starts from a projected grid; CLI does not auto-warp.
+  `compute()` starts from a projected grid; CLI does not auto-warp. Holes
+  (nodata/mask/NaN) are excluded from flow and act as open drains; outputs/crops carry masks.
 - **`packages/landnav-analysis`**: official prep-output wiring (`analysis.blood`,
-  `terrain.blood`, `viewshed.blood`, `science.blood`; tests 7) for terrain/cliffs, viewshed
+  `terrain.blood`, `viewshed.blood`, `science.blood`; tests 9) for terrain/cliffs, viewshed
   (all modes, peak selection), science pack on warped UTM frames; PROJ-compatible TM
   reprojection; polygonize/GeoJSON/stats. Committed `parity/analyses.py` fresh-official
   parity: `stone_mountain` flow_accum exact, TWI 8/HAND 2 cells within Float32 tolerance,
   terrain aspect/slope/TRI within Float32 tolerance (6/6/18 cells), viewshed raster exact,
   viewshed/terrain stats JSON exact/≤1e-12, cliffs 77/77, depressions 257/257 (coords
   ≤2.84e-14°), science `rapa_nui` exact, stone science within Float32 tolerance (TPI 227
-  cells). UTM EPSG:326xx/327xx only; refuses nodata inside frame.
+  cells). UTM EPSG:326xx/327xx only; physical band scale/offset applied; explicit masks/nodata holes propagate through warp/crop and are marked invalid (conservative window invalidation / open drains).
 - **`packages/landnav-prep`**: pure prep-stage planning matching `landnav-maps/src/prep.rs`:
   `prep.blood` parses `prep` options (`bbox`, `units`, contour interval/index levels/layer
   filenames, DEM source sea/legacy/fallback/tiles, `prep.osm`), defines `STAGES` and
@@ -181,7 +187,7 @@ smoke; it has no `landnav-maps` checkout.
   viewshed/science/census plus explicit `--only` defaults), offline DEM source plan helpers
   (`sea_mode_for`, `plan_dem_offline`, `dem_source_json_for`, `srtm_cache_names`) and
   `prepare_hydro` (UTM warp + hydro outputs; Blood `prep.hydro.buffer_km` buffered warp
-  with frame-cropped rasters/clipped vectors, `prep.hydro.intermediates` rasters); 5 tests.
+  with frame-cropped rasters/clipped vectors, `prep.hydro.intermediates` rasters); 6 tests.
   `landnav-kit/prep_run.blood` hosts
   `prep <slug>` / `prep --config` cache-first over local files with live host-only fallback
   for missing DEM/OSM sources via `http_host.blood` (`curl`; raw Census grid generation is
@@ -345,7 +351,7 @@ smoke; it has no `landnav-maps` checkout.
   `dem.rs` (8 KiB) and terrio default (64 KiB) budgets; direct 455 MB single-stream fetch hit
   the 300 s curl timeout at ~1.3 MB/s; raw tiles remain uncommitted and `parity/live_dem.py`
   validates on demand (skips by default).
-- Workspace: `blood check`, `blood test .` (**269/269**), all package lints, native CLI +
+- Workspace: `blood check`, `blood test .` (**286/286**), all package lints, native CLI +
   both WASM builds, strict demo smoke, CLI/WASM terrio parity and
   `tools/verify_all.sh` pass end to end on this environment (including optional maps gates;
   full default run ~4 minutes local (231 s measured); `LANDNAV_VERIFY_SKIP_SLOW=1` skips QA parity and the

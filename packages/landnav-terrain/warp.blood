@@ -38,6 +38,9 @@ pub fn warp_dem_to_utm(
             dy: 0.0 - g.cell_y,
         },
         pixel_is_point: false,
+        mask: g.mask.clone(),
+        scale: 1.0,
+        offset: 0.0,
     }
     let out = landnav_raster.warp_geographic_to_utm(
         raster, dst_epsg, xmin, ymin, xmax, ymax, resolution, resampling, error_threshold,
@@ -50,6 +53,7 @@ pub fn warp_dem_to_utm(
         cell_y: resolution,
         values,
         nodata: out.nodata,
+        mask: out.mask.clone(),
     }
 }
 

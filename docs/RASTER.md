@@ -8,15 +8,33 @@ layout are in [`packages/landnav-raster/README.md`](../packages/landnav-raster/R
 ## Raster model and GeoTIFF
 
 - `Raster { cols, rows, data: RasterData, nodata: Option<f64>, epsg: Option<u32>,
-  transform: GeoTransform, pixel_is_point: bool }` with `GeoTransform { x0, dx, rx, y0, ry, dy }`
-  in GDAL convention; `RasterData` supports `U8`, `U16`, `I16`, `U32`, `I32`, `F32`, `F64`.
+  transform: GeoTransform, pixel_is_point: bool, mask: Option<Vec<bool>>, scale: f64,
+  offset: f64 }` with `GeoTransform { x0, dx, rx, y0, ry, dy }` in GDAL convention;
+  `RasterData` supports `U8`, `U16`, `I16`, `U32`, `I32`, `F32`, `F64`. New fields have
+  defaults (`mask = .None`, identity scale/offset) so existing struct literals keep working.
+- **Validity and masks.** `mask` is an explicit row-major valid-pixel flag vector separate
+  from the numeric nodata sentinel (`false` = invalid hole even when the stored sample is
+  finite and not nodata; `.None` = no separate mask; malformed lengths are ignored).
+  Effective cell validity (`Raster.valid_mask(r)`, `Raster.is_valid_cell(r, x, y)`) is the
+  explicit mask AND a buffered finite sample that is not the numeric nodata sentinel
+  (NaN-aware). `Raster.raw_values_f64` / `raw_sample` expose stored samples;
+  `Raster.values_f64` / `sample` return physical values (`raw * scale + offset`) for valid
+  cells and the physical nodata sentinel (or NaN) for invalid/masked/missing cells and
+  non-finite scale/offset. `Raster.physical_nodata` reports the scaled nodata sentinel and
+  `Raster.sampling_values_f64` replaces invalid cells with NaN for resampling kernels.
+- **Band scale/offset.** Stored samples stay raw in `Raster.data` and `nodata` stays in raw
+  storage units (GDAL convention); `scale`/`offset` map valid samples to physical values.
+  Each `Raster` constructor/operation that derives from an input preserves the metadata;
+  invalid/masked/nodata cells are never scaled into fake elevations.
 - `parse_geotiff(bytes) -> Raster fails { RasterError }` reads classic single-band TIFF:
   little/big endian, strips or tiles, uncompressed, Adobe Deflate (8) or LZW (5), predictor
   1, integer horizontal predictor 2, and floating-point byte-plane predictor 3 (for 32/64-bit
   float samples), 8/16/32-bit integer and 32/64-bit float, `GDAL_NODATA`,
   `ModelPixelScale`/`ModelTiepoint`/`ModelTransformation`, GeoKey EPSG and
   `GTRasterTypeGeoKey` PixelIsPoint (stored in `transform` using GDAL's corner convention;
-  rotated `ModelTransformation` + PixelIsPoint also round-trips). The tiled
+  rotated `ModelTransformation` + PixelIsPoint also round-trips). It also parses
+  `GDAL_METADATA` `SCALE`/`OFFSET` items into `scale`/`offset`, and GDAL internal mask
+  IFDs (`NewSubfileType` bit 4, 8-bit single-band strips/tiles) into the explicit `mask`. The tiled
   Deflate/LZW + predictor-3 Float32 combinations used by Copernicus GLO-30 and USGS 3DEP
   COGs are covered by GDAL-generated fixtures; a full real USGS 10812×10812 Float32
   3DEP COG (43×43 256×256 LZW + predictor-3 tiles, nodata `-999999`) also decoded and
@@ -32,8 +50,12 @@ layout are in [`packages/landnav-raster/README.md`](../packages/landnav-raster/R
   feet outputs. Both list blocks in the same layout as GDAL/terrio and include
   `GTModelTypeGeoKey` + EPSG GeoKey (and optional PixelIsPoint). The kit uses the appropriate
   Deflate variant for all outputs (except the browser demo WASM adapter, which writes
-  uncompressed so JS can decode without inflate).
-- `Raster.sample`/`values_f64`/`data_type` are bounds-safe and never trap on ragged buffers.
+  uncompressed so JS can decode without inflate). When `scale != 1`/`offset != 0` the
+  writers emit an out-of-line `GDAL_METADATA` tag; when a well-formed explicit `mask` is
+  present they append a classic uncompressed 8-bit internal mask IFD linked from the first
+  IFD (`NewSubfileType = 4`), which `parse_geotiff` reads back.
+- `Raster.sample`/`values_f64`/`data_type` are bounds-safe and never trap on ragged buffers;
+  invalid/masked cells read back as the physical nodata sentinel (or NaN when absent).
 
 Limits: no BigTIFF, multi-band, overviews, or compression other than 1 (none), 5 (LZW) and
 8 (Deflate); PackBits/JPEG/WebP are rejected. The writer emits an uncompressed single-strip
@@ -47,15 +69,22 @@ no network access in the pure package (host `landnav-kit prep` owns live DEM dow
 `ops.blood` matches GDAL/`landnav-maps` arithmetic for the prep subset:
 
 - `clamp_sea(r)` — values below 0 m, nodata and NaN become 0 m; nodata is cleared (fresh Area
-  raster), matching `dem.rs::clamp_sea` / `gdal raster calc`.
+  raster), matching `dem.rs::clamp_sea` / `gdal raster calc`. An explicit `mask` and band
+  scale/offset metadata are preserved (masked cells stay invalid rather than becoming sea).
 - `scale_linear(r, src_min, src_max, dst_min, dst_max)` / `write_feet(r)` — exact GDAL
   `translate -scale` arithmetic; `write_feet` uses `0..1000 m -> 0..3280.839895013 ft`.
+  Both preserve the input mask and scale/offset metadata.
 - `affine_values(r, scale, offset)`, `raster_from_values(template, values)`, `round_half_up`.
 - `translate_projwin(r, ulx, uly, lrx, lry, Resampling.Nearest|Bilinear)` — GDAL
-  `-projwin` window semantics including PixelIsPoint corner-grid handling.
+  `-projwin` window semantics including PixelIsPoint corner-grid handling. Resampling uses
+  raw stored samples but skips invalid/masked holes (bilinear renormalizes remaining valid
+  weights); an explicit input mask yields a resampled output mask, and scale/offset metadata
+  is preserved.
 
 `hgt.blood`: `parse_hgt(name, bytes)` and `parse_hgt_gz(name, gz_bytes)` decode SRTM
 `.hgt`/`.hgt.gz` tiles (big-endian Int16, pixel-is-point) with `hgt_origin` and `base_name`.
+HGT keeps the SRTM `-32768` numeric nodata sentinel (no separate explicit mask); effective
+validity (`valid_mask`, `values_f64`, `sample`) excludes those samples consistently.
 
 `dem_plan.blood`: offline source planning and `dem_source.json` rendering. `plan_offline`
 selects the candidate family/chain (Copernicus GLO-30/GLO-90, Skadi SRTM, USGS 3DEP 1/3″,
@@ -65,10 +94,12 @@ No network access happens here; host `landnav-kit prep` downloads missing tiles/
 
 `mosaic.blood`: `vrt_xml(VrtSpec)` renders a `gdalbuildvrt`-style VRT (WGS 84/NAD83 WKT),
 `mosaic_rasters` merges same-CRS north-up tiles in memory (finest resolution, first valid
-source wins, gaps nodata; cap `MAX_MOSAIC_CELLS = 500_000_000`, enough for four full
-10812×10812 3DEP tiles), `snap_bbox` / `crop_snap_nearest` match `dem.rs::snap` and
-nearest-sampled mosaic crops, including the official 16-decimal GDAL geotransform rounding
-before snap (`thresh=true`).
+source wins, gaps nodata; masked/nodata tile cells are skipped; cap
+`MAX_MOSAIC_CELLS = 500_000_000`, enough for four full 10812×10812 3DEP tiles),
+`snap_bbox` / `crop_snap_nearest` match `dem.rs::snap` and nearest-sampled mosaic crops,
+including the official 16-decimal GDAL geotransform rounding before snap (`thresh=true`).
+When any contributing tile has an explicit mask the mosaic gains an explicit valid mask
+(gaps/holes false), and scale/offset metadata follows the template.
 
 ## Warp and resampling
 
@@ -86,6 +117,9 @@ before snap (`thresh=true`).
   512 aligned).
 - `suggested_nad83_to_wgs84_grid(src)` reproduces `GDALSuggestedWarpOutput2` grid selection;
   `warp_nad83_to_wgs84(src, resampling, error_threshold)` emits the warped WGS 84 raster.
+  Kernels operate on raw samples with invalid/masked cells excluded; an explicit input
+  mask is resampled to an output mask, scale/offset metadata is preserved, and numeric
+  nodata continues to use the nodata fill sentinel (no synthesized mask for legacy parity).
 
 `landnav-terrain.warp_dem_to_utm` / `resample_dem_nearest` / `resample_dem_bilinear` wrap the
 same warp for `DemGrid` (see [`TERRAIN.md`](TERRAIN.md)).
@@ -113,12 +147,15 @@ tile listings.
 
 ## Tests, parity and limits
 
-- 30 tests (`landnav_raster_tests.blood` 17, `prep_tests.blood` 10, `property_tests.blood`
-  3): every data type round-trip, deflate/predictor/tile/big-endian fixtures, tiled/striped
-  LZW + predictor-3 Float32 fixtures, multi-strip DEFLATE `block_y`/array tags/partial last
-  strip for both 8 KiB and 64 KiB budgets, rotated PixelIsPoint round-trips, malformed
-  classification, arbitrary bytes never trap, mutated/truncated TIFF never traps, random
-  rasters round-trip, clamp/feet/translate/NAD83/warp/VRT/mosaic constants.
+- 35 tests (`landnav_raster_tests.blood` 17, `prep_tests.blood` 10, `property_tests.blood`
+  3, `mask_tests.blood` 5): every data type round-trip, deflate/predictor/tile/big-endian
+  fixtures, tiled/striped LZW + predictor-3 Float32 fixtures, multi-strip DEFLATE
+  `block_y`/array tags/partial last strip for both 8 KiB and 64 KiB budgets, rotated
+  PixelIsPoint round-trips, malformed classification, arbitrary bytes never trap,
+  mutated/truncated TIFF never traps, random rasters round-trip, clamp/feet/translate/
+  NAD83/warp/VRT/mosaic constants, explicit masks separate from numeric nodata/NaN,
+  internal GeoTIFF mask round-trip, GDAL `SCALE`/`OFFSET` metadata round-trip,
+  translate/mosaic/warp/crop mask propagation, and HGT `-32768` validity.
 - Measured parity (recorded in [`AGENTS.md`](../AGENTS.md) /
   [`packages/landnav-kit/README.md`](../packages/landnav-kit/README.md), read-only against
   `landnav-maps`): feet 0 pixel diff on `slade`/`fort_sill`; clamp-sea 0 diff on
@@ -133,9 +170,12 @@ tile listings.
   through the CLI and WASM demo.
 - Not implemented: generic CRS/geoid models, arbitrary projection support, raster algebra
   beyond the prep ops, live network fetching in the pure package, GDAL VRT reading,
-  BigTIFF/multi-band, PackBits/JPEG compression.
+  BigTIFF/multi-band, PackBits/JPEG compression. External `.msk` sidecar masks and
+  compressed mask IFDs are not written (internal masks are written uncompressed; mask IFDs
+  read accepts none/LZW/Deflate strips and tiles). `scale`/`offset` apply to single-band
+  values only; complex/multi-band scale-per-sample metadata is not supported.
 
 ```sh
-blood test .          # workspace: 269 tests
+blood test .          # workspace: 286 tests
 blood lint landnav-raster
 ```

@@ -15,7 +15,7 @@ Pure-Blood orchestration planning for the `landnav-maps` prep stage (`src/prep.r
   Blood `prep.hydro.buffer_km` buffered warp with frame-cropped rasters/clipped vectors and
   optional `prep.hydro.intermediates` rasters).
 - `landnav_prep_tests.blood` — pinned parsing/planning/DEM planning and tiny hydro tests
-  (5 tests).
+  (5 tests) plus `mask_tests.blood` (1 test) for mask propagation through buffered hydro warp/crop/outputs: 6 total.
 
 The native host `packages/landnav-kit/prep_run.blood` wires these to cached files via
 `landnav-kit prep`:
@@ -42,12 +42,14 @@ Limitations: planning/host orchestration only; committed gates `parity/prep.py`,
 `parity/live_prep.py` and `parity/analyses.py` validate prep orchestration, deterministic
 mock-HTTP live fetch and fresh official analysis outputs (see
 [`docs/PREP.md`](../../docs/PREP.md)); analysis stages inherit package limits (UTM,
-north-up, no nodata inside frame, etc.). Live transport requires `curl` and uses host
+north-up, etc.). Band scale/offset and explicit valid-pixel masks/nodata/NaN holes
+propagate through the warp, buffered hydro run, frame crop and outputs; hydro treats holes
+as open drains and never routes flow through them. Live transport requires `curl` and uses host
 process capability; raw Copernicus/SRTM/USGS formats were validated in development (raw
 tile fixtures are not committed). `--force` is accepted for explicit overwrite semantics
 (default overwrite behavior).
 
 ```sh
-blood test .               # workspace: 258 tests (this package: 5)
+blood test .               # workspace: 286 tests (this package: 6)
 blood lint landnav-prep
 ```

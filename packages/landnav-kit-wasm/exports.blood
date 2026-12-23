@@ -139,20 +139,12 @@ priv fn auto_scales(t: landnav_raster.GeoTransform, rows: u64, epsg: Option<u32>
 /// the adapter writes the product's own nodata convention afterwards.
 priv fn clean_values(r: landnav_raster.Raster) -> Vec<f64> {
     let src = landnav_raster.Raster.values_f64(r)
+    let valid = landnav_raster.Raster.valid_mask(r)
     let out: Vec<f64> = Vec.with_capacity<f64>(src.len())
-    let nd = r.nodata
     let i: u64 = 0u64
     while i < src.len() {
-        let v = src[i]
-        let is_nd: bool = match nd {
-            .Some(n) => v == n,
-            .None => false,
-        }
-        if is_nd || !std.f64.is_finite(v) {
-            out.push(std.f64.NAN)
-        } else {
-            out.push(v)
-        }
+        let ok = i < valid.len() && valid[i] && std.f64.is_finite(src[i])
+        if ok { out.push(src[i]) } else { out.push(std.f64.NAN) }
         i += 1u64
     }
     out
@@ -462,7 +454,7 @@ priv fn viewshed_run(
 
     let nw = x1 - x0
     let nh = y1 - y0
-    let full = landnav_raster.Raster.values_f64(r)
+    let full = clean_values(r)
     let crop: Vec<f64> = Vec.with_capacity<f64>(nw * nh)
     let yy: u64 = y0
     while yy < y1 {
@@ -524,6 +516,7 @@ priv fn viewshed_run(
         epsg: r.epsg,
         transform: out_t,
         pixel_is_point: false,
+        mask: res.mask.clone(),
     }
     let bytes = landnav_raster.write_geotiff(out_r)
     write_bytes(bytes.view_of(), mut out)

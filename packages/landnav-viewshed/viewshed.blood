@@ -20,12 +20,15 @@
 /// coordinates are snapped to the containing pixel by truncating `observer_x /
 /// cell_x` and `-observer_y / cell_y` toward zero, as in GDAL.
 ///
-/// Numeric `DemGrid.nodata` values are treated as ordinary elevations, as in
-/// GDAL/terrio (which also treat numeric nodata as elevation and can produce
-/// misleading occlusion). Non-finite elevations are refused.
+/// Scientific default: numeric `DemGrid.nodata` values, `NaN`/non-finite samples and
+/// explicit `DemGrid.mask == false` cells are invalid holes. They never act as elevation
+/// blockers or visible cells, and outputs mark them invalid (via the returned mask and
+/// the nodata/NaN sentinel). Legacy GDAL/terrio behavior that treats numeric nodata as
+/// ordinary elevation is available only with `ViewshedOptions.nodata_as_elevation =
+/// true` (non-finite samples are still refused in that legacy mode).
 ///
 /// The returned grid always has the input dimensions, spacing and `nodata`
-/// field. In `Normal` mode values are `0.0` (invisible), `255.0` (visible), or
+/// field, plus a valid-pixel mask when the input had a mask or any invalid cell. In `Normal` mode values are `0.0` (invisible), `255.0` (visible), or
 /// `out_of_range` outside `max_distance` (default `0`, which also denotes
 /// unlimited distance). `viewshed_mode` also exposes `Dem`/`Ground` minimum
 /// visible elevation/height; `viewshed_cumulative` returns scaled byte
@@ -83,6 +86,11 @@ pub struct ViewshedOptions {
     pub curvature_coefficient: Option<f64> = .None
     /// Value written outside `max_distance` (default 0).
     pub out_of_range: u8 = 0
+    /// Legacy compatibility switch: treat the numeric nodata sentinel as an ordinary
+    /// elevation like untagged GDAL/terrio viewshed did (default false; scientific
+    /// default skips nodata/mask/NaN holes). Non-finite samples are still refused
+    /// when this is true.
+    pub nodata_as_elevation: bool = false
 }
 
 /// Default viewshed options: observer at rel. (0, 0), height 2, target 0,
@@ -96,16 +104,55 @@ pub fn ViewshedOptions.default() -> ViewshedOptions {
         max_distance: 0.0,
         curvature_coefficient: .None,
         out_of_range: 0u8,
+        nodata_as_elevation: false,
     }
 }
 
-/// Refuse malformed or non-finite grids without overflowing dimension products.
-priv fn validate_grid(g: DemGrid) -> () fails { TerrainError } {
+/// Resolve explicit mask bit for index `i` (malformed length ignored).
+priv fn mask_bit(g: DemGrid, i: u64) -> bool {
+    match g.mask {
+        .Some(m) => if m.len() == g.values.len() { m[i] } else { true },
+        .None => true,
+    }
+}
+
+/// True when the grid carries a well-formed explicit mask.
+priv fn has_explicit_mask(g: DemGrid) -> bool {
+    match g.mask {
+        .Some(m) => m.len() == g.cols * g.rows,
+        .None => false,
+    }
+}
+
+/// Resolved validity for every cell. Scientific mode honors finite, numeric nodata and
+/// explicit mask; legacy mode ignores numeric nodata and treats it as elevation (but
+/// still honors an explicit mask).
+priv fn valid_mask(g: DemGrid, legacy_nodata: bool) -> Vec<bool> {
+    let n = g.cols * g.rows
+    let out: Vec<bool> = Vec.with_capacity<bool>(n)
+    let i: u64 = 0u64
+    while i < n {
+        let v = g.values[i]
+        let base: bool = if legacy_nodata {
+            std.f64.is_finite(v)
+        } else {
+            is_valid(v, g.nodata)
+        }
+        out.push(base && mask_bit(g, i))
+        i += 1u64
+    }
+    out
+}
+
+/// Refuse malformed grids without overflowing dimension products. Scientific mode
+/// allows invalid holes (nodata/NaN/mask) when at least one valid cell remains; legacy
+/// mode refuses non-finite samples as before. All-non-finite -> NonFinite; otherwise
+/// no usable cell -> NoValidCells.
+priv fn validate_grid(g: DemGrid, legacy_nodata: bool) -> () fails { TerrainError } {
     if g.cols == 0u64 || g.rows == 0u64 || g.values.len() == 0u64 {
         fail .EmptyGrid
     }
     if g.cols < 3u64 || g.rows < 3u64 { fail .TooSmall }
-    // Compare the product via division so hostile dimensions cannot trap in `*`.
     if g.values.len() % g.cols != 0u64 || g.values.len() / g.cols != g.rows {
         fail .BadGrid
     }
@@ -113,11 +160,46 @@ priv fn validate_grid(g: DemGrid) -> () fails { TerrainError } {
     if !std.f64.is_finite(g.cell_x) || !std.f64.is_finite(g.cell_y) {
         fail .BadGrid
     }
+    let any_finite = false
+    let any_valid = false
     let i: u64 = 0u64
     while i < g.values.len() {
-        if !std.f64.is_finite(g.values[i]) { fail .NonFinite }
+        let v = g.values[i]
+        if std.f64.is_finite(v) { any_finite = true }
+        if legacy_nodata {
+            if !std.f64.is_finite(v) {
+                fail .NonFinite
+            }
+        } else if is_valid(v, g.nodata) && mask_bit(g, i) {
+            any_valid = true
+        }
         i += 1u64
     }
+    if !legacy_nodata && !any_valid {
+        if !any_finite { fail .NonFinite }
+        fail .NoValidCells
+    }
+}
+
+/// Output sentinel used at invalid/output-hole cells.
+priv fn invalid_output_value(g: DemGrid) -> f64 {
+    match g.nodata {
+        .Some(nd) => nd,
+        .None => std.f64.NAN,
+    }
+}
+
+/// Output mask: preserve an explicit input mask, and synthesize one whenever scientific
+/// processing produced invalid holes so callers can distinguish them from real values.
+priv fn output_mask(g: DemGrid, valid: Vec<bool>) -> Option<Vec<bool>> {
+    if has_explicit_mask(g) { return .Some(valid.clone()) }
+    let any_invalid = false
+    let i: u64 = 0u64
+    while i < valid.len() {
+        if !valid[i] { any_invalid = true; break }
+        i += 1u64
+    }
+    if any_invalid { .Some(valid.clone()) } else { .None }
 }
 
 /// Refuse non-finite option values and terrio's invalid combinations.
@@ -143,14 +225,105 @@ priv fn clamp_pixel(f: f64, hi: u64) -> u64 {
     f.to_u64()
 }
 
+/// Horizon from valid predecessor cells around `(rx, ry)`. Invalid predecessors are
+/// transparent (skipped and weights renormalized); this reproduces the exact GDAL/terrio
+/// arithmetic when every predecessor is valid and never lets a hole act as a blocker.
+priv fn predecessor_horizon(
+    z: Vec<f64>,
+    valid: Vec<bool>,
+    cols: u64,
+    rows: u64,
+    ox: i64,
+    oy: i64,
+    rx: u64,
+    ry: u64,
+    dx_i: i64,
+    dy_i: i64,
+    current: f64,
+) -> f64 {
+    let i: i64 = if dx_i < 0 { -dx_i } else { dx_i }
+    let j: i64 = if dy_i < 0 { -dy_i } else { dy_i }
+    let ij_max = if i > j { i } else { j }
+    if ij_max <= 1i64 { return current }
+    let prev_x: u64 = if rx.to_i64() > ox && rx > 0u64 {
+        rx - 1u64
+    } else if rx + 1u64 < cols {
+        rx + 1u64
+    } else {
+        rx
+    }
+    let prev_y: u64 = if ry.to_i64() > oy && ry > 0u64 {
+        ry - 1u64
+    } else if ry + 1u64 < rows {
+        ry + 1u64
+    } else {
+        ry
+    };
+    let i_f = i.to_f64()
+    let j_f = j.to_f64();
+    if j == 0i64 {
+        let idx = ry * cols + prev_x
+        if valid[idx] { z[idx] * i_f / (i_f - 1.0) } else { current }
+    } else if i == 0i64 {
+        let idx = prev_y * cols + rx
+        if valid[idx] { z[idx] * j_f / (j_f - 1.0) } else { current }
+    } else {
+        let diag_i = prev_y * cols + prev_x
+        let sx_i = ry * cols + prev_x
+        let sy_i = prev_y * cols + rx
+        let diag_ok = valid[diag_i]
+        let sx_ok = valid[sx_i]
+        let sy_ok = valid[sy_i];
+        if i == j {
+            if diag_ok {
+                z[diag_i] * i_f / (i_f - 1.0)
+            } else if sx_ok && sy_ok {
+                (z[sx_i] + z[sy_i]) * 0.5
+            } else if sx_ok {
+                z[sx_i]
+            } else if sy_ok {
+                z[sy_i]
+            } else {
+                current
+            }
+        } else if i > j {
+            if diag_ok && sx_ok {
+                (z[diag_i] * j_f + z[sx_i] * (i_f - j_f)) / (i_f - 1.0)
+            } else if diag_ok {
+                z[diag_i]
+            } else if sx_ok {
+                z[sx_i]
+            } else if sy_ok {
+                z[sy_i]
+            } else {
+                current
+            }
+        } else {
+            if diag_ok && sy_ok {
+                (z[diag_i] * i_f + z[sy_i] * (j_f - i_f)) / (j_f - 1.0)
+            } else if diag_ok {
+                z[diag_i]
+            } else if sy_ok {
+                z[sy_i]
+            } else if sx_ok {
+                z[sx_i]
+            } else {
+                current
+            }
+        }
+    }
+}
+
 /// Single-observer recurrence for NORMAL, DEM or GROUND over the full grid.
-/// The options have already been validated by the caller.
+/// The options have already been validated by the caller; `valid` marks usable cells.
 priv fn execute_one(
     cols: u64,
     rows: u64,
     cell_x: f64,
     cell_y: f64,
     elevations: Vec<f64>,
+    valid: Vec<bool>,
+    invalid_val: f64,
     o: ViewshedOptions,
     mode: ViewshedMode,
 ) -> Vec<f64> fails { TerrainError } {
@@ -163,12 +336,8 @@ priv fn execute_one(
     {
         fail .BadOptions
     }
-    // Rust `as isize` and Blood `to_i64` both truncate toward zero, matching GDAL.
     let ox: i64 = px.to_i64()
     let oy: i64 = py.to_i64()
-
-    // Match terrio/GDAL's rejected maximum-distance rectangle when it misses
-    // the DEM. The output itself stays full-extent, with out_of_range values.
     if o.max_distance > 0.0 {
         let rx = o.max_distance / cell_x
         let ry = o.max_distance / cell_y
@@ -194,7 +363,6 @@ priv fn execute_one(
         let y1 = y1_f.to_u64()
         if x1 <= x0 || y1 <= y0 { fail .BadOptions }
     }
-
     let cols_i = cols.to_i64()
     let rows_i = rows.to_i64()
     let inside_x = ox >= 0 && ox < cols_i
@@ -202,10 +370,9 @@ priv fn execute_one(
     let start_x = clamp_pixel(px, cols)
     let start_y = clamp_pixel(py, rows)
     let start_p = start_y * cols + start_x
-
-    // GDAL samples the nearest row when Y is outside but X is inside; when X is
-    // outside, observer height is absolute and intervening space is unobstructed.
-    let observer_shift = o.observer_height + if inside_x { elevations[start_p] } else { 0.0 }
+    if inside_x && inside_y && !valid[start_p] { fail .BadOptions }
+    let obs_elev = if inside_x && valid[start_p] { elevations[start_p] } else { 0.0 }
+    let observer_shift = o.observer_height + obs_elev
     let earth_a = 6378137.0
     let coeff = if o.curvature_coefficient is .Some(c) { c } else { 0.85714 }
     let radius_sq = o.max_distance * o.max_distance
@@ -218,9 +385,8 @@ priv fn execute_one(
         out.push(0.0)
         k += 1u64
     }
-
     // Pre-pass: record DEM elevations for DEM mode, then subtract observer and
-    // curvature from z inside the radius. Out-of-range cells are not adjusted.
+    // curvature from z inside the radius. Invalid holes stay marked and never adjust.
     let y: u64 = 0u64
     while y < rows {
         let dy = (y.to_i64() - oy).to_f64() * cell_y
@@ -228,19 +394,21 @@ priv fn execute_one(
         let x: u64 = 0u64
         while x < cols {
             let p = y * cols + x
-            if mode == ViewshedMode.Dem { out[p] = z[p] }
-            let dx = (x.to_i64() - ox).to_f64() * cell_x
-            let r2 = dx * dx + dy2
-            if o.max_distance == 0.0 || r2 <= radius_sq {
-                z[p] -= (coeff / (2.0 * earth_a)) * r2 + observer_shift
+            if !valid[p] || !std.f64.is_finite(z[p]) {
+                z[p] = 0.0 - std.f64.INFINITY
+                out[p] = invalid_val
+            } else {
+                if mode == ViewshedMode.Dem { out[p] = z[p] }
+                let dx = (x.to_i64() - ox).to_f64() * cell_x
+                let r2 = dx * dx + dy2
+                if o.max_distance == 0.0 || r2 <= radius_sq {
+                    z[p] -= (coeff / (2.0 * earth_a)) * r2 + observer_shift
+                }
             }
             x += 1u64
         }
         y += 1u64
     }
-
-    // Sweep the observer row first, then outward to the top and bottom. Rows
-    // and columns always run away from the observer so predecessors are ready.
     let rstep: u64 = 0u64
     while rstep < rows {
         let ry: u64 = if rstep == 0u64 {
@@ -260,6 +428,11 @@ priv fn execute_one(
                 cstep
             };
             let p = ry * cols + rx
+            if !valid[p] {
+                out[p] = invalid_val
+                cstep += 1u64
+                continue
+            }
             let dx_i = rx.to_i64() - ox
             let dy_i = ry.to_i64() - oy
             let dx = dx_i.to_f64() * cell_x
@@ -277,38 +450,7 @@ priv fn execute_one(
                 let horizon = if boundary || ij_max <= 1 {
                     current
                 } else {
-                    let prev_x: u64 = if rx.to_i64() > ox && rx > 0u64 {
-                        rx - 1u64
-                    } else if rx + 1u64 < cols {
-                        rx + 1u64
-                    } else {
-                        rx
-                    }
-                    let prev_y: u64 = if ry.to_i64() > oy && ry > 0u64 {
-                        ry - 1u64
-                    } else if ry + 1u64 < rows {
-                        ry + 1u64
-                    } else {
-                        ry
-                    };
-                    let i_f = i.to_f64()
-                    let j_f = j.to_f64()
-                    if j == 0 {
-                        z[ry * cols + prev_x] * i_f / (i_f - 1.0)
-                    } else if i == 0 {
-                        z[prev_y * cols + rx] * j_f / (j_f - 1.0)
-                    } else {
-                        let diagonal = z[prev_y * cols + prev_x]
-                        if i == j {
-                            diagonal * i_f / (i_f - 1.0)
-                        } else if i > j {
-                            (diagonal * j_f + z[ry * cols + prev_x] * (i_f - j_f))
-                                / (i_f - 1.0)
-                        } else {
-                            (diagonal * i_f + z[prev_y * cols + rx] * (j_f - i_f))
-                                / (j_f - 1.0)
-                        }
-                    }
+                    predecessor_horizon(z, valid, cols, rows, ox, oy, rx, ry, dx_i, dy_i, current)
                 }
                 if mode == ViewshedMode.Normal {
                     let forced =
@@ -333,11 +475,13 @@ priv fn execute_one(
 
 /// Cumulative visibility from regularly spaced observers, scaled to 0..255.
 /// Options have already been validated; `max_distance` is zero and `spacing` is
-/// positive.
+/// positive. Observers on invalid/masked cells are skipped; invalid cells never
+/// contribute visibility and are marked invalid in the output.
 priv fn cumulative_run(
     g: DemGrid,
     o: ViewshedOptions,
     spacing: u64,
+    valid: Vec<bool>,
 ) -> DemGrid fails { TerrainError } {
     let cols = g.cols
     let rows = g.rows
@@ -348,6 +492,7 @@ priv fn cumulative_run(
         fail .BadOptions
     }
     let n = cols * rows
+    let invalid_val = invalid_output_value(g)
     let sums: Vec<u32> = []
     let k: u64 = 0u64
     while k < n {
@@ -363,21 +508,27 @@ priv fn cumulative_run(
     while x < cols {
         let y: u64 = 0u64
         while y < rows {
-            single.observer_x = (x.to_f64() + 0.5) * g.cell_x
-            single.observer_y = (0.0 - (y.to_f64() + 0.5)) * g.cell_y
-            let visible = execute_one(
-                g.cols,
-                g.rows,
-                g.cell_x,
-                g.cell_y,
-                g.values,
-                single,
-                ViewshedMode.Normal,
-            )?
-            let idx: u64 = 0u64
-            while idx < n {
-                if visible[idx] != 0.0 { sums[idx] += 1u32 }
-                idx += 1u64
+            if valid[y * cols + x] {
+                single.observer_x = (x.to_f64() + 0.5) * g.cell_x
+                single.observer_y = (0.0 - (y.to_f64() + 0.5)) * g.cell_y
+                let visible = execute_one(
+                    g.cols,
+                    g.rows,
+                    g.cell_x,
+                    g.cell_y,
+                    g.values,
+                    valid.clone(),
+                    invalid_val,
+                    single,
+                    ViewshedMode.Normal,
+                )?
+                let idx: u64 = 0u64
+                while idx < n {
+                    if valid[idx] && visible[idx] != 0.0 && visible[idx] != invalid_val {
+                        sums[idx] += 1u32
+                    }
+                    idx += 1u64
+                }
             }
             let rem = rows - 1u64 - y
             if spacing > rem { y = rows } else { y += spacing }
@@ -389,7 +540,7 @@ priv fn cumulative_run(
     let max_sum: u32 = 0u32
     let idx: u64 = 0u64
     while idx < n {
-        if sums[idx] > max_sum { max_sum = sums[idx] }
+        if valid[idx] && sums[idx] > max_sum { max_sum = sums[idx] }
         idx += 1u64
     }
     let factor = if max_sum == 0u32 {
@@ -400,7 +551,11 @@ priv fn cumulative_run(
     let values: Vec<f64> = []
     idx = 0u64
     while idx < n {
-        values.push(std.f64.floor(factor * sums[idx].to_f64()))
+        if valid[idx] {
+            values.push(std.f64.floor(factor * sums[idx].to_f64()))
+        } else {
+            values.push(invalid_val)
+        }
         idx += 1u64
     }
     DemGrid {
@@ -410,6 +565,7 @@ priv fn cumulative_run(
         cell_y: g.cell_y,
         values,
         nodata: g.nodata,
+        mask: output_mask(g, valid),
     }
 }
 
@@ -427,15 +583,18 @@ pub fn viewshed_mode(
     o: ViewshedOptions,
     mode: ViewshedMode,
 ) -> DemGrid fails { TerrainError } {
-    validate_grid(g)?
+    validate_grid(g, o.nodata_as_elevation)?
     validate_options(o)?
     if mode == ViewshedMode.Cumulative { fail .BadOptions }
+    let valid = valid_mask(g, o.nodata_as_elevation)
     let values = execute_one(
         g.cols,
         g.rows,
         g.cell_x,
         g.cell_y,
         g.values,
+        valid.clone(),
+        invalid_output_value(g),
         o,
         mode,
     )?
@@ -446,6 +605,7 @@ pub fn viewshed_mode(
         cell_y: g.cell_y,
         values,
         nodata: g.nodata,
+        mask: output_mask(g, valid),
     }
 }
 
@@ -459,9 +619,10 @@ pub fn viewshed_cumulative(
     o: ViewshedOptions,
     observer_spacing: u64,
 ) -> DemGrid fails { TerrainError } {
-    validate_grid(g)?
+    validate_grid(g, o.nodata_as_elevation)?
     validate_options(o)?
     if observer_spacing == 0u64 { fail .BadOptions }
     if o.max_distance != 0.0 { fail .BadOptions }
-    cumulative_run(g, o, observer_spacing)?
+    let valid = valid_mask(g, o.nodata_as_elevation)
+    cumulative_run(g, o, observer_spacing, valid)?
 }

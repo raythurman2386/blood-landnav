@@ -51,6 +51,18 @@ pub struct Raster {
     /// `transform` in that case is in GDAL's corner convention: the raw pixel-centre
     /// tie point is `x0 + dx/2`, `y0 + dy/2`. HGT tiles and point-grid outputs flip this.
     pub pixel_is_point: bool
+    /// Optional explicit row-major valid-pixel mask (`cols * rows` flags). A `.false`
+    /// cell is invalid even when its stored sample is finite and not the nodata sentinel
+    /// (for example a GeoTIFF internal mask hole). `.None` means no separate mask is
+    /// present; numeric nodata and non-finite samples still mark cells invalid. A mask
+    /// whose length does not match `cols * rows` is ignored defensively.
+    pub mask: Option<Vec<bool>> = .None
+    /// GDAL-style band scale applied to stored samples: `physical = raw * scale + offset`.
+    /// Nodata is stored in raw sample units, matching GDAL; masks and nodata checks are
+    /// applied before scaling. Defaults to the identity transform (1, 0).
+    pub scale: f64 = 1.0
+    /// GDAL-style band offset added after scaling (see `scale`). Defaults to 0.
+    pub offset: f64 = 0.0
 }
 
 /// Failure modes of [[parse_geotiff]]; every malformed input maps to one of these.
@@ -101,42 +113,151 @@ pub fn Raster.data_type(r: Raster) -> DataType {
     }
 }
 
-/// All samples as `f64`, row-major from the top-left. The result has the same element order and
-/// count as the underlying typed buffer.
-pub fn Raster.values_f64(r: Raster) -> Vec<f64> {
+/// True when `v` matches a numeric nodata sentinel (NaN-aware).
+pub fn nodata_matches(v: f64, nd: Option<f64>) -> bool {
+    match nd {
+        .Some(n) => if std.f64.is_nan(n) { std.f64.is_nan(v) } else { v == n },
+        .None => false,
+    }
+}
+
+/// Safely compute `cols * rows`; returns 0 when the product would overflow.
+pub fn cell_count(r: Raster) -> u64 {
+    if r.cols == 0u64 || r.rows == 0u64 { return 0u64 }
+    if r.cols > std.u64.MAX / r.rows { return 0u64 }
+    r.cols * r.rows
+}
+
+/// Raw stored samples as `f64` (no scale/offset, mask or nodata substitution), in
+/// row-major order. The result has the same element order and count as the underlying
+/// typed buffer (which may be ragged; see [[Raster.valid_mask]]).
+pub fn Raster.raw_values_f64(r: Raster) -> Vec<f64> {
     let out: Vec<f64> = []
     match r.data {
-        RasterData.U8(v) => {
-            for x in v { out.push(x.to_f64()) }
-        },
-        RasterData.U16(v) => {
-            for x in v { out.push(x.to_f64()) }
-        },
-        RasterData.I16(v) => {
-            for x in v { out.push(x.to_f64()) }
-        },
-        RasterData.U32(v) => {
-            for x in v { out.push(x.to_f64()) }
-        },
-        RasterData.I32(v) => {
-            for x in v { out.push(x.to_f64()) }
-        },
-        RasterData.F32(v) => {
-            for x in v { out.push(x.to_f64()) }
-        },
-        RasterData.F64(v) => {
-            for x in v { out.push(x) }
-        },
+        RasterData.U8(v) => for x in v { out.push(x.to_f64()) },
+        RasterData.U16(v) => for x in v { out.push(x.to_f64()) },
+        RasterData.I16(v) => for x in v { out.push(x.to_f64()) },
+        RasterData.U32(v) => for x in v { out.push(x.to_f64()) },
+        RasterData.I32(v) => for x in v { out.push(x.to_f64()) },
+        RasterData.F32(v) => for x in v { out.push(x.to_f64()) },
+        RasterData.F64(v) => for x in v { out.push(x) },
     }
     out
 }
 
-/// Read sample `(x, y)` from the top-left at row `y`, column `x`.
-///
-/// Out-of-range coordinates, or a ragged buffer whose length does not reach the sample, return
-/// the raster's `nodata` value when one is set, otherwise NaN; this function never traps.
-pub fn Raster.sample(r: Raster, x: u64, y: u64) -> f64 {
-    let fallback: f64 = if r.nodata is .Some(n) { n } else { std.f64.from_bits(0x7ff8_0000_0000_0000u64) }
+/// True when scale/offset are finite so physical values are well defined.
+pub fn Raster.scale_offset_valid(r: Raster) -> bool {
+    std.f64.is_finite(r.scale) && std.f64.is_finite(r.offset)
+}
+
+/// Nodata sentinel in physical (scaled/offset) units, or `.None` when absent. Returns
+/// `.Some(NaN)` when the stored nodata is NaN.
+pub fn Raster.physical_nodata(r: Raster) -> Option<f64> {
+    match r.nodata {
+        .Some(nd) => {
+            if std.f64.is_nan(nd) { return .Some(std.f64.NAN) }
+            if !r.scale_offset_valid() { return .Some(std.f64.NAN) }
+            .Some(nd * r.scale + r.offset)
+        },
+        .None => .None,
+    }
+}
+
+/// Resolve effective per-cell validity (length `cols * rows`): the optional explicit
+/// mask AND a buffered finite raw sample that is not the numeric nodata sentinel.
+/// Cells beyond a ragged sample buffer are invalid. A malformed-length explicit mask is
+/// ignored defensively (treated as absent).
+pub fn Raster.valid_mask(r: Raster) -> Vec<bool> {
+    let n = cell_count(r)
+    let out: Vec<bool> = Vec.with_capacity<bool>(n)
+    let raw = r.raw_values_f64()
+    let explicit: Option<Vec<bool>> = match r.mask {
+        .Some(m) => if m.len() == n { .Some(m.clone()) } else { .None },
+        .None => .None,
+    }
+    let i: u64 = 0u64
+    while i < n {
+        let ok = false
+        if i < raw.len() {
+            let v = raw[i]
+            ok = std.f64.is_finite(v) && !nodata_matches(v, r.nodata)
+        }
+        if ok {
+            match explicit {
+                .Some(m) => if !m[i] { ok = false },
+                .None => {},
+            }
+        }
+        out.push(ok)
+        i += 1u64
+    }
+    out
+}
+
+/// True when cell `(x, y)` is valid (explicit mask AND finite AND not nodata).
+pub fn Raster.is_valid_cell(r: Raster, x: u64, y: u64) -> bool {
+    let n = cell_count(r)
+    if x >= r.cols || y >= r.rows || n == 0u64 { return false }
+    if y > (std.u64.MAX - x) / r.cols { return false }
+    let idx = y * r.cols + x
+    let raw = r.raw_values_f64()
+    if idx >= raw.len() { return false }
+    let v = raw[idx]
+    if !std.f64.is_finite(v) || nodata_matches(v, r.nodata) { return false }
+    match r.mask {
+        .Some(m) => if m.len() == n { m[idx] } else { true },
+        .None => true,
+    }
+}
+
+/// Numeric value per cell in physical units: valid cells are `raw * scale + offset`;
+/// invalid/masked/missing cells and rasters with non-finite scale/offset yield the
+/// physical nodata sentinel when present, otherwise NaN. Length is `cols * rows`.
+pub fn Raster.values_f64(r: Raster) -> Vec<f64> {
+    let n = cell_count(r)
+    let valid = r.valid_mask()
+    let raw = r.raw_values_f64()
+    let so_ok = r.scale_offset_valid()
+    let fallback: f64 = if so_ok {
+        match r.nodata {
+            .Some(nd) => if std.f64.is_nan(nd) { std.f64.NAN } else { nd * r.scale + r.offset },
+            .None => std.f64.NAN,
+        }
+    } else {
+        std.f64.NAN
+    }
+    let out: Vec<f64> = Vec.with_capacity<f64>(n)
+    let i: u64 = 0u64
+    while i < n {
+        if i < valid.len() && valid[i] && so_ok && i < raw.len() {
+            out.push(raw[i] * r.scale + r.offset)
+        } else {
+            out.push(fallback)
+        }
+        i += 1u64
+    }
+    out
+}
+
+
+/// Raw stored samples with invalid/masked/missing cells replaced by NaN. Useful for
+/// resampling kernels that expect an invalid cell to look non-finite.
+pub fn Raster.sampling_values_f64(r: Raster) -> Vec<f64> {
+    let raw = r.raw_values_f64()
+    let valid = r.valid_mask()
+    let out: Vec<f64> = Vec.with_capacity<f64>(raw.len())
+    let i: u64 = 0u64
+    while i < raw.len() {
+        if i < valid.len() && valid[i] { out.push(raw[i]) } else { out.push(std.f64.NAN) }
+        i += 1u64
+    }
+    out
+}
+
+/// Stored raw sample at `(x, y)` without scale/offset or mask/nodata substitution.
+/// Out-of-range/ragged access returns raw nodata (or NaN when absent).
+pub fn Raster.raw_sample(r: Raster, x: u64, y: u64) -> f64 {
+    let fallback: f64 = if r.nodata is .Some(n) { n } else { std.f64.NAN }
     if r.cols == 0u64 || r.rows == 0u64 || x >= r.cols || y >= r.rows { return fallback }
     if y > (std.u64.MAX - x) / r.cols { return fallback }
     let idx = y * r.cols + x
@@ -149,4 +270,23 @@ pub fn Raster.sample(r: Raster, x: u64, y: u64) -> f64 {
         RasterData.F32(v) => if v.get_cloned(idx) is .Some(val) { val.to_f64() } else { fallback },
         RasterData.F64(v) => if v.get_cloned(idx) is .Some(val) { val } else { fallback },
     }
+}
+
+/// Read sample `(x, y)` from the top-left at row `y`, column `x` in physical units.
+///
+/// Out-of-range coordinates, invalid/masked cells, or a ragged buffer whose length does
+/// not reach the sample return the physical nodata value (or NaN when absent / when
+/// scale/offset are non-finite); this function never traps.
+pub fn Raster.sample(r: Raster, x: u64, y: u64) -> f64 {
+    let fallback: f64 = if r.scale_offset_valid() {
+        match r.nodata {
+            .Some(nd) => if std.f64.is_nan(nd) { std.f64.NAN } else { nd * r.scale + r.offset },
+            .None => std.f64.NAN,
+        }
+    } else {
+        std.f64.NAN
+    }
+    if !r.is_valid_cell(x, y) { return fallback }
+    if !r.scale_offset_valid() { return std.f64.NAN }
+    r.raw_sample(x, y) * r.scale + r.offset
 }

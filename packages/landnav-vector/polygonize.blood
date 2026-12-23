@@ -144,7 +144,11 @@ pub fn polygonize_raster(r: landnav_raster.Raster, opts: PolygonizeOptions) -> P
     let rows = r.rows
     let values = landnav_raster.Raster.values_f64(r)
     if cols * rows != values.len() { fail VectorError.BadOptions }
-    let nodata: Option<f64> = if opts.ignore_nodata { .None } else { r.nodata }
+    let phys_nd: Option<f64> = match landnav_raster.Raster.physical_nodata(r) {
+        Option.Some(x) => Option.Some(x),
+        Option.None => r.nodata,
+    }
+    let nodata: Option<f64> = if opts.ignore_nodata { .None } else { phys_nd }
     let is_float = match landnav_raster.Raster.data_type(r) {
         .F32 | .F64 => true,
         _ => false,

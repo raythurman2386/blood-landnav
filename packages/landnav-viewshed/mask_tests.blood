@@ -1,0 +1,200 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Scientific nodata/mask/NaN hole behavior and explicit legacy compatibility tests.
+namespace landnav_viewshed
+
+priv fn m_zeros(n: u64) -> Vec<f64> {
+    let out: Vec<f64> = Vec.with_capacity<f64>(n)
+    let i: u64 = 0u64
+    while i < n {
+        out.push(0.0)
+        i += 1u64
+    }
+    out
+}
+
+priv fn m_base_grid(hole_val: f64, hole_mode: u8) -> DemGrid {
+    // 5x3 flat terrain, cell 10 m; hole at row 2 col 3 (index 13).
+    let vals = m_zeros(15u64)
+    let bits: Vec<bool> = Vec.with_capacity<bool>(15u64)
+    let i: u64 = 0u64
+    while i < 15u64 {
+        bits.push(true)
+        i += 1u64
+    }
+    if hole_mode == 0u8 {
+        // Explicit mask hole with ordinary/huge stored value.
+        vals[13u64] = hole_val
+        bits[13u64] = false
+    } else if hole_mode == 1u8 {
+        // Numeric nodata hole.
+        vals[13u64] = hole_val
+    } else if hole_mode == 2u8 {
+        // NaN hole.
+        vals[13u64] = std.f64.NAN
+    }
+    let nodata: Option<f64> = if hole_mode == 1u8 { .Some(hole_val) } else { .None }
+    DemGrid {
+        cols: 5u64, rows: 3u64, cell_x: 10.0, cell_y: 10.0,
+        values: vals, nodata,
+        mask: if hole_mode == 0u8 { .Some(bits) } else { .None },
+    }
+}
+
+priv fn m_obs() -> ViewshedOptions {
+    ViewshedOptions {
+        observer_x: 5.0,
+        observer_y: -15.0,
+        observer_height: 2.0,
+        target_height: 0.0,
+        max_distance: 0.0,
+        curvature_coefficient: .Some(0.0),
+        out_of_range: 0u8,
+        nodata_as_elevation: false,
+    }
+}
+
+test "scientific default skips nodata mask and NaN holes" {
+    let o = m_obs()
+    // Explicit mask hole with an enormous stored value must neither block nor be visible.
+    let gm = m_base_grid(1.0e6, 0u8)
+    let vm = viewshed(gm, o)?
+    match vm.mask {
+        .Some(m) => {
+            assert m.len() == 15u64
+            assert !m[13u64]
+            assert m[0u64] && m[14u64]
+        },
+        .None => assert false,
+    }
+    assert std.f64.is_nan(vm.values[13u64])
+    assert vm.values[14u64] == 255.0
+    assert vm.values[10u64] == 255.0
+    // Same with numeric nodata sentinel 1e6.
+    let gn = m_base_grid(1.0e6, 1u8)
+    let vn = viewshed(gn, o)?
+    assert vn.nodata == .Some(1.0e6)
+    assert vn.values[13u64] == 1.0e6
+    assert vn.values[14u64] == 255.0
+    match vn.mask {
+        .Some(m) => assert m.len() == 15u64 && !m[13u64],
+        .None => assert false,
+    }
+    // Same with NaN hole.
+    let gz = m_base_grid(0.0, 2u8)
+    let vz = viewshed(gz, o)?
+    assert std.f64.is_nan(vz.values[13u64])
+    assert vz.values[14u64] == 255.0
+    match vz.mask {
+        .Some(m) => assert !m[13u64],
+        .None => assert false,
+    }
+    // A real 1e6 finite elevation at that cell blocks the cell behind it.
+    let solid = DemGrid {
+        cols: 5u64, rows: 3u64, cell_x: 10.0, cell_y: 10.0,
+        values: {
+            let v = m_zeros(15u64)
+            v[13u64] = 1.0e6
+            v
+        },
+        nodata: .None,
+    }
+    let vs = viewshed(solid, o)?
+    assert vs.mask is .None
+    assert vs.values[14u64] == 0.0
+}
+
+test "legacy nodata-as-elevation option preserves rasterized GDAL behavior" {
+    let gn = m_base_grid(1.0e6, 1u8)
+    let o = ViewshedOptions { nodata_as_elevation: true, ..m_obs() }
+    let legacy = viewshed(gn, o)?
+    assert legacy.mask is .None
+    // The 1e6 nodata cell is treated as an ordinary wall in legacy mode.
+    assert legacy.values[14u64] == 0.0
+    assert legacy.values[13u64] == 255.0
+    // Without legacy the default skipped the hole.
+    let modern = viewshed(gn, m_obs())?
+    assert modern.values[14u64] == 255.0
+    // Non-finite samples are still refused in legacy mode.
+    let gz = m_base_grid(0.0, 2u8)
+    let bad = try {
+        let _ = viewshed(gz, o)?
+        false
+    } catch {
+        TerrainError.NonFinite => true,
+        TerrainError.BadGrid
+        | TerrainError.EmptyGrid
+        | TerrainError.TooSmall
+        | TerrainError.BadOptions
+        | TerrainError.NoValidCells => false,
+    }
+    assert bad
+}
+
+test "ground DEM and cumulative modes mark holes invalid and skip them" {
+    let o = m_obs()
+    let gm = m_base_grid(1.0e6, 0u8)
+    let ground = viewshed_mode(gm, o, ViewshedMode.Ground)?
+    assert std.f64.is_nan(ground.values[13u64])
+    assert ground.values[14u64] == 0.0
+    match ground.mask {
+        .Some(m) => assert !m[13u64] && m[14u64],
+        .None => assert false,
+    }
+    let dem = viewshed_mode(gm, o, ViewshedMode.Dem)?
+    assert std.f64.is_nan(dem.values[13u64])
+    assert dem.values[14u64] == 0.0
+    match dem.mask {
+        .Some(m) => assert !m[13u64] && m[14u64],
+        .None => assert false,
+    }
+
+    let gg = m_base_grid(1.0e6, 0u8)
+    let acc = viewshed_cumulative(gg, m_obs(), 1u64)?
+    match acc.mask {
+        .Some(m) => assert !m[13u64] && m[0u64],
+        .None => assert false,
+    }
+    assert std.f64.is_nan(acc.values[13u64])
+    assert acc.values[14u64] == 255.0
+    // A masked observer cell is refused rather than observed from.
+    let bad = try {
+        let _ = viewshed(gm, ViewshedOptions { observer_x: 35.0, observer_y: -25.0, ..o })?
+        false
+    } catch {
+        TerrainError.BadOptions => true,
+        TerrainError.BadGrid
+        | TerrainError.EmptyGrid
+        | TerrainError.TooSmall
+        | TerrainError.NonFinite
+        | TerrainError.NoValidCells => false,
+    }
+    assert bad
+}
+
+test "all-nodata and all-NaN grids fail scientific validation" {
+    let all_nd = DemGrid {
+        cols: 3u64, rows: 3u64, cell_x: 10.0, cell_y: 10.0,
+        values: m_zeros(9u64), nodata: .Some(0.0),
+    }
+    let e1 = try {
+        let _ = viewshed(all_nd, m_obs())?
+        TerrainError.BadGrid
+    } catch { e => e }
+    assert e1 == .NoValidCells
+    let all_nan_vals: Vec<f64> = Vec.with_capacity<f64>(9u64)
+    let i: u64 = 0u64
+    while i < 9u64 {
+        all_nan_vals.push(std.f64.NAN)
+        i += 1u64
+    }
+    let all_nan = DemGrid {
+        cols: 3u64, rows: 3u64, cell_x: 10.0, cell_y: 10.0,
+        values: all_nan_vals, nodata: .None,
+    }
+    let e2 = try {
+        let _ = viewshed(all_nan, m_obs())?
+        TerrainError.BadGrid
+    } catch { e => e }
+    assert e2 == .NonFinite
+}

@@ -117,6 +117,16 @@ priv fn write_tiff(r: Raster, compression: u16, block_budget: u64) -> Vec<u8> {
     let has_nodata = nodata_ascii.len() > 0u64
     let nodata_inline = has_nodata && nodata_ascii.len() <= 4u64
     let has_nodata_extra = has_nodata && !nodata_inline
+    let has_meta = (r.scale != 1.0 || r.offset != 0.0) && std.f64.is_finite(r.scale) && std.f64.is_finite(r.offset)
+    let meta_s: str = ""
+    if has_meta {
+        meta_s.push("<GDALMetadata>\n  <Item name=\"SCALE\" sample=\"0\" role=\"scale\">")
+        meta_s.push_f64_shortest(r.scale)
+        meta_s.push("</Item>\n  <Item name=\"OFFSET\" sample=\"0\" role=\"offset\">")
+        meta_s.push_f64_shortest(r.offset)
+        meta_s.push("</Item>\n</GDALMetadata>")
+    }
+    let meta_ascii: Vec<u8> = if has_meta { std.bytes.of_str(meta_s) } else { Vec.new<u8>() }
     let nodata_inline_val = 0u32
     if nodata_inline {
         let padded = Vec.zeroed_u8(4u64)
@@ -144,6 +154,7 @@ priv fn write_tiff(r: Raster, compression: u16, block_budget: u64) -> Vec<u8> {
     let n_entries: u64 = 12u64 + geo_entries
         + (if has_geokeys { 1u64 } else { 0u64 })
         + (if has_nodata { 1u64 } else { 0u64 })
+        + (if has_meta { 1u64 } else { 0u64 })
     let ifd_end = 8u64 + 2u64 + n_entries * 12u64 + 4u64
     let extra_start = align8(ifd_end)
     let cursor = extra_start
@@ -177,6 +188,11 @@ priv fn write_tiff(r: Raster, compression: u16, block_budget: u64) -> Vec<u8> {
     if has_nodata {
         nodata_off = cursor
         cursor += nodata_ascii.len()
+    }
+    let meta_off = 0u64
+    if has_meta {
+        meta_off = cursor
+        cursor += meta_ascii.len()
     }
     let data_off = align8(cursor)
     let raw = encode_samples_le(r)
@@ -266,6 +282,10 @@ priv fn write_tiff(r: Raster, compression: u16, block_budget: u64) -> Vec<u8> {
         let value: u32 = if nodata_inline { nodata_inline_val } else { nodata_off.to_u32() }
         push_entry(mut w, 42113u16, 2u16, nodata_ascii.len().to_u32(), value)
     }
+    if has_meta {
+        // 42112 GDAL_METADATA with SCALE/OFFSET items (always out-of-line here).
+        push_entry(mut w, 42112u16, 2u16, meta_ascii.len().to_u32(), meta_off.to_u32())
+    }
     w.push_u32_le(0u32)
     while w.len() < extra_start { w.push_u8(0u8) }
     if multi_strip {
@@ -341,9 +361,82 @@ priv fn write_tiff(r: Raster, compression: u16, block_budget: u64) -> Vec<u8> {
     if has_nodata_extra {
         w.push_bytes(nodata_ascii.view_of())
     }
+    if has_meta {
+        w.push_bytes(meta_ascii.view_of())
+    }
     while w.len() < data_off { w.push_u8(0u8) }
     w.push_bytes(payload.view_of())
-    w.into_vec()
+    let out = w.into_vec()
+    let can_mask = match r.mask {
+        .Some(m) => {
+            if r.cols > 0u64 && r.rows > 0u64 && r.rows <= std.u64.MAX / r.cols {
+                m.len() == r.cols * r.rows
+            } else {
+                false
+            }
+        },
+        .None => false,
+    }
+    if !can_mask {
+        return out
+    }
+    let mask_bits: Vec<bool> = match r.mask {
+        .Some(m) => m.clone(),
+        .None => Vec.new<bool>(),
+    }
+    let n_cells = r.cols * r.rows
+    let mask_ifd_off = align8(out.len())
+    let mask_ifd_bytes: Vec<u8> = {
+        let entries: u16 = 12u16
+        let ifd_size: u64 = 2u64 + entries.to_u64() * 12u64 + 4u64
+        let data_off = align8(mask_ifd_off + ifd_size)
+        let mw = std.bytes.Writer.with_capacity(ifd_size)
+        mw.push_u16_le(entries)
+        // 254 NewSubfileType = 4 (GDAL internal mask band)
+        push_entry(mut mw, 254u16, 4u16, 1u32, 4u32)
+        // 256 ImageWidth, 257 ImageLength
+        push_entry(mut mw, 256u16, 4u16, 1u32, r.cols.to_u32())
+        push_entry(mut mw, 257u16, 4u16, 1u32, r.rows.to_u32())
+        // 258 BitsPerSample = 8
+        push_entry(mut mw, 258u16, 3u16, 1u32, 8u32)
+        // 259 Compression = 1 (none)
+        push_entry(mut mw, 259u16, 3u16, 1u32, 1u32)
+        // 262 PhotometricInterpretation = 1 (min-is-black)
+        push_entry(mut mw, 262u16, 3u16, 1u32, 1u32)
+        // 273 StripOffsets
+        push_entry(mut mw, 273u16, 4u16, 1u32, data_off.to_u32())
+        // 277 SamplesPerPixel = 1
+        push_entry(mut mw, 277u16, 3u16, 1u32, 1u32)
+        // 278 RowsPerStrip = rows
+        push_entry(mut mw, 278u16, 4u16, 1u32, r.rows.to_u32())
+        // 279 StripByteCounts
+        push_entry(mut mw, 279u16, 4u16, 1u32, n_cells.to_u32())
+        // 284 PlanarConfiguration = 1
+        push_entry(mut mw, 284u16, 3u16, 1u32, 1u32)
+        // 339 SampleFormat = 1 (unsigned)
+        push_entry(mut mw, 339u16, 3u16, 1u32, 1u32)
+        mw.push_u32_le(0u32)
+        mw.into_vec()
+    }
+    let mask_data_off = align8(mask_ifd_off + mask_ifd_bytes.len())
+    let mask_bytes: Vec<u8> = Vec.with_capacity<u8>(n_cells)
+    let mi: u64 = 0u64
+    while mi < n_cells {
+        mask_bytes.push(if mi < mask_bits.len() && mask_bits[mi] { 255u8 } else { 0u8 })
+        mi += 1u64
+    }
+    let next_ptr_at = 8u64 + 2u64 + n_entries * 12u64
+    out[next_ptr_at] = (mask_ifd_off & 255u64).to_u8()
+    out[next_ptr_at + 1u64] = ((mask_ifd_off >> 8u64) & 255u64).to_u8()
+    out[next_ptr_at + 2u64] = ((mask_ifd_off >> 16u64) & 255u64).to_u8()
+    out[next_ptr_at + 3u64] = ((mask_ifd_off >> 24u64) & 255u64).to_u8()
+    let pad0 = Vec.zeroed_u8(mask_ifd_off - out.len())
+    out.push_bytes(pad0.view_of())
+    out.push_bytes(mask_ifd_bytes.view_of())
+    let pad1 = Vec.zeroed_u8(mask_data_off - out.len())
+    out.push_bytes(pad1.view_of())
+    out.push_bytes(mask_bytes.view_of())
+    out
 }
 
 /// Write a minimal uncompressed classic little-endian single-band GeoTIFF. The `Raster` sample

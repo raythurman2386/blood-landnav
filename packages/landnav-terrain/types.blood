@@ -26,6 +26,11 @@ pub struct DemGrid {
     pub cell_y: f64
     pub values: Vec<f64>
     pub nodata: Option<f64>
+    /// Optional explicit row-major valid-pixel mask (`cols * rows` flags). A `.false`
+    /// cell is an invalid hole even when its numeric sample looks finite and is not the
+    /// nodata sentinel. `.None` means no separate mask (nodata/NaN still invalidate).
+    /// A mask with the wrong length is ignored defensively.
+    pub mask: Option<Vec<bool>> = .None
 }
 
 /// True when `v` is a usable elevation sample (finite and not the nodata sentinel).
@@ -35,6 +40,20 @@ pub fn is_valid(v: f64, nodata: Option<f64>) -> bool {
         return v != n
     }
     true
+}
+
+/// True when cell index `idx` is usable: in range, finite, not the numeric nodata
+/// sentinel, and not cleared by the explicit mask.
+pub fn cell_valid(g: DemGrid, idx: u64) -> bool {
+    if idx >= g.values.len() { return false }
+    let v = g.values[idx]
+    if !is_valid(v, g.nodata) { return false }
+    match g.mask {
+        .Some(m) => {
+            if m.len() == g.values.len() { m[idx] } else { true }
+        },
+        .None => true,
+    }
 }
 
 /// True when the grid has at least 3x3 cells and a matching values length.

@@ -15,7 +15,7 @@ filesystem/stdio/env and host live-network work lives in `packages/landnav-kit`
 | File | Contents |
 |---|---|
 | `prep.blood` | `PrepError`, `STAGES = [dem, contours, osm, hydro, terrain, viewshed, science, census]`, `StageMask`/`all()`/`none()`, `PrepOptions`/`parse_options` (`prep.bbox`, `units`, contour `interval`/`index_levels`/layer filenames, `prep.dem`/sea/legacy/tiles/fallback, `prep.osm`), `units_feet`, `contour_filenames`, `ContourSettings`/`contour_settings`, `parse_only`, `PrepPlan`/`make_plan`, `sea_mode_for`, `plan_dem_offline`, `dem_source_json_for`, `srtm_cache_names`, `HydroPrepResult`, `prepare_hydro` |
-| Tests | `landnav_prep_tests.blood` (5 tests): prep options/contours/plan mask, stage filter + standalone analysis defaults, invalid prep fields, offline DEM sea/source plan, tiny hydro warp+compute |
+| Tests | `landnav_prep_tests.blood` (5 tests) + `mask_tests.blood` (1 test): prep options/contours/plan mask, stage filter + standalone analysis defaults, invalid prep fields, offline DEM sea/source plan, tiny hydro warp+compute, buffered mask propagation through warp/crop/outputs |
 
 ## CLI (`landnav-kit prep`)
 
@@ -154,10 +154,13 @@ Options and semantics (verified in `args.blood`/`prep_run.blood`):
   `LANDNAV_LIVE=1 python3 parity/live_dem.py --kit <landnav-kit> --landnav-maps
   <landnav-maps>` (skips by default; never in CI/offline gates).
 - Hydro/terrain/viewshed/science stages reuse the pure packages' limits (projected/north-up
-  rasters, UTM target, no nodata inside frame, etc. — see
-  [`TERRAIN.md`](TERRAIN.md)).
+  rasters, UTM target, etc. — see [`TERRAIN.md`](TERRAIN.md)). Band scale/offset is applied
+  before analysis; explicit valid-pixel masks and nodata/NaN holes propagate through the UTM
+  warp, buffered hydro computation, frame crop and all analysis outputs. Hydro excludes holes
+  from flow and treats them as open drains (no fake depressions/barriers); terrain, science
+  and viewshed mark hole-affected cells invalid instead of treating nodata as elevation.
 
 ```sh
-blood test .               # workspace: 269 tests (this package: 5)
+blood test .               # workspace: 286 tests (this package: 5)
 blood lint landnav-prep    # 0 findings
 ```

@@ -38,12 +38,8 @@ priv fn floor_div(a: i64, b: i64) -> i64 {
 }
 
 priv fn valid_value(r: Raster, v: f64, nd: Option<f64>) -> bool {
-    match nd {
-        .None => true,
-        .Some(n) => {
-            if std.f64.is_nan(n) { !std.f64.is_nan(v) } else { v != n }
-        },
-    }
+    if !std.f64.is_finite(v) { return false }
+    !nodata_matches(v, nd)
 }
 
 priv fn value_at(r: Raster, x: i64, y: i64, all: Vec<f64>) -> Option<f64> {
@@ -56,7 +52,7 @@ priv fn value_at(r: Raster, x: i64, y: i64, all: Vec<f64>) -> Option<f64> {
 /// Sample one source raster at continuous pixel coordinates `(sx, sy)` where pixel centres
 /// lie at `(col + 0.5, row + 0.5)`.
 pub fn sample_nearest(r: Raster, sx: f64, sy: f64) -> Option<f64> {
-    let all = Raster.values_f64(r)
+    let all = Raster.sampling_values_f64(r)
     sample_nearest_all(r, sx, sy, all)
 }
 
@@ -145,7 +141,7 @@ priv fn kernel_init(scale: f64, reach: i64) -> i64 {
 /// Bilinear kernel with GDAL 3.12 window-ratio scales (`is_four_tap` threshold 0.95): fixed
 /// four-tap when both scales >= 0.95, otherwise the stretched separable bilinear kernel.
 pub fn sample_bilinear_scaled(r: Raster, sx: f64, sy: f64, xscale: f64, yscale: f64) -> Option<f64> {
-    let all = Raster.values_f64(r)
+    let all = Raster.sampling_values_f64(r)
     sample_bilinear_scaled_all(r, sx, sy, xscale, yscale, all)
 }
 
@@ -639,7 +635,9 @@ pub fn warp_geographic_to_utm(
     let n = cols * rows
     let fill = match src.nodata { .Some(nd) => nd, .None => 0.0 }
     let values: Vec<f64> = Vec.with_capacity<f64>(n)
-    let src_all = Raster.values_f64(src)
+    let out_valid: Vec<bool> = Vec.with_capacity<bool>(n)
+    let explicit: bool = match src.mask { .Some(m) => m.len() == cell_count(src), .None => false }
+    let src_all = Raster.sampling_values_f64(src)
     let centers = row_centers(cols)
     let corners = row_corners(cols)
     let bilinear = resampling is .Bilinear && !(src.data_type() is .U8)
@@ -652,11 +650,12 @@ pub fn warp_geographic_to_utm(
             while i < cols {
                 if row.ok[i] == 1u8 {
                     match sample_nearest_all(src, row.sx[i], row.sy[i], src_all) {
-                        .Some(v) => values.push(v),
-                        .None => values.push(fill),
+                        .Some(v) => { values.push(v); out_valid.push(true) },
+                        .None => { values.push(fill); out_valid.push(false) },
                     }
                 } else {
                     values.push(fill)
+                    out_valid.push(false)
                 }
                 i += 1u64
             }
@@ -672,6 +671,7 @@ pub fn warp_geographic_to_utm(
             let i = 0u64
             while i < cols {
                 let sx = fill
+                let ok = false
                 if center.ok[i] == 1u8 && top.ok[i] == 1u8 && top.ok[i + 1u64] == 1u8 && bottom.ok[i] == 1u8 && bottom.ok[i + 1u64] == 1u8 {
                     let xlo = std.f64.min(std.f64.min(top.sx[i], top.sx[i + 1u64]), std.f64.min(bottom.sx[i], bottom.sx[i + 1u64]))
                     let xhi = std.f64.max(std.f64.max(top.sx[i], top.sx[i + 1u64]), std.f64.max(bottom.sx[i], bottom.sx[i + 1u64]))
@@ -680,18 +680,21 @@ pub fn warp_geographic_to_utm(
                     let xs = axis_range_scale(xhi - xlo)
                     let ys = axis_range_scale(yhi - ylo)
                     match sample_bilinear_scaled_all(src, center.sx[i], center.sy[i], xs, ys, src_all) {
-                        .Some(v) => sx = v,
+                        .Some(v) => { sx = v; ok = true },
                         .None => {},
                     }
                 }
                 values.push(sx)
+                out_valid.push(ok)
                 i += 1u64
             }
             top = bottom
             j += 1u64
         }
     }
-    raster_from_values(src, cols, rows, move values, dst_gt, src.nodata, .Some(dst_epsg), src.pixel_is_point)
+    let out = raster_from_values(src, cols, rows, move values, dst_gt, src.nodata, .Some(dst_epsg), src.pixel_is_point)
+    if explicit { out.mask = .Some(out_valid) }
+    out
 }
 
 /// `GDALSuggestedWarpOutput2` grid for a NAD83 source warped to WGS 84 (as terrio's
@@ -762,7 +765,9 @@ pub fn warp_nad83_to_wgs84(src: Raster, resampling: Resampling, error_threshold:
     if cols > 100_000_000u64 / rows { fail OpError.TooManyCells }
     let fill = match src.nodata { .Some(nd) => nd, .None => 0.0 }
     let values: Vec<f64> = Vec.with_capacity<f64>(n)
-    let src_all = Raster.values_f64(src)
+    let out_valid: Vec<bool> = Vec.with_capacity<bool>(n)
+    let explicit: bool = match src.mask { .Some(m) => m.len() == cell_count(src), .None => false }
+    let src_all = Raster.sampling_values_f64(src)
     let centers = row_centers(cols)
     let corners = row_corners(cols)
     let proj: landnav_geo.ProjTmerc = landnav_geo.proj_tmerc_wgs84()
@@ -774,11 +779,12 @@ pub fn warp_nad83_to_wgs84(src: Raster, resampling: Resampling, error_threshold:
             while i < cols {
                 if row.ok[i] == 1u8 {
                     match sample_nearest_all(src, row.sx[i], row.sy[i], src_all) {
-                        .Some(v) => values.push(v),
-                        .None => values.push(fill),
+                        .Some(v) => { values.push(v); out_valid.push(true) },
+                        .None => { values.push(fill); out_valid.push(false) },
                     }
                 } else {
                     values.push(fill)
+                    out_valid.push(false)
                 }
                 i += 1u64
             }
@@ -793,22 +799,26 @@ pub fn warp_nad83_to_wgs84(src: Raster, resampling: Resampling, error_threshold:
             let i = 0u64
             while i < cols {
                 let outv = fill
+                let ok = false
                 if center.ok[i] == 1u8 && top.ok[i] == 1u8 && top.ok[i + 1u64] == 1u8 && bottom.ok[i] == 1u8 && bottom.ok[i + 1u64] == 1u8 {
                     let xlo = std.f64.min(std.f64.min(top.sx[i], top.sx[i + 1u64]), std.f64.min(bottom.sx[i], bottom.sx[i + 1u64]))
                     let xhi = std.f64.max(std.f64.max(top.sx[i], top.sx[i + 1u64]), std.f64.max(bottom.sx[i], bottom.sx[i + 1u64]))
                     let ylo = std.f64.min(std.f64.min(top.sy[i], top.sy[i + 1u64]), std.f64.min(bottom.sy[i], bottom.sy[i + 1u64]))
                     let yhi = std.f64.max(std.f64.max(top.sy[i], top.sy[i + 1u64]), std.f64.max(bottom.sy[i], bottom.sy[i + 1u64]))
                     match sample_bilinear_scaled_all(src, center.sx[i], center.sy[i], axis_range_scale(xhi - xlo), axis_range_scale(yhi - ylo), src_all) {
-                        .Some(v) => outv = v,
+                        .Some(v) => { outv = v; ok = true },
                         .None => {},
                     }
                 }
                 values.push(outv)
+                out_valid.push(ok)
                 i += 1u64
             }
             top = bottom
             j += 1u64
         }
     }
-    raster_from_values(src, cols, rows, move values, dst_gt, src.nodata, .Some(4326u32), src.pixel_is_point)
+    let out = raster_from_values(src, cols, rows, move values, dst_gt, src.nodata, .Some(4326u32), src.pixel_is_point)
+    if explicit { out.mask = .Some(out_valid) }
+    out
 }

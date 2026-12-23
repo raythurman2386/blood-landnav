@@ -17,7 +17,13 @@ no runtime dependencies.
   order, flow accumulation, Strahler stream order, stream segment tracing (sources,
   junctions, outlets; terminal confluence excluded from reach attributes), watershed
   labeling/sliver BFS merge, TWI, HAND, watershed polygonization (via `landnav-vector`
-  `polygonize_raster`, 8-connected, nodata 0), and all `HydroStats` values.
+  `polygonize_raster`, 8-connected, nodata 0), and all `HydroStats` values. Invalid holes
+  (numeric nodata, explicit `mask` false or non-finite samples) are excluded from flow:
+  holes act as open drains, never barriers or flow paths; receivers never point into holes;
+  masked variants (`stream_orders_masked`, `label_watersheds_masked`,
+  `compute_twi_masked`, `compute_hand_masked`) keep hole outputs NaN/0, and `HydroResult.mask`
+  (plus all output rasters and `crop_raster_pixels`) propagates the mask and band
+  scale/offset metadata. A fully valid DEM is unchanged.
 - `output.blood` — raster builders (`flow_accum_raster`, `twi_raster`, `hand_raster`,
   `filled_raster`, `fdir_raster`, `stream_order_raster`, `basin_label_raster`; map CRS),
   WGS 84 GeoJSON writers (`streams_geojson`, `basins_geojson`, clipped variants), optional
@@ -26,6 +32,9 @@ no runtime dependencies.
   labeling, TWI/HAND analytic slope, end-to-end compute/errors + intermediate outputs, and
   the embedded `hydro_richdem_reference.json` invariants (fill, max fill/volume/surface, D8
   agreement, flow-accumulation acyclicity).
+- `mask_tests.blood` — numeric nodata holes, explicit mask holes overriding extreme
+  underlying values, no flow through holes, output mask/sentinel propagation and crop
+  mask/scale/offset preservation.
 
 ## Intermediate rasters (optional)
 
@@ -119,6 +128,6 @@ pre-warped at the processing resolution). `buffer_km` applies only to config-dri
   into `tools/verify_all.sh` when a `landnav-maps` checkout/official binary exists).
 
 ```sh
-blood test .               # workspace: 258 tests (this package: 8)
+blood test .               # workspace: 286 tests (this package: 11)
 blood lint landnav-hydro
 ```
