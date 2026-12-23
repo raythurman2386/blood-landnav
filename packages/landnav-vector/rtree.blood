@@ -1,0 +1,483 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+//! SQLite R-tree (GeoPackage `gpkg_rtree_index`) builder and schema helpers.
+//!
+//! Builds a valid bottom-up packed R-tree: fixed 1228-byte nodes (4-byte header plus up to
+//! 51 24-byte cells), outward-rounded float32 bounds, root nodeno 1, shadow-table rows and
+//! official GeoPackage extension/trigger DDL.
+
+namespace landnav_vector
+
+/// One feature envelope to index (feature rowid and double-precision bounds).
+@derive(Copy)
+pub struct RTreeBox {
+    pub id: i64
+    pub minx: f64
+    pub maxx: f64
+    pub miny: f64
+    pub maxy: f64
+}
+
+/// One R-tree node cell: feature rowid (leaf) or child nodeno (internal) plus f32 bounds.
+@derive(Copy)
+pub struct RTreeCell {
+    pub id: i64
+    pub minx: f32
+    pub maxx: f32
+    pub miny: f32
+    pub maxy: f32
+}
+
+/// One R-tree shadow-table node row (fixed 1228-byte blob).
+pub struct RTreeNode {
+    pub nodeno: i64
+    pub data: Vec<u8>
+}
+
+/// Packed R-tree contents ready to write into the three shadow tables.
+pub struct RTreeIndex {
+    pub nodes: Vec<RTreeNode>
+    pub rowid_nodes: Vec<(i64, i64)>
+    pub parents: Vec<(i64, i64)>
+}
+
+pub const RTREE_MAX_CELLS: u64 = 51u64
+pub const RTREE_NODE_SIZE: u64 = 1228u64
+
+/// Outward-round a double down to a float32 (<= input), matching terrio/SQLite R-tree
+/// bounds (nearest float32, then a `1 - 2^-23` scale when nearest crossed the input).
+pub fn rtree_f32_down(v: f64) -> f32 {
+    let f = v.to_f32()
+    if f.to_f64() > v {
+        let scaled = if v < 0.0 { v * (1.0 + 1.0 / 8388608.0) } else { v * (1.0 - 1.0 / 8388608.0) }
+        return scaled.to_f32()
+    }
+    f
+}
+
+/// Outward-round a double up to a float32 (>= input), matching terrio/SQLite R-tree
+/// bounds (nearest float32, then a `1 + 2^-23` scale when nearest crossed the input).
+pub fn rtree_f32_up(v: f64) -> f32 {
+    let f = v.to_f32()
+    if f.to_f64() < v {
+        let scaled = if v < 0.0 { v * (1.0 - 1.0 / 8388608.0) } else { v * (1.0 + 1.0 / 8388608.0) }
+        return scaled.to_f32()
+    }
+    f
+}
+
+/// Encode one R-tree node blob: header `(level u16 BE, ncell u16 BE)` and 24-byte
+/// big-endian cells `(id u64, minx f32, maxx f32, miny f32, maxy f32)`, zero-padded to
+/// 1228 bytes.
+pub fn encode_rtree_node(level: u16, cells: Vec<RTreeCell>) -> Vec<u8> {
+    let out: Vec<u8> = Vec.zeroed_u8(RTREE_NODE_SIZE)
+    out.put_u16_be(0u64, level)
+    out.put_u16_be(2u64, cells.len().to_u16())
+    let i: u64 = 0u64
+    while i < cells.len() {
+        let at: u64 = 4u64 + i * 24u64
+        out.put_u64_be(at, cells[i].id.to_u64())
+        out.put_u32_be(at + 8u64, cells[i].minx.to_bits())
+        out.put_u32_be(at + 12u64, cells[i].maxx.to_bits())
+        out.put_u32_be(at + 16u64, cells[i].miny.to_bits())
+        out.put_u32_be(at + 20u64, cells[i].maxy.to_bits())
+        i += 1u64
+    }
+    out
+}
+
+priv fn rtree_min_f32(a: f32, b: f32) -> f32 {
+    if a < b { a } else { b }
+}
+
+priv fn rtree_max_f32(a: f32, b: f32) -> f32 {
+    if a > b { a } else { b }
+}
+
+/// Build a packed bottom-up R-tree for `entries`. Empty input yields a single empty
+/// level-0 root node; otherwise leaves are balanced into groups of at most 51 cells and
+/// internal levels are built until the root (nodeno 1).
+pub fn build_rtree(entries: Vec<RTreeBox>) -> RTreeIndex {
+    let n = entries.len()
+    let mut_nodes: Vec<RTreeNode> = Vec.new<RTreeNode>()
+    let mut_rowid: Vec<(i64, i64)> = Vec.new<(i64, i64)>()
+    let mut_parents: Vec<(i64, i64)> = Vec.new<(i64, i64)>()
+    if n == 0u64 {
+        mut_nodes.push(RTreeNode { nodeno: 1i64, data: encode_rtree_node(0u16, Vec.new<RTreeCell>()) })
+        return RTreeIndex { nodes: mut_nodes, rowid_nodes: mut_rowid, parents: mut_parents }
+    }
+
+    let leaf_cells: Vec<RTreeCell> = Vec.with_capacity<RTreeCell>(n)
+    let ei: u64 = 0u64
+    while ei < n {
+        let e = entries[ei]
+        leaf_cells.push(RTreeCell {
+            id: e.id,
+            minx: rtree_f32_down(e.minx),
+            maxx: rtree_f32_up(e.maxx),
+            miny: rtree_f32_down(e.miny),
+            maxy: rtree_f32_up(e.maxy),
+        })
+        ei += 1u64
+    }
+
+    let nleaves = (n + RTREE_MAX_CELLS - 1u64) / RTREE_MAX_CELLS
+    let base = n / nleaves
+    let rem = n % nleaves
+    let mut_cur: Vec<RTreeCell> = Vec.with_capacity<RTreeCell>(nleaves)
+    let mut_idx: u64 = 0u64
+    let li: u64 = 0u64
+    while li < nleaves {
+        let size = base + (if li < rem { 1u64 } else { 0u64 })
+        let group: Vec<RTreeCell> = Vec.with_capacity<RTreeCell>(size)
+        let first = leaf_cells[mut_idx]
+        let minx: f32 = first.minx
+        let maxx: f32 = first.maxx
+        let miny: f32 = first.miny
+        let maxy: f32 = first.maxy
+        let k: u64 = 0u64
+        while k < size {
+            let c = leaf_cells[mut_idx + k]
+            group.push(c)
+            minx = rtree_min_f32(minx, c.minx)
+            maxx = rtree_max_f32(maxx, c.maxx)
+            miny = rtree_min_f32(miny, c.miny)
+            maxy = rtree_max_f32(maxy, c.maxy)
+            k += 1u64
+        }
+        let nodeno: i64 = (mut_nodes.len() + 2u64).to_i64()
+        let k2: u64 = 0u64
+        while k2 < size {
+            mut_rowid.push((leaf_cells[mut_idx + k2].id, nodeno))
+            k2 += 1u64
+        }
+        mut_nodes.push(RTreeNode { nodeno: nodeno, data: encode_rtree_node(0u16, group) })
+        mut_cur.push(RTreeCell { id: nodeno, minx: minx, maxx: maxx, miny: miny, maxy: maxy })
+        mut_idx += size
+        li += 1u64
+    }
+
+    let mut_depth: u16 = 0u16
+    while mut_cur.len() > 1u64 {
+        let m = mut_cur.len()
+        let ngroups = (m + RTREE_MAX_CELLS - 1u64) / RTREE_MAX_CELLS
+        let gbase = m / ngroups
+        let grem = m % ngroups
+        let node_depth: u16 = if ngroups == 1u64 { mut_depth + 1u16 } else { 0u16 }
+        let next: Vec<RTreeCell> = Vec.with_capacity<RTreeCell>(ngroups)
+        let pos: u64 = 0u64
+        let gi: u64 = 0u64
+        while gi < ngroups {
+            let size = gbase + (if gi < grem { 1u64 } else { 0u64 })
+            let parent_nodeno: i64 = (mut_nodes.len() + 2u64).to_i64()
+            let group: Vec<RTreeCell> = Vec.with_capacity<RTreeCell>(size)
+            let first = mut_cur[pos]
+            let minx: f32 = first.minx
+            let maxx: f32 = first.maxx
+            let miny: f32 = first.miny
+            let maxy: f32 = first.maxy
+            let k: u64 = 0u64
+            while k < size {
+                let c = mut_cur[pos + k]
+                group.push(c)
+                mut_parents.push((c.id, parent_nodeno))
+                minx = rtree_min_f32(minx, c.minx)
+                maxx = rtree_max_f32(maxx, c.maxx)
+                miny = rtree_min_f32(miny, c.miny)
+                maxy = rtree_max_f32(maxy, c.maxy)
+                k += 1u64
+            }
+            mut_nodes.push(RTreeNode {
+                nodeno: parent_nodeno,
+                data: encode_rtree_node(node_depth, group),
+            })
+            next.push(RTreeCell {
+                id: parent_nodeno, minx: minx, maxx: maxx, miny: miny, maxy: maxy,
+            })
+            pos += size
+            gi += 1u64
+        }
+        mut_cur = next
+        mut_depth += 1u16
+    }
+
+    // The top node was created last (temporary nodeno >= 2); remap it to root nodeno 1.
+    let top = mut_cur[0u64].id
+    let root_idx = mut_nodes.len() - 1u64
+    mut_nodes[root_idx].nodeno = 1i64
+    let ri: u64 = 0u64
+    while ri < mut_rowid.len() {
+        if mut_rowid[ri].1 == top { mut_rowid[ri].1 = 1i64 }
+        ri += 1u64
+    }
+    let pi: u64 = 0u64
+    while pi < mut_parents.len() {
+        if mut_parents[pi].1 == top { mut_parents[pi].1 = 1i64 }
+        pi += 1u64
+    }
+    let ordered: Vec<RTreeNode> = Vec.with_capacity<RTreeNode>(mut_nodes.len())
+    ordered.push(RTreeNode { nodeno: 1i64, data: mut_nodes[root_idx].data.clone() })
+    let oi: u64 = 0u64
+    while oi < root_idx {
+        ordered.push(RTreeNode { nodeno: mut_nodes[oi].nodeno, data: mut_nodes[oi].data.clone() })
+        oi += 1u64
+    }
+    mut_rowid.sort_by(|a: (i64, i64), b: (i64, i64)| -> std.Ordering {
+        if a.0 < b.0 { std.Ordering.Less }
+        else if a.0 > b.0 { std.Ordering.Greater }
+        else { std.Ordering.Equal }
+    })
+    mut_parents.sort_by(|a: (i64, i64), b: (i64, i64)| -> std.Ordering {
+        if a.0 < b.0 { std.Ordering.Less }
+        else if a.0 > b.0 { std.Ordering.Greater }
+        else { std.Ordering.Equal }
+    })
+    RTreeIndex { nodes: ordered, rowid_nodes: mut_rowid, parents: mut_parents }
+}
+
+/// Append the three R-tree shadow tables (`_rowid`, `_node`, `_parent`) for a feature
+/// layer whose geometry column is `geom` to `tables`.
+pub fn gpkg_rtree_append_tables(mut tables: Vec<SqlTable>, layer_name: str, entries: Vec<RTreeBox>) {
+    let idx = build_rtree(entries)
+    let prefix = "rtree_"
+    prefix.push(layer_name.clone())
+    prefix.push("_geom")
+
+    let rowid_name = prefix.clone()
+    rowid_name.push("_rowid")
+    let node_name = prefix.clone()
+    node_name.push("_node")
+    let parent_name = prefix.clone()
+    parent_name.push("_parent")
+
+    let sql_rowid = "CREATE TABLE \""
+    sql_rowid.push(rowid_name.clone())
+    sql_rowid.push("\"(rowid INTEGER PRIMARY KEY,nodeno)")
+    let sql_node = "CREATE TABLE \""
+    sql_node.push(node_name.clone())
+    sql_node.push("\"(nodeno INTEGER PRIMARY KEY,data)")
+    let sql_parent = "CREATE TABLE \""
+    sql_parent.push(parent_name.clone())
+    sql_parent.push("\"(nodeno INTEGER PRIMARY KEY,parentnode)")
+
+    let rowid_rows: Vec<Vec<SqlValue>> = Vec.with_capacity<Vec<SqlValue>>(idx.rowid_nodes.len())
+    let rowid_keys: Vec<i64> = Vec.with_capacity<i64>(idx.rowid_nodes.len())
+    let rri: u64 = 0u64
+    while rri < idx.rowid_nodes.len() {
+        let pair = idx.rowid_nodes[rri]
+        let row: Vec<SqlValue> = Vec.with_capacity<SqlValue>(2u64)
+        row.push(SqlValue.Int(pair.0))
+        row.push(SqlValue.Int(pair.1))
+        rowid_rows.push(row)
+        rowid_keys.push(pair.0)
+        rri += 1u64
+    }
+
+    let node_rows: Vec<Vec<SqlValue>> = Vec.with_capacity<Vec<SqlValue>>(idx.nodes.len())
+    let node_keys: Vec<i64> = Vec.with_capacity<i64>(idx.nodes.len())
+    let ni: u64 = 0u64
+    while ni < idx.nodes.len() {
+        let node = idx.nodes[ni]
+        let row: Vec<SqlValue> = Vec.with_capacity<SqlValue>(2u64)
+        row.push(SqlValue.Int(node.nodeno))
+        row.push(SqlValue.Blob(node.data))
+        node_rows.push(row)
+        node_keys.push(node.nodeno)
+        ni += 1u64
+    }
+
+    let parent_rows: Vec<Vec<SqlValue>> = Vec.with_capacity<Vec<SqlValue>>(idx.parents.len())
+    let parent_keys: Vec<i64> = Vec.with_capacity<i64>(idx.parents.len())
+    let pni: u64 = 0u64
+    while pni < idx.parents.len() {
+        let pair = idx.parents[pni]
+        let row: Vec<SqlValue> = Vec.with_capacity<SqlValue>(2u64)
+        row.push(SqlValue.Int(pair.0))
+        row.push(SqlValue.Int(pair.1))
+        parent_rows.push(row)
+        parent_keys.push(pair.0)
+        pni += 1u64
+    }
+
+    tables.push(SqlTable {
+        name: rowid_name, create_sql: sql_rowid,
+        rowids: rowid_keys, rows: rowid_rows, indexes: Vec.new<SqlIndex>(),
+    })
+    tables.push(SqlTable {
+        name: node_name, create_sql: sql_node,
+        rowids: node_keys, rows: node_rows, indexes: Vec.new<SqlIndex>(),
+    })
+    tables.push(SqlTable {
+        name: parent_name, create_sql: sql_parent,
+        rowids: parent_keys, rows: parent_rows, indexes: Vec.new<SqlIndex>(),
+    })
+    ()
+}
+
+/// Official GeoPackage virtual-table, feature-count, R-tree and tile-matrix trigger schema
+/// entries for `layer_name` (rootpage 0 rows for `sqlite_master`).
+pub fn gpkg_schema_entries(layer_name: str) -> Vec<SqlSchemaEntry> {
+    let out: Vec<SqlSchemaEntry> = Vec.with_capacity<SqlSchemaEntry>(20u64)
+
+    // Ten official gpkg_tile_matrix constraint triggers.
+    out.push(SqlSchemaEntry {
+        kind: "trigger", name: "gpkg_tile_matrix_zoom_level_insert", tbl_name: "gpkg_tile_matrix",
+        sql: "CREATE TRIGGER 'gpkg_tile_matrix_zoom_level_insert' BEFORE INSERT ON 'gpkg_tile_matrix' FOR EACH ROW BEGIN SELECT RAISE(ABORT, 'insert on table ''gpkg_tile_matrix'' violates constraint: zoom_level cannot be less than 0') WHERE (NEW.zoom_level < 0); END",
+    })
+    out.push(SqlSchemaEntry {
+        kind: "trigger", name: "gpkg_tile_matrix_zoom_level_update", tbl_name: "gpkg_tile_matrix",
+        sql: "CREATE TRIGGER 'gpkg_tile_matrix_zoom_level_update' BEFORE UPDATE OF zoom_level ON 'gpkg_tile_matrix' FOR EACH ROW BEGIN SELECT RAISE(ABORT, 'update on table ''gpkg_tile_matrix'' violates constraint: zoom_level cannot be less than 0') WHERE (NEW.zoom_level < 0); END",
+    })
+    out.push(SqlSchemaEntry {
+        kind: "trigger", name: "gpkg_tile_matrix_matrix_width_insert", tbl_name: "gpkg_tile_matrix",
+        sql: "CREATE TRIGGER 'gpkg_tile_matrix_matrix_width_insert' BEFORE INSERT ON 'gpkg_tile_matrix' FOR EACH ROW BEGIN SELECT RAISE(ABORT, 'insert on table ''gpkg_tile_matrix'' violates constraint: matrix_width cannot be less than 1') WHERE (NEW.matrix_width < 1); END",
+    })
+    out.push(SqlSchemaEntry {
+        kind: "trigger", name: "gpkg_tile_matrix_matrix_width_update", tbl_name: "gpkg_tile_matrix",
+        sql: "CREATE TRIGGER 'gpkg_tile_matrix_matrix_width_update' BEFORE UPDATE OF matrix_width ON 'gpkg_tile_matrix' FOR EACH ROW BEGIN SELECT RAISE(ABORT, 'update on table ''gpkg_tile_matrix'' violates constraint: matrix_width cannot be less than 1') WHERE (NEW.matrix_width < 1); END",
+    })
+    out.push(SqlSchemaEntry {
+        kind: "trigger", name: "gpkg_tile_matrix_matrix_height_insert", tbl_name: "gpkg_tile_matrix",
+        sql: "CREATE TRIGGER 'gpkg_tile_matrix_matrix_height_insert' BEFORE INSERT ON 'gpkg_tile_matrix' FOR EACH ROW BEGIN SELECT RAISE(ABORT, 'insert on table ''gpkg_tile_matrix'' violates constraint: matrix_height cannot be less than 1') WHERE (NEW.matrix_height < 1); END",
+    })
+    out.push(SqlSchemaEntry {
+        kind: "trigger", name: "gpkg_tile_matrix_matrix_height_update", tbl_name: "gpkg_tile_matrix",
+        sql: "CREATE TRIGGER 'gpkg_tile_matrix_matrix_height_update' BEFORE UPDATE OF matrix_height ON 'gpkg_tile_matrix' FOR EACH ROW BEGIN SELECT RAISE(ABORT, 'update on table ''gpkg_tile_matrix'' violates constraint: matrix_height cannot be less than 1') WHERE (NEW.matrix_height < 1); END",
+    })
+    out.push(SqlSchemaEntry {
+        kind: "trigger", name: "gpkg_tile_matrix_pixel_x_size_insert", tbl_name: "gpkg_tile_matrix",
+        sql: "CREATE TRIGGER 'gpkg_tile_matrix_pixel_x_size_insert' BEFORE INSERT ON 'gpkg_tile_matrix' FOR EACH ROW BEGIN SELECT RAISE(ABORT, 'insert on table ''gpkg_tile_matrix'' violates constraint: pixel_x_size must be greater than 0') WHERE NOT (NEW.pixel_x_size > 0); END",
+    })
+    out.push(SqlSchemaEntry {
+        kind: "trigger", name: "gpkg_tile_matrix_pixel_x_size_update", tbl_name: "gpkg_tile_matrix",
+        sql: "CREATE TRIGGER 'gpkg_tile_matrix_pixel_x_size_update' BEFORE UPDATE OF pixel_x_size ON 'gpkg_tile_matrix' FOR EACH ROW BEGIN SELECT RAISE(ABORT, 'update on table ''gpkg_tile_matrix'' violates constraint: pixel_x_size must be greater than 0') WHERE NOT (NEW.pixel_x_size > 0); END",
+    })
+    out.push(SqlSchemaEntry {
+        kind: "trigger", name: "gpkg_tile_matrix_pixel_y_size_insert", tbl_name: "gpkg_tile_matrix",
+        sql: "CREATE TRIGGER 'gpkg_tile_matrix_pixel_y_size_insert' BEFORE INSERT ON 'gpkg_tile_matrix' FOR EACH ROW BEGIN SELECT RAISE(ABORT, 'insert on table ''gpkg_tile_matrix'' violates constraint: pixel_y_size must be greater than 0') WHERE NOT (NEW.pixel_y_size > 0); END",
+    })
+    out.push(SqlSchemaEntry {
+        kind: "trigger", name: "gpkg_tile_matrix_pixel_y_size_update", tbl_name: "gpkg_tile_matrix",
+        sql: "CREATE TRIGGER 'gpkg_tile_matrix_pixel_y_size_update' BEFORE UPDATE OF pixel_y_size ON 'gpkg_tile_matrix' FOR EACH ROW BEGIN SELECT RAISE(ABORT, 'update on table ''gpkg_tile_matrix'' violates constraint: pixel_y_size must be greater than 0') WHERE NOT (NEW.pixel_y_size > 0); END",
+    })
+
+    // Two OGR feature-count triggers.
+    let ins_name = "trigger_insert_feature_count_"
+    ins_name.push(layer_name.clone())
+    let ins_sql = "CREATE TRIGGER \"trigger_insert_feature_count_"
+    ins_sql.push(layer_name.clone())
+    ins_sql.push("\" AFTER INSERT ON \"")
+    ins_sql.push(layer_name.clone())
+    ins_sql.push("\" BEGIN UPDATE gpkg_ogr_contents SET feature_count = feature_count + 1 WHERE lower(table_name) = lower('")
+    ins_sql.push(layer_name.clone())
+    ins_sql.push("'); END")
+    out.push(SqlSchemaEntry { kind: "trigger", name: ins_name, tbl_name: layer_name.clone(), sql: ins_sql })
+
+    let del_name = "trigger_delete_feature_count_"
+    del_name.push(layer_name.clone())
+    let del_sql = "CREATE TRIGGER \"trigger_delete_feature_count_"
+    del_sql.push(layer_name.clone())
+    del_sql.push("\" AFTER DELETE ON \"")
+    del_sql.push(layer_name.clone())
+    del_sql.push("\" BEGIN UPDATE gpkg_ogr_contents SET feature_count = feature_count - 1 WHERE lower(table_name) = lower('")
+    del_sql.push(layer_name.clone())
+    del_sql.push("'); END")
+    out.push(SqlSchemaEntry { kind: "trigger", name: del_name, tbl_name: layer_name.clone(), sql: del_sql })
+
+    let rtree_name = "rtree_"
+    rtree_name.push(layer_name.clone())
+    rtree_name.push("_geom")
+
+    // Virtual table declaration (rootpage 0).
+    let vt_sql = "CREATE VIRTUAL TABLE \""
+    vt_sql.push(rtree_name.clone())
+    vt_sql.push("\" USING rtree(id, minx, maxx, miny, maxy)")
+    out.push(SqlSchemaEntry {
+        kind: "table", name: rtree_name.clone(), tbl_name: rtree_name.clone(), sql: vt_sql,
+    })
+
+    // R-tree maintenance triggers (official order and SQL text).
+    let trig_prefix = rtree_name.clone()
+    trig_prefix.push("_")
+
+    let t_ins_name = trig_prefix.clone()
+    t_ins_name.push("insert")
+    let t_ins = "CREATE TRIGGER \""
+    t_ins.push(trig_prefix.clone())
+    t_ins.push("insert\" AFTER INSERT ON \"")
+    t_ins.push(layer_name.clone())
+    t_ins.push("\" WHEN (new.\"geom\" NOT NULL AND NOT ST_IsEmpty(NEW.\"geom\")) BEGIN INSERT OR REPLACE INTO \"")
+    t_ins.push(rtree_name.clone())
+    t_ins.push("\" VALUES (NEW.\"fid\",ST_MinX(NEW.\"geom\"), ST_MaxX(NEW.\"geom\"),ST_MinY(NEW.\"geom\"), ST_MaxY(NEW.\"geom\")); END")
+    out.push(SqlSchemaEntry { kind: "trigger", name: t_ins_name, tbl_name: layer_name.clone(), sql: t_ins })
+
+    let t_u6_name = trig_prefix.clone()
+    t_u6_name.push("update6")
+    let t_u6 = "CREATE TRIGGER \""
+    t_u6.push(trig_prefix.clone())
+    t_u6.push("update6\" AFTER UPDATE OF \"geom\" ON \"")
+    t_u6.push(layer_name.clone())
+    t_u6.push("\" WHEN OLD.\"fid\" = NEW.\"fid\" AND (NEW.\"geom\" NOTNULL AND NOT ST_IsEmpty(NEW.\"geom\")) AND (OLD.\"geom\" NOTNULL AND NOT ST_IsEmpty(OLD.\"geom\")) BEGIN UPDATE \"")
+    t_u6.push(rtree_name.clone())
+    t_u6.push("\" SET minx = ST_MinX(NEW.\"geom\"), maxx = ST_MaxX(NEW.\"geom\"),miny = ST_MinY(NEW.\"geom\"), maxy = ST_MaxY(NEW.\"geom\") WHERE id = NEW.\"fid\";END")
+    out.push(SqlSchemaEntry { kind: "trigger", name: t_u6_name, tbl_name: layer_name.clone(), sql: t_u6 })
+
+    let t_u7_name = trig_prefix.clone()
+    t_u7_name.push("update7")
+    let t_u7 = "CREATE TRIGGER \""
+    t_u7.push(trig_prefix.clone())
+    t_u7.push("update7\" AFTER UPDATE OF \"geom\" ON \"")
+    t_u7.push(layer_name.clone())
+    t_u7.push("\" WHEN OLD.\"fid\" = NEW.\"fid\" AND (NEW.\"geom\" NOTNULL AND NOT ST_IsEmpty(NEW.\"geom\")) AND (OLD.\"geom\" ISNULL OR ST_IsEmpty(OLD.\"geom\")) BEGIN INSERT INTO \"")
+    t_u7.push(rtree_name.clone())
+    t_u7.push("\" VALUES (NEW.\"fid\",ST_MinX(NEW.\"geom\"), ST_MaxX(NEW.\"geom\"),ST_MinY(NEW.\"geom\"), ST_MaxY(NEW.\"geom\")); END")
+    out.push(SqlSchemaEntry { kind: "trigger", name: t_u7_name, tbl_name: layer_name.clone(), sql: t_u7 })
+
+    let t_u2_name = trig_prefix.clone()
+    t_u2_name.push("update2")
+    let t_u2 = "CREATE TRIGGER \""
+    t_u2.push(trig_prefix.clone())
+    t_u2.push("update2\" AFTER UPDATE OF \"geom\" ON \"")
+    t_u2.push(layer_name.clone())
+    t_u2.push("\" WHEN OLD.\"fid\" = NEW.\"fid\" AND (NEW.\"geom\" ISNULL OR ST_IsEmpty(NEW.\"geom\")) BEGIN DELETE FROM \"")
+    t_u2.push(rtree_name.clone())
+    t_u2.push("\" WHERE id = OLD.\"fid\"; END")
+    out.push(SqlSchemaEntry { kind: "trigger", name: t_u2_name, tbl_name: layer_name.clone(), sql: t_u2 })
+
+    let t_u5_name = trig_prefix.clone()
+    t_u5_name.push("update5")
+    let t_u5 = "CREATE TRIGGER \""
+    t_u5.push(trig_prefix.clone())
+    t_u5.push("update5\" AFTER UPDATE ON \"")
+    t_u5.push(layer_name.clone())
+    t_u5.push("\" WHEN OLD.\"fid\" != NEW.\"fid\" AND (NEW.\"geom\" NOTNULL AND NOT ST_IsEmpty(NEW.\"geom\")) BEGIN DELETE FROM \"")
+    t_u5.push(rtree_name.clone())
+    t_u5.push("\" WHERE id = OLD.\"fid\"; INSERT OR REPLACE INTO \"")
+    t_u5.push(rtree_name.clone())
+    t_u5.push("\" VALUES (NEW.\"fid\",ST_MinX(NEW.\"geom\"), ST_MaxX(NEW.\"geom\"),ST_MinY(NEW.\"geom\"), ST_MaxY(NEW.\"geom\")); END")
+    out.push(SqlSchemaEntry { kind: "trigger", name: t_u5_name, tbl_name: layer_name.clone(), sql: t_u5 })
+
+    let t_u4_name = trig_prefix.clone()
+    t_u4_name.push("update4")
+    let t_u4 = "CREATE TRIGGER \""
+    t_u4.push(trig_prefix.clone())
+    t_u4.push("update4\" AFTER UPDATE ON \"")
+    t_u4.push(layer_name.clone())
+    t_u4.push("\" WHEN OLD.\"fid\" != NEW.\"fid\" AND (NEW.\"geom\" ISNULL OR ST_IsEmpty(NEW.\"geom\")) BEGIN DELETE FROM \"")
+    t_u4.push(rtree_name.clone())
+    t_u4.push("\" WHERE id IN (OLD.\"fid\", NEW.\"fid\"); END")
+    out.push(SqlSchemaEntry { kind: "trigger", name: t_u4_name, tbl_name: layer_name.clone(), sql: t_u4 })
+
+    let t_del_name = trig_prefix.clone()
+    t_del_name.push("delete")
+    let t_del = "CREATE TRIGGER \""
+    t_del.push(trig_prefix.clone())
+    t_del.push("delete\" AFTER DELETE ON \"")
+    t_del.push(layer_name.clone())
+    t_del.push("\" WHEN old.\"geom\" NOT NULL BEGIN DELETE FROM \"")
+    t_del.push(rtree_name.clone())
+    t_del.push("\" WHERE id = OLD.\"fid\"; END")
+    out.push(SqlSchemaEntry { kind: "trigger", name: t_del_name, tbl_name: layer_name.clone(), sql: t_del })
+
+    out
+}

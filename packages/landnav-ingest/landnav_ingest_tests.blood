@@ -61,6 +61,22 @@ test "materialize GPKG contour container and geometry blobs" {
     assert geom[0u64] == 71u8 && geom[1u64] == 80u8 && geom[3u64] == 3u8
     assert geom[40u64] == 1u8 && geom[41u64] == 5u8 && geom[45u64] == 1u8
     assert geom[49u64] == 1u8 && geom[50u64] == 2u8 && geom[54u64] == 2u8
+    // R-tree extension row and shadow tables with packed leaf node.
+    let ext = match sqlite_find_table(tables.clone(), "gpkg_extensions") { Option.Some(t) => t, Option.None => { assert false; fs_placeholder() } }
+    let ext_rows = sqlite_table_rows(bytes.view_of(), hdr, ext)?
+    assert ext_rows.len() == 1u64
+    assert db_val_text(ext_rows[0u64][2u64].clone()) == "gpkg_rtree_index"
+    assert db_val_text(ext_rows[0u64][4u64].clone()) == "write-only"
+    let node_tbl = match sqlite_find_table(tables.clone(), "rtree_contours20_geom_node") { Option.Some(t) => t, Option.None => { assert false; fs_placeholder() } }
+    let node_rows = sqlite_table_rows(bytes.view_of(), hdr, node_tbl)?
+    assert node_rows.len() == 1u64
+    let node_blob = db_val_blob(node_rows[0u64][1u64].clone()).unwrap_or(Vec.new<u8>())
+    assert node_blob.len() == 1228u64
+    assert node_blob[0u64] == 0u8 && node_blob[2u64] == 0u8 && node_blob[3u64] == 2u8
+    let rid_tbl = match sqlite_find_table(tables.clone(), "rtree_contours20_geom_rowid") { Option.Some(t) => t, Option.None => { assert false; fs_placeholder() } }
+    assert sqlite_table_rows(bytes.view_of(), hdr, rid_tbl)?.len() == 2u64
+    let par_tbl = match sqlite_find_table(tables.clone(), "rtree_contours20_geom_parent") { Option.Some(t) => t, Option.None => { assert false; fs_placeholder() } }
+    assert sqlite_table_rows(bytes.view_of(), hdr, par_tbl)?.len() == 0u64
 }
 
 // helper used only to satisfy test branch typing
@@ -203,6 +219,60 @@ test "census overlap handles rotated cells and albers projection matches oracle"
     ()
 }
 
+test "census all six regional albers wkt parse and reproject" {
+    // Exact SRS 100000 WKT1 definitions from the 2026 regional grid GeoPackages.
+    let as_wkt = "PROJCS[\"Albers_Equal_Area_Conic_Projection_American_Samoa\",GEOGCS[\"GCS_unnamed\",DATUM[\"D_unnamed\",SPHEROID[\"GRS_80\",6378137.0,298.257222101]],PRIMEM[\"Greenwich\",0.0],UNIT[\"Degree\",0.0174532925199433]],PROJECTION[\"Albers\"],PARAMETER[\"False_Easting\",0.0],PARAMETER[\"False_Northing\",0.0],PARAMETER[\"Central_Meridian\",-169.592222222222],PARAMETER[\"Standard_Parallel_1\",-14.0586111111111],PARAMETER[\"Standard_Parallel_2\",-11.6319444444444],PARAMETER[\"Latitude_Of_Origin\",-14.6652777777778],UNIT[\"METER\",1.0]]"
+    let gucnmi_wkt = "PROJCS[\"Albers_Equal_Area_Conic_Projection_Guam_and_Commonwealth_of_Northern_Mariana_Islands\",GEOGCS[\"GCS_unnamed\",DATUM[\"D_unnamed\",SPHEROID[\"GRS_80\",6378137.0,298.257222101]],PRIMEM[\"Greenwich\",0.0],UNIT[\"Degree\",0.0174532925199433]],PROJECTION[\"Albers\"],PARAMETER[\"False_Easting\",0.0],PARAMETER[\"False_Northing\",0.0],PARAMETER[\"Central_Meridian\",145.358922],PARAMETER[\"Standard_Parallel_1\",14.4213718333333],PARAMETER[\"Standard_Parallel_2\",19.3775191666667],PARAMETER[\"Latitude_Of_Origin\",13.182335],UNIT[\"METER\",1.0]]"
+    let himoi_wkt = "PROJCS[\"Albers_Equal_Area_Conic_Projection_Hawaii\",GEOGCS[\"GCS_unnamed\",DATUM[\"D_unnamed\",SPHEROID[\"GRS_80\",6378137.0,298.257222101]],PRIMEM[\"Greenwich\",0.0],UNIT[\"Degree\",0.0174532925199433]],PROJECTION[\"Albers\"],PARAMETER[\"False_Easting\",0.0],PARAMETER[\"False_Northing\",0.0],PARAMETER[\"Central_Meridian\",-166.599444444444],PARAMETER[\"Standard_Parallel_1\",20.4738888888889],PARAMETER[\"Standard_Parallel_2\",26.9086111111111],PARAMETER[\"Latitude_Of_Origin\",18.8652777777778],UNIT[\"METER\",1.0]]"
+    let prusvi_wkt = "PROJCS[\"Albers_Equal_Area_Conic_Projection_Puerto_Rico_Virgin_Islands\",GEOGCS[\"GCS_unnamed\",DATUM[\"D_unnamed\",SPHEROID[\"GRS_80\",6378137.0,298.257222101]],PRIMEM[\"Greenwich\",0.0],UNIT[\"Degree\",0.0174532925199433]],PROJECTION[\"Albers\"],PARAMETER[\"False_Easting\",0.0],PARAMETER[\"False_Northing\",0.0],PARAMETER[\"Central_Meridian\",-66.2557125],PARAMETER[\"Standard_Parallel_1\",17.7808903333333],PARAMETER[\"Standard_Parallel_2\",18.4105796666667],PARAMETER[\"Latitude_Of_Origin\",17.623468],UNIT[\"METER\",1.0]]"
+    let ak_wkt = "PROJCS[\"Albers_Equal_Area_Conic_Projection_Alaska_Map_Template\",GEOGCS[\"GCS_unnamed\",DATUM[\"D_unnamed\",SPHEROID[\"GRS_80\",6378137.0,298.257222101]],PRIMEM[\"Greenwich\",0.0],UNIT[\"Degree\",0.0174532925199433]],PROJECTION[\"Albers\"],PARAMETER[\"False_Easting\",0.0],PARAMETER[\"False_Northing\",0.0],PARAMETER[\"Central_Meridian\",-150.0],PARAMETER[\"Standard_Parallel_1\",54.5527777777778],PARAMETER[\"Standard_Parallel_2\",68.0583333333333],PARAMETER[\"Latitude_Of_Origin\",51.1763888888889],UNIT[\"METER\",1.0]]"
+    let conus_wkt = "PROJCS[\"NAD_1983_Contiguous_USA_Albers\",GEOGCS[\"GCS_North_American_1983\",DATUM[\"D_North_American_1983\",SPHEROID[\"GRS_1980\",6378137.0,298.257222101]],PRIMEM[\"Greenwich\",0.0],UNIT[\"Degree\",0.0174532925199433]],PROJECTION[\"Albers\"],PARAMETER[\"False_Easting\",0.0],PARAMETER[\"False_Northing\",0.0],PARAMETER[\"Central_Meridian\",-96.0],PARAMETER[\"Standard_Parallel_1\",29.5],PARAMETER[\"Standard_Parallel_2\",45.5],PARAMETER[\"Latitude_Of_Origin\",23.0],UNIT[\"METER\",1.0]]"
+    t_check_albers_wkt(as_wkt, -169.592222222222, -14.6652777777778, -170.70, -14.28, -119541.633697, 42363.963629)
+    t_check_albers_wkt(gucnmi_wkt, 145.358922, 13.182335, 144.75, 13.48, -65983.882538, 33001.205098)
+    t_check_albers_wkt(himoi_wkt, -166.599444444444, 18.8652777777778, -155.09, 19.72, 1206201.202745, 143117.947257)
+    t_check_albers_wkt(prusvi_wkt, -66.2557125, 17.623468, -64.93, 18.34, 140125.988761, 79809.944170)
+    t_check_albers_wkt(ak_wkt, -150.0, 51.1763888888889, -149.90, 61.22, 5336.606055, 1120258.492688)
+    t_check_albers_wkt(conus_wkt, -96.0, 23.0, -84.142708696, 33.807646732, 1087096.908237, 1261388.731765)
+    // Non-Albers WKT stays unsupported (explicit refusal, no implicit CONUS fallback).
+    let tm_wkt = "PROJCS[\"WGS_1984_UTM_Zone_16N\",GEOGCS[\"GCS_WGS_1984\",DATUM[\"D_WGS_1984\",SPHEROID[\"WGS_1984\",6378137.0,298.257223563]],PRIMEM[\"Greenwich\",0.0],UNIT[\"Degree\",0.0174532925199433]],PROJECTION[\"Transverse_Mercator\"],PARAMETER[\"Central_Meridian\",-87.0],UNIT[\"METER\",1.0]]"
+    assert albers_from_wkt(tm_wkt) is Option.None
+    ()
+}
+
+priv fn t_check_albers_wkt(
+    wkt: str, lon0_deg: f64, lat0_deg: f64, lon_deg: f64, lat_deg: f64,
+    ex_x: f64, ex_y: f64,
+) {
+    let fallback = albers_new(6378137.0, 298.257222101, 29.5, 45.5, 23.0, -96.0, 0.0, 0.0)
+    let al: Albers = match albers_from_wkt(wkt) {
+        Option.Some(v) => v,
+        Option.None => { assert false; fallback }
+    }
+    // GRS80 ellipsoid and false origin preserved.
+    assert al.a == 6378137.0 && al.x0 == 0.0 && al.y0 == 0.0 && al.ellips
+    assert std.f64.abs(al.e - 0.08181919104281579) < 1e-15
+    assert std.f64.abs(al.one_es - 0.9933056199770992) < 1e-15
+    // Central meridian and latitude of origin: origin maps to false easting/northing.
+    assert std.f64.abs(al.lam0 - lon0_deg * RAD_PER_DEG) < 1e-14
+    let origin = match albers_source_project(al, lon0_deg * RAD_PER_DEG, lat0_deg * RAD_PER_DEG) {
+        Option.Some(v) => v,
+        Option.None => { assert false; Pt { x: 1e9, y: 1e9 } }
+    }
+    assert std.f64.abs(origin.x) < 1e-6 && std.f64.abs(origin.y) < 1e-6
+    // Standard parallels/ellipsoid: forward matches PROJ aea oracle, inverse round-trips.
+    let p = match albers_source_project(al, lon_deg * RAD_PER_DEG, lat_deg * RAD_PER_DEG) {
+        Option.Some(v) => v,
+        Option.None => { assert false; Pt { x: 1e9, y: 1e9 } }
+    }
+    assert std.f64.abs(p.x - ex_x) < 1e-5 && std.f64.abs(p.y - ex_y) < 1e-5
+    let back = match albers_source_unproject(al, ex_x, ex_y) {
+        Option.Some(v) => v,
+        Option.None => { assert false; LonLatRad { lon: 0.0, lat: 0.0 } }
+    }
+    assert std.f64.abs(back.lon * DEG_PER_RAD - lon_deg) < 1e-9
+    assert std.f64.abs(back.lat * DEG_PER_RAD - lat_deg) < 1e-9
+}
+
 // ------------------------------------------------------------------ synthetic GPKG census
 
 priv fn t_sv_int(v: i64) -> landnav_vector.SqlValue { landnav_vector.SqlValue.Int(v) }
@@ -280,6 +350,14 @@ priv fn t_empty_idx(name: str) -> landnav_vector.SqlIndex {
 }
 
 priv fn t_make_gpkg(geom_minx: f64, geom_miny: f64, geom_maxx: f64, geom_maxy: f64) -> Vec<u8> fails { IngestError } {
+    let wkt = "PROJCS[\"NAD_1983_Contiguous_USA_Albers\",GEOGCS[\"GCS_North_American_1983\",DATUM[\"D_North_American_1983\",SPHEROID[\"GRS_1980\",6378137.0,298.257222101]],PRIMEM[\"Greenwich\",0.0],UNIT[\"Degree\",0.0174532925199433]],PROJECTION[\"Albers\"],PARAMETER[\"False_Easting\",0.0],PARAMETER[\"False_Northing\",0.0],PARAMETER[\"Central_Meridian\",-96.0],PARAMETER[\"Standard_Parallel_1\",29.5],PARAMETER[\"Standard_Parallel_2\",45.5],PARAMETER[\"Latitude_Of_Origin\",23.0],UNIT[\"METER\",1.0]]"
+    t_make_gpkg_full(wkt, "CN_TEST_1", "+33.867028", "-084.184087", geom_minx, geom_miny, geom_maxx, geom_maxy)?
+}
+
+priv fn t_make_gpkg_full(
+    wkt: str, grid_id: str, centlat: str, centlon: str,
+    geom_minx: f64, geom_miny: f64, geom_maxx: f64, geom_maxy: f64,
+) -> Vec<u8> fails { IngestError } {
     let tables: Vec<landnav_vector.SqlTable> = Vec.new<landnav_vector.SqlTable>()
     // gpkg_spatial_ref_sys
     {
@@ -289,7 +367,6 @@ priv fn t_make_gpkg(geom_minx: f64, geom_miny: f64, geom_maxx: f64, geom_maxy: f
         rows.push(r0); rowids.push(-1i64)
         let r1: Vec<landnav_vector.SqlValue> = std.slice.to_vec([t_sv_text("Undefined geographic SRS"), landnav_vector.SqlValue.Null, t_sv_text("NONE"), t_sv_int(0i64), t_sv_text("undefined"), t_sv_text("undefined geographic coordinate reference system")])
         rows.push(r1); rowids.push(0i64)
-        let wkt = "PROJCS[\"NAD_1983_Contiguous_USA_Albers\",GEOGCS[\"GCS_North_American_1983\",DATUM[\"D_North_American_1983\",SPHEROID[\"GRS_1980\",6378137.0,298.257222101]],PRIMEM[\"Greenwich\",0.0],UNIT[\"Degree\",0.0174532925199433]],PROJECTION[\"Albers\"],PARAMETER[\"False_Easting\",0.0],PARAMETER[\"False_Northing\",0.0],PARAMETER[\"Central_Meridian\",-96.0],PARAMETER[\"Standard_Parallel_1\",29.5],PARAMETER[\"Standard_Parallel_2\",45.5],PARAMETER[\"Latitude_Of_Origin\",23.0],UNIT[\"METER\",1.0]]"
         let r2: Vec<landnav_vector.SqlValue> = std.slice.to_vec([t_sv_text("NAD83 / Conus Albers"), landnav_vector.SqlValue.Null, t_sv_text("NONE"), t_sv_int(100000i64), t_sv_text(wkt), landnav_vector.SqlValue.Null])
         rows.push(r2); rowids.push(100000i64)
         let sql = "CREATE TABLE gpkg_spatial_ref_sys (srs_name TEXT NOT NULL,srs_id INTEGER NOT NULL PRIMARY KEY,organization TEXT NOT NULL,organization_coordsys_id INTEGER NOT NULL,definition  TEXT NOT NULL,description TEXT)"
@@ -316,8 +393,8 @@ priv fn t_make_gpkg(geom_minx: f64, geom_miny: f64, geom_maxx: f64, geom_maxy: f
         let rows: Vec<Vec<landnav_vector.SqlValue>> = Vec.new<Vec<landnav_vector.SqlValue>>()
         let blob = t_gpkg_polygon(geom_minx, geom_miny, geom_maxx, geom_maxy)
         let row: Vec<landnav_vector.SqlValue> = std.slice.to_vec([
-            landnav_vector.SqlValue.Null, t_sv_blob(blob), t_sv_text("CN_TEST_1"),
-            t_sv_text("+33.867028"), t_sv_text("-084.184087")
+            landnav_vector.SqlValue.Null, t_sv_blob(blob), t_sv_text(grid_id),
+            t_sv_text(centlat), t_sv_text(centlon)
         ])
         rows.push(row)
         let sql = "CREATE TABLE \"cells\" ( \"fid\" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, \"geom\" GEOMETRY, \"GRID_ID\" TEXT, \"CENTLAT\" TEXT, \"CENTLON\" TEXT)"
@@ -369,5 +446,29 @@ test "census synthetic gpkg rtree aclf join and output" {
     let empty_aclf = "GRID_ID|TOTAL_HOUSING|TOTAL_GROUP_QUARTERS|STATEUSPS_LIST|STATEFP_LIST|AREALAND|AREAWATER\n"
     let rep2 = census_prepare(cfg, gpkg.view_of(), empty_aclf)?
     assert rep2.missing_aclf == 1u64 && rep2.cells == 0u64
+
+    // Non-CONUS regional Albers WKT (Hawaii) synthetic polygon reprojection.
+    let hi_wkt = "PROJCS[\"Albers_Equal_Area_Conic_Projection_Hawaii\",GEOGCS[\"GCS_unnamed\",DATUM[\"D_unnamed\",SPHEROID[\"GRS_80\",6378137.0,298.257222101]],PRIMEM[\"Greenwich\",0.0],UNIT[\"Degree\",0.0174532925199433]],PROJECTION[\"Albers\"],PARAMETER[\"False_Easting\",0.0],PARAMETER[\"False_Northing\",0.0],PARAMETER[\"Central_Meridian\",-166.599444444444],PARAMETER[\"Standard_Parallel_1\",20.4738888888889],PARAMETER[\"Standard_Parallel_2\",26.9086111111111],PARAMETER[\"Latitude_Of_Origin\",18.8652777777778],UNIT[\"METER\",1.0]]"
+    let hi_gpkg = t_make_gpkg_full(hi_wkt, "HM_TEST_1", "+19.720000", "-155.090000", 1205201.0, 142117.0, 1207201.0, 144117.0)?
+    let hi_cfg = landnav_build.jparse_trusted(r##"{
+      "crs":"EPSG:32605",
+      "center":{"e":280953.337683,"n":2181845.463471,"lon":-155.09,"lat":19.72},
+      "scale":50000,
+      "layers":[["Relief","dem_wgs84.tif"],["Census Housing","census_housing.geojson"]],
+      "prep":{"bbox":[-155.14,19.67,-155.04,19.77]}
+    }"##)
+    let hi_aclf = "GRID_ID|TOTAL_HOUSING|TOTAL_GROUP_QUARTERS|STATEUSPS_LIST|STATEFP_LIST|AREALAND|AREAWATER\nHM_TEST_1|23|0|HI|15|2000|0\nTOTAL|23|0||||\n"
+    let hi_rep = census_prepare(hi_cfg, hi_gpkg.view_of(), hi_aclf)?
+    assert hi_rep.region_kind == .Himoi && hi_rep.cells == 1u64 && hi_rep.total_housing == 23i64
+    assert hi_rep.text.contains("\"HU_CLASS\":\"11-50\"") && hi_rep.text.contains("\"STATEFP_LIST\":\"15\"")
+    let hi_parsed = landnav_build.jparse_trusted(hi_rep.text)
+    let hi_feats = landnav_build.as_arr_opt(landnav_build.obj_get(hi_parsed, "features").unwrap_or(landnav_build.JValue.Null)).unwrap_or(Vec.new())
+    let hi_geom = landnav_build.obj_get(hi_feats[0u64].clone(), "geometry").unwrap_or(landnav_build.JValue.Null)
+    let hi_coords = landnav_build.as_arr_opt(landnav_build.obj_get(hi_geom, "coordinates").unwrap_or(landnav_build.JValue.Null)).unwrap_or(Vec.new())
+    let hi_ring = landnav_build.as_arr_opt(hi_coords[0u64].clone()).unwrap_or(Vec.new())
+    let hi_first = landnav_build.as_arr_opt(hi_ring[0u64].clone()).unwrap_or(Vec.new())
+    let hi_lon = landnav_build.as_f64_opt(hi_first[0u64].clone()).unwrap_or(0.0)
+    let hi_lat = landnav_build.as_f64_opt(hi_first[1u64].clone()).unwrap_or(0.0)
+    assert hi_lon > -155.2 && hi_lon < -155.0 && hi_lat > 19.6 && hi_lat < 19.8
     ()
 }

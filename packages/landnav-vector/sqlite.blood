@@ -33,6 +33,14 @@ pub struct SqlTable {
     pub indexes: Vec<SqlIndex>
 }
 
+/// Extra `sqlite_master` entry with rootpage 0: a virtual table declaration or a trigger.
+pub struct SqlSchemaEntry {
+    pub kind: str
+    pub name: str
+    pub tbl_name: str
+    pub sql: str
+}
+
 priv const PAGE_SIZE: u64 = 4096u64
 priv const USABLE: u64 = 4096u64
 priv const MAX_LOCAL: u64 = USABLE - 35u64
@@ -561,8 +569,10 @@ priv fn build_table(
             return
         }
         // Root page 1 didn't fit its smaller capacity; fall through to multi-leaf handling.
-        // Re-add this group as the sole leaf group.
-        leaf_groups.push(g)
+        // Replace the sole leaf group (the take above emptied its slot).
+        let ng: Vec<Vec<u64>> = Vec.with_capacity<Vec<u64>>(1u64)
+        ng.push(g)
+        leaf_groups = ng
     }
     let children: Vec<(u64, i64)> = Vec.with_capacity<(u64, i64)>(leaf_groups.len())
     let gi: u64 = 0u64
@@ -607,6 +617,15 @@ priv fn build_index(
 /// Write a complete SQLite 3 database file from tables and indexes.
 pub fn write_sqlite(
     mut tables: Vec<SqlTable>, user_version: u32, application_id: u32,
+) -> Vec<u8> fails { VectorError } {
+    write_sqlite_with_schema(mut tables, Vec.new<SqlSchemaEntry>(), user_version, application_id)?
+}
+
+/// Write a complete SQLite 3 database file from tables, indexes and extra rootpage-0
+/// schema entries (virtual tables and triggers).
+pub fn write_sqlite_with_schema(
+    mut tables: Vec<SqlTable>, extras: Vec<SqlSchemaEntry>,
+    user_version: u32, application_id: u32,
 ) -> Vec<u8> fails { VectorError } {
     // Assign root pages: page 1 is sqlite_master, then each table and its indexes.
     let table_roots: Vec<u64> = Vec.with_capacity<u64>(tables.len())
@@ -667,6 +686,19 @@ pub fn write_sqlite(
             ii += 1u64
         }
         ti += 1u64
+    }
+    let exi: u64 = 0u64
+    while exi < extras.len() {
+        let row_e: Vec<SqlValue> = Vec.with_capacity<SqlValue>(5u64)
+        row_e.push(SqlValue.Text(extras[exi].kind.clone()))
+        row_e.push(SqlValue.Text(extras[exi].name.clone()))
+        row_e.push(SqlValue.Text(extras[exi].tbl_name.clone()))
+        row_e.push(SqlValue.Int(0i64))
+        row_e.push(SqlValue.Text(extras[exi].sql.clone()))
+        master_rows.push(move row_e)
+        master_rowids.push(mrowid)
+        mrowid += 1i64
+        exi += 1u64
     }
 
     // Build tables and their indexes.

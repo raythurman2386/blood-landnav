@@ -86,6 +86,6 @@ full option semantics.
   and size checks) used by the Census cache path in `landnav-kit`.
 
 ```sh
-blood test .               # workspace: 239 tests (this package: 8)
+blood test .               # workspace: 248 tests (this package: 9)
 blood lint landnav-export
 ```

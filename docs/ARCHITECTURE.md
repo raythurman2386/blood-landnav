@@ -41,11 +41,11 @@ its Python-compatible formatting rules differ from the build package's JSON modu
 |---|---|---|---:|---:|
 | `landnav-geo` | `.` (root) | `[]` | none | 41 |
 | `landnav-geo.wasm` | `wasm/` | `[]` | `Ffi { symbols: ["lg_*"] }` | 0 (geo tests exercise it) |
-| `landnav-raster` | `packages/landnav-raster` | `[]` | none | 25 |
+| `landnav-raster` | `packages/landnav-raster` | `[]` | none | 30 |
 | `landnav-terrain` | `packages/landnav-terrain` | `[]` | none | 25 |
 | `landnav-viewshed` | `packages/landnav-viewshed` | `[]` | none | 12 |
 | `landnav-build` | `packages/landnav-build` | `[]` | none | 10 |
-| `landnav-vector` | `packages/landnav-vector` | `[]` | none | 21 |
+| `landnav-vector` | `packages/landnav-vector` | `[]` | none | 24 |
 | `landnav-osm` | `packages/landnav-osm` | `[]` | none | 12 |
 | `landnav-hydro` | `packages/landnav-hydro` | `[]` | none | 8 |
 | `landnav-analysis` | `packages/landnav-analysis` | `[]` | none | 7 |
@@ -53,10 +53,10 @@ its Python-compatible formatting rules differ from the build package's JSON modu
 | `landnav-export` | `packages/landnav-export` | `[]` | none | 9 |
 | `landnav-qa` | `packages/landnav-qa` | `[]` | none | 10 |
 | `landnav-verify` | `packages/landnav-verify` | `[]` | none | 12 |
-| `landnav-ingest` | `packages/landnav-ingest` | `[]` | none | 6 |
+| `landnav-ingest` | `packages/landnav-ingest` | `[]` | none | 7 |
 | `landnav-kit` (`landnav_kit`) | `packages/landnav-kit` | `[.Fs, .Stdio, .Env, .Process]` | none | 32 |
 | `landnav-kit-wasm` | `packages/landnav-kit-wasm` | `[]` | `Ffi { symbols: ["lk_*"] }` | 4 |
-| **Total** | | | | **239** |
+| **Total** | | | | **248** |
 
 All pure packages list `verify` only as a `test_deps` entry (`source: .Blood`); there are no
 runtime dependencies. `bench/native` is a workspace member for benchmarking only.
@@ -104,12 +104,15 @@ runtime dependencies. `bench/native` is a workspace member for benchmarking only
 
 1. **Geodesy**: lat/lon ↔ UTM/UPS, MGRS, DMS, convergence, G-M/mils, WMM declination and
    declination SVG (`landnav-geo`).
-2. **Raster input/prep**: classic GeoTIFF parse/write, HGT decode, clamp/feet/translate,
-   offline source planning, VRT/mosaic helpers and GDAL-compatible warp (`landnav-raster`).
+2. **Raster input/prep**: classic GeoTIFF parse/write (multi-strip DEFLATE with official
+   `dem.rs` 8 KiB / terrio default 64 KiB block budgets), HGT decode, clamp/feet/translate,
+   offline source planning, VRT/mosaic helpers (500M-cell cap) and GDAL-compatible warp
+   (`landnav-raster`).
 3. **Terrain/viewshed**: six terrain metrics and science pack on `DemGrid`
    (`landnav-terrain`); single/cumulative viewshed (`landnav-viewshed`).
-4. **Vectorization**: contours, polygonize, GeoJSON and GeoPackage writer
-   (`landnav-vector`); OSM cache parsing/planning/vectorization (`landnav-osm`).
+4. **Vectorization**: contours, polygonize, GeoJSON and GeoPackage writer with R-tree
+   extension/shadow tables/triggers (`landnav-vector`); OSM cache
+   parsing/planning/vectorization (`landnav-osm`).
 5. **Analysis packs**: UTM-frame terrain/cliffs, viewshed and science outputs (`landnav-analysis`);
    hydrology conditioning/routing/streams/watersheds/TWI/HAND (`landnav-hydro`).
 6. **Build/verify**: `landnav-build` emits the normalized command stream; `landnav-verify`
@@ -119,23 +122,30 @@ runtime dependencies. `bench/native` is a workspace member for benchmarking only
    catalog and QA reporting (`landnav-kit provenance|catalog|qa`); `landnav-prep` plans and
    hosts cache-first staged prep with host live DEM/OSM fallback (`landnav-kit prep`).
 7. **Data ingestion**: `landnav-ingest` materializes project-embedded vector layers to
-   GeoJSON/GeoPackage and contour GPKGs (`landnav-kit materialize`), pages ArcGIS
-   FeatureServer queries (`landnav-kit fetch-arcgis`), and joins Census 2026 grid
-   cells/ACLF data with Albers→UTM reprojection (`landnav-kit census-grid`).
+   GeoJSON/GeoPackage with R-tree and contour GPKGs (`landnav-kit materialize`), pages
+   ArcGIS FeatureServer queries (`landnav-kit fetch-arcgis`), and joins Census 2026 grid
+   cells/ACLF data across all six regional Albers WKT1 grids with WGS 84 UTM reprojection
+   (`landnav-kit census-grid`).
 
 ## Non-goals and current limits
 
 This is a terrio-compatible vertical slice for the Field Kit, not full terrio/GDAL:
 
 - No arbitrary network/TLS/S3/cloud I/O beyond the host CLI's `curl`-based live DEM/OSM
-  fetch fallback, `fetch-arcgis` and `census-grid` downloads.
-- Classic single-band GeoTIFF only (Deflate/LZW, predictor 1/2/3 decode; single-strip
-  uncompressed/DEFLATE writer); no BigTIFF, multi-band, overviews or JPEG/PNG/WebP codecs;
-  no generic CRS/EPSG catalog or arbitrary map projections (Census supports Albers WKT1 →
-  WGS 84 UTM; other pipeline paths are WGS 84/NAD83 → UTM).
-- No Shapefile/FileGDB; GeoPackage output writes contour/materialized line layers without
-  RTree auxiliary tables; the Census reader is a read-only SQLite/GPKG subset (no generic
-  write SQLite codec); no point-cloud support.
+  fetch fallback, `fetch-arcgis` and `census-grid` downloads (Blood's `pkg/http` TLS is
+  explicitly pre-alpha/unaudited, so `curl` remains the host transport).
+- Classic single-band GeoTIFF only (Deflate/LZW, predictor 1/2/3 decode; uncompressed
+  single-strip or official multi-strip DEFLATE writer matching DEM/terrio block budgets, with
+  per-strip compressed stream bytes possibly differing from zlib/terrio); no BigTIFF,
+  multi-band, overviews or JPEG/PNG/WebP codecs; no generic CRS/EPSG catalog or arbitrary
+  map projections (Census supports all six regional Albers WKT1 grids → WGS 84 UTM,
+  refusing non-Albers source WKT and non-UTM targets; other pipeline paths are WGS 84/NAD83
+  → UTM).
+- No Shapefile/FileGDB; GeoPackage output writes contour/materialized line layers including
+  the R-tree extension/shadow tables/triggers (valid packed tree, fixed deterministic
+  `last_change` timestamp and non-STR node clustering differ from official container bytes);
+  the Census reader is a read-only SQLite/GPKG subset (no generic write SQLite codec); no
+  point-cloud support.
 - `landnav-kit build` supports dry-run command streams (parity-pinned) and non-dry-run save
   via `rustgis-cli` + in-place portabilize (requires the external `rustgis-cli` binary;
   default target writes under `<root>/projects`, so pass `--project` to target scratch if
@@ -143,7 +153,9 @@ This is a terrio-compatible vertical slice for the Field Kit, not full terrio/GD
   and does not run Python/QGIS/PDF generators or fetch remote data. `landnav-kit prep`
   prefers local caches and falls back to live host DEM/OSM fetch when caches are absent
   (`--skip-osm` forces cached OSM only); its census stage copies cached
-  `census_housing.geojson` (raw generation is `landnav-kit census-grid`).
+  `census_housing.geojson` (raw generation is `landnav-kit census-grid`). Real USGS 3DEP
+  legacy/auto prep writes the official `dem_nad83.tif` intermediate; large raw DEM/OSM
+  fixtures are uncommitted and `parity/live_dem.py` is an optional on-demand validation.
 - `landnav-maps` viewer integration remains plan-only in
   [`INTEGRATION_PLAN.md`](INTEGRATION_PLAN.md); no file under `/mnt/development/landnav-maps`
   is modified by this repository.

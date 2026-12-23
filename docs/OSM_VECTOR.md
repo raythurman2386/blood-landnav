@@ -20,13 +20,22 @@ and [`packages/landnav-osm/README.md`](../packages/landnav-osm/README.md).
   (`ignore_nodata`), simple exteriors and holes, closed rings. Used by hydro watersheds and
   analysis depression polygons.
 - **GeoPackage writer**: pure SQLite 3 writer (`sqlite.blood`: 4096-byte pages, rollback
-  journal, table B-trees, overflow chains, single-page indexes, `sqlite_master`).
+  journal, table B-trees, overflow pages, single-page indexes, multi-page `sqlite_master`,
+  rootpage-0 virtual-table/trigger entries via `SqlSchemaEntry`/`write_sqlite_with_schema`).
   `contour_layer_gpkg(layer)` / `contour_gpkg(raster, opts)` write one contour line layer:
-  `gpkg_spatial_ref_sys`, `gpkg_contents`, `gpkg_ogr_contents`,
-  `gpkg_geometry_columns`, empty `gpkg_tile_matrix_set`/`gpkg_tile_matrix`/`gpkg_extensions`,
-  feature table with `fid`, `geom` (GPKG header + WKB LineString + XY envelope), `ID`,
-  `ELEV`, and `sqlite_sequence`. SRS defaults to EPSG:4326 with WGS 84 WKT; other codes are
-  stored with a `LOCAL_CS` fallback definition. No RTree index.
+  `gpkg_spatial_ref_sys`, `gpkg_contents`, `gpkg_ogr_contents`, `gpkg_geometry_columns`,
+  empty `gpkg_tile_matrix_set`/`gpkg_tile_matrix`, `gpkg_extensions` with the
+  `gpkg_rtree_index` row, feature table with `fid`, `geom` (GPKG header + WKB LineString +
+  XY envelope), `ID`, `ELEV`, `sqlite_sequence`, and the R-tree spatial index
+  (`rtree.blood`): `rtree_<layer>_geom` virtual table, `_rowid`/`_node`/`_parent` shadow
+  tables with a packed bottom-up tree of fixed 1228-byte nodes (max 51 cells, root nodeno 1,
+  outward-rounded float32 bounds), OGR feature-count triggers, seven official R-tree
+  maintenance triggers, and ten `gpkg_tile_matrix` constraint triggers. Empty layers emit
+  an empty level-0 root node. SRS defaults to EPSG:4326 with WGS 84 WKT; other codes are
+  stored with a `LOCAL_CS` fallback definition. The writer uses a fixed deterministic
+  `gpkg_contents.last_change` timestamp (`2026-01-01T00:00:00.000Z`); packed R-tree node
+  clustering/numbering is valid but differs from official STR packing (feature bounds and
+  bbox query results match).
 
 CLI:
 
@@ -43,14 +52,17 @@ be combined. Short aliases: `--field`/`-a`, `--layer`/`--nln`. Output is a Defla
 classic GPKG container (bytes written directly).
 
 `parity/contours.py` gates 58/58 unique current-config committed contour GPKGs in the
-`landnav-maps` set (schema/features/attributes/geometry blobs exact; 66 config outputs, 3
-unreferenced legacy maps files ignored). Package tests: 21 (11 contour, 6 polygonize,
-4 GPKG/SQLite).
+`landnav-maps` set (schema/features/attributes/geometry blobs exact; R-tree extension row,
+shadow-table/trigger schema, packed tree validity, feature bounds and 8 bbox queries
+validated; 66 config outputs, 3 unreferenced legacy maps files ignored). Package tests: 24
+(11 contour, 6 polygonize, 7 GPKG/SQLite).
 
 Limits: write-only GeoPackage for contour lines only; no GPKG/GeoJSON/Shapefile reader, no
-RTree, no polygon GPKG output, no generic SQLite read/update beyond the writer primitives.
-Classic single-band raster input only; `landnav-kit contours` writes GPKG (GeoJSON is
-library-only).
+polygon/tile GPKG output, no generic SQLite read/update beyond the writer primitives.
+R-tree is emitted with valid packed nodes; node clustering and container bytes differ from
+GDAL/terrio, and `gpkg_contents.last_change` is the fixed deterministic timestamp above
+rather than the current time. Classic single-band raster input only; `landnav-kit contours`
+writes GPKG (GeoJSON is library-only).
 
 ## `landnav-osm`
 
@@ -112,7 +124,7 @@ GeoJSON/OSM reader exists. `parity/prep.py` additionally checks XML-only cache r
 four areas and cache/vector behavior in `tools/verify_all.sh`.
 
 ```sh
-blood test .         # workspace: 239 tests (vector 21, osm 12)
+blood test .         # workspace: 248 tests (vector 24, osm 12)
 blood lint landnav-vector
 blood lint landnav-osm
 ```

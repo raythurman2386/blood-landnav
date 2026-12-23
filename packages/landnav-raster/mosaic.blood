@@ -7,6 +7,9 @@
 //! Pure-Blood planning helpers for VRT mosaics and in-memory mosaicking of tile rasters.
 namespace landnav_raster
 
+/// Upper bound on in-memory mosaic cells (500M: four full 10812 x 10812 USGS 3DEP tiles).
+priv const MAX_MOSAIC_CELLS: u64 = 500_000_000u64
+
 /// A tile contributing to a planned VRT.
 pub struct VrtTile {
     pub path: str
@@ -176,7 +179,10 @@ pub fn mosaic_rasters(tiles: Vec<Raster>, template: Raster, fill_nodata: Option<
     if !(wf >= 1.0) || !(hf >= 1.0) || wf > 1.0e8 || hf > 1.0e8 { fail OpError.TooManyCells }
     let cols = wf.to_u64()
     let rows = hf.to_u64()
-    if cols > 100_000_000u64 / rows { fail OpError.TooManyCells }
+    // A real USGS 3DEP 1/3 arc-second tile is 10812 x 10812 (116,899,344 cells), so
+    // the mosaic cap must accommodate at least one full 3DEP tile (and multi-tile
+    // USGS bboxes); 500M cells covers four full tiles while still bounding allocation.
+    if cols > MAX_MOSAIC_CELLS / rows { fail OpError.TooManyCells }
     let n = cols * rows
     let fill = match fill_nodata { .Some(nd) => nd, .None => match first.nodata { .Some(nd) => nd, .None => 0.0 } }
     let out_vals: Vec<f64> = Vec.with_capacity<f64>(n)

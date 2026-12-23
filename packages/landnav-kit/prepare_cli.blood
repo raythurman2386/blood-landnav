@@ -47,7 +47,7 @@ priv fn prep_read_raster(path: str) -> landnav_raster.Raster needs { std.sys.Fs 
 }
 
 priv fn prep_write_raster(path: str, r: landnav_raster.Raster) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let bytes: Vec<u8> = landnav_raster.write_geotiff_deflate(r)
+    let bytes: Vec<u8> = landnav_raster.write_geotiff_deflate_default(r)
     std.sys.Fs.write(path, bytes)?
 }
 

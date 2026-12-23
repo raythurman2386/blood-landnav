@@ -80,9 +80,10 @@ Options and semantics (verified in `args.blood`/`prep_run.blood`):
 
 1. **dem**: builds/writes `dem_wgs84.tif` from cached input or live download (legacy
    `srtm`/`usgs`/`copernicus`: cached HGT/HGT.GZ/NAD83/prepared DEM; non-legacy: cached tile
-   listings and Copernicus/Skadi/USGS tiles or prepared `dem_wgs84.tif`), applies sea
-   `clamp`/`keep`, writes `dem_source.json` for non-legacy sources (removes stale one for
-   legacy), and writes `dem_ft.tif` when `prep.units == "feet"`.
+   listings and Copernicus/Skadi/USGS tiles or prepared `dem_wgs84.tif`), writes the
+   `dem_nad83.tif` NW/NAD83 intermediate for USGS legacy/auto sources as official does,
+   applies sea `clamp`/`keep`, writes `dem_source.json` for non-legacy sources (removes
+   stale one for legacy), and writes `dem_ft.tif` when `prep.units == "feet"`.
 2. **contours**: requires `prep.interval`, `prep.index_levels` and `Intermediate Contours`/
    `Index Contours` layer filenames; writes intermediate/index contour GeoPackages from
    `dem_ft.tif` (feet) or `dem_wgs84.tif` (metres).
@@ -93,7 +94,9 @@ Options and semantics (verified in `args.blood`/`prep_run.blood`):
    area layers).
 4. **census** (config-gated): copies cached `census_housing.geojson`; raw Census ACLF/GPKG
    generation is the separate `landnav-kit census-grid <area>` command (see
-   [`CLI.md`](CLI.md)).
+   [`CLI.md`](CLI.md)), which supports all six 2026 regional Albers WKT1 grids (AS, GUCNMI,
+   HIMOI, PRUSVI, AK, CONUS) with WGS 84 UTM targets; non-Albers source CRS and non-UTM
+   targets are refused.
 5. **hydro**: warps the prepared DEM to the UTM map frame and writes
    `hydro_flow_accum.tif`, `hydro_twi.tif`, `hydro_hand.tif`, configured streams/basins
    GeoJSON filenames, and `hydro_stats.json`.
@@ -111,21 +114,41 @@ Options and semantics (verified in `args.blood`/`prep_run.blood`):
   `http_host.blood` (`curl`).
 - 5 pure unit tests; `landnav-kit` adds `prep` parser/flag tests. Committed external gates:
   `parity/prep.py`, `parity/osm.py`, `parity/contours.py`, `parity/analyses.py`,
-  `parity/live_prep.py` (deterministic mock HTTP) and `parity/census.py` (cached grid).
+  `parity/live_prep.py` (deterministic mock HTTP) and `parity/census.py` (cached CONUS grid +
+  fixture-free synthetic regional HIMOI Albers WKT probe).
 - Cached inputs are preferred; live network fetch is a fallback for DEM/OSM when caches are
-  absent (raw Census grid generation is the separate `landnav-kit census-grid` command).
-  `--force` is accepted for explicit overwrite semantics (and rejected with
-  `--skip-existing`), matching the default overwrite behavior.
+  absent (raw Census grid generation is the separate `landnav-kit census-grid` command,
+  supporting the six regional Albers WKT1 source grids with WGS 84 UTM targets only;
+  non-Albers source CRS and non-UTM targets are refused). `--force` is accepted for explicit
+  overwrite semantics (and rejected with `--skip-existing`), matching the default overwrite
+  behavior.
 - Real Copernicus/SRTM downloads were verified pixel-exact in development (Mount Everest,
-  Monte Capanne, Rapa Nui); raw tile fixtures are not committed. USGS 3DEP COG format was
-  probed and its LZW/predictor-3 decoding is covered by pure fixtures and a synthetic tiled
-  tile; the intermediate `dem_tiles.vrt` is not written (in-memory mosaic is used). Output
-  GeoTIFFs match pixels/transform/EPSG/nodata/type but use single-strip DEFLATE blocking.
+  Monte Capanne, Rapa Nui). Real USGS 3DEP was also validated end-to-end: the historical
+  `slade` tile
+  `https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/historical/n38w084/USGS_13_n38w084_20170202.tif`
+  (454,604,429 bytes, MD5 `eb1008e48fc76a694af1c0bc165b78a8`, 10812×10812 Float32 COG,
+  43×43 256×256 tiles, LZW + predictor 3, nodata `-999999`) was decoded and cropped by
+  Blood `prep --only dem` to `dem_nad83.tif`/`dem_wgs84.tif`/`dem_ft.tif` (2160×2160
+  Float32, 4,665,600 cells) with **0 pixel diffs / max abs 0** and exact metadata against
+  committed `data/slade` and fresh official (legacy 5.2 s / 1.38 GiB RSS). The `usgs_auto`
+  path (`prep.dem.kind = "auto"`, internally `usgs_auto`) also produced byte-identical
+  rasters and exact `dem_source.json` (7.4 s / 3.09 GiB RSS; 0/4,665,600 diffs vs official
+  on the same tile). A direct single-stream live `curl` fetch of the 455 MB tile hit the
+  300 s timeout at observed bandwidth (~1.3 MB/s); the live host-`curl` path was verified
+  against a localhost range server serving the same MD5-exact bytes. The `dem_tiles.vrt`
+  intermediate is not written (in-memory mosaic; cap 500M cells). Output GeoTIFFs match
+  pixels/transform/EPSG/nodata/type and use official `BLOCKYSIZE` multi-strip DEFLATE
+  blocking (DEM `dem.rs` 8 KiB budget; analysis/terrain/hydro/science/feet terrio default
+  64 KiB budget); GDAL/terrio block layout matches, while per-strip compressed stream bytes
+  can differ from official zlib/terrio. Raw tile fixtures are not committed; USGS format
+  remains covered by pure GDAL fixtures, a synthetic tiled tile, and optional on-demand
+  `LANDNAV_LIVE=1 python3 parity/live_dem.py --kit <landnav-kit> --landnav-maps
+  <landnav-maps>` (skips by default; never in CI/offline gates).
 - Hydro/terrain/viewshed/science stages reuse the pure packages' limits (projected/north-up
   rasters, UTM target, no nodata inside frame, etc. — see
   [`TERRAIN.md`](TERRAIN.md)).
 
 ```sh
-blood test .               # workspace: 239 tests (this package: 5)
+blood test .               # workspace: 248 tests (this package: 5)
 blood lint landnav-prep    # 0 findings
 ```

@@ -18,6 +18,11 @@ priv fn write_raster(path: str, r: landnav_raster.Raster) needs { std.sys.Fs } f
     std.sys.Fs.write(path, bytes)?
 }
 
+priv fn write_raster_default(path: str, r: landnav_raster.Raster) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = landnav_raster.write_geotiff_deflate_default(r)
+    std.sys.Fs.write(path, bytes)?
+}
+
 priv fn write_line(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
     let line = "$text\n"
     std.sys.Stdio.write_out(line)?
@@ -315,9 +320,9 @@ priv fn run_hydro(spec: HydroSpec) -> () needs { std.sys.Fs, std.sys.Stdio } fai
         e => fail KitError { message: landnav_hydro.HydroError.message(e) },
     }
     let stats_text = landnav_hydro.stats_json(res)
-    let acc_bytes = landnav_raster.write_geotiff_deflate(landnav_hydro.flow_accum_raster(res))
-    let twi_bytes = landnav_raster.write_geotiff_deflate(landnav_hydro.twi_raster(res))
-    let hand_bytes = landnav_raster.write_geotiff_deflate(landnav_hydro.hand_raster(res))
+    let acc_bytes = landnav_raster.write_geotiff_deflate_default(landnav_hydro.flow_accum_raster(res))
+    let twi_bytes = landnav_raster.write_geotiff_deflate_default(landnav_hydro.twi_raster(res))
+    let hand_bytes = landnav_raster.write_geotiff_deflate_default(landnav_hydro.hand_raster(res))
     let exists: bool = try { std.sys.Fs.exists(spec.out_dir)? } catch {
         std.sys.IoError { .. } => false,
     }
@@ -346,13 +351,13 @@ priv fn execute(cmd: Command) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.E
         .Dem(spec) => {
             let r = read_raster(spec.input_path)?
             let out = run_dem(spec, r)?
-            write_raster(spec.output_path, out)?
+            write_raster_default(spec.output_path, out)?
             0u8
         },
         .Viewshed(spec) => {
             let r = read_raster(spec.input_path)?
             let out = run_viewshed(spec, r)?
-            write_raster(spec.output_path, out)?
+            write_raster_default(spec.output_path, out)?
             0u8
         },
         .Contours(spec) => {
@@ -476,7 +481,7 @@ priv fn execute(cmd: Command) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.E
         .Feet { input_path, output_path } => {
             let r = read_raster(input_path)?
             let out = landnav_raster.write_feet(r)
-            write_raster(output_path, out)?
+            write_raster_default(output_path, out)?
             0u8
         },
         .TranslateProjwin { input_path, output_path, extent } => {

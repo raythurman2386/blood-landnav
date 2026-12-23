@@ -5,9 +5,10 @@
 // SPDX-License-Identifier: MIT
 // Written for classic GeoTIFF behavior matching terrio 0.15.0 / GDAL 3.13.3 GTiff conventions.
 // See THIRD_PARTY_NOTICES.md.
-//! Minimal classic little-endian GeoTIFF writer: single band, single strip, optional Deflate,
-//! sample data, ModelPixelScale + ModelTiepoint (or ModelTransformation for non-north-up
-//! transforms), GeoKey EPSG and GDAL_NODATA.
+//! Minimal classic little-endian GeoTIFF writer: single band, single strip uncompressed or
+//! multi-strip Deflate using the official `BLOCKYSIZE` formula, sample data,
+//! ModelPixelScale + ModelTiepoint (or ModelTransformation for non-north-up transforms),
+//! GeoKey EPSG and GDAL_NODATA.
 
 namespace landnav_raster
 
@@ -26,6 +27,45 @@ priv fn sample_layout(r: Raster) -> (u16, u16) {
         RasterData.F32(_) => (32u16, 3u16),
         RasterData.F64(_) => (64u16, 3u16),
     }
+}
+
+priv fn bytes_per_sample(r: Raster) -> u64 {
+    match r.data {
+        RasterData.U8(_) => 1u64,
+        RasterData.U16(_) => 2u64,
+        RasterData.I16(_) => 2u64,
+        RasterData.U32(_) => 4u64,
+        RasterData.I32(_) => 4u64,
+        RasterData.F32(_) => 4u64,
+        RasterData.F64(_) => 8u64,
+    }
+}
+
+priv fn block_rows_for_budget(cols: u64, rows: u64, sample_bytes: u64, budget: u64) -> u64 {
+    let row_bytes = cols * sample_bytes
+    let block_y: u64 = if row_bytes == 0u64 || budget == 0u64 {
+        1u64
+    } else {
+        let rows_per_block = budget / row_bytes
+        if rows_per_block > 1u64 { rows_per_block } else { 1u64 }
+    }
+    if rows > 0u64 && block_y > rows { block_y = rows }
+    block_y
+}
+
+/// Rows per Deflate strip for a single-band raster, matching official `landnav-maps`
+/// `dem.rs::gdal_geotiff_options`: `block_y = max(1, 8192 / row_bytes)` where
+/// `row_bytes = cols * bands * bytes_per_sample`, clamped to `rows` when `rows > 0`.
+/// A `row_bytes` wider than 8192 (or zero) yields `block_y = 1`.
+pub fn deflate_block_rows(cols: u64, rows: u64, sample_bytes: u64) -> u64 {
+    block_rows_for_budget(cols, rows, sample_bytes, 8192u64)
+}
+
+/// Rows per Deflate strip for terrio's default `RasterWriteOptions` writer
+/// (`strip_rows(None, ...)`): `block_y = max(1, 65536 / row_bytes)` clamped to `rows`,
+/// used by analysis/terrain/hydro/science/feet outputs.
+pub fn terrio_deflate_block_rows(cols: u64, rows: u64, sample_bytes: u64) -> u64 {
+    block_rows_for_budget(cols, rows, sample_bytes, 65536u64)
 }
 
 priv fn encode_samples_le(r: Raster) -> Vec<u8> {
@@ -55,7 +95,7 @@ priv fn push_f64_le(mut w: std.bytes.Writer, v: f64) {
     w.push_u64_le(std.f64.to_bits(v))
 }
 
-priv fn write_tiff(r: Raster, compression: u16) -> Vec<u8> {
+priv fn write_tiff(r: Raster, compression: u16, block_budget: u64) -> Vec<u8> {
     let (bits, format) = sample_layout(r)
     let t = r.transform
     let north_up = t.rx == 0.0 && t.ry == 0.0 && t.dx > 0.0 && t.dy < 0.0
@@ -87,6 +127,19 @@ priv fn write_tiff(r: Raster, compression: u16) -> Vec<u8> {
         }
         nodata_inline_val = std.bytes.load_u32_le(padded.view_of(), 0u64)
     }
+    let bps = bytes_per_sample(r)
+    let row_bytes = r.cols * bps
+    let block_y: u64 = if compression == 8u16 && r.rows > 0u64 {
+        block_rows_for_budget(r.cols, r.rows, bps, block_budget)
+    } else {
+        r.rows
+    }
+    let nstrips: u64 = if r.rows == 0u64 || block_y == 0u64 {
+        1u64
+    } else {
+        (r.rows + block_y - 1u64) / block_y
+    }
+    let multi_strip = nstrips > 1u64
     let geo_entries: u64 = if north_up { 2u64 } else { 1u64 }
     let n_entries: u64 = 12u64 + geo_entries
         + (if has_geokeys { 1u64 } else { 0u64 })
@@ -94,6 +147,15 @@ priv fn write_tiff(r: Raster, compression: u16) -> Vec<u8> {
     let ifd_end = 8u64 + 2u64 + n_entries * 12u64 + 4u64
     let extra_start = align8(ifd_end)
     let cursor = extra_start
+    let strip_count_off = 0u64
+    let strip_offset_off = 0u64
+    if multi_strip {
+        // Whole-strip arrays: little-endian LONG, 4-byte aligned (extra_start is 8-aligned).
+        strip_count_off = cursor
+        cursor += nstrips * 4u64
+        strip_offset_off = cursor
+        cursor += nstrips * 4u64
+    }
     let scale_off = 0u64
     let tie_off = 0u64
     let trans_off = 0u64
@@ -118,10 +180,33 @@ priv fn write_tiff(r: Raster, compression: u16) -> Vec<u8> {
     }
     let data_off = align8(cursor)
     let raw = encode_samples_le(r)
-    let payload: Vec<u8> = if compression == 8u16 {
-        std.compress.deflate.deflate_zlib(raw.view_of())
+    let raw_view = raw.view_of()
+    let payload: Vec<u8> = []
+    let strip_offsets: Vec<u32> = []
+    let strip_counts: Vec<u32> = []
+    if compression == 8u16 && multi_strip {
+        let s = 0u64
+        while s < nstrips {
+            let row0 = s * block_y
+            let rem = r.rows - row0
+            let chunk_rows = if rem < block_y { rem } else { block_y }
+            let start = row0 * row_bytes
+            let end = start + chunk_rows * row_bytes
+            let comp = std.compress.deflate.deflate_zlib(raw_view[start..end])
+            strip_offsets.push((data_off + payload.len()).to_u32())
+            strip_counts.push(comp.len().to_u32())
+            payload.push_bytes(comp.view_of())
+            s += 1u64
+        }
+    } else if compression == 8u16 {
+        let comp = std.compress.deflate.deflate_zlib(raw_view)
+        strip_offsets.push(data_off.to_u32())
+        strip_counts.push(comp.len().to_u32())
+        payload.push_bytes(comp.view_of())
     } else {
-        raw
+        strip_offsets.push(data_off.to_u32())
+        strip_counts.push(raw.len().to_u32())
+        payload.push_bytes(raw_view)
     }
     let w = std.bytes.Writer.with_capacity(data_off + payload.len())
     w.push_u8(0x49u8)
@@ -139,14 +224,24 @@ priv fn write_tiff(r: Raster, compression: u16) -> Vec<u8> {
     push_entry(mut w, 259u16, 3u16, 1u32, compression.to_u32())
     // 262 PhotometricInterpretation (min-is-black)
     push_entry(mut w, 262u16, 3u16, 1u32, 1u32)
-    // 273 StripOffsets
-    push_entry(mut w, 273u16, 4u16, 1u32, data_off.to_u32())
+    // 273 StripOffsets (inline for one strip; LONG array offset for multiple strips)
+    let strip_offsets_value: u32 = if multi_strip {
+        strip_offset_off.to_u32()
+    } else {
+        strip_offsets[0]
+    }
+    push_entry(mut w, 273u16, 4u16, nstrips.to_u32(), strip_offsets_value)
     // 277 SamplesPerPixel
     push_entry(mut w, 277u16, 3u16, 1u32, 1u32)
     // 278 RowsPerStrip
-    push_entry(mut w, 278u16, 4u16, 1u32, r.rows.to_u32())
-    // 279 StripByteCounts
-    push_entry(mut w, 279u16, 4u16, 1u32, payload.len().to_u32())
+    push_entry(mut w, 278u16, 4u16, 1u32, block_y.to_u32())
+    // 279 StripByteCounts (inline for one strip; LONG array offset for multiple strips)
+    let strip_counts_value: u32 = if multi_strip {
+        strip_count_off.to_u32()
+    } else {
+        strip_counts[0]
+    }
+    push_entry(mut w, 279u16, 4u16, nstrips.to_u32(), strip_counts_value)
     // 284 PlanarConfiguration
     push_entry(mut w, 284u16, 3u16, 1u32, 1u32)
     // 317 Predictor
@@ -173,6 +268,10 @@ priv fn write_tiff(r: Raster, compression: u16) -> Vec<u8> {
     }
     w.push_u32_le(0u32)
     while w.len() < extra_start { w.push_u8(0u8) }
+    if multi_strip {
+        for c in strip_counts { w.push_u32_le(c) }
+        for o in strip_offsets { w.push_u32_le(o) }
+    }
     if north_up {
         push_f64_le(mut w, t.dx)
         push_f64_le(mut w, -t.dy)
@@ -250,10 +349,18 @@ priv fn write_tiff(r: Raster, compression: u16) -> Vec<u8> {
 /// Write a minimal uncompressed classic little-endian single-band GeoTIFF. The `Raster` sample
 /// buffer is expected to hold `cols * rows` values; the transform, EPSG and nodata are encoded.
 pub fn write_geotiff(r: Raster) -> Vec<u8> {
-    write_tiff(r, 1u16)
+    write_tiff(r, 1u16, 0u64)
 }
 
-/// Write like [[write_geotiff]] with a single Adobe Deflate (compression 8) strip.
+/// Write like [[write_geotiff]] with Adobe Deflate (compression 8) strips blocked by the
+/// official `dem.rs::gdal_geotiff_options` `BLOCKYSIZE` formula ([[deflate_block_rows]];
+/// one strip when the raster fits).
 pub fn write_geotiff_deflate(r: Raster) -> Vec<u8> {
-    write_tiff(r, 8u16)
+    write_tiff(r, 8u16, 8192u64)
+}
+
+/// Write like [[write_geotiff_deflate]] using terrio's default strip budget
+/// ([[terrio_deflate_block_rows]], 64 KiB) for analysis/terrain/hydro/science outputs.
+pub fn write_geotiff_deflate_default(r: Raster) -> Vec<u8> {
+    write_tiff(r, 8u16, 65536u64)
 }

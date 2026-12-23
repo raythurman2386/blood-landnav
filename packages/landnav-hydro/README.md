@@ -74,6 +74,6 @@ size (the DEM is expected to be pre-warped at the processing resolution).
   into `tools/verify_all.sh` when a `landnav-maps` checkout/official binary exists).
 
 ```sh
-blood test .               # workspace: 239 tests (this package: 8)
+blood test .               # workspace: 248 tests (this package: 8)
 blood lint landnav-hydro
 ```

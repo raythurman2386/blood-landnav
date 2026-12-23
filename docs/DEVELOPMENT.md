@@ -39,7 +39,7 @@ Blood 0.0.19 source/docs are at `/tmp/opencode/blood-src` (`docs/guide/`, `blood
 cd /mnt/development/blood-landnav
 blood pkg fetch
 blood check
-blood test .                         # 239/239 workspace tests (some cached)
+blood test .                         # 248/248 workspace tests (some cached)
 sh tools/verify_all.sh               # full local validation chain
 ```
 
@@ -88,7 +88,7 @@ parity (`node parity/run_parity.js`), and strict demo smoke (`node demo/smoke.js
 checkout/official oracle is absent except build/verify which report missing inputs). It also
 runs `node parity/accuracy_proj.js` and `node parity/declination_svg.js`. Set
 `LANDNAV_VERIFY_SKIP_SLOW=1` to skip the QA parity gate and the field-pack export section
-(the full default run takes ~4 minutes locally, 233 s measured). Neither CI nor `verify_all.sh` runs
+(the full default run takes ~4 minutes locally, 231 s measured). Neither CI nor `verify_all.sh` runs
 `tools/map-run/run_map.py` or `bench/` drivers; those are manual acceptance/benchmark tools.
 
 ## Capability rules (must preserve)
@@ -128,6 +128,11 @@ runs `node parity/accuracy_proj.js` and `node parity/declination_svg.js`. Set
   materialize,arcgis,census,live_prep}.py --kit <kit> --landnav-maps <maps> [--work <tmp>]
   [--keep-work]` (shared options/helpers in `parity/parity_common.py`; see
   `parity/README.md` and `docs/PARITY.md`).
+- Optional real DEM validation: `LANDNAV_LIVE=1 python3 parity/live_dem.py --kit <kit>
+  --landnav-maps <maps> [--work <tmp> --keep-work | --tile PATH]` downloads/uses the real
+  historical `slade` USGS 3DEP `n38w084` tile (454,604,429 B, MD5 checked), runs `prep --only
+  dem`, and compares `dem_nad83`/`dem_wgs84`/`dem_ft` against committed `slade`; without
+  `--live`/`LANDNAV_LIVE=1` it prints `SKIP` and exits 0 (not in CI/`verify_all.sh`).
 - Map acceptance: `python3 tools/map-run/run_map.py --slug <slug> --kit <kit>
   --out <dir>` (read-only on maps; optional `--viewshed` with a projected DEM); three-way
   Python/Rust/Blood build comparison: `python3 tools/map-run/three_way.py --kit <kit>

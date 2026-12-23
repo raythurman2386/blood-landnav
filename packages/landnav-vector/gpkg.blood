@@ -147,7 +147,7 @@ pub fn contour_layer_gpkg(layer: ContourLayer) -> Vec<u8> fails { VectorError } 
     let layer_name = layer.layer_name.clone()
     let n_features = layer.features.len()
 
-    let tables: Vec<SqlTable> = Vec.with_capacity<SqlTable>(9u64)
+    let tables: Vec<SqlTable> = Vec.with_capacity<SqlTable>(12u64)
 
     // 1. gpkg_spatial_ref_sys
     tables.push(table_srs(srs_id))
@@ -257,9 +257,32 @@ pub fn contour_layer_gpkg(layer: ContourLayer) -> Vec<u8> fails { VectorError } 
     create_sql.push("\" ( \"fid\" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, \"geom\" LINESTRING, \"ID\" MEDIUMINT, \"ELEV\" REAL)")
     let f_rows: Vec<Vec<SqlValue>> = Vec.with_capacity<Vec<SqlValue>>(n_features)
     let f_rowids: Vec<i64> = Vec.with_capacity<i64>(n_features)
+    let rt_entries: Vec<RTreeBox> = Vec.with_capacity<RTreeBox>(n_features)
     let fi: u64 = 0u64
     while fi < n_features {
         let feat = layer.features[fi]
+        let coords = feat.coords.view_of()
+        let minx: f64 = 0.0
+        let maxx: f64 = 0.0
+        let miny: f64 = 0.0
+        let maxy: f64 = 0.0
+        if coords.len() > 0u64 {
+            minx = coords[0u64].x
+            maxx = coords[0u64].x
+            miny = coords[0u64].y
+            maxy = coords[0u64].y
+            let ci: u64 = 1u64
+            while ci < coords.len() {
+                let x = coords[ci].x
+                let y = coords[ci].y
+                if x < minx { minx = x }
+                if x > maxx { maxx = x }
+                if y < miny { miny = y }
+                if y > maxy { maxy = y }
+                ci += 1u64
+            }
+        }
+        rt_entries.push(RTreeBox { id: fi.to_i64() + 1i64, minx: minx, maxx: maxx, miny: miny, maxy: maxy })
         let geom = make_line_geometry_srs(feat.coords.view_of(), srs_id)
         let row: Vec<SqlValue> = Vec.with_capacity<SqlValue>(4u64)
         row.push(SqlValue.Null)
@@ -272,6 +295,9 @@ pub fn contour_layer_gpkg(layer: ContourLayer) -> Vec<u8> fails { VectorError } 
     }
     let f_idxs: Vec<SqlIndex> = Vec.new<SqlIndex>()
     tables.push(SqlTable { name: layer_name.clone(), create_sql: move create_sql, rowids: f_rowids, rows: f_rows, indexes: f_idxs })
+
+    // 7b. R-tree shadow tables (<layer>_geom index)
+    gpkg_rtree_append_tables(mut tables, layer_name.clone(), rt_entries)
 
     // 8. sqlite_sequence
     let seq_rows: Vec<Vec<SqlValue>> = Vec.with_capacity<Vec<SqlValue>>(1u64)
@@ -286,15 +312,33 @@ pub fn contour_layer_gpkg(layer: ContourLayer) -> Vec<u8> fails { VectorError } 
     let seq_idxs: Vec<SqlIndex> = Vec.new<SqlIndex>()
     tables.push(SqlTable { name: "sqlite_sequence", create_sql: SQL_SEQUENCE, rowids: seq_rowids, rows: seq_rows, indexes: seq_idxs })
 
-    // 9. gpkg_extensions (empty) + autoindex
+    // 9. gpkg_extensions + autoindex, with the gpkg_rtree_index extension row
+    let ext_row: Vec<SqlValue> = Vec.with_capacity<SqlValue>(5u64)
+    ext_row.push(sv_text(layer_name.clone()))
+    ext_row.push(sv_text("geom"))
+    ext_row.push(sv_text("gpkg_rtree_index"))
+    ext_row.push(sv_text("http://www.geopackage.org/spec120/#extension_rtree"))
+    ext_row.push(sv_text("write-only"))
+    let ext_rows: Vec<Vec<SqlValue>> = Vec.with_capacity<Vec<SqlValue>>(1u64)
+    ext_rows.push(move ext_row)
+    let ext_rowids: Vec<i64> = Vec.with_capacity<i64>(1u64)
+    ext_rowids.push(1i64)
+    let ext_idx_rec: Vec<SqlValue> = Vec.with_capacity<SqlValue>(4u64)
+    ext_idx_rec.push(sv_text(layer_name.clone()))
+    ext_idx_rec.push(sv_text("geom"))
+    ext_idx_rec.push(sv_text("gpkg_rtree_index"))
+    ext_idx_rec.push(sv_int(1i64))
+    let ext_idx_recs: Vec<Vec<SqlValue>> = Vec.with_capacity<Vec<SqlValue>>(1u64)
+    ext_idx_recs.push(move ext_idx_rec)
     let ext_idxs: Vec<SqlIndex> = Vec.with_capacity<SqlIndex>(1u64)
-    ext_idxs.push(empty_index("sqlite_autoindex_gpkg_extensions_1"))
+    ext_idxs.push(SqlIndex { name: "sqlite_autoindex_gpkg_extensions_1", records: move ext_idx_recs })
     tables.push(SqlTable {
         name: "gpkg_extensions", create_sql: SQL_EXTENSIONS,
-        rowids: Vec.new<i64>(), rows: Vec.new<Vec<SqlValue>>(), indexes: move ext_idxs,
+        rowids: ext_rowids, rows: ext_rows, indexes: move ext_idxs,
     })
 
-    write_sqlite(mut tables, 10400u32, 1196444487u32)?
+    let extras = gpkg_schema_entries(layer_name.clone())
+    write_sqlite_with_schema(mut tables, extras, 10400u32, 1196444487u32)?
 }
 
 /// Contour a raster and return a complete GeoPackage file's bytes.

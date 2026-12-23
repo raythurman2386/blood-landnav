@@ -11,7 +11,9 @@ Compares: exit/stdout exact; top-level and feature key order, feature count/orde
 order/nesting structure and coordinate count exact; coordinate absolute difference
 **<= 1e-12 degrees** (documented parity tolerance; official/Blood differ only by ~1e-14
 degree from JSON float formatting). Also re-runs Blood with a symlink-only scratch cache
-(no zip, no network) to verify cache reuse and byte-identical output.
+(no zip, no network) to verify cache reuse and byte-identical output, and runs a fixture-free
+synthetic HIMOI GeoPackage/ACLF probe using the exact Hawaii regional Albers WKT1 string
+(validates non-CONUS regional reprojection offline without external Census data).
 
 Skips cleanly when the area config, cached grid/ACLF inputs or official binary are absent.
 """
@@ -21,6 +23,9 @@ import argparse
 import json
 import math
 import os
+import shutil
+import sqlite3
+import struct
 import sys
 from pathlib import Path
 
@@ -32,6 +37,82 @@ import parity_common as pc  # noqa: E402
 
 AREA = "stone_mountain_thematic_prototype"
 COORD_TOL_DEG = 1e-12
+
+
+# Exact SRS 100000 WKT1 from the 2026 Hawaii grid GeoPackage; the synthetic regional probe
+# below uses no external Census data and verifies non-CONUS Albers parsing/reprojection.
+HAWAII_ALBERS_WKT = (
+    'PROJCS["Albers_Equal_Area_Conic_Projection_Hawaii",'
+    'GEOGCS["GCS_unnamed",DATUM["D_unnamed",SPHEROID["GRS_80",6378137.0,298.257222101]],'
+    'PRIMEM["Greenwich",0.0],UNIT["Degree",0.0174532925199433]],'
+    'PROJECTION["Albers"],PARAMETER["False_Easting",0.0],'
+    'PARAMETER["False_Northing",0.0],PARAMETER["Central_Meridian",-166.599444444444],'
+    'PARAMETER["Standard_Parallel_1",20.4738888888889],'
+    'PARAMETER["Standard_Parallel_2",26.9086111111111],'
+    'PARAMETER["Latitude_Of_Origin",18.8652777777778],UNIT["METER",1.0]]'
+)
+
+
+def _gpkg_polygon_blob(minx: float, miny: float, maxx: float, maxy: float) -> bytes:
+    wkb = bytearray()
+    wkb += struct.pack("<BII", 1, 3, 1)
+    wkb += struct.pack("<I", 5)
+    for x, y in ((minx, miny), (maxx, miny), (maxx, maxy), (minx, maxy), (minx, miny)):
+        wkb += struct.pack("<dd", x, y)
+    header = b"GP" + bytes([0, 3]) + struct.pack("<I", 100000)
+    header += struct.pack("<dddd", minx, maxx, miny, maxy)
+    return header + bytes(wkb)
+
+
+def write_synthetic_himoi_gpkg(path: Path, minx: float, miny: float, maxx: float, maxy: float) -> None:
+    if path.exists():
+        path.unlink()
+    blob = _gpkg_polygon_blob(minx, miny, maxx, maxy)
+    node = struct.pack(">HHqffff", 0, 1, 1, minx, maxx, miny, maxy)
+    con = sqlite3.connect(path)
+    try:
+        con.executescript(
+            """
+            CREATE TABLE gpkg_spatial_ref_sys (
+              srs_name TEXT NOT NULL, srs_id INTEGER NOT NULL PRIMARY KEY,
+              organization TEXT NOT NULL, organization_coordsys_id INTEGER NOT NULL,
+              definition TEXT NOT NULL, description TEXT);
+            CREATE TABLE gpkg_contents (
+              table_name TEXT NOT NULL PRIMARY KEY, data_type TEXT NOT NULL,
+              identifier TEXT UNIQUE, description TEXT DEFAULT '',
+              last_change DATETIME NOT NULL, min_x DOUBLE, min_y DOUBLE,
+              max_x DOUBLE, max_y DOUBLE, srs_id INTEGER);
+            CREATE TABLE gpkg_geometry_columns (
+              table_name TEXT NOT NULL, column_name TEXT NOT NULL,
+              geometry_type_name TEXT NOT NULL, srs_id INTEGER NOT NULL,
+              z TINYINT NOT NULL, m TINYINT NOT NULL,
+              CONSTRAINT pk_geom_cols PRIMARY KEY (table_name, column_name));
+            CREATE TABLE cells (
+              fid INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, geom GEOMETRY,
+              GRID_ID TEXT, CENTLAT TEXT, CENTLON TEXT);
+            CREATE TABLE rtree_cells_geom_node (nodeno INTEGER PRIMARY KEY, data);
+            """
+        )
+        con.execute(
+            "INSERT INTO gpkg_spatial_ref_sys VALUES (?,?,?,?,?,?)",
+            ("Albers Equal Area Conic Projection (Hawaii)", 100000, "NONE", 100000, HAWAII_ALBERS_WKT, None),
+        )
+        con.execute(
+            "INSERT INTO gpkg_contents VALUES (?,?,?,?,?,?,?,?,?,?)",
+            ("cells", "features", "cells", "", "2026-01-01T00:00:00.000Z", None, None, None, None, 100000),
+        )
+        con.execute(
+            "INSERT INTO gpkg_geometry_columns VALUES (?,?,?,?,?,?)",
+            ("cells", "geom", "GEOMETRY", 100000, 0, 0),
+        )
+        con.execute(
+            "INSERT INTO cells (fid, geom, GRID_ID, CENTLAT, CENTLON) VALUES (?,?,?,?,?)",
+            (1, blob, "HM_TEST_1", "+19.720000", "-155.090000"),
+        )
+        con.execute("INSERT INTO rtree_cells_geom_node VALUES (?,?)", (1, node))
+        con.commit()
+    finally:
+        con.close()
 
 
 def compare_geometry(a, b, errors: list[str], path: str) -> tuple[int, int, float]:
@@ -270,6 +351,101 @@ def main() -> int:
             f"exit={rc_r}, no_download={('downloading' not in text_r and 'extracted' not in text_r)}, "
             f"output_bytes=exact, cache_files_untouched={cache_clean}"
             + (f", err={pc.short(err_r)}" if err_r else ""),
+        )
+
+        # -------------------------------------------- fixture-free regional WKT probe
+        probe_root = work / "regional-root"
+        probe_areas = probe_root / "areas"
+        probe_areas.mkdir(parents=True)
+        for base_name in ("stone_mountain.json", "stone_mountain_thematic_prototype.json"):
+            src_cfg = root / "areas" / base_name
+            if src_cfg.is_file():
+                shutil.copyfile(src_cfg, probe_areas / base_name)
+        (probe_areas / "census_himoi_probe.json").write_text(
+            json.dumps(
+                {
+                    "name": "Hawaii Census WKT Probe",
+                    "extends": "stone_mountain_thematic_prototype",
+                    "layout": "Hawaii Census WKT Probe",
+                    "project": "census_himoi_probe.rgis",
+                    "crs": "EPSG:32605",
+                    "zone": 5,
+                    "center": {
+                        "e": 280953.337683,
+                        "n": 2181845.463471,
+                        "lon": -155.09,
+                        "lat": 19.72,
+                    },
+                    "prep": {"bbox": [-155.14, 19.67, -155.04, 19.77], "census_grid": True},
+                },
+                indent=1,
+            )
+            + "\n"
+        )
+        probe_cache = work / "regional-cache"
+        probe_out = work / "regional-out"
+        probe_cache.mkdir()
+        probe_out.mkdir()
+        write_synthetic_himoi_gpkg(
+            probe_cache / "himoi_2026_grid.gpkg", 1205201.0, 142117.0, 1207201.0, 144117.0
+        )
+        (probe_cache / "HIMOI_Grid_ACLF_112026.txt").write_text(
+            "GRID_ID|TOTAL_HOUSING|TOTAL_GROUP_QUARTERS|STATEUSPS_LIST|STATEFP_LIST|AREALAND|AREAWATER\n"
+            "HM_TEST_1|23|0|HI|15|2000|0\n"
+            "TOTAL|23|0||||\n"
+        )
+        rc_p, out_p, err_p = pc.proc(
+            [
+                str(kit),
+                "census-grid",
+                "census_himoi_probe",
+                "--root",
+                str(probe_root),
+                "--data-dir",
+                str(probe_out),
+                "--cache-dir",
+                str(probe_cache),
+            ],
+            timeout=120,
+        )
+        probe_text = out_p.decode("utf-8", "replace")
+        probe_file = probe_out / "census_housing.geojson"
+        probe_ok = False
+        probe_detail = f"exit={rc_p}"
+        if rc_p == 0 and probe_file.is_file():
+            try:
+                doc = json.loads(probe_file.read_bytes())
+                feats = doc.get("features") or []
+                props = feats[0].get("properties", {}) if len(feats) == 1 else {}
+                ring = feats[0]["geometry"]["coordinates"][0] if len(feats) == 1 else []
+                lon, lat = ring[0] if ring else (0.0, 0.0)
+                probe_ok = (
+                    rc_p == 0
+                    and "census grid himoi: 1 cells (1 with housing, 23 units, 0 group-quarters, max 23)"
+                    in probe_text
+                    and "downloading" not in probe_text
+                    and "extracted" not in probe_text
+                    and len(feats) == 1
+                    and props.get("GRID_ID") == "HM_TEST_1"
+                    and props.get("HU_CLASS") == "11-50"
+                    and props.get("STATEFP_LIST") == "15"
+                    and -155.2 < lon < -155.0
+                    and 19.6 < lat < 19.8
+                    and sorted(p.name for p in probe_cache.iterdir())
+                    == ["HIMOI_Grid_ACLF_112026.txt", "himoi_2026_grid.gpkg"]
+                )
+                probe_detail = (
+                    f"features={len(feats)}, GRID_ID={props.get('GRID_ID')}, "
+                    f"HU_CLASS={props.get('HU_CLASS')}, first=({lon:.6f},{lat:.6f}), no_download=True"
+                )
+            except Exception as exc:  # pragma: no cover - diagnostic path
+                probe_detail = f"output parse error: {exc}"
+        elif err_p:
+            probe_detail += f", err={pc.short(err_p)}"
+        checks.check(
+            "census-grid non-CONUS Albers WKT synthetic (HIMOI, fixture-free)",
+            probe_ok,
+            probe_detail,
         )
 
     return checks.finish()

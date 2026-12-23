@@ -14,7 +14,7 @@ current working tree by area.
   `sqlite_reader.blood` (read-only SQLite 3 B-trees/overflow/rowid-alias columns + GPKG WKB
   and R-tree selection), `census.blood`/`census_geom.blood` (six-region selection, housing
   classes, ACLF parse/join, Albers WKT1 → WGS 84 UTM reprojection, rotated-cell overlap),
-  `json.blood` (compact serde-style JSON/SHA-256); 6 tests. `landnav-export/zip.blood` adds
+  `json.blood` (compact serde-style JSON/SHA-256); 7 tests. `landnav-export/zip.blood` adds
   a classic ZIP reader/extractor (stored/DEFLATE, CRC-32/size checks; 9 export tests).
 - Added `landnav-kit materialize`, `fetch-arcgis` (host `curl`) and `census-grid` (cached
   CONUS GPKG/ACLF cache or download/extract via `curl`; output
@@ -22,7 +22,10 @@ current working tree by area.
   Parity: materialize GeoJSON/DEM bytes and contour GPKG rows/blobs exact on 4 sheets;
   ArcGIS 11 mock-server cases exact (exit/stdout/errors/requests/output bytes); Census
   145 features/order/properties/geometry structure exact with coordinates within 8.53e-14°
-  (tolerance ≤1e-12°) and download-free cache reuse.
+  (tolerance ≤1e-12°), download-free cache reuse, and a fixture-free synthetic HIMOI
+  regional Albers WKT probe. Development validation against official `landnav census-grid`
+  covered all six 2026 regional Albers WKT1 grids (AS/GUCNMI/HIMOI/PRUSVI/AK/CONUS;
+  max coordinate diff 1.14e-13°, exact structure/properties/stdout).
 - Added `landnav-kit geo audit [slugs...] [--root DIR] [--json]` and batch `declination`
   (`[--root DIR] [--area SLUG ...] [--out DIR]`), with WMM location/date-dependent 1σ
   uncertainty (`geomag.blood` API + geomag test). Parity: 33/33 audit reports byte/exit-exact
@@ -36,17 +39,48 @@ current working tree by area.
   host `curl` only). `landnav-raster` gains tiled/striped LZW + floating-point predictor-3
   TIFF decoding, GDAL-rounded mosaic geotransform snap/crop and writer `GTModelType`+EPSG
   GeoKeys. Real downloaded Copernicus (Mount Everest, Monte Capanne) and SRTM (Rapa Nui)
-  inputs reproduce official `dem_wgs84.tif` pixels with 0 diffs and exact `dem_source.json`;
-  USGS 3DEP COG format probed and LZW/predictor-3 covered by GDAL fixtures + synthetic
-  tiled tile; OSM mock-HTTP covers retry/split/fallback/cache rerun/offline part replay
-  (`parity/live_prep.py`), and cached-XML rehydration stays 7/7 caches + 11/11 GeoJSON
-  byte-exact.
+  inputs reproduce official `dem_wgs84.tif` pixels with 0 diffs and exact `dem_source.json`.
+  Real USGS 3DEP historical `n38w084` tile (454,604,429 B, 10812×10812 Float32 LZW +
+  predictor-3 COG) verified end-to-end in scratch: legacy `prep --only dem` writes
+  `dem_nad83`/`dem_wgs84`/`dem_ft` with **0/4,665,600 diffs** and exact metadata vs committed
+  + fresh official (5.2 s / 1.38 GiB RSS; live `curl` path verified via localhost 5.2 s);
+  `usgs_auto` (`kind="auto"`) offline byte-identical rasters + byte-exact `dem_source.json`
+  (7.4 s / 3.09 GiB RSS) and 0/4,665,600 diffs vs official same-tile run. Fixed
+  `mosaic_rasters` rejecting a full 10812² tile (cap 100M → `MAX_MOSAIC_CELLS = 500M`) and
+  added official `dem_nad83.tif` intermediate output for USGS legacy/auto paths. Added
+  optional `parity/live_dem.py` (skips unless `--live`/`LANDNAV_LIVE=1`); USGS format stays
+  covered offline by GDAL fixtures + synthetic tiled tile; OSM mock-HTTP covers
+  retry/split/fallback/cache rerun/offline part replay (`parity/live_prep.py`), and
+  cached-XML rehydration stays 7/7 caches + 11/11 GeoJSON byte-exact.
 - Committed reproducible read-only `landnav-maps` parity gates under `parity/`:
   `contours.py`, `osm.py`, `prep.py`, `analyses.py`, `exports.py`, `qa.py`,
   `geo_declination.py`, `materialize.py`, `arcgis.py`, `census.py`, `live_prep.py` with
   shared `parity_common.py`. Wired into `tools/verify_all.sh` (all 17 lint targets inside
-  the script); default full run ~4 minutes locally (233 s measured), `LANDNAV_VERIFY_SKIP_SLOW=1` skips QA parity
-  and field-pack export. `tools/verify_all.sh` passes end to end with **239/239** tests.
+  the script); default full run ~4 minutes locally (231 s measured), `LANDNAV_VERIFY_SKIP_SLOW=1` skips QA parity
+  and field-pack export. `tools/verify_all.sh` passes end to end with **248/248** tests.
+
+### GeoPackage R-tree, TIFF blocking, Census regions and USGS validation
+
+- Added pure GeoPackage R-tree support (`packages/landnav-vector/rtree.blood`): 1228-byte
+  packed node blobs (max 51 cells, root nodeno 1, outward-rounded float32 bounds), `_rowid`/
+  `_node`/`_parent` shadow tables, `gpkg_rtree_index` extension row, OGR feature-count
+  triggers, seven official R-tree maintenance triggers and ten `gpkg_tile_matrix` constraint
+  triggers in both contour and materialized GeoPackages. `sqlite.blood` gained
+  `SqlSchemaEntry`/`write_sqlite_with_schema` and multi-page `sqlite_master`; vector tests
+  21 → 24. Parity gates validate extension/shadow-table/trigger schema, packed-tree validity,
+  feature bounds and 8 spatial bbox queries per layer (contours 528 comparisons, materialize
+  64, prep staged 80); deterministic `last_change` timestamp and non-STR node clustering
+  still differ from official container bytes.
+- `landnav-raster` writer now emits official multi-strip Adobe Deflate: `deflate_block_rows`
+  (8 KiB `dem.rs::gdal_geotiff_options` budget for DEMs) and `terrio_deflate_block_rows`
+  (64 KiB terrio default budget for analysis/terrain/hydro/science/feet outputs), whole-row
+  strips with partial last strip and LONG `StripOffsets`/`StripByteCounts` arrays; GDAL
+  block layout matches official while per-strip compressed stream bytes may differ. Fixed
+  rotated `ModelTransformation` + PixelIsPoint read round-trip; raster tests 25 → 30.
+- Census regional validation: all six exact SRS 100000 Albers WKT1 definitions (AS, GUCNMI,
+  HIMOI, PRUSVI, AK, CONUS; GRS80 parameters) are pinned in pure tests with PROJ-verified
+  forward/inverse values, non-Albers refusal and a synthetic HIMOI GPKG reprojection;
+  `parity/census.py` adds a fixture-free synthetic HIMOI regional Albers WKT check.
 
 ### Geodesy and declination (`landnav-geo`, `wasm/`)
 
@@ -73,8 +107,10 @@ current working tree by area.
 - Pure raster model (`Raster`, `RasterData`, `GeoTransform`, `RasterError`, PixelIsPoint) and
   classic single-band GeoTIFF reader/writer: strips/tiles, little/big endian,
   uncompressed/DEFLATE/LZW, predictor 1/2/3 (floating-point byte-plane predictor 3),
-  U8/U16/I16/U32/I32/F32/F64, nodata, GeoKeys/EPSG; bounds-safe sampling; 25 tests
-  including shrinking properties and GDAL-generated LZW/predictor-3 fixtures.
+  U8/U16/I16/U32/I32/F32/F64, nodata, GeoKeys/EPSG; multi-strip DEFLATE blocking matching
+  official `dem.rs` 8 KiB and terrio default 64 KiB budgets; bounds-safe sampling; 30 tests
+  including shrinking properties, GDAL-generated LZW/predictor-3 fixtures and multi-strip
+  tag/array/round-trip coverage.
 - DEM prep operations: `clamp_sea`, `write_feet`/`scale_linear`, `affine_values`,
   `raster_from_values`, `translate_projwin`, SRTM HGT/HGT.GZ reader (`hgt.blood`), offline
   DEM source planning + pretty `dem_source.json` (`dem_plan.blood`), VRT XML/in-memory mosaic
@@ -142,10 +178,11 @@ current working tree by area.
   source plan helpers, and `prepare_hydro` (shared UTM warp + hydro outputs); 5 tests.
 - Added `landnav-kit prep` host orchestration (`prep_run.blood`) for cache-first staged
   prep with live host DEM/OSM fallback: `dem` (cached HGT/GZ/NAD83/tiles/prepared DEM or
-  live Copernicus/SRTM/USGS download, sea clamp/keep, feet), `contours`, `osm` (cached
-  XML/Overpass replay or live Overpass/core-API fetch + vectorize), `census` (cached
-  `census_housing.geojson`; raw grid is separate `census-grid`), `hydro`, `terrain`,
-  `viewshed`, `science`; options `--root`/`--config`/`--data-dir`/`--out-dir`/`--only`/
+  live Copernicus/SRTM/USGS download, USGS `dem_nad83.tif` intermediate, sea clamp/keep,
+  feet), `contours`, `osm` (cached XML/Overpass replay or live Overpass/core-API fetch +
+  vectorize), `census` (cached `census_housing.geojson`; raw grid is separate
+  `census-grid`), `hydro`, `terrain`, `viewshed`, `science`; options `--root`/`--config`/
+  `--data-dir`/`--out-dir`/`--only`/
   `--science`/`--skip-existing`/`--force`/`--skip-osm`/`--in-place`; refuses implicit writes
   into `<root>/data`. Host tests expanded to 32 (see new data/audit sections above).
 
@@ -220,7 +257,7 @@ current working tree by area.
 
 ### Documentation and assets
 
-- Rewrote top-level `README.md` with centered banner/logo, single package table (239
+- Rewrote top-level `README.md` with centered banner/logo, single package table (248
   tests), quick start (generic + local `/tmp/opencode` env), CLI overview, validation/parity
   evidence, capability limits and asset/license links.
 - Added documentation index (`docs/README.md`) and subsystem pages: `ARCHITECTURE.md`,
@@ -237,19 +274,19 @@ current working tree by area.
   asset inventory/provenance in `docs/ASSETS.md`.
 - Added banner, light/dark/icon logo PNG/SVG variants and social-preview SVG/PNG under
   `assets/` (commit `da9bd5e`; referenced from README/docs).
-- Updated `AGENTS.md` (capability rules, exact checks, current 239-test counts, parity
+- Updated `AGENTS.md` (capability rules, exact checks, current 248-test counts, parity
   status, docs map) and this changelog.
 
 ### Verification summary (current tree)
 
-- `blood check`, `blood test .` (**239/239**), all 17 package lints, native CLI + both WASM
+- `blood check`, `blood test .` (**248/248**), all 17 package lints, native CLI + both WASM
   builds, 45/45 terrio CLI and WASM parity (strict), 4,050/4,050 geodetic checks, PROJ
   accuracy, 28/28 declination SVGs, 29/29 build fixtures (33/33 configs), 29/29 verify audit/
   summarize/portabilize/fixture parity, plus the committed `landnav-maps` gates
   (`parity/contours.py`, `parity/osm.py`, `parity/prep.py`, `parity/analyses.py`,
   `parity/exports.py`, `parity/qa.py`, `parity/geo_declination.py`, `parity/materialize.py`,
   `parity/arcgis.py`, `parity/census.py`, `parity/live_prep.py`); `tools/verify_all.sh`
-  passes end to end on this environment (~4 minutes, 233 s measured).
+  passes end to end on this environment (~4 minutes, 231 s measured).
 
 ## 0.1.0
 

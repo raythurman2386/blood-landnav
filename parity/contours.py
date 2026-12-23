@@ -3,8 +3,9 @@
 
 Runs `landnav-kit contours <dem> --interval M --index-levels ... --out ... --index-out ...`
 for each area config (resolving `extends`/defaults via the official read-only
-`area_config` module) and compares schema, rows, attributes and geometry blobs against
-the committed `data/<area>/contours*.gpkg` files.  Unreferenced legacy contour files in
+`area_config` module) and compares schema, rows, attributes, geometry blobs and the compressed R-tree
+spatial index (extension row, shadow tables, triggers, packed tree, bbox queries)
+against the committed `data/<area>/contours*.gpkg` files.  Unreferenced legacy contour files in
 the maps checkout are reported but not required by current configs.
 
 Usage:
@@ -148,7 +149,7 @@ def main() -> int:
         }
         unreferenced = sorted(all_oracle - unique_expected)
         checks.check(
-            "contour GeoPackages schema/features/attributes/geometry blobs exact",
+            "contour GeoPackages schema/features/attributes/geometry blobs/R-tree exact",
             not bad and unique_ok == unique_expected,
             f"{len(unique_ok)}/{len(unique_expected)} unique committed GPKGs "
             f"({len(tasks) * 2} config outputs; "

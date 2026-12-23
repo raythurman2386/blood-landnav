@@ -8,7 +8,8 @@ Compares Blood vs the official Rust `landnav materialize` on committed projects 
 * DEM TIFF bytes and all GeoJSON layer bytes byte-exact;
 * contour GeoPackages: feature layer schema/columns, rows and geometry blobs exact,
   plus core GeoPackage metadata (ignoring the writer's fixed `gpkg_contents.last_change`
-  timestamp and RTree auxiliary index tables);
+  timestamp only); R-tree extension row, shadow tables, triggers, packed tree and
+  spatial bbox queries are validated against the official output;
 * LFS-pointer error parity and the missing-packaged-DEM error path.
 
 All outputs are written under `--work` (auto-removed); `--landnav-maps` is read-only.
@@ -37,7 +38,7 @@ def norm_error(text: bytes | str) -> str:
 
 
 def compare_gpkg(got_path: Path, want_path: Path) -> tuple[bool, str]:
-    """Compare feature layer schema/rows/blobs and core metadata, ignoring timestamps."""
+    """Compare feature layers, metadata, R-tree schema/tree/queries; ignore timestamp."""
     cg = sqlite3.connect(f"file:{got_path.as_posix()}?mode=ro", uri=True)
     cw = sqlite3.connect(f"file:{want_path.as_posix()}?mode=ro", uri=True)
     try:
@@ -93,9 +94,29 @@ def compare_gpkg(got_path: Path, want_path: Path) -> tuple[bool, str]:
         for label, sql, params in checks:
             if meta(cg, sql, params) != meta(cw, sql, params):
                 bad.append(f"{label} differs")
+        ext_g = meta(
+            cg,
+            "select table_name,column_name,extension_name,definition,scope "
+            "from gpkg_extensions order by table_name,column_name,extension_name",
+        )
+        ext_w = meta(
+            cw,
+            "select table_name,column_name,extension_name,definition,scope "
+            "from gpkg_extensions order by table_name,column_name,extension_name",
+        )
+        if ext_g != ext_w:
+            bad.append("gpkg_extensions differs")
+        cg.close()
+        cw.close()
+        rt_ok, rt_detail = pc.gpkg_rtree_compare(got_path, want_path)
+        if not rt_ok:
+            bad.append(f"rtree: {rt_detail}")
         if bad:
             return False, "; ".join(bad)
-        return True, f"{len(layers_w)} layer(s), {total} features, geometry blobs exact"
+        return True, (
+            f"{len(layers_w)} layer(s), {total} features, geometry blobs exact, "
+            f"rtree=ok ({rt_detail})"
+        )
     except Exception as exc:
         return False, f"gpkg error: {exc}"
     finally:

@@ -205,12 +205,14 @@ landnav-kit census-grid [--root DIR] [--data-dir DIR] [--cache-dir DIR] <area>
   page is empty; refuses a repeated first-feature offset; fails on ArcGIS `error` objects,
   non-JSON, missing `features`, HTTP ≥400, or truncation; writes compact GeoJSON atomically
   and prints `<out>: <n> features`.
-- `census-grid`: selects the 2026 Census Statistical Grid region from the area frame bbox,
-  uses the cached regional GeoPackage + ACLF file (`--cache-dir`, else
-  `LANDNAV_CENSUS_CACHE`, else `<root>/data/_cache/census_grid`; downloads/extracts via
-  `curl` only if absent), filters/joins/reprojects cells and writes
-  `<data-dir>/census_housing.geojson`; prints `census grid <region>: <cells> cells (...) ->
-  census_housing.geojson`.
+- `census-grid`: selects the 2026 Census Statistical Grid region (AS, GUCNMI, CONUS,
+  HIMOI, PRUSVI, AK) from the area frame bbox, uses the cached regional GeoPackage + ACLF
+  file (`--cache-dir`, else `LANDNAV_CENSUS_CACHE`, else `<root>/data/_cache/census_grid`;
+  downloads/extracts via `curl` only if absent), filters/joins cells and reprojects the
+  regional Albers WKT1 source CRS (SRS 100000, GRS80) into the area's WGS 84 UTM CRS
+  (`EPSG:326xx`/`327xx`), writing `<data-dir>/census_housing.geojson`; prints
+  `census grid <region>: <cells> cells (...) -> census_housing.geojson`. Non-Albers source
+  WKT and target CRS outside WGS 84 UTM are refused.
 
 ## `build`
 
@@ -358,9 +360,15 @@ See [`QA.md`](QA.md) and [`packages/landnav-qa/README.md`](../packages/landnav-q
 - Geographic scale derivation assumes WGS 84 degree units for any geographic EPSG because
   the raster model stores only the EPSG code, not full CRS WKT.
 - `geo`/WMM use WGS 84 only; WMM valid years are 2020–2029 and height 0 m; no geoid models.
-- `materialize`/GPKG output covers embedded vectors/contour line layers (read-only Census
-  GPKG uses the pure SQLite reader; no generic GPKG writing/RTree); non-dry-run `build`
-  saves/portabilizes a `.rgis` only when `rustgis-cli` is installed on PATH.
+- `materialize`/GPKG output covers embedded vectors/contour line layers including the
+  R-tree extension/shadow tables/triggers (read-only Census GPKG uses the pure SQLite
+  reader; no generic GPKG writing beyond the contour/materialized writer; fixed
+  deterministic `last_change` timestamp and non-STR R-tree node clustering differ from
+  official container bytes); non-dry-run `build` saves/portabilizes a `.rgis` only when
+  `rustgis-cli` is installed on PATH. Census `census-grid` supports all six 2026 regional
+  Albers WKT1 source grids (AS, GUCNMI, HIMOI, PRUSVI, AK, CONUS) with WGS 84 UTM targets
+  only (non-Albers/non-UTM CRS refused). Output GeoTIFF blocking matches official
+  `dem.rs`/terrio budgets; per-strip compressed stream bytes may differ.
 - Live network access is limited to `prep` DEM/OSM fetch, `fetch-arcgis` and `census-grid`
   downloads via `curl`; all can be driven with local mock/cached inputs.
 - Export commands require prepared bundles/artifacts and do not invoke `export_web.py`,

@@ -48,6 +48,6 @@ transform (all repo DEMs). `--no-gdal` intentionally reproduces the GDAL-unavail
 The root `blood-lint.json` allows clone-heavy JValue DOM access perf advice.
 
 ```sh
-blood test .               # workspace: 239 tests (this package: 10)
+blood test .               # workspace: 248 tests (this package: 10)
 blood lint landnav-qa      # 0 findings
 ```

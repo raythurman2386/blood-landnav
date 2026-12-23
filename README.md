@@ -34,17 +34,17 @@ WASM.
 ## Packages
 
 Workspace members (`workspace.blood`) and their committed test counts (`blood test .`:
-**239 tests** total):
+**248 tests** total):
 
 | Package | Path | Tests | What it does |
 |---|---|---:|---|
 | `landnav-geo` | `.` (root) | 41 | WGS 84 ↔ UTM/UPS (Karney), MGRS squares/references/parse/cell centers, DMS, grid convergence, G-M/mils, WMM2020/WMM2025 declination + 1σ uncertainty + SVG, haversine/bearing/area/path length |
 | `landnav-geo.wasm` | `wasm/` | 0 | Thin C-ABI WASM adapter for `landnav-geo`: 28 `lg_*` exports, 186,930 B, 0 imports |
-| `landnav-raster` | [`packages/landnav-raster`](packages/landnav-raster) | 25 | Raster model + classic single-band GeoTIFF reader/writer (Deflate/LZW, predictor 1/2/3, PixelIsPoint), clamp-sea/feet/translate, SRTM HGT, offline DEM source planning, VRT/mosaic, GDAL-compatible NAD83/WGS84/UTM warp |
+| `landnav-raster` | [`packages/landnav-raster`](packages/landnav-raster) | 30 | Raster model + classic single-band GeoTIFF reader/writer (Deflate/LZW, predictor 1/2/3, PixelIsPoint, official `BLOCKYSIZE` multi-strip DEFLATE), clamp-sea/feet/translate, SRTM HGT, offline DEM source planning, VRT/mosaic, GDAL-compatible NAD83/WGS84/UTM warp |
 | `landnav-terrain` | [`packages/landnav-terrain`](packages/landnav-terrain) | 25 | Hillshade, slope, aspect (+ `aspect_f32`), TRI, TPI, roughness matching terrio 0.15.0 / GDAL 3.12; official science pack (Float32 hillshade/curvature/TPI r5, SPI/CTI, fill depth, depressions/stats); DemGrid warp/resample |
 | `landnav-viewshed` | [`packages/landnav-viewshed`](packages/landnav-viewshed) | 12 | Single-observer NORMAL/DEM/GROUND and cumulative viewsheds using GDAL's Wang edge recurrence; own `DemGrid` contract |
 | `landnav-build` | [`packages/landnav-build`](packages/landnav-build) | 10 | Pure port of the `landnav-maps` build command stream: ordered JSON/Python formatting, config/extends validation, defaults, cartography surround, `emit_project`/`emit_layout`, normalization |
-| `landnav-vector` | [`packages/landnav-vector`](packages/landnav-vector) | 21 | Exact terrio/GDAL contour tracing, 4/8-connected polygonize, compact GeoJSON, pure SQLite 3 / GeoPackage writer for contour lines |
+| `landnav-vector` | [`packages/landnav-vector`](packages/landnav-vector) | 24 | Exact terrio/GDAL contour tracing, 4/8-connected polygonize, compact GeoJSON, pure SQLite 3 / GeoPackage writer for contour lines with R-tree extension, shadow tables and triggers |
 | `landnav-osm` | [`packages/landnav-osm`](packages/landnav-osm) | 12 | Pure OSM XML parser, ordered JSON DOM, cache/Overpass/core-API planning, XML merge/cache building, military filter, exact GeoJSON vectorization |
 | `landnav-hydro` | [`packages/landnav-hydro`](packages/landnav-hydro) | 8 | Hydrology prototype on projected DEMs: Priority-Flood/D8/accumulation, Strahler streams, sliver-merge watersheds, TWI/HAND, GeoJSON/stats outputs |
 | `landnav-analysis` | [`packages/landnav-analysis`](packages/landnav-analysis) | 7 | Official prep-output wiring on warped UTM frames: terrain slope/aspect/TRI + cliffs, viewshed (all modes, peak selection, crop), science pack + depression polygons/stats, WGS 84 reprojection |
@@ -52,7 +52,7 @@ Workspace members (`workspace.blood`) and their committed test counts (`blood te
 | `landnav-export` | [`packages/landnav-export`](packages/landnav-export) | 9 | Pure derivative packagers: science pack README/ZIP, GeoLibre format 0.2.0 project builder/validator, field delivery pack manifest/checksums/README/rewrite, deterministic classic ZIP writer/reader, provenance/license registry and Python-style formatting |
 | `landnav-qa` | [`packages/landnav-qa`](packages/landnav-qa) | 10 | Pure delivery/QA stack: sources-registry provenance show/check-all/summary, schema-1 sheet/delivery catalog with `.rgis` scanner/LFS fallback, embedded SQLite GPKG metadata reader and OSM/vector QA reports |
 | `landnav-verify` | [`packages/landnav-verify`](packages/landnav-verify) | 12 | Pure project audit (`verify.rs` checks + raster overlay paths), structural summary/diff, command-fixture gate, `.rgis` `portabilize`/`strip_sources` |
-| `landnav-ingest` | [`packages/landnav-ingest`](packages/landnav-ingest) | 6 | Pure data-ingestion utilities: project layer materialization to GeoJSON/GeoPackage, ArcGIS pagination/validation state machine, Census 2026 grid GPKG/ACLF parsing and Albers/WGS 84 → UTM reprojection, read-only SQLite/GPKG reader |
+| `landnav-ingest` | [`packages/landnav-ingest`](packages/landnav-ingest) | 7 | Pure data-ingestion utilities: project layer materialization to GeoJSON/GeoPackage with R-tree, ArcGIS pagination/validation state machine, all-six-region Census 2026 Albers GPKG/ACLF parsing and WGS 84 UTM reprojection, read-only SQLite/GPKG reader |
 | `landnav-kit` | [`packages/landnav-kit`](packages/landnav-kit) | 32 | Native CLI host (`[.Fs, .Stdio, .Env, .Process]`): all commands below, including materialize/fetch-arcgis/census-grid, geo audit, batch declination and live host DEM/OSM fetch; pure parsing/conversion modules with tests |
 | `landnav-kit-wasm` | [`packages/landnav-kit-wasm`](packages/landnav-kit-wasm) | 4 | Thin C-ABI WASM adapter over raster/terrain/viewshed: 10 `lk_*` exports; committed `demo/landnav_kit.wasm` 341,599 B, 0 imports |
 
@@ -63,7 +63,7 @@ Supporting tree:
 - [`tools/terrio-parity/`](tools/terrio-parity/README.md) — 45 offline terrio 0.15.0 reference cases + Python-stdlib oracle/comparison harness
 - [`tools/map-run/`](tools/map-run/README.md) — read-only map-level acceptance harness (`run_map.py`) and three-way Python/Rust/Blood build comparison (`three_way.py`)
 - [`tools/verify/`](tools/verify/README.md) — `landnav-verify` parity gate
-- [`parity/`](parity/README.md) — geodetic parity/stress/PROJ/declination-SVG, build-command and `landnav-maps` contour/OSM/prep/analyses/export/QA/geo-audit/declination/materialize/ArcGIS/census/live-prep parity gates
+- [`parity/`](parity/README.md) — geodetic parity/stress/PROJ/declination-SVG, build-command and `landnav-maps` contour/OSM/prep/analyses/export/QA/geo-audit/declination/materialize/ArcGIS/census/live-prep parity gates plus optional on-demand `parity/live_dem.py` USGS validation
 - [`bench/`](bench/README.md) — four-backend geodetic benchmark and map-pipeline speed comparison
 - [`assets/`](docs/ASSETS.md) — banner, logo variants and social-preview artwork
 - [`.github/workflows/ci.yml`](.github/workflows/ci.yml) — CI workflow (see [`docs/PARITY.md`](docs/PARITY.md#ci-vs-toolsverify_allsh))
@@ -96,7 +96,7 @@ export HOME=/tmp/opencode/blood-home
 cd /mnt/development/blood-landnav
 blood pkg fetch
 blood check
-blood test .               # 239 tests across all workspace members
+blood test .               # 248 tests across all workspace members
 sh tools/verify_all.sh     # full local validation chain (see below)
 ```
 
@@ -108,7 +108,7 @@ export-pack, provenance/catalog/OSM-QA, geo-audit/declination, materialize, ArcG
 grid and live-prep mock-HTTP parity gates (read-only on `landnav-maps`), plus geodetic
 parity, PROJ accuracy (skips if `cs2cs` absent) and declination-SVG parity (skips if maps
 absent). `LANDNAV_VERIFY_SKIP_SLOW=1` skips the QA parity gate and field-pack export section;
-the full default run takes about 4 minutes locally (233 s measured).
+the full default run takes about 4 minutes locally (231 s measured).
 
 ### Build the CLI
 
@@ -227,11 +227,15 @@ landnav-kit census-grid stone_mountain_thematic_prototype \
 uncompressed, Adobe Deflate or LZW, predictor 1/2/3 (including floating-point byte-plane
 predictor 3), 8/16/32-bit integers and 32/64-bit floats, plus `GDAL_NODATA`,
 `ModelPixelScale`/`ModelTiepoint`/`ModelTransformation`, and EPSG GeoKeys. It writes
-uncompressed or DEFLATE classic single-band GeoTIFFs (single strip) with `GTModelType` +
-EPSG GeoKeys. The CLI rejects non-north-up rasters for terrain ops and non-projected/rotated
-rasters for viewshed, matching the Field Kit's intended inputs. `landnav-kit prep` prefers
-cached inputs and falls back to live DEM (Copernicus GLO-30/90, SRTM/Skadi, USGS 3DEP) and
-OSM (Overpass/core API) acquisition through host `curl` when caches are absent.
+uncompressed single-strip or multi-strip DEFLATE classic single-band GeoTIFFs with
+`GTModelType` + EPSG GeoKeys; DEM outputs use the official 8 KiB `BLOCKYSIZE` formula and
+analysis/terrain/hydro/science/feet outputs use terrio's default 64 KiB strip budget, so
+GDAL/terrio block layout matches (per-strip compressed stream bytes may differ while
+pixels/metadata match). The CLI rejects non-north-up rasters for terrain ops and
+non-projected/rotated rasters for viewshed, matching the Field Kit's intended inputs.
+`landnav-kit prep` prefers cached inputs and falls back to live DEM (Copernicus GLO-30/90,
+SRTM/Skadi, USGS 3DEP) and OSM (Overpass/core API) acquisition through host `curl` when
+caches are absent.
 
 ## Library overview
 
@@ -269,7 +273,7 @@ boundary, tests, parity status and limitations:
 ```sh
 # Workspace
 blood check
-blood test .                                  # 239/239 tests
+blood test .                                  # 248/248 tests
 blood lint landnav-geo                        # and the other package lint targets; see AGENTS.md
 sh tools/verify_all.sh                        # full local chain incl. optional maps gates
 
@@ -308,6 +312,8 @@ python3 parity/census.py --kit /tmp/opencode/bin/landnav-kit \
   --landnav-maps /mnt/development/landnav-maps # cached CONUS census grid parity
 python3 parity/live_prep.py --kit /tmp/opencode/bin/landnav-kit \
   --landnav-maps /mnt/development/landnav-maps # mock-HTTP live OSM prep parity
+LANDNAV_LIVE=1 python3 parity/live_dem.py --kit /tmp/opencode/bin/landnav-kit \
+  --landnav-maps /mnt/development/landnav-maps # optional real USGS 3DEP tile (skips offline)
 python3 tools/map-run/run_map.py --slug rapa_nui \
   --kit /tmp/opencode/bin/landnav-kit --out /tmp/opencode/map-runs/rapa_nui
 python3 tools/check_docs_links.py             # relative Markdown links
@@ -315,7 +321,7 @@ python3 tools/check_docs_links.py             # relative Markdown links
 
 ### Verified evidence (current tree)
 
-- **Tests**: `blood test .` passes **239/239** (breakdown in
+- **Tests**: `blood test .` passes **248/248** (breakdown in
   [`docs/PARITY.md`](docs/PARITY.md#test-suite)); all package lints report 0 findings (see
   [`docs/PARITY.md`](docs/PARITY.md) for the current lint-target/CI script state).
 - **Terrio terrain/viewshed parity**: **45/45** deterministic cases pass strict mode through
@@ -355,8 +361,9 @@ python3 tools/check_docs_links.py             # relative Markdown links
 - **Contours/OSM/prep/analyses/exports** (committed gates `parity/contours.py`,
   `parity/osm.py`, `parity/prep.py`, `parity/analyses.py`, `parity/exports.py`; read-only on
   `landnav-maps`): 58/58 unique current-config contour GPKGs match
-  schema/features/attributes/geometry blobs exactly (66 config outputs; 3 unreferenced
-  legacy maps files); 195/195 `os_*.json` caches byte-exact and 311/311 vectorized GeoJSON
+  schema/features/attributes/geometry blobs exactly and validate R-tree extension rows,
+  shadow tables, triggers, packed tree, feature bounds and 8 bbox queries each (66 config
+  outputs; 3 unreferenced legacy maps files); 195/195 `os_*.json` caches byte-exact and 311/311 vectorized GeoJSON
   layers exact (305 byte-exact + 6 `sites.geojson` semantic within 1e-12°, max 1.42e-14°);
   `dem_source.json` 33/33 configs byte-exact and staged DEM/contours/OSM exact on
   `rapa_nui`/`monte_capanne`/`slade`/`fort_sill`/`stone_mountain` (plus XML-only replay and
@@ -372,15 +379,22 @@ python3 tools/check_docs_links.py             # relative Markdown links
   `geo audit` matches official human output byte/exit-exact on 33/33 configs (198 rows);
   batch `declination` matches 28/28 committed SVGs byte-exact and 28/28 fresh official PNGs
   pixel-identically (20 committed PNGs predate the current ImageMagick and are reported
-  separately); `materialize` matches exit/stdout/file sets, DEM/GeoJSON bytes and contour
-  GPKG schema/rows/geometry blobs on four sheets; `fetch-arcgis` matches local mock-server
-  pagination/duplicate/error/truncation/query behavior (11 checks); `census-grid` reproduces
-  cached CONUS `stone_mountain_thematic_prototype` feature count/order/properties/geometry
-  structure exactly (145 features, 1450 coordinates within 8.53e-14° of official); live OSM
-  mock-HTTP prep checks retry/split/fallback/dedupe/offline replay (8 checks). Real
-  Copernicus/SRTM raw downloads were verified pixel-exact in development (Mount Everest,
-  Monte Capanne, Rapa Nui); raw tile fixtures are not committed, and USGS 3DEP LZW/predictor-3
-  decode is covered by pure GDAL-generated fixtures and a synthetic tiled tile.
+  separately); `materialize` matches exit/stdout/file sets, DEM/GeoJSON bytes, contour
+  GPKG schema/rows/geometry blobs and R-tree spatial queries on four sheets; `fetch-arcgis`
+  matches local mock-server pagination/duplicate/error/truncation/query behavior (11 checks);
+  `census-grid` reproduces cached CONUS `stone_mountain_thematic_prototype` feature count/
+  order/properties/geometry structure exactly (145 features, 1450 coordinates within
+  8.53e-14° of official) and has a fixture-free HIMOI regional Albers probe; development
+  validation covered all six regional Albers WKT1 grids (AS/GUCNMI/HIMOI/PRUSVI/AK/CONUS,
+  max coordinate diff 1.14e-13°); live OSM mock-HTTP prep checks retry/split/fallback/dedupe/
+  offline replay (8 checks). Real Copernicus/SRTM raw downloads were verified pixel-exact in
+  development (Mount Everest, Monte Capanne, Rapa Nui). The real USGS 3DEP historical
+  `n38w084` tile (454,604,429 B, 10812×10812 Float32 LZW+predictor-3 COG) was verified
+  end-to-end: legacy and `usgs_auto` prep reproduce official `dem_nad83`/`dem_wgs84`/`dem_ft`
+  with 0/4,665,600 diffs, exact metadata and byte-exact `dem_source.json` (5.2 s legacy /
+  7.4 s auto, 1.38–3.09 GiB peak RSS); raw tiles are not committed, so USGS decode remains
+  covered by pure GDAL-generated fixtures, a synthetic tiled tile, and on-demand
+  `parity/live_dem.py --live` (skips by default; not in CI/`verify_all.sh`).
 
 ### Benchmarks
 
@@ -433,17 +447,23 @@ python3 tools/verify/parity.py --kit /tmp/opencode/landnav-kit
 
 This is intentionally **not full terrio/GDAL**. Current limits include: no arbitrary
 network/TLS/S3/cloud I/O beyond the host CLI's `curl`-based live DEM/OSM fetch fallback,
-`fetch-arcgis` and `census-grid` downloads; no Shapefile/FileGDB; no PNG/JPEG/WebP image
-codecs; no point clouds; no full EPSG catalog, arbitrary projections or geoid models;
-classic single-band GeoTIFF only (no BigTIFF, multi-band, overviews or PackBits/JPEG/WebP
-compression; LZW/Deflate/predictor 1/2/3 decode is supported); GeoPackage output is written
-for contour/materialized line layers (no RTree auxiliary tables; the Census reader is a
-read-only SQLite/GPKG subset, no general write codec); Census source CRS is Albers WKT1 with
-WGS 84 UTM targets and `fetch-arcgis`/live-fetch transport errors come from `curl`
-(non-dry-run `build` can save and portabilize a `.rgis` when `rustgis-cli` is on PATH); no
-full cartography/warp/mosaic CRS pipeline. It is the terrio-compatible vertical slice the
-Field Kit needs, with explicit failure modes for unsupported inputs. Per-subsystem
-limitations are listed in the package READMEs and [`docs/`](docs/README.md).
+`fetch-arcgis` and `census-grid` downloads (Blood's `pkg/http` TLS stack is explicitly
+pre-alpha/unaudited, so `curl` remains the safe host transport); no Shapefile/FileGDB; no
+PNG/JPEG/WebP image codecs; no point clouds; no full EPSG catalog, arbitrary projections
+or geoid models (all pipeline paths are WGS 84/NAD83 geographic, WGS 84 UTM/UPS or the six
+Census regional Albers WKT1 grids); classic single-band GeoTIFF only (no BigTIFF,
+multi-band, overviews or PackBits/JPEG/WebP compression; LZW/Deflate/predictor 1/2/3
+decode and official multi-strip DEFLATE blocking are supported, while per-strip compressed
+stream bytes may differ from zlib/terrio); GeoPackage output covers contour/materialized
+line layers with the R-tree extension/shadow tables/triggers (valid packed tree; node
+clustering and container bytes differ, fixed deterministic `last_change` timestamp); the
+Census reader is a read-only SQLite/GPKG subset (no general write codec); `fetch-arcgis`/
+live-fetch transport errors come from `curl`; raw DEM/OSM/Census fixtures are uncommitted
+(on-demand `parity/live_dem.py` validates USGS; `dem_tiles.vrt` is not written); non-dry-run
+`build` can save and portabilize a `.rgis` when `rustgis-cli` is on PATH; no full
+cartography/warp/mosaic CRS pipeline. It is the terrio-compatible vertical slice the Field
+Kit needs, with explicit failure modes for unsupported inputs. Per-subsystem limitations
+are listed in the package READMEs and [`docs/`](docs/README.md).
 
 ## Project assets
 

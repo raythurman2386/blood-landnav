@@ -592,10 +592,10 @@ priv fn empty_index(name: str) -> landnav_vector.SqlIndex {
 priv fn build_gpkg_doc(
     layer_name: str, geom_type: str, fields: Vec<(str, u8)>,
     geom_blobs: Vec<Vec<u8>>, prop_rows: Vec<Vec<(str, landnav_build.JValue)>>,
-    bounds: Bounds,
+    bounds: Bounds, rt_entries: Vec<landnav_vector.RTreeBox>,
 ) -> Vec<u8> fails { IngestError } {
     let n_features: u64 = geom_blobs.len()
-    let tables: Vec<landnav_vector.SqlTable> = Vec.with_capacity<landnav_vector.SqlTable>(9u64)
+    let tables: Vec<landnav_vector.SqlTable> = Vec.with_capacity<landnav_vector.SqlTable>(12u64)
     // 1. gpkg_spatial_ref_sys
     {
         let rows: Vec<Vec<landnav_vector.SqlValue>> = Vec.with_capacity<Vec<landnav_vector.SqlValue>>(3u64)
@@ -774,6 +774,9 @@ priv fn build_gpkg_doc(
         })
     }
 
+    // 7b. R-tree shadow tables (<layer>_geom index)
+    landnav_vector.gpkg_rtree_append_tables(mut tables, layer_name.clone(), rt_entries)
+
     // 8. sqlite_sequence
     {
         let seq_rows: Vec<Vec<landnav_vector.SqlValue>> = Vec.new<Vec<landnav_vector.SqlValue>>()
@@ -789,17 +792,34 @@ priv fn build_gpkg_doc(
         })
     }
 
-    // 9. gpkg_extensions
+    // 9. gpkg_extensions + autoindex, with the gpkg_rtree_index extension row
     {
-        let ext_idxs: Vec<landnav_vector.SqlIndex> = [empty_index("sqlite_autoindex_gpkg_extensions_1")]
+        let ext_row: Vec<landnav_vector.SqlValue> = Vec.with_capacity<landnav_vector.SqlValue>(5u64)
+        ext_row.push(sv_text(layer_name.clone()))
+        ext_row.push(sv_text("geom"))
+        ext_row.push(sv_text("gpkg_rtree_index"))
+        ext_row.push(sv_text("http://www.geopackage.org/spec120/#extension_rtree"))
+        ext_row.push(sv_text("write-only"))
+        let ext_rows: Vec<Vec<landnav_vector.SqlValue>> = Vec.with_capacity<Vec<landnav_vector.SqlValue>>(1u64)
+        ext_rows.push(ext_row)
+        let ext_rowids: Vec<i64> = [1i64]
+        let ext_idx_rec: Vec<landnav_vector.SqlValue> = Vec.with_capacity<landnav_vector.SqlValue>(4u64)
+        ext_idx_rec.push(sv_text(layer_name.clone()))
+        ext_idx_rec.push(sv_text("geom"))
+        ext_idx_rec.push(sv_text("gpkg_rtree_index"))
+        ext_idx_rec.push(sv_int(1i64))
+        let ext_idx_recs: Vec<Vec<landnav_vector.SqlValue>> = Vec.with_capacity<Vec<landnav_vector.SqlValue>>(1u64)
+        ext_idx_recs.push(ext_idx_rec)
+        let ext_idxs: Vec<landnav_vector.SqlIndex> = [landnav_vector.SqlIndex { name: "sqlite_autoindex_gpkg_extensions_1", records: ext_idx_recs }]
         tables.push(landnav_vector.SqlTable {
             name: "gpkg_extensions", create_sql: SQL_EXTENSIONS,
-            rowids: Vec.new<i64>(), rows: Vec.new<Vec<landnav_vector.SqlValue>>(), indexes: ext_idxs,
+            rowids: ext_rowids, rows: ext_rows, indexes: ext_idxs,
         })
     }
 
+    let extras = landnav_vector.gpkg_schema_entries(layer_name.clone())
     let out: Vec<u8> = try {
-        landnav_vector.write_sqlite(mut tables, 10400u32, 1196444487u32)?
+        landnav_vector.write_sqlite_with_schema(mut tables, extras, 10400u32, 1196444487u32)?
     } catch {
         _ => {
             fail_mat("failed to write GeoPackage")?
@@ -878,6 +898,7 @@ pub fn gpkg_from_feature_collection(layer_name: str, payload: landnav_build.JVal
     }
     let mut_bounds = bounds_new()
     let geom_blobs: Vec<Vec<u8>> = Vec.with_capacity<Vec<u8>>(geoms.len())
+    let rt_entries: Vec<landnav_vector.RTreeBox> = Vec.with_capacity<landnav_vector.RTreeBox>(geoms.len())
     let gi: u64 = 0u64
     while gi < geoms.len() {
         let feat_bounds: Bounds = bounds_new()
@@ -885,6 +906,16 @@ pub fn gpkg_from_feature_collection(layer_name: str, payload: landnav_build.JVal
         let wkb = pair.0.clone()
         let fb: Bounds = pair.1
         bounds_merge(mut mut_bounds, fb)
+        if fb.has {
+            rt_entries.push(landnav_vector.RTreeBox {
+                id: gi.to_i64() + 1i64,
+                minx: fb.minx, maxx: fb.maxx, miny: fb.miny, maxy: fb.maxy,
+            })
+        } else {
+            rt_entries.push(landnav_vector.RTreeBox {
+                id: gi.to_i64() + 1i64, minx: 0.0, maxx: 0.0, miny: 0.0, maxy: 0.0,
+            })
+        }
         let blob: Vec<u8> = Vec.with_capacity<u8>(40u64 + wkb.len())
         blob.push_byte(0x47u8)
         blob.push_byte(0x50u8)
@@ -906,5 +937,5 @@ pub fn gpkg_from_feature_collection(layer_name: str, payload: landnav_build.JVal
         geom_blobs.push(blob)
         gi += 1u64
     }
-    build_gpkg_doc(layer_name, geom_type, fields, geom_blobs, prop_rows, mut_bounds)?
+    build_gpkg_doc(layer_name, geom_type, fields, geom_blobs, prop_rows, mut_bounds, rt_entries)?
 }

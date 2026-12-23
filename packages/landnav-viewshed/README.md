@@ -67,6 +67,6 @@ projected viewshed with observer `(500045, 4000155)` also matches terrio exactly
   single curvature coefficient; no I/O or file encoding in this package.
 
 ```sh
-blood test .               # workspace: 239 tests (this package: 12)
+blood test .               # workspace: 248 tests (this package: 12)
 blood lint landnav-viewshed
 ```

@@ -90,6 +90,13 @@ pub fn po_write_raster(path: str, r: landnav_raster.Raster, skip_existing: bool)
     std.sys.Fs.write(path, bytes)?
 }
 
+/// Write analysis/terrain/hydro/science/feet rasters with terrio's default 64 KiB strip budget.
+pub fn po_write_raster_default(path: str, r: landnav_raster.Raster, skip_existing: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if skip_existing && po_exists(path) { return }
+    let bytes: Vec<u8> = landnav_raster.write_geotiff_deflate_default(r)
+    std.sys.Fs.write(path, bytes)?
+}
+
 pub fn po_read_raster(path: str) -> landnav_raster.Raster needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
     let bytes = std.sys.Fs.read(path)?
     let r: landnav_raster.Raster = try {
@@ -485,6 +492,7 @@ priv fn po_prepare_legacy_dem(
         match nad_opt {
             Option.Some(nad) => {
                 let r = po_read_raster(nad)?
+                po_write_raster(po_join(out_dir.clone(), "dem_nad83.tif"), r.clone(), skip)?
                 let wgs: landnav_raster.Raster = try {
                     landnav_raster.warp_nad83_to_wgs84(r, .Nearest, 0.125)?
                 } catch {
@@ -517,6 +525,7 @@ priv fn po_prepare_legacy_dem(
             } catch {
                 e => fail po_op_error(e),
             }
+            po_write_raster(po_join(out_dir.clone(), "dem_nad83.tif"), nad_r.clone(), skip)?
             let wgs: landnav_raster.Raster = try {
                 landnav_raster.warp_nad83_to_wgs84(nad_r, .Nearest, 0.125)?
             } catch {
@@ -558,6 +567,7 @@ priv fn po_prepare_legacy_dem(
             } catch {
                 e => fail po_op_error(e),
             }
+            po_write_raster(po_join(out_dir.clone(), "dem_nad83.tif"), nad_r.clone(), skip)?
             let wgs: landnav_raster.Raster = try {
                 landnav_raster.warp_nad83_to_wgs84(nad_r, .Nearest, 0.125)?
             } catch {
@@ -852,6 +862,7 @@ priv fn po_prepare_nonlegacy_dem_offline(
             match nad {
                 Option.Some(p) => {
                     let r = po_read_raster(p)?
+                    po_write_raster(po_join(out_dir.clone(), "dem_nad83.tif"), r.clone(), skip)?
                     let wgs: landnav_raster.Raster = try {
                         landnav_raster.warp_nad83_to_wgs84(r, .Nearest, 0.125)?
                     } catch {
@@ -880,6 +891,7 @@ priv fn po_prepare_nonlegacy_dem_offline(
             } catch {
                 e => fail po_op_error(e),
             }
+            po_write_raster(po_join(out_dir.clone(), "dem_nad83.tif"), nad_r.clone(), skip)?
             let wgs: landnav_raster.Raster = try {
                 landnav_raster.warp_nad83_to_wgs84(nad_r, .Nearest, 0.125)?
             } catch {
@@ -1054,7 +1066,7 @@ priv fn po_prepare_dem_stage(
         if !(skip && po_exists(ft_out)) {
             let r = po_read_raster(dem_out)?
             let ft = landnav_raster.write_feet(r)
-            po_write_raster(ft_out, ft, skip)?
+            po_write_raster_default(ft_out, ft, skip)?
         }
     }
 }
@@ -1073,7 +1085,7 @@ priv fn po_contours_source(plan: landnav_prep.PrepPlan, in_dir: str, out_dir: st
             // derive feet into out for downstream analyses/parity
             let r = po_read_raster(in_wgs)?
             let ft = landnav_raster.write_feet(r)
-            let bytes = landnav_raster.write_geotiff_deflate(ft)
+            let bytes = landnav_raster.write_geotiff_deflate_default(ft)
             let target = po_join(out_dir, "dem_ft.tif")
             std.sys.Fs.write(target, bytes)?
             return po_join(out_dir, "dem_ft.tif")
@@ -1865,9 +1877,9 @@ priv fn po_hydro_stage(
     } catch {
         landnav_prep.PrepError { message } => fail KitError { message: message },
     }
-    po_write_raster(po_join(out_dir, "hydro_flow_accum.tif"), res.flow_accum, skip)?
-    po_write_raster(po_join(out_dir, "hydro_twi.tif"), res.twi, skip)?
-    po_write_raster(po_join(out_dir, "hydro_hand.tif"), res.hand, skip)?
+    po_write_raster_default(po_join(out_dir, "hydro_flow_accum.tif"), res.flow_accum, skip)?
+    po_write_raster_default(po_join(out_dir, "hydro_twi.tif"), res.twi, skip)?
+    po_write_raster_default(po_join(out_dir, "hydro_hand.tif"), res.hand, skip)?
     po_write_text(po_join(out_dir, res.streams_filename), res.streams_geojson, skip)?
     po_write_text(po_join(out_dir, res.basins_filename), res.basins_geojson, skip)?
     po_write_text(po_join(out_dir, "hydro_stats.json"), res.stats_json, skip)?
@@ -1896,9 +1908,9 @@ priv fn po_terrain_stage(
             e => fail KitError { message: landnav_analysis.AnalysisError.message(e) },
         },
     }
-    po_write_raster(po_join(out_dir, "terrain_slope.tif"), out.slope, skip)?
-    po_write_raster(po_join(out_dir, "terrain_aspect.tif"), out.aspect, skip)?
-    po_write_raster(po_join(out_dir, "terrain_tri.tif"), out.tri, skip)?
+    po_write_raster_default(po_join(out_dir, "terrain_slope.tif"), out.slope, skip)?
+    po_write_raster_default(po_join(out_dir, "terrain_aspect.tif"), out.aspect, skip)?
+    po_write_raster_default(po_join(out_dir, "terrain_tri.tif"), out.tri, skip)?
     po_write_text(po_join(out_dir, out.cliffs_filename), out.cliffs_geojson, skip)?
     po_write_text(po_join(out_dir, "terrain_stats.json"), out.stats_json, skip)?
     let _ = plan
@@ -1931,7 +1943,7 @@ priv fn po_viewshed_stage(
             e => fail KitError { message: landnav_analysis.AnalysisError.message(e) },
         },
     }
-    po_write_raster(po_join(out_dir, "viewshed.tif"), out.viewshed, skip)?
+    po_write_raster_default(po_join(out_dir, "viewshed.tif"), out.viewshed, skip)?
     po_write_text(po_join(out_dir, out.filename), out.visible_geojson, skip)?
     po_write_text(po_join(out_dir, "viewshed_stats.json"), out.stats_json, skip)?
     let _ = plan
@@ -1951,12 +1963,12 @@ priv fn po_science_stage(
     } catch {
         e => fail KitError { message: landnav_analysis.AnalysisError.message(e) },
     }
-    po_write_raster(po_join(out_dir, "science_hillshade.tif"), out.hillshade, skip)?
-    po_write_raster(po_join(out_dir, "science_curvature.tif"), out.curvature, skip)?
-    po_write_raster(po_join(out_dir, "science_tpi.tif"), out.tpi, skip)?
-    po_write_raster(po_join(out_dir, "science_spi.tif"), out.spi, skip)?
-    po_write_raster(po_join(out_dir, "science_cti.tif"), out.cti, skip)?
-    po_write_raster(po_join(out_dir, "science_fill_depth.tif"), out.fill_depth, skip)?
+    po_write_raster_default(po_join(out_dir, "science_hillshade.tif"), out.hillshade, skip)?
+    po_write_raster_default(po_join(out_dir, "science_curvature.tif"), out.curvature, skip)?
+    po_write_raster_default(po_join(out_dir, "science_tpi.tif"), out.tpi, skip)?
+    po_write_raster_default(po_join(out_dir, "science_spi.tif"), out.spi, skip)?
+    po_write_raster_default(po_join(out_dir, "science_cti.tif"), out.cti, skip)?
+    po_write_raster_default(po_join(out_dir, "science_fill_depth.tif"), out.fill_depth, skip)?
     po_write_text(po_join(out_dir, landnav_analysis.DEPRESSIONS_FILENAME), out.depressions_geojson, skip)?
     po_write_text(po_join(out_dir, landnav_analysis.STATS_FILENAME), out.stats_json, skip)?
     let msg: str = "science: ${out.cols}x${out.rows} at ${out.resolution_m} m; ${out.depression_count} depressions -> science_*.tif, ${landnav_analysis.DEPRESSIONS_FILENAME}\n"

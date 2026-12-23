@@ -43,17 +43,21 @@ at exit unless `--keep-work`). Each accepts `--kit` (built `landnav-kit`) and
 real mismatch; a missing checkout or required official script/binary prints `SKIP:` and
 exits 0.
 
-- `parity_common.py` — shared argument/workdir/check/TIFF/GPKG/GeoJSON helpers.
+- `parity_common.py` — shared argument/workdir/check/TIFF/GPKG/GeoJSON helpers, including
+  `gpkg_rtree_compare` for R-tree schema/feature rows/geometry blobs,
+  `gpkg_extensions`, trigger SQL, shadow tables, packed tree structure, feature bounds and
+  8 bbox queries against official GeoPackages.
 - `contours.py` — all configured contour GeoPackages via `landnav-kit contours`:
   **58/58** unique current-config committed GPKGs match schema/features/attributes/geometry
-  blobs exactly (66 config outputs; 3 unreferenced legacy maps files reported).
+  blobs exactly and validate R-tree extension/shadow tables/triggers/tree/bounds/bbox
+  queries (66 config outputs; 3 unreferenced legacy maps files reported).
 - `osm.py` — all area caches/layers via `prep --only osm`: **195/195** `os_*.json` caches
   byte-exact; **311/311** GeoJSON layers exact (**305** byte-exact + **6** `sites.geojson`
   semantic within 1e-12°, max 1.42e-14°).
 - `prep.py` — offline orchestration: `dem_source.json` for all 33 configs (**33/33** exact;
   14 generated, 19 legacy/absent); staged DEM/contours/OSM outputs exact for `rapa_nui`
-  (21/21), `monte_capanne` (22/22), `slade` (20/20), `fort_sill` (20/20) and
-  `stone_mountain` non-analysis stages (22/22); XML-only OSM replay for `rapa_nui`,
+  (21/21), `monte_capanne` (22/22), `slade` (21/21, incl. USGS `dem_nad83.tif`),
+  `fort_sill` (21/21), and `stone_mountain` non-analysis stages (23/23); XML-only OSM replay for `rapa_nui`,
   `yosemite`, `table_mountain`, `niagara_escarpment` (`18/18` files each; yosemite emits two
   known sites files absent from committed data); missing cached DEM/OSM errors,
   `--skip-existing` preservation and `--skip-existing`+`--force` rejection.
@@ -83,8 +87,10 @@ exits 0.
   and synthetic `--area` dedupe/skip/error edges.
 - `materialize.py` — Blood vs official `landnav materialize` on `devils_tower`,
   `devils_tower_sheet`, `rapa_nui` and `stone_mountain`: exit/stdout/file set exact, DEM and
-  GeoJSON bytes exact, contour GeoPackage schema/rows/geometry blobs exact (fixed timestamps
-  and RTree auxiliary tables ignored), plus LFS-pointer and missing-DEM error paths.
+  GeoJSON bytes exact, contour GeoPackage schema/rows/geometry blobs exact and R-tree
+  extension/shadow tables/triggers/tree/bounds/bbox queries validated (fixed deterministic
+  `gpkg_contents.last_change` timestamp ignored; official uses current time), plus
+  LFS-pointer and missing-DEM error paths.
 - `arcgis.py` — local 127.0.0.1 mock ArcGIS server (Python stdlib; no external network):
   single-page, 2500-feature 3-page pagination with alternating `exceededTransferLimit`,
   duplicate-offset refusal, error object, non-JSON, missing `features`, HTTP 500, empty
@@ -94,12 +100,19 @@ exits 0.
   CONUS GeoPackage/ACLF cache in place, outputs to scratch `--data-dir`): fresh official vs
   Blood exit/stdout exact, **145** features/order, property and key order exact, geometry
   structure exact, **1450** coordinates max abs diff 8.53e-14° (**<= 1e-12° documented
-  tolerance**); symlink-only cache reuse rerun is download-free and byte-identical.
+  tolerance**); symlink-only cache reuse rerun is download-free and byte-identical. Also
+  runs a fixture-free synthetic HIMOI GPKG/ACLF probe with the exact Hawaii regional Albers
+  WKT1 definition, verifying non-CONUS regional reprojection offline (7 checks total).
 - `live_prep.py` — deterministic mock-HTTP tests for `prep --only osm` using
   `LANDNAV_OSM_API_BASE`/`LANDNAV_OVERPASS_ENDPOINTS`/`LANDNAV_FETCH_SLEEP_MS=0`:
   `core_api` retry/split/cache rerun, Overpass endpoint fallback/retry/split/dedupe and
   offline part-cache replay, `overpass+core_api` fallback, hard-failure and `remark` errors
   (8 checks, no live network).
+- `live_dem.py` — optional on-demand real USGS 3DEP validation. Skips by default/offline
+  (`SKIP`, exit 0); with `--live` or `LANDNAV_LIVE=1` it downloads the historical `slade`
+  tile (454,604,429 B, MD5 verified), runs `prep --only dem` with the raw tile cached, and
+  compares `dem_nad83.tif`/`dem_wgs84.tif`/`dem_ft.tif` against committed `slade`
+  (metadata/pixels 0 diffs). Not wired into `tools/verify_all.sh` or CI.
 
 `tools/verify_all.sh` runs all of these when `${LANDNAV_MAPS_ROOT:-/mnt/development/landnav-maps}/areas`
 exists (in addition to `tools/verify/parity.py`). Set `LANDNAV_VERIFY_SKIP_SLOW=1` to skip

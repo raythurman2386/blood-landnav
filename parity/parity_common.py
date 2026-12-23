@@ -13,6 +13,7 @@ import math
 import os
 import shutil
 import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
@@ -263,26 +264,401 @@ def gpkg_schema_rows(path: str | os.PathLike[str]) -> dict:
         conn.close()
 
 
+def _gpkg_connect_ro(path: str | os.PathLike[str]) -> sqlite3.Connection:
+    p = Path(path)
+    return sqlite3.connect(f"file:{p.as_posix()}?mode=ro", uri=True)
+
+
+def _gpkg_f32_round(d: float, up: bool) -> float:
+    """Match terrio/SQLite R-tree outward float32 bounds."""
+    f = struct.unpack(">f", struct.pack(">f", d))[0]
+    if up:
+        if f < d:
+            scaled = d * (1.0 - 1.0 / 8388608.0 if d < 0.0 else 1.0 + 1.0 / 8388608.0)
+            return struct.unpack(">f", struct.pack(">f", scaled))[0]
+    else:
+        if f > d:
+            scaled = d * (1.0 + 1.0 / 8388608.0 if d < 0.0 else 1.0 - 1.0 / 8388608.0)
+            return struct.unpack(">f", struct.pack(">f", scaled))[0]
+    return f
+
+
+def _gpkg_geom_envelope(blob) -> tuple[float, float, float, float] | None:
+    if not isinstance(blob, (bytes, bytearray)) or len(blob) < 8:
+        return None
+    flags = blob[3]
+    env = (flags >> 1) & 0x07
+    if env == 1 and len(blob) >= 40:
+        return struct.unpack_from("<4d", blob, 8)
+    return None
+
+
+def _parse_rtree_cell(blob: bytes, k: int) -> tuple[int, float, float, float, float]:
+    return struct.unpack_from(">Qffff", blob, 4 + k * 24)
+
+
+def _validate_gpkg_rtree_layer(conn: sqlite3.Connection, table: str) -> tuple[bool, str, list[tuple]]:
+    """Validate extension row, shadow tables, tree structure, bounds and packing."""
+    rt = f"rtree_{table}_geom"
+    issues: list[str] = []
+    try:
+        meta = {
+            r[0]: r[1]
+            for r in conn.execute(
+                "select name, sql from sqlite_master where name in (?, ?, ?, ?)",
+                (rt, f"{rt}_rowid", f"{rt}_node", f"{rt}_parent"),
+            ).fetchall()
+        }
+        expected_sql = {
+            rt: f'CREATE VIRTUAL TABLE "{rt}" USING rtree(id, minx, maxx, miny, maxy)',
+        }
+        if meta.get(rt) != expected_sql[rt]:
+            issues.append(f"{table}: virtual table schema missing/differs")
+        root_row = conn.execute(
+            "select type, tbl_name, rootpage from sqlite_master where name=?", (rt,)
+        ).fetchone()
+        if root_row != ("table", rt, 0):
+            issues.append(f"{table}: virtual table rootpage/type not table/0")
+
+        # Extension row.
+        exts = conn.execute(
+            "select table_name,column_name,extension_name,definition,scope "
+            "from gpkg_extensions where extension_name='gpkg_rtree_index' and table_name=?",
+            (table,),
+        ).fetchall()
+        want_ext = (
+            table,
+            "geom",
+            "gpkg_rtree_index",
+            "http://www.geopackage.org/spec120/#extension_rtree",
+            "write-only",
+        )
+        if exts != [want_ext]:
+            issues.append(f"{table}: gpkg_rtree_index extension row differs ({exts!r})")
+
+        feature_rows = conn.execute(f'select fid, geom from "{table}" order by fid').fetchall()
+        rtree_rows = conn.execute(
+            f'select id,minx,maxx,miny,maxy from "{rt}" order by id'
+        ).fetchall()
+        if len(rtree_rows) != len(feature_rows):
+            issues.append(
+                f"{table}: rtree count {len(rtree_rows)} != feature count {len(feature_rows)}"
+            )
+        rtree_by_id = {r[0]: tuple(r[1:]) for r in rtree_rows}
+        expected_rows: list[tuple] = []
+        feature_envs: dict[int, tuple[float, float, float, float]] = {}
+        for fid, blob in feature_rows:
+            env = _gpkg_geom_envelope(blob)
+            if env is None:
+                issues.append(f"{table}: feature {fid} has no XY envelope")
+                continue
+            feature_envs[fid] = env
+            exp = (
+                fid,
+                _gpkg_f32_round(env[0], False),
+                _gpkg_f32_round(env[1], True),
+                _gpkg_f32_round(env[2], False),
+                _gpkg_f32_round(env[3], True),
+            )
+            expected_rows.append(exp)
+            got = rtree_by_id.get(fid)
+            if got != tuple(exp[1:]):
+                issues.append(f"{table}: rtree bounds for feature {fid} differ from envelope")
+                break
+        expected_rows.sort()
+
+        # Shadow tables and node blobs.
+        nodes = {}
+        for nodeno, data in conn.execute(
+            f'select nodeno,data from "{rt}_node" order by nodeno'
+        ).fetchall():
+            if not isinstance(data, (bytes, bytearray)) or len(data) != 1228:
+                issues.append(f"{table}: node {nodeno} blob size != 1228")
+                continue
+            level, ncell = struct.unpack_from(">HH", data, 0)
+            if ncell > 51:
+                issues.append(f"{table}: node {nodeno} has {ncell} > 51 cells")
+                continue
+            nodes[nodeno] = (level, ncell, bytes(data))
+        if 1 not in nodes:
+            issues.append(f"{table}: missing root node 1")
+            return False, "; ".join(issues), expected_rows
+
+        root_depth = nodes[1][0]
+        if root_depth > 32:
+            issues.append(f"{table}: root depth {root_depth} too large")
+        parents = {
+            int(r[0]): int(r[1])
+            for r in conn.execute(f'select nodeno,parentnode from "{rt}_parent"').fetchall()
+        }
+        if 1 in parents:
+            issues.append(f"{table}: root has parent row")
+        for nodeno, (level, ncell, _) in nodes.items():
+            if nodeno != 1:
+                if level != 0:
+                    issues.append(f"{table}: non-root node {nodeno} level {level} != 0")
+                if nodeno not in parents or parents[nodeno] not in nodes:
+                    issues.append(f"{table}: node {nodeno} missing/invalid parent")
+            if nodeno == 1 and level != root_depth:
+                issues.append(f"{table}: root level mismatch")
+
+        rowid_map = {
+            int(r[0]): int(r[1])
+            for r in conn.execute(f'select rowid,nodeno from "{rt}_rowid"').fetchall()
+        }
+        if len(rowid_map) != len(feature_rows):
+            issues.append(
+                f"{table}: rowid table count {len(rowid_map)} != {len(feature_rows)}"
+            )
+
+        # Traverse from root using root depth; validate parent links and leaf ids.
+        leaf_by_feature: dict[int, int] = {}
+        stack: list[tuple[int, int]] = [(1, root_depth)]
+        visited = 0
+        while stack:
+            nodeno, depth = stack.pop()
+            if nodeno not in nodes:
+                issues.append(f"{table}: missing child node {nodeno}")
+                continue
+            visited += 1
+            _, ncell, data = nodes[nodeno]
+            cells = [_parse_rtree_cell(data, k) for k in range(ncell)]
+            if depth == 0:
+                for cid, minx, maxx, miny, maxy in cells:
+                    if cid in leaf_by_feature:
+                        issues.append(f"{table}: duplicate leaf feature {cid}")
+                    leaf_by_feature[int(cid)] = nodeno
+                    env = feature_envs.get(int(cid))
+                    if env is not None:
+                        if not (minx <= env[0] and maxx >= env[1]
+                                and miny <= env[2] and maxy >= env[3]):
+                            issues.append(f"{table}: leaf cell {cid} does not cover envelope")
+            else:
+                for cid, minx, maxx, miny, maxy in cells:
+                    child = int(cid)
+                    if child not in nodes:
+                        issues.append(f"{table}: internal cell child {child} missing")
+                        continue
+                    if parents.get(child) != nodeno:
+                        issues.append(f"{table}: child {child} parent != {nodeno}")
+                    _, cc, cdata = nodes[child]
+                    if cc > 0:
+                        ux0 = min(_parse_rtree_cell(cdata, k)[1] for k in range(cc))
+                        ux1 = max(_parse_rtree_cell(cdata, k)[2] for k in range(cc))
+                        uy0 = min(_parse_rtree_cell(cdata, k)[3] for k in range(cc))
+                        uy1 = max(_parse_rtree_cell(cdata, k)[4] for k in range(cc))
+                        if not (minx <= ux0 and maxx >= ux1
+                                and miny <= uy0 and maxy >= uy1):
+                            issues.append(f"{table}: internal cell {child} does not cover child cells")
+                    stack.append((child, depth - 1))
+        if visited != len(nodes):
+            issues.append(f"{table}: tree reachable nodes {visited} != {len(nodes)}")
+        if len(leaf_by_feature) != len(feature_rows):
+            issues.append(
+                f"{table}: leaf feature count {len(leaf_by_feature)} != {len(feature_rows)}"
+            )
+        for fid in feature_envs:
+            if rowid_map.get(fid) != leaf_by_feature.get(fid):
+                issues.append(f"{table}: rowid map for feature {fid} does not match leaf node")
+                break
+        if len(parents) != max(0, len(nodes) - 1):
+            issues.append(f"{table}: parent rows {len(parents)} != non-root nodes {len(nodes) - 1}")
+    except Exception as exc:
+        issues.append(f"{table}: rtree validation error {exc}")
+    return not issues, "; ".join(issues), expected_rows
+
+
+def _rtree_query_boxes(exp_rows: list[tuple]) -> list[tuple[float, float, float, float]]:
+    """Deterministic bbox queries over feature-index rows `(id, minx, maxx, miny, maxy)`."""
+    if not exp_rows:
+        return [(0.0, 0.0, 1.0, 1.0), (10.0, -10.0, 11.0, -9.0)]
+    xs0 = [r[1] for r in exp_rows]
+    xs1 = [r[2] for r in exp_rows]
+    ys0 = [r[3] for r in exp_rows]
+    ys1 = [r[4] for r in exp_rows]
+    minx, miny, maxx, maxy = min(xs0), min(ys0), max(xs1), max(ys1)
+    spanx = max(maxx - minx, 1e-9)
+    spany = max(maxy - miny, 1e-9)
+    first = exp_rows[0]
+    fx0, fx1, fy0, fy1 = first[1], first[2], first[3], first[4]
+    cx, cy = (fx0 + fx1) / 2.0, (fy0 + fy1) / 2.0
+    return [
+        (minx, miny, maxx, maxy),
+        # Empty box outside the layer.
+        (maxx + spanx + 1.0, miny, maxx + spanx + 2.0, maxy),
+        # Edge boxes (zero-width / zero-height at the data bounds).
+        (minx, miny, minx, maxy),
+        (minx, miny, maxx, miny),
+        # First feature envelope and its center point.
+        (fx0, fy0, fx1, fy1),
+        (cx, cy, cx, cy),
+        # Quadrant slices.
+        (minx, miny, minx + spanx / 2.0, miny + spany / 2.0),
+        (maxx - spanx / 3.0, maxy - spany / 3.0, maxx, maxy),
+    ]
+
+
+def gpkg_rtree_compare(
+    got_path: str | os.PathLike[str], want_path: str | os.PathLike[str]
+) -> tuple[bool, str]:
+    """Validate GeoPackage R-tree extension, shadow tables, triggers and spatial queries."""
+    try:
+        cg = _gpkg_connect_ro(got_path)
+        cw = _gpkg_connect_ro(want_path)
+    except Exception as exc:
+        return False, f"rtree open error {exc}"
+    try:
+        issues: list[str] = []
+        for conn, label in ((cg, "got"), (cw, "want")):
+            integrity = conn.execute("pragma integrity_check").fetchall()
+            if integrity != [("ok",)]:
+                issues.append(f"{label}: integrity_check={integrity}")
+        layers_g = [
+            r[0]
+            for r in cg.execute(
+                "select table_name from gpkg_contents where data_type='features' order by table_name"
+            ).fetchall()
+        ]
+        layers_w = [
+            r[0]
+            for r in cw.execute(
+                "select table_name from gpkg_contents where data_type='features' order by table_name"
+            ).fetchall()
+        ]
+        if layers_g != layers_w:
+            issues.append(f"layers differ: {layers_g} vs {layers_w}")
+        ext_g = cg.execute(
+            "select table_name,column_name,extension_name,definition,scope "
+            "from gpkg_extensions order by table_name,column_name,extension_name"
+        ).fetchall()
+        ext_w = cw.execute(
+            "select table_name,column_name,extension_name,definition,scope "
+            "from gpkg_extensions order by table_name,column_name,extension_name"
+        ).fetchall()
+        if ext_g != ext_w:
+            issues.append("gpkg_extensions rows differ")
+        def norm_triggers(conn) -> list[tuple]:
+            rows = conn.execute(
+                "select type,name,tbl_name,rootpage,sql from sqlite_master "
+                "where type='trigger' order by name"
+            ).fetchall()
+            # Older GDAL/terrio files spell one keyword "UPDATE of"; SQL is
+            # case-insensitive there, so compare the canonical uppercase spelling.
+            return [
+                (
+                    r[0], r[1], r[2], r[3],
+                    r[4].replace("UPDATE of ", "UPDATE OF ") if r[4] else r[4],
+                )
+                for r in rows
+            ]
+        trig_g = norm_triggers(cg)
+        trig_w = norm_triggers(cw)
+        if trig_g != trig_w:
+            mis = sorted(set(x[1] for x in trig_g) ^ set(x[1] for x in trig_w))
+            sql_mis = sorted(
+                a[1] for a in trig_g if a[1] in {b[1] for b in trig_w}
+                and a not in trig_w
+            )
+            issues.append(f"trigger schema differs names={mis} sql={sql_mis}")
+
+        queries = 0
+        for table in layers_w:
+            rg, dg, exp_g = _validate_gpkg_rtree_layer(cg, table)
+            rw, dw, exp_w = _validate_gpkg_rtree_layer(cw, table)
+            if not rg:
+                issues.append(f"got: {dg}")
+            if not rw:
+                issues.append(f"want: {dw}")
+            rt = f"rtree_{table}_geom"
+            # Compare feature-level index rows exactly (independent of node clustering).
+            rows_g = cg.execute(
+                f'select id,minx,maxx,miny,maxy from "{rt}" order by id'
+            ).fetchall()
+            rows_w = cw.execute(
+                f'select id,minx,maxx,miny,maxy from "{rt}" order by id'
+            ).fetchall()
+            if rows_g != rows_w:
+                issues.append(f"{table}: rtree feature rows differ")
+            # Schema SQL for virtual table and shadow tables (rootpages differ).
+            sch_g = cg.execute(
+                "select type,name,tbl_name,sql from sqlite_master "
+                "where name in (?, ?, ?, ?) order by name",
+                (rt, f"{rt}_rowid", f"{rt}_node", f"{rt}_parent"),
+            ).fetchall()
+            sch_w = cw.execute(
+                "select type,name,tbl_name,sql from sqlite_master "
+                "where name in (?, ?, ?, ?) order by name",
+                (rt, f"{rt}_rowid", f"{rt}_node", f"{rt}_parent"),
+            ).fetchall()
+            if sch_g != sch_w:
+                issues.append(f"{table}: rtree schema SQL differs")
+            # Query parity across full/empty/edge/feature/quadrant boxes.
+            for box in _rtree_query_boxes(exp_w):
+                qminx, qminy, qmaxx, qmaxy = box
+                if qminx > qmaxx or qminy > qmaxy:
+                    continue
+                params = (qmaxx, qminx, qmaxy, qminy)
+                sql = (
+                    f'select id from "{rt}" where minx <= ? and maxx >= ? '
+                    "and miny <= ? and maxy >= ? order by id"
+                )
+                ids_g = [r[0] for r in cg.execute(sql, params).fetchall()]
+                ids_w = [r[0] for r in cw.execute(sql, params).fetchall()]
+                exp_ids = sorted(
+                    r[0] for r in exp_w
+                    if r[1] <= qmaxx and r[2] >= qminx and r[3] <= qmaxy and r[4] >= qminy
+                )
+                queries += 1
+                if ids_g != ids_w or ids_g != exp_ids:
+                    issues.append(
+                        f"{table}: rtree query {box} ids differ "
+                        f"got={len(ids_g)} want={len(ids_w)} expected={len(exp_ids)}"
+                    )
+                    break
+        if issues:
+            return False, "; ".join(issues[:6])
+        return True, f"layers={len(layers_w)}, queries={queries}, tree/schema/bounds ok"
+    except Exception as exc:
+        return False, f"rtree error {exc}"
+    finally:
+        try:
+            cg.close()
+        except Exception:
+            pass
+        try:
+            cw.close()
+        except Exception:
+            pass
+
+
 def gpkg_pass(got_path: str | os.PathLike[str], want_path: str | os.PathLike[str]) -> tuple[bool, str]:
     try:
         got = gpkg_schema_rows(got_path)
         want = gpkg_schema_rows(want_path)
     except Exception as exc:
         return False, f"error={exc}"
-    ok = got == want
+    rows_ok = got == want
+    rt_ok, rt_detail = gpkg_rtree_compare(got_path, want_path)
+    ok = rows_ok and rt_ok
     if ok:
         layers = list(want)
         n = sum(len(v["rows"]) for v in want.values())
-        return True, f"layers={','.join(layers)}, features={n}, geometry_blobs=exact"
+        return True, (
+            f"layers={','.join(layers)}, features={n}, geometry_blobs=exact, "
+            f"rtree=ok ({rt_detail})"
+        )
     detail = f"layers={list(got)} vs {list(want)}"
-    for layer in sorted(set(got) & set(want)):
-        if got[layer]["columns"] != want[layer]["columns"]:
-            detail += f"; {layer}: columns differ"
-        elif got[layer]["rows"] != want[layer]["rows"]:
-            detail += (
-                f"; {layer}: features {len(got[layer]['rows'])} vs "
-                f"{len(want[layer]['rows'])}"
-            )
+    if not rows_ok:
+        for layer in sorted(set(got) & set(want)):
+            if got[layer]["columns"] != want[layer]["columns"]:
+                detail += f"; {layer}: columns differ"
+            elif got[layer]["rows"] != want[layer]["rows"]:
+                detail += (
+                    f"; {layer}: features {len(got[layer]['rows'])} vs "
+                    f"{len(want[layer]['rows'])}"
+                )
+    if not rt_ok:
+        detail += f"; rtree: {rt_detail}"
     return False, detail
 
 

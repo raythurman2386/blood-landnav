@@ -276,17 +276,26 @@ landnav-kit plan-dem areas/monte_capanne.json /tmp/dem_source.json
 Parity measured against `landnav-maps`: feet 0 pixel diff on `slade`/`fort_sill`; clamp-sea
 0 diff on `monte_capanne`/`rapa_nui`; SRTM HGT 0 diff on `rapa_nui`, `uluru`, `machu_picchu`,
 `gobekli`, `thingvellir`; `warp-nad83` 19/19 pixel-exact; `warp-utm` bilinear bit-identical to
-terrio/GDAL; offline `plan-dem` 11/11 `dem_source.json` byte-exact. Real live downloads were
-verified pixel-exact for Mount Everest and Monte Capanne (Copernicus) and Rapa Nui (SRTM);
-OSM live fetch is covered deterministically by mock HTTP and cached-XML rehydration.
+terrio/GDAL; offline `plan-dem` 11/11 `dem_source.json` byte-exact. Output GeoTIFF blocking
+uses the official `dem.rs` 8 KiB strip budget for DEM rasters and terrio's default 64 KiB
+budget for analysis/terrain/hydro/science/feet outputs; GDAL block layout matches while
+per-strip compressed stream bytes may differ. Real live downloads were verified pixel-exact
+for Mount Everest and Monte Capanne (Copernicus), Rapa Nui (SRTM), and the real USGS 3DEP
+historical `slade` tile `n38w084` (454,604,429 bytes, 10812×10812 Float32 LZW+predictor-3
+COG): `dem_nad83`/`dem_wgs84`/`dem_ft` 0/4,665,600 diffs and exact metadata vs committed +
+fresh official, 5.2 s / 1.38 GiB RSS legacy, 7.4 s / 3.09 GiB RSS `usgs_auto` offline,
+`dem_source.json` 268 B byte-exact; OSM live fetch is covered deterministically by mock HTTP
+and cached-XML rehydration.
 
 Committed gates wired into `tools/verify_all.sh`: `parity/contours.py` (58/58 current-config
-contour GPKGs exact), `parity/osm.py` (195/195 cache JSONs byte-exact; 311/311 layers exact,
-305 byte-exact + 6 `sites.geojson` semantic within 1e-12°), `parity/prep.py`,
-`parity/analyses.py`, `parity/live_prep.py` (8 mock-HTTP OSM checks), `parity/geo_declination.py`
-(33/33 audit byte-exact, 28/28 SVG byte-exact + PNG AE=0), `parity/materialize.py` (4 areas
-exact), `parity/arcgis.py` (11 mock-server checks) and `parity/census.py` (145 features exact,
-coords ≤8.53e-14°).
+contour GPKGs exact with R-tree validation), `parity/osm.py` (195/195 cache JSONs byte-exact;
+311/311 layers exact, 305 byte-exact + 6 `sites.geojson` semantic within 1e-12°),
+`parity/prep.py`, `parity/analyses.py`, `parity/live_prep.py` (8 mock-HTTP OSM checks),
+`parity/geo_declination.py` (33/33 audit byte-exact, 28/28 SVG byte-exact + PNG AE=0),
+`parity/materialize.py` (4 areas exact + R-tree), `parity/arcgis.py` (11 mock-server checks)
+and `parity/census.py` (145 CONUS features exact, coords ≤8.53e-14°, synthetic regional
+HIMOI probe). Optional on-demand `parity/live_dem.py` (`--live`/`LANDNAV_LIVE=1`) validates a
+real USGS 3DEP tile and skips by default.
 
 ## Validation
 
@@ -294,11 +303,11 @@ With the workspace including this package:
 
 ```sh
 blood check
-blood test .          # workspace: 239 tests (this package: 32)
+blood test .          # workspace: 248 tests (this package: 32)
 blood lint landnav_kit
 ```
 
-Results in this environment: `blood check` ok; workspace `blood test .` 239/239 passed;
+Results in this environment: `blood check` ok; workspace `blood test .` 248/248 passed;
 `blood lint landnav_kit` 0 findings.
 
 > Note: both CI and `tools/verify_all.sh` lint all 17 targets, including
@@ -340,9 +349,15 @@ The Float32 aspect parity gap was fixed additively by `landnav-terrain.aspect_f3
   (see [`docs/QA.md`](../../docs/QA.md)).
 - `prep` prefers cached inputs and falls back to live host DEM/OSM acquisition via `curl`
   when caches are absent (`--skip-osm` forces cached OSM only); raw Census grid generation is
-  the separate `census-grid` command. Live transport requires `curl`; USGS 3DEP real-tile
-  end-to-end download was not run (format probed; LZW/predictor-3 decode fixtures + synthetic
-  tile validated), and intermediate `dem_tiles.vrt` is not written. Batch `declination` PNGs
-  require ImageMagick `magick`; `fetch-arcgis`/live transport error wording comes from `curl`.
-  Committed `parity/prep.py`, `parity/live_prep.py` and `parity/analyses.py` are wired into
-  `tools/verify_all.sh` when `landnav-maps` is present (see [`docs/PREP.md`](../../docs/PREP.md)).
+  the separate `census-grid` command (all six regional Albers WKT1 grids with WGS 84 UTM
+  targets). Live transport requires `curl`. Real USGS 3DEP historical `n38w084` 10812×10812
+  tile end-to-end prep was verified (0 diffs on `dem_nad83`/`dem_wgs84`/`dem_ft` vs official;
+  `dem_source.json` byte-exact for `usgs_auto`; live host-`curl` fetch validated through
+  localhost; a direct 455 MB single-stream download hit the 300 s curl timeout at observed
+  bandwidth). Raw USGS tiles are not committed; USGS decode remains covered by pure GDAL
+  fixtures + a synthetic tiled tile and the optional `LANDNAV_LIVE=1 python3
+  parity/live_dem.py ...` script (skips by default and is not in `tools/verify_all.sh`).
+  Intermediate `dem_tiles.vrt` is not written (in-memory mosaic; cap 500M cells). Batch
+  `declination` PNGs require ImageMagick `magick`; `fetch-arcgis`/live transport error
+  wording comes from `curl`. Committed `parity/prep.py`, `parity/live_prep.py` and
+  `parity/analyses.py` are wired into `tools/verify_all.sh` when `landnav-maps` is present.

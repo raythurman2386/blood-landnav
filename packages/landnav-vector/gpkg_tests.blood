@@ -122,6 +122,15 @@ test "GeoPackage container structure and metadata tables" {
     assert find_seq(view, std.bytes.of_str("gpkg_extensions"))
     assert find_seq(view, std.bytes.of_str("sqlite_sequence"))
     assert find_seq(view, std.bytes.of_str("sqlite_autoindex_gpkg_contents_1"))
+    assert find_seq(view, std.bytes.of_str("gpkg_rtree_index"))
+    assert find_seq(view, std.bytes.of_str("http://www.geopackage.org/spec120/#extension_rtree"))
+    assert find_seq(view, std.bytes.of_str("CREATE VIRTUAL TABLE \"rtree_contour_geom\" USING rtree(id, minx, maxx, miny, maxy)"))
+    assert find_seq(view, std.bytes.of_str("CREATE TABLE \"rtree_contour_geom_rowid\"(rowid INTEGER PRIMARY KEY,nodeno)"))
+    assert find_seq(view, std.bytes.of_str("CREATE TABLE \"rtree_contour_geom_node\"(nodeno INTEGER PRIMARY KEY,data)"))
+    assert find_seq(view, std.bytes.of_str("CREATE TABLE \"rtree_contour_geom_parent\"(nodeno INTEGER PRIMARY KEY,parentnode)"))
+    assert find_seq(view, std.bytes.of_str("CREATE TRIGGER \"rtree_contour_geom_insert\""))
+    assert find_seq(view, std.bytes.of_str("CREATE TRIGGER \"trigger_insert_feature_count_contour\""))
+    assert find_seq(view, std.bytes.of_str("gpkg_tile_matrix_zoom_level_insert"))
     assert find_seq(view, std.bytes.of_str("WGS 84 geodetic"))
     assert find_seq(view, std.bytes.of_str("LINESTRING"))
     assert find_seq(view, std.bytes.of_str("features"))
@@ -184,4 +193,142 @@ test "contour_gpkg from raster produces a SQLite GeoPackage" {
         i += 1u64
     }
     assert count == 3u64
+}
+
+priv fn test_boxes(n: u64) -> Vec<RTreeBox> {
+    let out: Vec<RTreeBox> = Vec.with_capacity<RTreeBox>(n)
+    let i: u64 = 0u64
+    while i < n {
+        let base: f64 = -109.34513888888888 + i.to_f64() * 0.001
+        out.push(RTreeBox {
+            id: i.to_i64() + 1i64,
+            minx: base, maxx: base + 0.0004,
+            miny: 33.739999999959274 + i.to_f64() * 0.001,
+            maxy: 33.741 + i.to_f64() * 0.001,
+        })
+        i += 1u64
+    }
+    out
+}
+
+test "R-tree outward rounding and node encoding format" {
+    assert rtree_f32_down(-109.34513888888888) == (-109.34515380859375f64).to_f32()
+    assert rtree_f32_up(-109.3404861111111) == (-109.34048461914062f64).to_f32()
+    assert rtree_f32_down(33.739999999959274) == (33.73999786376953f64).to_f32()
+    assert rtree_f32_up(33.87494133114484) == (33.874942779541016f64).to_f32()
+    // Every expanded bound covers the original double.
+    let v: f64 = -27.06386363636364
+    assert rtree_f32_down(v).to_f64() <= v && rtree_f32_up(v).to_f64() >= v
+
+    let cells: Vec<RTreeCell> = [RTreeCell {
+        id: 7i64, minx: (-109.5f64).to_f32(), maxx: (-109.25f64).to_f32(),
+        miny: 33.5f64.to_f32(), maxy: 33.75f64.to_f32(),
+    }]
+    let blob = encode_rtree_node(2u16, cells)
+    assert blob.len() == 1228u64
+    assert std.bytes.load_u16_be(blob.view_of(), 0u64) == 2u16
+    assert std.bytes.load_u16_be(blob.view_of(), 2u64) == 1u16
+    assert std.bytes.load_u64_be(blob.view_of(), 4u64) == 7u64
+    assert std.bytes.load_u32_be(blob.view_of(), 12u64) == (-109.5f64).to_f32().to_bits()
+    assert std.bytes.load_u32_be(blob.view_of(), 16u64) == (-109.25f64).to_f32().to_bits()
+    assert std.bytes.load_u32_be(blob.view_of(), 20u64) == (33.5f64).to_f32().to_bits()
+    assert std.bytes.load_u32_be(blob.view_of(), 24u64) == (33.75f64).to_f32().to_bits()
+    let zi: u64 = 28u64
+    while zi < 1228u64 {
+        assert blob[zi] == 0u8
+        zi += 1u64
+    }
+}
+
+test "R-tree packed tree build empty small and multi-level" {
+    let e = build_rtree(Vec.new<RTreeBox>())
+    assert e.nodes.len() == 1u64 && e.nodes[0].nodeno == 1i64
+    assert e.nodes[0].data.len() == 1228u64
+    assert std.bytes.load_u16_be(e.nodes[0].data.view_of(), 0u64) == 0u16
+    assert std.bytes.load_u16_be(e.nodes[0].data.view_of(), 2u64) == 0u16
+    assert e.rowid_nodes.len() == 0u64 && e.parents.len() == 0u64
+
+    let one = build_rtree(test_boxes(1u64))
+    assert one.nodes.len() == 1u64 && one.nodes[0].nodeno == 1i64
+    assert std.bytes.load_u16_be(one.nodes[0].data.view_of(), 0u64) == 0u16
+    assert std.bytes.load_u16_be(one.nodes[0].data.view_of(), 2u64) == 1u16
+    assert one.rowid_nodes.len() == 1u64 && one.rowid_nodes[0] == (1i64, 1i64)
+    assert one.parents.len() == 0u64
+
+    let max1 = build_rtree(test_boxes(51u64))
+    assert max1.nodes.len() == 1u64
+    assert std.bytes.load_u16_be(max1.nodes[0].data.view_of(), 0u64) == 0u16
+    assert std.bytes.load_u16_be(max1.nodes[0].data.view_of(), 2u64) == 51u16
+    assert max1.rowid_nodes.len() == 51u64 && max1.parents.len() == 0u64
+    let k: u64 = 0u64
+    while k < max1.rowid_nodes.len() {
+        assert max1.rowid_nodes[k].1 == 1i64
+        k += 1u64
+    }
+
+    let two = build_rtree(test_boxes(52u64))
+    assert two.nodes.len() == 3u64
+    assert two.nodes[0].nodeno == 1i64 && two.nodes[1].nodeno == 2i64 && two.nodes[2].nodeno == 3i64
+    assert std.bytes.load_u16_be(two.nodes[0].data.view_of(), 0u64) == 1u16
+    assert std.bytes.load_u16_be(two.nodes[0].data.view_of(), 2u64) == 2u16
+    assert std.bytes.load_u16_be(two.nodes[1].data.view_of(), 0u64) == 0u16
+    assert std.bytes.load_u16_be(two.nodes[1].data.view_of(), 2u64) == 26u16
+    assert std.bytes.load_u16_be(two.nodes[2].data.view_of(), 0u64) == 0u16
+    assert std.bytes.load_u16_be(two.nodes[2].data.view_of(), 2u64) == 26u16
+    assert two.rowid_nodes.len() == 52u64 && two.parents.len() == 2u64
+    assert two.parents[0] == (2i64, 1i64) && two.parents[1] == (3i64, 1i64)
+
+    // 2602 entries exceed 51*51: leaves (52) -> two level-1 parents -> root depth 2.
+    let big = build_rtree(test_boxes(2602u64))
+    assert big.nodes.len() == 55u64
+    assert big.nodes[0].nodeno == 1i64
+    assert std.bytes.load_u16_be(big.nodes[0].data.view_of(), 0u64) == 2u16
+    assert std.bytes.load_u16_be(big.nodes[0].data.view_of(), 2u64) == 2u16
+    assert big.rowid_nodes.len() == 2602u64
+    assert big.parents.len() == 54u64
+    let ni: u64 = 1u64
+    while ni < big.nodes.len() {
+        assert big.nodes[ni].data.len() == 1228u64
+        assert std.bytes.load_u16_be(big.nodes[ni].data.view_of(), 0u64) == 0u16
+        let nc: u64 = std.bytes.load_u16_be(big.nodes[ni].data.view_of(), 2u64).to_u64()
+        assert nc >= 1u64 && nc <= 51u64
+        ni += 1u64
+    }
+    let pi: u64 = 0u64
+    while pi < big.parents.len() {
+        assert big.parents[pi].0 >= 2i64 && big.parents[pi].0 <= 55i64
+        assert big.parents[pi].1 >= 1i64 && big.parents[pi].1 <= 55i64
+        pi += 1u64
+    }
+}
+
+test "GeoPackage R-tree shadow tables and schema entries" {
+    let entries = test_boxes(52u64)
+    let tables: Vec<SqlTable> = Vec.new<SqlTable>()
+    gpkg_rtree_append_tables(mut tables, "contours20", entries)
+    assert tables.len() == 3u64
+    assert tables[0].name == "rtree_contours20_geom_rowid"
+    assert tables[0].create_sql == "CREATE TABLE \"rtree_contours20_geom_rowid\"(rowid INTEGER PRIMARY KEY,nodeno)"
+    assert tables[1].name == "rtree_contours20_geom_node"
+    assert tables[1].create_sql == "CREATE TABLE \"rtree_contours20_geom_node\"(nodeno INTEGER PRIMARY KEY,data)"
+    assert tables[2].name == "rtree_contours20_geom_parent"
+    assert tables[2].create_sql == "CREATE TABLE \"rtree_contours20_geom_parent\"(nodeno INTEGER PRIMARY KEY,parentnode)"
+    assert tables[0].rows.len() == 52u64 && tables[0].rowids.len() == 52u64
+    assert tables[0].rowids[0] == 1i64 && tables[0].rowids[51] == 52i64
+    assert tables[1].rows.len() == 3u64 && tables[1].rowids[0] == 1i64 && tables[1].rowids[2] == 3i64
+    assert tables[2].rows.len() == 2u64 && tables[2].rowids[0] == 2i64
+
+    let schema = gpkg_schema_entries("contours20")
+    assert schema.len() == 20u64
+    assert schema[0u64].name == "gpkg_tile_matrix_zoom_level_insert"
+    assert schema[1u64].name == "gpkg_tile_matrix_zoom_level_update"
+    assert schema[10u64].name == "trigger_insert_feature_count_contours20"
+    assert schema[10u64].sql == "CREATE TRIGGER \"trigger_insert_feature_count_contours20\" AFTER INSERT ON \"contours20\" BEGIN UPDATE gpkg_ogr_contents SET feature_count = feature_count + 1 WHERE lower(table_name) = lower('contours20'); END"
+    assert schema[11u64].name == "trigger_delete_feature_count_contours20"
+    assert schema[12u64].kind == "table" && schema[12u64].name == "rtree_contours20_geom"
+    assert schema[12u64].sql == "CREATE VIRTUAL TABLE \"rtree_contours20_geom\" USING rtree(id, minx, maxx, miny, maxy)"
+    assert schema[13u64].name == "rtree_contours20_geom_insert"
+    assert schema[13u64].sql == "CREATE TRIGGER \"rtree_contours20_geom_insert\" AFTER INSERT ON \"contours20\" WHEN (new.\"geom\" NOT NULL AND NOT ST_IsEmpty(NEW.\"geom\")) BEGIN INSERT OR REPLACE INTO \"rtree_contours20_geom\" VALUES (NEW.\"fid\",ST_MinX(NEW.\"geom\"), ST_MaxX(NEW.\"geom\"),ST_MinY(NEW.\"geom\"), ST_MaxY(NEW.\"geom\")); END"
+    assert schema[19u64].name == "rtree_contours20_geom_delete"
+    assert schema[19u64].sql == "CREATE TRIGGER \"rtree_contours20_geom_delete\" AFTER DELETE ON \"contours20\" WHEN old.\"geom\" NOT NULL BEGIN DELETE FROM \"rtree_contours20_geom\" WHERE id = OLD.\"fid\"; END"
 }

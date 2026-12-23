@@ -15,21 +15,32 @@ layout are in [`packages/landnav-raster/README.md`](../packages/landnav-raster/R
   1, integer horizontal predictor 2, and floating-point byte-plane predictor 3 (for 32/64-bit
   float samples), 8/16/32-bit integer and 32/64-bit float, `GDAL_NODATA`,
   `ModelPixelScale`/`ModelTiepoint`/`ModelTransformation`, GeoKey EPSG and
-  `GTRasterTypeGeoKey` PixelIsPoint (stored in `transform` using GDAL's corner convention).
-  The tiled Deflate/LZW + predictor-3 Float32 combinations used by Copernicus GLO-30 and
-  USGS 3DEP COGs are covered by GDAL-generated fixtures.
-- `write_geotiff(r)` / `write_geotiff_deflate(r)` emit classic little-endian single-band
-  single-strip GeoTIFFs with `GTModelTypeGeoKey` + EPSG GeoKey (and optional PixelIsPoint);
-  the kit uses the Deflate variant for outputs (except the browser demo WASM adapter, which
-  writes uncompressed so JS can decode without inflate).
+  `GTRasterTypeGeoKey` PixelIsPoint (stored in `transform` using GDAL's corner convention;
+  rotated `ModelTransformation` + PixelIsPoint also round-trips). The tiled
+  Deflate/LZW + predictor-3 Float32 combinations used by Copernicus GLO-30 and USGS 3DEP
+  COGs are covered by GDAL-generated fixtures; a full real USGS 10812×10812 Float32
+  3DEP COG (43×43 256×256 LZW + predictor-3 tiles, nodata `-999999`) also decoded and
+  cropped to `slade` in 5.2 s / 1.38 GiB RSS with 0 pixel diffs vs official.
+- `write_geotiff(r)` emits one uncompressed classic little-endian single-band strip;
+  `write_geotiff_deflate(r)` emits blocked multi-strip Adobe Deflate using the official
+  `dem.rs::gdal_geotiff_options` formula (`deflate_block_rows`:
+  `block_y = max(1, 8192 / (cols * bytes_per_sample))` clamped to `rows`,
+  `RowsPerStrip = block_y`, whole-row strips with a partial last strip, and 4-byte-aligned
+  `LONG` `StripOffsets`/`StripByteCounts` arrays when >1 strip). `write_geotiff_deflate_default(r)`
+  uses terrio's default 64 KiB strip budget (`terrio_deflate_block_rows`:
+  `block_y = max(1, 65536 / row_bytes)` clamped to rows) for analysis/terrain/hydro/science/
+  feet outputs. Both list blocks in the same layout as GDAL/terrio and include
+  `GTModelTypeGeoKey` + EPSG GeoKey (and optional PixelIsPoint). The kit uses the appropriate
+  Deflate variant for all outputs (except the browser demo WASM adapter, which writes
+  uncompressed so JS can decode without inflate).
 - `Raster.sample`/`values_f64`/`data_type` are bounds-safe and never trap on ragged buffers.
 
 Limits: no BigTIFF, multi-band, overviews, or compression other than 1 (none), 5 (LZW) and
-8 (Deflate); PackBits/JPEG/WebP are rejected. The writer emits single-strip classic TIFF,
-uncompressed or Deflate (output blocking differs from terrio's `BLOCKYSIZE` multi-strip
-layout while pixels/transform/EPSG/nodata match). No rotated terrain input, no general CRS
-catalog, and no network access in the pure package (host `landnav-kit prep` owns live DEM
-downloads).
+8 (Deflate); PackBits/JPEG/WebP are rejected. The writer emits an uncompressed single-strip
+TIFF or multi-strip Deflate with official `BLOCKYSIZE` blocking (GDAL/terrio block layout
+matches; per-strip compressed stream bytes can differ from official zlib/terrio while
+pixels/transform/EPSG/nodata match). No rotated terrain input, no general CRS catalog, and
+no network access in the pure package (host `landnav-kit prep` owns live DEM downloads).
 
 ## DEM preparation ops
 
@@ -54,7 +65,8 @@ No network access happens here; host `landnav-kit prep` downloads missing tiles/
 
 `mosaic.blood`: `vrt_xml(VrtSpec)` renders a `gdalbuildvrt`-style VRT (WGS 84/NAD83 WKT),
 `mosaic_rasters` merges same-CRS north-up tiles in memory (finest resolution, first valid
-source wins, gaps nodata), `snap_bbox` / `crop_snap_nearest` match `dem.rs::snap` and
+source wins, gaps nodata; cap `MAX_MOSAIC_CELLS = 500_000_000`, enough for four full
+10812×10812 3DEP tiles), `snap_bbox` / `crop_snap_nearest` match `dem.rs::snap` and
 nearest-sampled mosaic crops, including the official 16-decimal GDAL geotransform rounding
 before snap (`thresh=true`).
 
@@ -101,17 +113,22 @@ tile listings.
 
 ## Tests, parity and limits
 
-- 25 tests (`landnav_raster_tests.blood` 12, `prep_tests.blood` 10, `property_tests.blood`
+- 30 tests (`landnav_raster_tests.blood` 17, `prep_tests.blood` 10, `property_tests.blood`
   3): every data type round-trip, deflate/predictor/tile/big-endian fixtures, tiled/striped
-  LZW + predictor-3 Float32 fixtures, malformed classification, PixelIsPoint, arbitrary
-  bytes never trap, mutated/truncated TIFF never traps, random rasters round-trip,
-  clamp/feet/translate/NAD83/warp/VRT/mosaic constants.
+  LZW + predictor-3 Float32 fixtures, multi-strip DEFLATE `block_y`/array tags/partial last
+  strip for both 8 KiB and 64 KiB budgets, rotated PixelIsPoint round-trips, malformed
+  classification, arbitrary bytes never trap, mutated/truncated TIFF never traps, random
+  rasters round-trip, clamp/feet/translate/NAD83/warp/VRT/mosaic constants.
 - Measured parity (recorded in [`AGENTS.md`](../AGENTS.md) /
   [`packages/landnav-kit/README.md`](../packages/landnav-kit/README.md), read-only against
   `landnav-maps`): feet 0 pixel diff on `slade`/`fort_sill`; clamp-sea 0 diff on
   `monte_capanne`/`rapa_nui`; HGT 0 diff on `rapa_nui`, `uluru`, `machu_picchu`, `gobekli`,
   `thingvellir`; `warp-nad83` 19/19 pixel-exact; `warp-utm` bilinear bit-identical to
-  terrio/GDAL; `plan-dem` 11/11 `dem_source.json` byte-exact.
+  terrio/GDAL; `plan-dem` 11/11 `dem_source.json` byte-exact. Output strip blocking matches
+  official `dem.rs` (8 KiB) and terrio default (64 KiB) budgets across DEM, terrain,
+  viewshed, hydro and science products. Real USGS 3DEP historical `n38w084` 10812×10812
+  tile: 0/4,665,600 diffs for `dem_nad83`/`dem_wgs84`/`dem_ft` vs official (legacy and
+  `usgs_auto` offline paths).
 - The 45/45 terrio terrain/viewshed parity cases and `dump` checks exercise this reader/writer
   through the CLI and WASM demo.
 - Not implemented: generic CRS/geoid models, arbitrary projection support, raster algebra
@@ -119,6 +136,6 @@ tile listings.
   BigTIFF/multi-band, PackBits/JPEG compression.
 
 ```sh
-blood test .          # workspace: 239 tests
+blood test .          # workspace: 248 tests
 blood lint landnav-raster
 ```

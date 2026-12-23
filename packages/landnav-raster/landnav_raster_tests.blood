@@ -132,6 +132,147 @@ priv fn patch_u32(mut bytes: Vec<u8>, tag: u16, value: u32) -> bool {
     true
 }
 
+priv fn tw_tag_type(bytes: [u8], tag: u16) -> u16 {
+    let e = entry_off(bytes, tag)
+    if e == 0u64 { return 0u16 }
+    std.bytes.load_u16_le(bytes, e + 2u64)
+}
+
+priv fn tw_tag_count(bytes: [u8], tag: u16) -> u32 {
+    let e = entry_off(bytes, tag)
+    if e == 0u64 { return 0u32 }
+    std.bytes.load_u32_le(bytes, e + 4u64)
+}
+
+priv fn tw_tag_value(bytes: [u8], tag: u16) -> u32 {
+    let e = entry_off(bytes, tag)
+    if e == 0u64 { return 0u32 }
+    std.bytes.load_u32_le(bytes, e + 8u64)
+}
+
+priv fn tw_tag_u16_inline(bytes: [u8], tag: u16) -> u16 {
+    let e = entry_off(bytes, tag)
+    if e == 0u64 { return 0u16 }
+    std.bytes.load_u16_le(bytes, e + 8u64)
+}
+
+priv fn tw_u32_array(bytes: [u8], off: u64, count: u64) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let i: u64 = 0u64
+    while i < count {
+        out.push(std.bytes.load_u32_le(bytes, off + i * 4u64))
+        i += 1u64
+    }
+    out
+}
+
+priv fn tw_inflate(chunk: [u8], expected: u64) -> Vec<u8> {
+    let opts = std.compress.deflate.Options {
+        max_out: expected,
+        max_blocks: 1_000_000u64,
+        size_hint: expected,
+    }
+    let r: Result<Vec<u8>, std.compress.deflate.Error> = try {
+        .Ok(std.compress.deflate.inflate_zlib(chunk, opts)?)
+    } catch {
+        e => .Err(e),
+    }
+    match r {
+        .Ok(v) => v,
+        .Err(_) => {
+            let empty: Vec<u8> = []
+            empty
+        },
+    }
+}
+
+priv fn tw_make_raster(kind: u8, cols: u64, rows: u64) -> Raster {
+    let n = cols * rows
+    let data: RasterData = if kind == 0u8 {
+        let v: Vec<u8> = []
+        let i = 0u64
+        while i < n {
+            v.push(((i * 37u64 + 11u64) % 251u64).to_u8())
+            i += 1u64
+        }
+        RasterData.U8(v)
+    } else if kind == 1u8 {
+        let v: Vec<u16> = []
+        let i = 0u64
+        while i < n {
+            v.push(((i * 37u64 + 11u64) % 65_535u64).to_u16())
+            i += 1u64
+        }
+        RasterData.U16(v)
+    } else if kind == 2u8 {
+        let v: Vec<i16> = []
+        let i = 0u64
+        while i < n {
+            let x = ((i * 37u64 + 11u64) % 2001u64).to_i64() - 1000i64
+            v.push(x.to_i16())
+            i += 1u64
+        }
+        RasterData.I16(v)
+    } else if kind == 3u8 {
+        let v: Vec<u32> = []
+        let i = 0u64
+        while i < n {
+            v.push(((i * 37u64 + 11u64) % 4_000_000_000u64).to_u32())
+            i += 1u64
+        }
+        RasterData.U32(v)
+    } else if kind == 4u8 {
+        let v: Vec<i32> = []
+        let i = 0u64
+        while i < n {
+            let x = ((i * 37u64 + 11u64) % 2001u64).to_i64() - 1000i64
+            v.push(x.to_i32())
+            i += 1u64
+        }
+        RasterData.I32(v)
+    } else if kind == 5u8 {
+        let v: Vec<f32> = []
+        let i = 0u64
+        while i < n {
+            let x = ((i * 37u64 + 11u64) % 2001u64).to_i64() - 1000i64
+            v.push((x.to_f64() / 8.0).to_f32())
+            i += 1u64
+        }
+        RasterData.F32(v)
+    } else {
+        let v: Vec<f64> = []
+        let i = 0u64
+        while i < n {
+            let x = ((i * 37u64 + 11u64) % 2001u64).to_i64() - 1000i64
+            v.push(x.to_f64() / 8.0)
+            i += 1u64
+        }
+        RasterData.F64(v)
+    }
+    let north = kind % 2u8 == 0u8
+    let transform: GeoTransform = if north {
+        northup()
+    } else {
+        GeoTransform { x0: 100.0, dx: 2.0, rx: 0.5, y0: 200.0, ry: -0.25, dy: -2.0 }
+    }
+    let epsg: Option<u32> = if north {
+        .Some(4326u32)
+    } else {
+        .Some(32610u32)
+    }
+    let nodata: Option<f64> = if kind == 0u8 || kind == 5u8 {
+        .Some(-9999.0)
+    } else if kind == 2u8 {
+        .Some(7.0)
+    } else {
+        .None
+    }
+    Raster {
+        cols, rows, data, nodata, epsg, transform,
+        pixel_is_point: kind == 3u8 || kind == 5u8,
+    }
+}
+
 priv fn tiny_plain() -> Raster {
     Raster {
         cols: 2u64,
@@ -537,4 +678,207 @@ test "tiled and striped LZW predictor 3 float fixtures" {
     assert check_f32_16x16(a)
     let b = parse_geotiff(FIXTURE_F32_LZW_P3_STRIP)?
     assert check_f32_16x16(b)
+}
+
+test "deflate block_y matches official BLOCKYSIZE formula" {
+    // Official landnav-maps::dem::gdal_geotiff_options: 8192 / (cols * bands * bytes/sample),
+    // clamped to at least 1 and to the raster row count.
+    assert deflate_block_rows(397u64, 437u64, 2u64) == 10u64
+    assert deflate_block_rows(5000u64, 437u64, 4u64) == 1u64
+    assert deflate_block_rows(2049u64, 437u64, 4u64) == 1u64
+    assert deflate_block_rows(10u64, 3u64, 1u64) == 3u64
+    assert deflate_block_rows(1000u64, 100u64, 4u64) == 2u64
+    assert deflate_block_rows(100u64, 500u64, 8u64) == 10u64
+    assert deflate_block_rows(256u64, 100u64, 1u64) == 32u64
+    assert deflate_block_rows(1u64, 1u64, 2u64) == 1u64
+    assert deflate_block_rows(0u64, 10u64, 2u64) == 1u64
+    // Terrio default RasterWriteOptions (65536 / row_bytes): analysis/terrain/hydro/science.
+    assert terrio_deflate_block_rows(1000u64, 1200u64, 4u64) == 16u64
+    assert terrio_deflate_block_rows(1000u64, 1200u64, 1u64) == 65u64
+    assert terrio_deflate_block_rows(333u64, 400u64, 4u64) == 49u64
+    assert terrio_deflate_block_rows(30000u64, 20u64, 4u64) == 1u64
+    assert terrio_deflate_block_rows(10u64, 3u64, 1u64) == 3u64
+    assert terrio_deflate_block_rows(0u64, 10u64, 2u64) == 1u64
+}
+
+test "terrio default deflate writer uses 64 KiB strip budget" {
+    let cols = 1000u64
+    let rows = 100u64
+    let vals: Vec<f32> = []
+    let i = 0u64
+    while i < cols * rows {
+        vals.push((i % 251u64).to_f64().to_f32())
+        i += 1u64
+    }
+    let r = Raster {
+        cols,
+        rows,
+        data: RasterData.F32(vals),
+        nodata: .Some(-9999.0),
+        epsg: .Some(32616u32),
+        transform: northup(),
+        pixel_is_point: false,
+    }
+    let d = write_geotiff_deflate_default(r)
+    let db = d.view_of()
+    // row_bytes=4000 -> 65536/4000=16; 100 rows -> 7 strips (six 16-row, last 4-row).
+    assert tw_tag_value(db, 278u16) == 16u32
+    assert tw_tag_count(db, 273u16) == 7u32
+    assert tw_tag_count(db, 279u16) == 7u32
+    assert parse_geotiff(db)? == r
+}
+
+test "multi-strip I16 deflate round-trips with strip arrays and partial last strip" {
+    let cols = 100u64
+    let rows = 83u64
+    let vals: Vec<i16> = []
+    let i = 0u64
+    while i < cols * rows {
+        let x = ((i * 37u64) % 2001u64).to_i64() - 1000i64
+        vals.push(x.to_i16())
+        i += 1u64
+    }
+    let r = Raster {
+        cols,
+        rows,
+        data: RasterData.I16(vals),
+        nodata: .Some(-9999.0),
+        epsg: .Some(4326u32),
+        transform: northup(),
+        pixel_is_point: false,
+    }
+    let plain = write_geotiff(r)
+    assert tw_tag_u16_inline(plain.view_of(), 259u16) == 1u16
+    assert tw_tag_count(plain.view_of(), 273u16) == 1u32
+    assert tw_tag_count(plain.view_of(), 279u16) == 1u32
+    assert tw_tag_value(plain.view_of(), 278u16) == rows.to_u32()
+    let plain_off = tw_tag_value(plain.view_of(), 273u16).to_u64()
+    let plain_raw = plain.slice(plain_off, plain.len())
+    assert parse_geotiff(plain.view_of())? == r
+
+    let d = write_geotiff_deflate(r)
+    let db = d.view_of()
+    assert parse_geotiff(db)? == r
+    assert tw_tag_u16_inline(db, 259u16) == 8u16
+    // cols=100, I16 => row_bytes=200 => block_y=40, rows=83 => 3 strips (40,40,3).
+    assert tw_tag_value(db, 278u16) == 40u32
+    assert tw_tag_count(db, 273u16) == 3u32
+    assert tw_tag_count(db, 279u16) == 3u32
+    assert tw_tag_type(db, 273u16) == 4u16
+    assert tw_tag_type(db, 279u16) == 4u16
+    assert tw_tag_type(db, 278u16) == 4u16
+    let offsets_at = tw_tag_value(db, 273u16).to_u64()
+    let counts_at = tw_tag_value(db, 279u16).to_u64()
+    assert offsets_at % 4u64 == 0u64
+    assert counts_at % 4u64 == 0u64
+    assert offsets_at + 12u64 <= d.len()
+    assert counts_at + 12u64 <= d.len()
+    let offsets = tw_u32_array(db, offsets_at, 3u64)
+    let counts = tw_u32_array(db, counts_at, 3u64)
+    assert offsets.len() == 3u64 && counts.len() == 3u64
+    assert counts[2] < counts[0]
+    assert offsets[1] == offsets[0] + counts[0]
+    assert offsets[2] == offsets[1] + counts[1]
+    assert offsets[2] + counts[2] == d.len().to_u32()
+    assert offsets[0].to_u64() >= counts_at + 12u64
+    // Each strip inflates to whole rows (row_bytes=200): 40 rows, 40 rows, 3 rows.
+    let row_bytes = cols * 2u64
+    let s = 0u64
+    while s < 3u64 {
+        let strip_rows = if s < 2u64 { 40u64 } else { 3u64 }
+        let expected_len = strip_rows * row_bytes
+        let start = s * 40u64 * row_bytes
+        let chunk = d.slice(offsets[s].to_u64(), offsets[s].to_u64() + counts[s].to_u64())
+        let inflated = tw_inflate(chunk.view_of(), expected_len)
+        assert inflated.len() == expected_len
+        let expected = plain_raw.slice(start, start + expected_len)
+        assert std.bytes.eq(inflated, expected)
+        s += 1u64
+    }
+}
+
+test "multi-strip deflate round-trips all data types with rotated extras" {
+    let kinds: [u8; 7] = [0u8, 1, 2, 3, 4, 5, 6]
+    let cols: [u64; 7] = [300u64, 100, 100, 100, 100, 60, 10]
+    let rows: [u64; 7] = [100u64, 100, 83, 50, 43, 100, 200]
+    let block_rows: [u64; 7] = [27u64, 40, 40, 20, 20, 34, 102]
+    let strip_counts: [u64; 7] = [4u64, 3, 3, 3, 3, 3, 2]
+    let i = 0u64
+    while i < 7u64 {
+        let r = tw_make_raster(kinds[i], cols[i], rows[i])
+        let d = write_geotiff_deflate(r)
+        let db = d.view_of()
+        assert tw_tag_value(db, 278u16) == block_rows[i].to_u32()
+        assert tw_tag_count(db, 273u16) == strip_counts[i].to_u32()
+        assert tw_tag_count(db, 279u16) == strip_counts[i].to_u32()
+        let offsets_at = tw_tag_value(db, 273u16).to_u64()
+        let counts_at = tw_tag_value(db, 279u16).to_u64()
+        assert offsets_at % 4u64 == 0u64
+        assert counts_at % 4u64 == 0u64
+        let offsets = tw_u32_array(db, offsets_at, strip_counts[i])
+        let counts = tw_u32_array(db, counts_at, strip_counts[i])
+        let s = 0u64
+        while s + 1u64 < strip_counts[i] {
+            assert offsets[s + 1u64] == offsets[s] + counts[s]
+            s += 1u64
+        }
+        assert offsets[strip_counts[i] - 1u64].to_u64()
+            + counts[strip_counts[i] - 1u64].to_u64() == d.len()
+        assert parse_geotiff(db)? == r
+        // Rotated kind uses ModelTransformation only; north-up kinds use scale + tiepoint.
+        if kinds[i] % 2u8 == 1u8 {
+            assert tw_tag_count(db, 34264u16) == 16u32
+            assert tw_tag_count(db, 33550u16) == 0u32
+        } else {
+            assert tw_tag_count(db, 33550u16) == 3u32
+            assert tw_tag_count(db, 33922u16) == 6u32
+        }
+        i += 1u64
+    }
+    // F32 rotated multi-strip with PixelIsPoint and extra-area nodata ("-9999.0\0", 8 bytes).
+    let rotated = tw_make_raster(5u8, 100u64, 83u64)
+    let d = write_geotiff_deflate(rotated)
+    let db = d.view_of()
+    assert tw_tag_value(db, 278u16) == 20u32
+    assert tw_tag_count(db, 273u16) == 5u32
+    assert tw_tag_value(db, 34264u16) > 0u32
+    assert tw_tag_count(db, 33550u16) == 0u32
+    assert tw_tag_count(db, 42113u16) == 8u32
+    let parsed = parse_geotiff(db)?
+    assert parsed == rotated
+    assert parsed.pixel_is_point
+    assert parsed.nodata == .Some(-9999.0)
+    assert parsed.epsg == .Some(32610u32)
+    // I16 with nodata 7 ("7.0\0", 4 bytes) exactly fits the GDAL_NODATA entry inline.
+    let inline_r = tw_make_raster(2u8, 100u64, 83u64)
+    let di = write_geotiff_deflate(inline_r)
+    assert tw_tag_count(di.view_of(), 42113u16) == 4u32
+    assert parse_geotiff(di.view_of())? == inline_r
+}
+
+test "single-strip deflate keeps inline strip offsets and rows per strip" {
+    let r = tiny_plain()
+    let d = write_geotiff_deflate(r)
+    let db = d.view_of()
+    assert parse_geotiff(db)? == r
+    assert tw_tag_u16_inline(db, 259u16) == 8u16
+    assert tw_tag_value(db, 278u16) == 2u32
+    assert tw_tag_count(db, 273u16) == 1u32
+    assert tw_tag_count(db, 279u16) == 1u32
+    assert tw_tag_type(db, 273u16) == 4u16
+    assert tw_tag_type(db, 279u16) == 4u16
+    let off = tw_tag_value(db, 273u16).to_u64()
+    let cnt = tw_tag_value(db, 279u16).to_u64()
+    assert off % 8u64 == 0u64
+    assert off + cnt == d.len()
+    let uncompressed = write_geotiff(r)
+    let ub = uncompressed.view_of()
+    assert tw_tag_u16_inline(ub, 259u16) == 1u16
+    assert tw_tag_value(ub, 278u16) == 2u32
+    assert tw_tag_count(ub, 273u16) == 1u32
+    assert tw_tag_count(ub, 279u16) == 1u32
+    let uoff = tw_tag_value(ub, 273u16).to_u64()
+    let ucnt = tw_tag_value(ub, 279u16).to_u64()
+    assert uoff + ucnt == uncompressed.len()
+    assert ucnt == 4u64
 }

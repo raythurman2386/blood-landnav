@@ -6,7 +6,8 @@ Covers, against a read-only `landnav-maps` checkout (no network, no writes there
 * `dem_source.json` planning for all 33 area configs (`prep --only dem`);
 * full staged DEM/contours/OSM preparation for representative areas
   (`rapa_nui`, `monte_capanne`, `slade`, `fort_sill`, and `stone_mountain`
-  non-analysis stages) compared to committed `data/<area>` outputs;
+  non-analysis stages) compared to committed `data/<area>` outputs (GeoPackages include
+  R-tree schema/tree/spatial-query validation);
 * XML-only OSM cache replay for `rapa_nui`, `yosemite`, `table_mountain`,
   `niagara_escarpment` (cached `osm_api_*.xml` symlinked into temp input dirs);
 * missing-cache failure paths, `--skip-existing` sentinel preservation and
@@ -149,6 +150,7 @@ def main() -> int:
             if suffix == ".tif":
                 return pc.tiff_pass(got, want, abs_tol=0.0, rel_tol=0.0)
             if suffix == ".gpkg":
+                # gpkg_pass includes R-tree extension/shadow-table/trigger/query checks.
                 return pc.gpkg_pass(got, want)
             if got.read_bytes() == want.read_bytes():
                 return True, "bytes=exact"
@@ -183,6 +185,13 @@ def main() -> int:
                 dem_cfg = cfg["prep"].get("dem") or {}
                 if not dem_sources.is_legacy(dem_cfg):
                     expected.add("dem_source.json")
+                dem_kind = dem_cfg.get("kind")
+                usgs_source = dem_kind in ("usgs_single", "usgs_tiles") or (
+                    dem_kind in (None, "auto")
+                    and dem_sources.in_us(cfg["prep"]["bbox"])
+                )
+                if usgs_source:
+                    expected.add("dem_nad83.tif")
                 layer_names = {pair[0]: pair[1] for pair in cfg.get("layers", [])}
                 for key in ("Intermediate Contours", "Index Contours"):
                     if key in layer_names:

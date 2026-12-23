@@ -568,6 +568,17 @@ priv fn parse_transform(
             let m4 = tag_double(bytes, little, tr, 4u64)?
             let m5 = tag_double(bytes, little, tr, 5u64)?
             let m7 = tag_double(bytes, little, tr, 7u64)?
+            if point {
+                // Writer stores the pixel-centre origin for PixelIsPoint; undo to corner.
+                return GeoTransform {
+                    x0: m3 - (m0 * 0.5 + m1 * 0.5),
+                    dx: m0,
+                    rx: m1,
+                    y0: m7 - (m4 * 0.5 + m5 * 0.5),
+                    ry: m4,
+                    dy: m5,
+                }
+            }
             return GeoTransform { x0: m3, dx: m0, rx: m1, y0: m7, ry: m4, dy: m5 }
         },
         .None => (),
