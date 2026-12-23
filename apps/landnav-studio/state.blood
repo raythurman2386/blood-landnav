@@ -3,16 +3,21 @@
 //! Studio model: selection, locator, build timeline, formatting and update loop.
 namespace landnav_studio
 
-pub const TOTAL_MS: u64 = 6200u64
-pub const T_BLOOD_END: u64 = 900u64
-pub const T_HYDRO_START: u64 = 700u64
-pub const T_HYDRO_END: u64 = 2100u64
-pub const T_RELIEF_START: u64 = 1950u64
-pub const T_RELIEF_END: u64 = 3500u64
-pub const T_GRID_START: u64 = 3450u64
-pub const T_GRID_END: u64 = 4700u64
-pub const T_INK_START: u64 = 4600u64
-pub const T_INK_END: u64 = 5750u64
+// Strict, contiguous phase windows: [0, 1000) drop, [1000, 2400) hydro,
+// [2400, 3900) relief, [3900, 5000) grid + declination, [5000, 6800) ink + proof.
+pub const TOTAL_MS: u64 = 6800u64
+pub const T_BLOOD_END: u64 = 1000u64
+pub const T_HYDRO_START: u64 = 1000u64
+pub const T_HYDRO_END: u64 = 2400u64
+pub const T_RELIEF_START: u64 = 2400u64
+pub const T_RELIEF_END: u64 = 3900u64
+pub const T_GRID_START: u64 = 3900u64
+pub const T_GRID_END: u64 = 5000u64
+pub const T_INK_START: u64 = 5000u64
+pub const T_INK_END: u64 = 6200u64
+/// Cache-off previews start decoding shortly before the ink stage so the texture is ready
+/// (and has been presented idle for a frame) before its opacity leaves zero.
+pub const T_LOAD_LEAD_MS: u64 = 300u64
 pub const WINDOW_W: f32 = 1560.0
 pub const WINDOW_H: f32 = 960.0
 pub const WORLD_W: f32 = 316.0
@@ -48,6 +53,7 @@ pub struct Studio {
     pub loaded_key: u64 = 0u64
     pub image_ready: bool = false
     pub sheet_img: ui.ImageId
+    pub world_img: ui.ImageId
     pub image_note: str = ""
 }
 
@@ -64,6 +70,7 @@ pub fn make_studio(selected: u64) -> Studio {
         pending_load: true
         loaded_key: 0u64
         sheet_img: ui.ImageId.none()
+        world_img: ui.ImageId.none()
     }
 }
 
@@ -107,6 +114,13 @@ pub fn start_anim(mut s: Studio) {
 pub fn finish_anim(mut s: Studio) {
     s.anim_start_ms = s.now_ms - TOTAL_MS - 400u64
     s.animating = false
+}
+
+/// Cached previews are loaded eagerly when CACHE is on; with CACHE off they decode and upload
+/// on demand once the ink stage begins (or immediately when the sheet is already finished).
+pub fn load_allowed(s: Studio) -> bool {
+    if s.use_cache || !s.animating { return true }
+    anim_t(s) >= T_INK_START - T_LOAD_LEAD_MS
 }
 
 pub fn select_site(mut s: Studio, idx: u64) {
@@ -339,10 +353,10 @@ pub fn cycle_site(mut s: Studio, delta: i64) {
 }
 
 pub fn stage_index(t: u64) -> u64 {
-    if t < T_BLOOD_END { 0u64 }
-    else if t < T_HYDRO_END { 1u64 }
-    else if t < T_RELIEF_END { 2u64 }
-    else if t < T_GRID_END { 3u64 }
+    if t < T_HYDRO_START { 0u64 }
+    else if t < T_RELIEF_START { 1u64 }
+    else if t < T_GRID_START { 2u64 }
+    else if t < T_INK_START { 3u64 }
     else { 4u64 }
 }
 
@@ -362,16 +376,16 @@ pub fn stage_detail(ix: u64) -> str {
         1u64 => "D8 streams · watersheds",
         2u64 => "Contours · hillshade",
         3u64 => "UTM grid · WMM2025 prongs",
-        _ => "Ink · cached sheet proof",
+        _ => "Ink · sheet proof",
     }
 }
 
 pub fn stage_window(ix: u64) -> (u64, u64) {
     match ix {
-        0u64 => (0u64, T_BLOOD_END),
-        1u64 => (T_HYDRO_START, T_HYDRO_END),
-        2u64 => (T_RELIEF_START, T_RELIEF_END),
-        3u64 => (T_GRID_START, T_GRID_END),
+        0u64 => (0u64, T_HYDRO_START),
+        1u64 => (T_HYDRO_START, T_RELIEF_START),
+        2u64 => (T_RELIEF_START, T_GRID_START),
+        3u64 => (T_GRID_START, T_INK_START),
         _ => (T_INK_START, TOTAL_MS),
     }
 }
@@ -387,7 +401,12 @@ impl ui.App<Msg> for Studio {
             Msg.Build => start_anim(mut s),
             Msg.Replay => start_anim(mut s),
             Msg.ToggleAuto => s.auto_replay = !s.auto_replay,
-            Msg.ToggleCache => s.use_cache = !s.use_cache,
+            Msg.ToggleCache => {
+                s.use_cache = !s.use_cache
+                s.pending_load = true
+                s.loaded_key = 0u64
+                s.image_ready = false
+            }
             Msg.Query(text) => {
                 s.query = text.clone()
                 rebuild_filter(mut s)

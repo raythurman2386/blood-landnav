@@ -78,7 +78,7 @@ pub fn cur_conv(st: Studio) -> f32 {
 }
 
 pub fn image_fade(st: Studio, t: u64) -> f32 {
-    if !st.use_cache || !st.image_ready || st.custom { return 0.0 }
+    if !st.image_ready || st.custom { return 0.0 }
     smooth(progress_between(t, T_INK_START, T_INK_END))
 }
 
@@ -127,6 +127,10 @@ pub fn paint_world(mut c: ui.canvas.Ctx, now_ms: u64, selected: u64, custom: boo
             ui.canvas.Pt.new(world_x(WORLD_LON[a]), world_y(WORLD_LAT[a])), land)
     }
 
+    paint_world_pins(mut c, now_ms, selected, custom, clat, clon)
+}
+
+pub fn paint_world_pins(mut c: ui.canvas.Ctx, now_ms: u64, selected: u64, custom: bool, clat: f32, clon: f32) {
     let pulse: f32 = 0.5 + 0.5 * std.f32.sin(now_ms.to_f32() * 0.0042)
     for i in 0..SITE_COUNT {
         let site = SITES[i]
@@ -283,7 +287,7 @@ pub fn paint_stage_map(mut c: ui.canvas.Ctx, st: Studio, w: f32, h: f32) {
     }
 
     // A handful of surveyed roads once relief exists.
-    let roadp: f32 = progress_between(t, T_RELIEF_END - 250u64, T_GRID_END)
+    let roadp: f32 = progress_between(t, T_RELIEF_START + 200u64, T_RELIEF_END)
     if roadp > 0.0 {
         let road = ui.canvas.StrokeStyle { width: 1.1, ink: ui.Color.srgb(88u8, 62u8, 48u8, 0.42), dash_period: 4.0, dash_duty: 0.55, caps: ui.CAP_DASH }
         for i in 0..5u64 {

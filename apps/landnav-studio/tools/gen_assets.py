@@ -297,11 +297,82 @@ def write_world() -> None:
     print(f"world: {len(rings)} rings, {len(lons)} points")
 
 
+# ---------- baked locator map (Natural Earth 110m countries, public domain) ----------
+
+def write_world_map() -> None:
+    candidates = []
+    env_geo = os.environ.get("LANDNAV_WORLD_COUNTRIES", "")
+    if env_geo:
+        candidates.append(Path(env_geo))
+    candidates += [ROOT / "tools" / "ne_110m_admin_0_countries.geojson", Path("/tmp/opencode/ne_110m_admin_0_countries.geojson")]
+    geo = next((p for p in candidates if p.is_file()), None)
+    if geo is None:
+        print("world map: ne_110m_admin_0_countries.geojson missing; keeping existing world_map.png", file=sys.stderr)
+        return
+    d = json.loads(geo.read_text())
+    W, H, M, SCALE = 316.0, 178.0, 7.0, 4.0
+    def p(lon: float, lat: float) -> tuple[float, float]:
+        return (M + (lon + 180.0) / 360.0 * (W - 2.0 * M), M + (84.0 - lat) / 144.0 * (H - 2.0 * M))
+    fills = ["#2b1418", "#32191d", "#251115", "#2e171b", "#281318", "#30171a"]
+    svg = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{int(W*SCALE)}" height="{int(H*SCALE)}" viewBox="0 0 {W:.0f} {H:.0f}">',
+        '<defs>',
+        '<radialGradient id="ocean" cx="48%" cy="40%" r="78%">',
+        '<stop offset="0%" stop-color="#1d1116"/><stop offset="55%" stop-color="#110b0e"/><stop offset="100%" stop-color="#070506"/>',
+        '</radialGradient>',
+        '</defs>',
+        f'<rect x="0" y="0" width="{W:.0f}" height="{H:.0f}" fill="url(#ocean)"/>',
+        '<g fill="none" stroke="#e3b8b0" stroke-opacity="0.10" stroke-width="0.32">',
+    ]
+    for lon in range(-150, 180, 30):
+        x, _ = p(lon, 0.0)
+        svg.append(f'<line x1="{x:.2f}" y1="6" x2="{x:.2f}" y2="{H-6:.2f}"/>')
+    for lat in (-60, -30, 30, 60):
+        _, y = p(0.0, lat)
+        svg.append(f'<line x1="6" y1="{y:.2f}" x2="{W-6:.2f}" y2="{y:.2f}"/>')
+    svg.append('</g>')
+    _, eqy = p(0.0, 0.0)
+    svg.append(f'<line x1="6" y1="{eqy:.2f}" x2="{W-6:.2f}" y2="{eqy:.2f}" stroke="#e9b666" stroke-opacity="0.28" stroke-width="0.35" stroke-dasharray="2.2 2.0"/>')
+
+    def ring_path(ring) -> str:
+        pts = []
+        for lon, lat in ring:
+            x, y = p(lon, lat)
+            pts.append(f"{x:.2f},{y:.2f}")
+        return "M" + " L".join(pts) + " Z"
+
+    for i, feat in enumerate(d["features"]):
+        g = feat["geometry"]
+        if g is None:
+            continue
+        polys = [g["coordinates"]] if g["type"] == "Polygon" else g["coordinates"]
+        parts = []
+        for poly in polys:
+            if not poly:
+                continue
+            parts.append(ring_path(poly[0]))
+        if not parts:
+            continue
+        fill = fills[i % len(fills)]
+        svg.append(f'<path d="{" ".join(parts)}" fill="{fill}" stroke="#b06a66" stroke-opacity="0.52" stroke-width="0.30" stroke-linejoin="round"/>')
+
+    # subtle edge vignette so the locator reads as an inset instrument
+    svg.append(f'<rect x="0.5" y="0.5" width="{W-1:.0f}" height="{H-1:.0f}" fill="none" stroke="#f1c9c0" stroke-opacity="0.10" stroke-width="1"/>')
+    svg.append('</svg>')
+    tmp_svg = ROOT / "assets" / "world_map.svg"
+    tmp_svg.write_text("".join(svg))
+    out = ROOT / "assets" / "world_map.png"
+    subprocess.run(["magick", "-background", "none", str(tmp_svg), "-strip", str(out)], check=True)
+    tmp_svg.unlink()
+    print(f"world map: {out.name} ({out.stat().st_size/1024:.0f} KiB, {len(d['features'])} countries)")
+
+
 def main() -> None:
     sites = catalog_sites()
     write_catalog(sites)
     make_previews(sites)
     write_world()
+    write_world_map()
     print(f"catalog: {len(sites)} sites")
 
 

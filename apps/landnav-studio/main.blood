@@ -76,6 +76,41 @@ fn preview_path(slug: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
     .None
 }
 
+fn asset_candidates(name: str) -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    out.push("assets/$name")
+    out.push("apps/landnav-studio/assets/$name")
+    match std.sys.Env.var_non_empty("LANDNAV_STUDIO_ROOT") {
+        .Some(root) => out.push("${root}/assets/$name"),
+        .None => {},
+    }
+    out
+}
+
+fn load_world_image(mut sh: ui.Window) -> ui.ImageId needs { ui.WindowHost, std.sys.Fs, std.sys.Env } {
+    let paths: Vec<str> = asset_candidates("world_map.png")
+    for p in paths {
+        if !exists(p) { continue }
+        let bytes_opt: Option<Vec<u8>> = try { .Some(std.sys.Fs.read(p)?) } catch { std.sys.IoError { .. } => .None }
+        let bytes: Vec<u8> = match move bytes_opt {
+            .Some(b) => move b,
+            .None => continue,
+        }
+        let dec_opt: Option<image.Image> = try { .Some(image.decode(bytes.view_of(), image.Caps {})?) } catch {
+            image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => .None
+        }
+        match move dec_opt {
+            .Some(img) => {
+                if img.w == 0u32 || img.h == 0u32 || img.pixels.len() != img.w.to_u64() * img.h.to_u64() * 4u64 { continue }
+                let id: ui.ImageId = sh.upload_image(img.pixels.view_of(), img.w.to_u64(), img.h.to_u64())
+                if !id.is_none() { return id }
+            }
+            .None => {},
+        }
+    }
+    ui.ImageId.none()
+}
+
 fn clear_image(mut s: Studio, mut sh: ui.Window) needs { ui.WindowHost } {
     if !s.sheet_img.is_none() {
         sh.release_image(s.sheet_img)
@@ -87,6 +122,7 @@ fn clear_image(mut s: Studio, mut sh: ui.Window) needs { ui.WindowHost } {
 
 fn sync_image(mut s: Studio, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { ui.WindowHost, std.sys.Fs, std.sys.Env } {
     if !s.pending_load { return false }
+    if !load_allowed(s) { return false }
     s.pending_load = false
     s.loaded_key = active_key(s)
     if s.custom {
@@ -112,11 +148,13 @@ fn sync_image(mut s: Studio, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool ne
                 clear_image(mut s, mut sh)
                 return true
             }
-            let new_id: ui.ImageId = if s.sheet_img.is_none() {
-                sh.upload_image(img.pixels.view_of(), img.w.to_u64(), img.h.to_u64())
-            } else {
-                sh.replace_image(s.sheet_img, img.pixels.view_of(), img.w.to_u64(), img.h.to_u64())
+            // Upload a fresh texture id rather than mutating an id the previous presented
+            // frame may still reference (safe for on-demand decode mid-build).
+            if !s.sheet_img.is_none() {
+                sh.release_image(s.sheet_img)
+                s.sheet_img = ui.ImageId.none()
             }
+            let new_id: ui.ImageId = sh.upload_image(img.pixels.view_of(), img.w.to_u64(), img.h.to_u64())
             if new_id.is_none() {
                 clear_image(mut s, mut sh)
             } else {
@@ -249,6 +287,7 @@ pub fn run() -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Stdio
         std.sys.Stdio.eprintln("landnav-studio: could not open a native window (need Wayland or X11 + wgpu)")
         return 2u8
     }
+    app.world_img = load_world_image(mut sh)
     if headless {
         render_offscreen(mut app, mut sh)
     } else {
