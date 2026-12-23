@@ -40,6 +40,9 @@ landnav-kit geo measure <lat1> <lon1> <lat2> <lon2>
 landnav-kit geo convergence <zone> <N|S> <easting> <northing>
 landnav-kit geo gm <decl_deg> <conv_deg>
 landnav-kit geo parse-latlon "<lat DMS>  <lon DMS>"
+landnav-kit geo wmm <lat> <lon> <year>
+landnav-kit geo wmm-date <lat> <lon> <year> <month> <day>
+landnav-kit declination-svg <decl> <conv> <gm> <year> <out.svg>
 landnav-kit version | --help
 ```
 
@@ -116,6 +119,10 @@ landnav-kit geo convergence 17 N 271500 4193500
 landnav-kit geo gm -6.6 -1.6
 # {"gm_deg":-5.0,"direction":"W","text":"G-M ANGLE 5.0° W  •  MAGNETIC NORTH 6.6° W OF TRUE","mils":90}
 landnav-kit geo parse-latlon "37°54′47.1″ N  83°39′22.2″ W"
+landnav-kit geo wmm 37.860342945 -83.597444784 2026
+# {"min_deg":-6.586750216095144,"max_deg":-6.5534241695457975}
+landnav-kit geo wmm-date 0 0 2026 1 1
+landnav-kit declination-svg -6.6 -1.6 -5.0 2026 out.svg
 ```
 
 ## Validation

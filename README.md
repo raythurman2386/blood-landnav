@@ -15,7 +15,7 @@ exports. All geospatial math is pure Blood and compiles both natively and to WAS
 
 | Package | Path | What it does |
 |---|---|---|
-| `landnav-geo` | root `.blood` | WGS 84 ↔ UTM/UPS, MGRS, DMS parse/format, grid convergence, G-M/mils, haversine/bearing/area |
+| `landnav-geo` | root `.blood` | WGS 84 ↔ UTM/UPS, MGRS, DMS, WMM2020/2025 declination, declination SVG, grid convergence, G-M/mils, haversine/bearing/area |
 | `landnav-raster` | `packages/landnav-raster` | Raster model + classic GeoTIFF reader/writer: strips/tiles, DEFLATE, Int16/UInt16/Float32/Float64, predictors, nodata, geotransform, EPSG |
 | `landnav-terrain` | `packages/landnav-terrain` | Hillshade, slope, aspect, TRI, TPI, roughness matching terrio 0.15.0 / GDAL semantics |
 | `landnav-viewshed` | `packages/landnav-viewshed` | Single-observer viewshed (NORMAL, DEM, GROUND, cumulative) using GDAL's Wang edge recurrence |
@@ -109,6 +109,8 @@ landnav-kit geo measure 37.860342945 -83.597444784 38.0 -83.6
 landnav-kit geo convergence 17 N 271500 4193500
 landnav-kit geo gm -6.6 -1.6
 landnav-kit geo parse-latlon "37°54′47.1″ N  83°39′22.2″ W"
+landnav-kit geo wmm 37.860342945 -83.597444784 2026
+landnav-kit declination-svg -6.6 -1.6 -5.0 2026 out.svg
 ```
 
 `landnav-raster` reads classic little/big-endian single-band GeoTIFFs: strips or tiles,

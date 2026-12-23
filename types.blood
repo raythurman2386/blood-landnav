@@ -12,6 +12,7 @@ pub enum GeoError {
     BadNorthing
     OutsideMgrsExtent
     BadMgrs
+    BadDate
     NonFinite
 }
 

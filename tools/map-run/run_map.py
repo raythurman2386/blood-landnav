@@ -206,6 +206,19 @@ def main():
                 f"kit {conv['deg']:+.6f} deg vs config {conv_cfg:+.6f} deg (tol 0.02)"),
         "kit": conv, "config": conv_cfg, "delta_deg": conv["deg"] - conv_cfg,
     }
+    wmm_year = int(decl.get("year", 2026))
+    try:
+        wmm, wmm_ms = kit_json(kit, ["geo", "wmm", repr(center["lat"]), repr(center["lon"]), str(wmm_year)])
+        decl_cfg = float(decl["decl"])
+        tol = 0.06  # landnav geo DECL_ROUNDING_TOL_DEG
+        geo["wmm"] = {
+            **check("declination vs WMM year span", wmm["min_deg"] - tol <= decl_cfg <= wmm["max_deg"] + tol,
+                    f"config {decl_cfg:+.3f} deg; WMM {wmm_year} span {wmm['min_deg']:+.3f}..{wmm['max_deg']:+.3f} (tol {tol})"),
+            "kit": wmm, "config_decl": decl_cfg, "ms": round(wmm_ms, 2),
+        }
+    except Exception as exc:
+        geo["wmm"] = {"ok": False, "detail": str(exc)}
+        failures.append("declination vs WMM year span: " + str(exc))
     gm, _ = kit_json(kit, ["geo", "gm", repr(float(decl["decl"])), repr(conv_cfg)])
     gm_cfg = float(decl["gm"])
     gm_ok = abs(gm["gm_deg"] - gm_cfg) <= 0.06
@@ -398,7 +411,7 @@ def main():
     md.append(f"- DEM: `{dem}` ({meta['cols']}x{meta['rows']} {meta['data_type']}, EPSG:{meta.get('epsg')})")
     md.append("")
     md.append("## Geodetic")
-    for key in ("utm", "mgrs", "convergence", "gm"):
+    for key in ("utm", "mgrs", "convergence", "wmm", "gm"):
         e = geo[key]
         md.append(f"- {'PASS' if e['ok'] else 'FAIL'} **{key}** — {e['detail']}")
     if report["official_geo_audit"].get("checks") is not None:

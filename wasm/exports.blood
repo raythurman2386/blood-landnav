@@ -39,6 +39,7 @@ pub fn lg_utm_forward(lat: f64, lon: f64, mut out: [f64]) -> i32 {
             | landnav_geo.GeoError.BadZone | landnav_geo.GeoError.BadPrecision
             | landnav_geo.GeoError.BadEasting | landnav_geo.GeoError.BadNorthing
             | landnav_geo.GeoError.OutsideMgrsExtent | landnav_geo.GeoError.BadMgrs
+            | landnav_geo.GeoError.BadDate
             | landnav_geo.GeoError.NonFinite => return -1i32
     }
     write4(mut out, u.zone.to_f64(), if u.north { 1.0 } else { 0.0 }, u.easting, u.northing)
@@ -60,6 +61,7 @@ pub fn lg_utm_inverse(zone: u32, north: u32, easting: f64, northing: f64, mut ou
             | landnav_geo.GeoError.BadZone | landnav_geo.GeoError.BadPrecision
             | landnav_geo.GeoError.BadEasting | landnav_geo.GeoError.BadNorthing
             | landnav_geo.GeoError.OutsideMgrsExtent | landnav_geo.GeoError.BadMgrs
+            | landnav_geo.GeoError.BadDate
             | landnav_geo.GeoError.NonFinite => return -1i32
     }
     write2(mut out, ll.lat, ll.lon)
@@ -81,6 +83,7 @@ pub fn lg_mgrs_at(lat: f64, lon: f64, precision: u32, mut out: [u8]) -> i32 {
             | landnav_geo.GeoError.BadZone | landnav_geo.GeoError.BadPrecision
             | landnav_geo.GeoError.BadEasting | landnav_geo.GeoError.BadNorthing
             | landnav_geo.GeoError.OutsideMgrsExtent | landnav_geo.GeoError.BadMgrs
+            | landnav_geo.GeoError.BadDate
             | landnav_geo.GeoError.NonFinite => return -1i32
     }
     write_str(s, mut out)
@@ -95,6 +98,7 @@ pub fn lg_mgrs_square(lat: f64, lon: f64, mut out: [u8]) -> i32 {
             | landnav_geo.GeoError.BadZone | landnav_geo.GeoError.BadPrecision
             | landnav_geo.GeoError.BadEasting | landnav_geo.GeoError.BadNorthing
             | landnav_geo.GeoError.OutsideMgrsExtent | landnav_geo.GeoError.BadMgrs
+            | landnav_geo.GeoError.BadDate
             | landnav_geo.GeoError.NonFinite => return -1i32
     }
     write_str(s, mut out)
@@ -183,6 +187,7 @@ pub fn lg_grid_convergence(zone: u32, north: u32, easting: f64, northing: f64, m
             | landnav_geo.GeoError.BadZone | landnav_geo.GeoError.BadPrecision
             | landnav_geo.GeoError.BadEasting | landnav_geo.GeoError.BadNorthing
             | landnav_geo.GeoError.OutsideMgrsExtent | landnav_geo.GeoError.BadMgrs
+            | landnav_geo.GeoError.BadDate
             | landnav_geo.GeoError.NonFinite => return -1i32
     }
     if out.len() < 1u64 { return -2i32 }
@@ -268,6 +273,7 @@ pub fn lg_mgrs_from_utm(zone: u32, north: u32, easting: f64, northing: f64, prec
             | landnav_geo.GeoError.BadZone | landnav_geo.GeoError.BadPrecision
             | landnav_geo.GeoError.BadEasting | landnav_geo.GeoError.BadNorthing
             | landnav_geo.GeoError.OutsideMgrsExtent | landnav_geo.GeoError.BadMgrs
+            | landnav_geo.GeoError.BadDate
             | landnav_geo.GeoError.NonFinite => return -1i32
     }
     write_str(s, mut out)
@@ -299,6 +305,7 @@ pub fn lg_mgrs_to_utm(text: [u8], mut out: [f64]) -> i32 {
             | landnav_geo.GeoError.BadZone | landnav_geo.GeoError.BadPrecision
             | landnav_geo.GeoError.BadEasting | landnav_geo.GeoError.BadNorthing
             | landnav_geo.GeoError.OutsideMgrsExtent | landnav_geo.GeoError.BadMgrs
+            | landnav_geo.GeoError.BadDate
             | landnav_geo.GeoError.NonFinite => return -1i32
     }
     write4(mut out, u.zone.to_f64(), if u.north { 1.0 } else { 0.0 }, u.easting, u.northing)
@@ -318,6 +325,7 @@ pub fn lg_mgrs_to_latlon(text: [u8], mut out: [f64]) -> i32 {
             | landnav_geo.GeoError.BadZone | landnav_geo.GeoError.BadPrecision
             | landnav_geo.GeoError.BadEasting | landnav_geo.GeoError.BadNorthing
             | landnav_geo.GeoError.OutsideMgrsExtent | landnav_geo.GeoError.BadMgrs
+            | landnav_geo.GeoError.BadDate
             | landnav_geo.GeoError.NonFinite => return -1i32
     }
     write2(mut out, ll.lat, ll.lon)

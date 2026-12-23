@@ -136,6 +136,8 @@ pub enum GeoCommand {
     Convergence { zone: u8, north: bool, easting: f64, northing: f64 }
     Gm { decl_deg: f64, conv_deg: f64 }
     ParseLatLon { text: str }
+    Wmm { lat: f64, lon: f64, year: i32 }
+    WmmDate { lat: f64, lon: f64, year: i32, month: u32, day: u32 }
 }
 
 /// Top-level command selected from argv.
@@ -189,6 +191,12 @@ priv fn parse_f64_arg(flag: str, text: str) -> f64 fails { KitError } {
         fail KitError { message: "non-finite number for $flag" }
     }
     v
+}
+
+priv fn parse_i64_arg(flag: str, text: str) -> i64 fails { KitError } {
+    try { std.num.parse_i64(text)? } catch {
+        std.Malformed { .. } | std.Overflow { .. } => fail KitError { message: "invalid integer for $flag: '$text'" },
+    }
 }
 
 priv fn parse_u64_arg(flag: str, text: str) -> u64 fails { KitError } {
@@ -536,7 +544,35 @@ priv fn parse_geo(args: [str]) -> GeoCommand fails { KitError } {
         }
         return GeoCommand.ParseLatLon { text: args[2].clone() }
     }
-    fail KitError { message: "unknown geo subcommand '$sub' (expected utm, mgrs, dms, measure, convergence, gm or parse-latlon)" }
+    if sub == "wmm" {
+        if args.len() != 5u64 {
+            fail KitError { message: "usage: landnav-kit geo wmm <lat> <lon> <year>" }
+        }
+        let year_i = parse_i64_arg("year", args[4])?
+        return GeoCommand.Wmm {
+            lat: parse_f64_arg("lat", args[2])?,
+            lon: parse_f64_arg("lon", args[3])?,
+            year: year_i.to_i32(),
+        }
+    }
+    if sub == "wmm-date" {
+        if args.len() != 7u64 {
+            fail KitError { message: "usage: landnav-kit geo wmm-date <lat> <lon> <year> <month> <day>" }
+        }
+        let year_i = parse_i64_arg("year", args[4])?
+        let month_u = parse_u64_arg("month", args[5])?
+        let day_u = parse_u64_arg("day", args[6])?
+        if month_u < 1u64 || month_u > 12u64 { fail KitError { message: "month must be 1..12" } }
+        if day_u < 1u64 || day_u > 31u64 { fail KitError { message: "day must be 1..31" } }
+        return GeoCommand.WmmDate {
+            lat: parse_f64_arg("lat", args[2])?,
+            lon: parse_f64_arg("lon", args[3])?,
+            year: year_i.to_i32(),
+            month: month_u.to_u32(),
+            day: day_u.to_u32(),
+        }
+    }
+    fail KitError { message: "unknown geo subcommand '$sub' (expected utm, mgrs, dms, measure, convergence, gm, parse-latlon, wmm or wmm-date)" }
 }
 
 /// CLI usage and command summary.
@@ -554,6 +590,8 @@ pub fn usage_text() -> str {
     s.push("  landnav-kit geo convergence <zone> <N|S> <easting> <northing>\n")
     s.push("  landnav-kit geo gm <decl_deg> <conv_deg>\n")
     s.push("  landnav-kit geo parse-latlon \"<lat DMS>  <lon DMS>\"\n")
+    s.push("  landnav-kit geo wmm <lat> <lon> <year>\n")
+    s.push("  landnav-kit geo wmm-date <lat> <lon> <year> <month> <day>\n")
     s.push("  landnav-kit declination-svg <decl> <conv> <gm> <year> <out.svg>\n")
     s.push("  landnav-kit version | --help\n\n")
     s.push("DEM modes: hillshade, slope, aspect, TRI, TPI, roughness (case-insensitive)\n")

@@ -62,6 +62,8 @@ priv fn execute(cmd: Command) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { 
                 .Convergence { zone, north, easting, northing } => geo_convergence_json(zone, north, easting, northing)?,
                 .Gm { decl_deg, conv_deg } => geo_gm_json(decl_deg, conv_deg),
                 .ParseLatLon { text } => geo_parse_latlon_json(text)?,
+                .Wmm { lat, lon, year } => geo_wmm_span_json(lat, lon, year)?,
+                .WmmDate { lat, lon, year, month, day } => geo_wmm_date_json(lat, lon, year, month, day)?,
             }
             write_line(text)?
             0u8

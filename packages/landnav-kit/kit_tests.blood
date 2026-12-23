@@ -422,3 +422,26 @@ test "declination-svg parses all values and validates year" {
     assert parse_failure(["declination-svg", "1", "2", "3", "2026"])
     assert parse_failure(["declination-svg", "1", "2", "3", "", "out.svg"])
 }
+
+
+test "geo wmm helpers match landnav audit spans" {
+    match parse_command(["geo", "wmm", "37.860342945", "-83.597444784", "2026"])? {
+        .Geo(.Wmm { lat, lon, year }) => {
+            assert near(lat, 37.860342945, 1e-12) && near(lon, -83.597444784, 1e-12) && year == 2026i32
+        },
+        _ => assert false,
+    }
+    match parse_command(["geo", "wmm-date", "0", "0", "2026", "6", "15"])? {
+        .Geo(.WmmDate { month, day, .. }) => assert month == 6u32 && day == 15u32,
+        _ => assert false,
+    }
+    let span_json = geo_wmm_span_json(37.860342945, -83.597444784, 2026)?
+    let sp: GeoWmmSpanJson = std.json.decode<GeoWmmSpanJson>(span_json)?
+    assert near(sp.min_deg, -6.586873, 0.002)
+    assert near(sp.max_deg, -6.553296, 0.002)
+    let dec_json = geo_wmm_date_json(0.0, 0.0, 2026, 1, 1)?
+    let dd: GeoWmmDeclJson = std.json.decode<GeoWmmDeclJson>(dec_json)?
+    assert near(dd.declination_deg, -3.892915487289, 1e-6)
+    assert parse_failure(["geo", "wmm", "0", "0"])
+    assert parse_failure(["geo", "wmm-date", "0", "0", "2026", "13", "1"])
+}

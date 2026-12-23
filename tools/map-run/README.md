@@ -15,9 +15,10 @@ python3 tools/map-run/run_map.py --slug rapa_nui \
 It reads `areas/<slug>.json` (resolving `extends`) and `data/<data_area>/dem_wgs84.tif`
 read-only, then:
 
-- runs `landnav-kit geo` for center UTM, MGRS square/p5, convergence, G-M text/mils, center DMS
-  and all four corner DMS labels; cross-checks the official `target/release/landnav geo <slug>`
-  audit when present;
+- runs `landnav-kit geo` for center UTM, MGRS square/p5, convergence, WMM declination span,
+  G-M text/mils, center DMS and all four corner DMS labels; cross-checks the official
+  `target/release/landnav geo <slug>` audit when present; verifies the declination diagram SVG
+  byte-for-byte when the official SVG exists;
 - runs `landnav-kit dem` in all six terrain modes on the full DEM;
 - optionally runs `terrio` 0.15.0 on the same DEM and compares each Blood output with
   `tools/terrio-parity/compare.py` tolerances (Byte hillshade default allows ±1 LSB rounding;

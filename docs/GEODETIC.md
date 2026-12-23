@@ -42,7 +42,7 @@ exported C symbols; keeping that declaration out of the core keeps the core stri
 namespace landnav_geo
 
 pub enum GeoError { BadLatitude, BadLongitude, BadZone, BadPrecision,
-                    BadEasting, BadNorthing, OutsideMgrsExtent, BadMgrs, NonFinite }
+                    BadEasting, BadNorthing, OutsideMgrsExtent, BadMgrs, BadDate, NonFinite }
 pub struct LatLon { pub lat: f64, pub lon: f64 }
 pub struct Utm { pub zone: u8, pub north: bool, pub easting: f64, pub northing: f64 }
 pub struct Mgrs { pub zone: u8, pub north: bool, pub band: u8, pub col: i64, pub row: i64,
@@ -107,6 +107,9 @@ pub fn format_gm_mils(gm_deg: f64) -> str
 pub fn format_convergence_mils(conv_deg: f64) -> str
 pub fn format_convergence_dms(conv_deg: f64) -> str
 pub fn declination_svg(decl: f64, conv: f64, gm: f64, year: str) -> str
+pub fn wmm_declination_deg(lat: f64, lon: f64, year: i32, month: u32, day: u32) -> f64 fails { GeoError }
+pub fn wmm_declination_ordinal_deg(lat: f64, lon: f64, year: i32, ordinal: u16) -> f64 fails { GeoError }
+pub fn declination_year_span(lat: f64, lon: f64, year: i32) -> (f64, f64) fails { GeoError }
 
 // Measure helpers (measure.blood)
 pub fn haversine_m(a_lat: f64, a_lon: f64, b_lat: f64, b_lon: f64) -> f64
@@ -181,9 +184,13 @@ assert landnav_geo.convergence_mils(conv) == 28i64
     optional leading sign; `parse_latlon_dms` finds both labels in a corner string (N/S lat,
     E/W lon, last wins). Non-finite formatting returns `"NaN"`, `"inf"` or `"-inf"`; arbitrary
     UTF-8 parsing never traps.
-- **Declination diagram** (`declination_svg(decl, conv, gm, year)`) is a pure-Blood port of
-  `src/declination.rs` and matches all 28 existing `scripts/declination_*.svg` files byte-for-byte
-  (`node parity/declination_svg.js`). PNG rasterization remains a host/magick step.
+- **Declination helpers and diagram**: `wmm_declination_deg` / `wmm_declination_ordinal_deg` /
+  `declination_year_span` port WMM2020/WMM2025 (height 0, degrees east, valid 2020–2029) from
+  `world_magnetic_model 1.2025.0`, matching the crate to <0.001° outside the singular dip pole
+  and matching all 33 sheet configs' audit spans. `declination_svg(decl, conv, gm, year)` is a
+  pure-Blood port of `src/declination.rs` and matches all 28 existing
+  `scripts/declination_*.svg` files byte-for-byte (`node parity/declination_svg.js`); PNG
+  rasterization remains a host/magick step.
 - **Measure helpers** take `(lat, lon)` degrees like the Blood types, while `map-core.js` takes
   `[lon, lat]` arrays. Formulas, operation order and `EARTH_RADIUS_M = 6371008.8` match
   `map-core.js`. Known conventions retained: the polygon area is the naive
@@ -387,8 +394,10 @@ per-call Vec allocation).
   (1 µm cells), a coordinate within ~2 nm of a cell boundary can differ by one last digit
   from Rust libm-based `mgrs-convert` because Blood's pure math differs by ULPs; p0..p5
   (1 m cells) were 100% exact over 20k stress points.
-- `utm_forward`/`utm_inverse` cover WGS 84 only; no other datums, geoid models, WMM
-  declination computation, or map projections beyond UTM/UPS.
+- `utm_forward`/`utm_inverse` cover WGS 84 only; no other datums, geoid models, or map
+  projections beyond UTM/UPS. WMM2020/WMM2025 declination is included (`geomag.blood`) and
+  matches `world_magnetic_model 1.2025.0` within <0.001° except the physically singular dip
+  pole.
 - Polygon area and bearing follow `map-core.js` exactly, including its naive antimeridian
   polygon sum and undefined antipodal bearing.
 - `format_dms` caps seconds decimals at 12 and falls back to fixed decimal degrees for

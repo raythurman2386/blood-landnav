@@ -326,3 +326,35 @@ pub fn geo_parse_latlon_json(text: str) -> str fails { KitError } {
     }
     fail KitError { message: "could not parse latitude/longitude DMS labels from '$text'" }
 }
+
+
+@derive(Copy, std.Json)
+pub struct GeoWmmSpanJson {
+    pub min_deg: f64
+    pub max_deg: f64
+}
+
+@derive(Copy, std.Json)
+pub struct GeoWmmDeclJson {
+    pub declination_deg: f64
+}
+
+/// `geo wmm <lat> <lon> <year>` JSON: WMM calendar-year declination span (degrees east).
+pub fn geo_wmm_span_json(lat: f64, lon: f64, year: i32) -> str fails { KitError } {
+    let span = try {
+        landnav_geo.declination_year_span(lat, lon, year)?
+    } catch {
+        e => fail geo_failure(e),
+    }
+    std.json.encode(GeoWmmSpanJson { min_deg: span.0, max_deg: span.1 })
+}
+
+/// `geo wmm-date <lat> <lon> <year> <month> <day>` JSON: WMM declination (degrees east).
+pub fn geo_wmm_date_json(lat: f64, lon: f64, year: i32, month: u32, day: u32) -> str fails { KitError } {
+    let d = try {
+        landnav_geo.wmm_declination_deg(lat, lon, year, month, day)?
+    } catch {
+        e => fail geo_failure(e),
+    }
+    std.json.encode(GeoWmmDeclJson { declination_deg: d })
+}
