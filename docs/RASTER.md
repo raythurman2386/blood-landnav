@@ -9,9 +9,15 @@ layout are in [`packages/landnav-raster/README.md`](../packages/landnav-raster/R
 
 - `Raster { cols, rows, data: RasterData, nodata: Option<f64>, epsg: Option<u32>,
   transform: GeoTransform, pixel_is_point: bool, mask: Option<Vec<bool>>, scale: f64,
-  offset: f64 }` with `GeoTransform { x0, dx, rx, y0, ry, dy }` in GDAL convention;
-  `RasterData` supports `U8`, `U16`, `I16`, `U32`, `I32`, `F32`, `F64`. New fields have
-  defaults (`mask = .None`, identity scale/offset) so existing struct literals keep working.
+  offset: f64, vertical_epsg: Option<u32>, vertical_citation: Option<str>,
+  vertical_units: Option<u16>, horizontal_grid/horizontal_method/vertical_grid/vertical_method:
+  Option<str>, horizontal_accuracy_m/vertical_accuracy_m: Option<f64> }` with
+  `GeoTransform { x0, dx, rx, y0, ry, dy }` in GDAL convention; `RasterData` supports
+  `U8`, `U16`, `I16`, `U32`, `I32`, `F32`, `F64`. New fields have defaults (`.None` /
+  identity scale-offset) so existing struct literals keep working. `copy_crs_metadata`,
+  `copy_vertical_metadata`, `set_vertical_datum`, `Raster.vertical_crs` and
+  `Raster.horizontal_datum` manage explicit vertical CRS and grid provenance; no metadata
+  is ever guessed.
 - **Validity and masks.** `mask` is an explicit row-major valid-pixel flag vector separate
   from the numeric nodata sentinel (`false` = invalid hole even when the stored sample is
   finite and not nodata; `.None` = no separate mask; malformed lengths are ignored).
@@ -33,8 +39,11 @@ layout are in [`packages/landnav-raster/README.md`](../packages/landnav-raster/R
   `ModelPixelScale`/`ModelTiepoint`/`ModelTransformation`, GeoKey EPSG and
   `GTRasterTypeGeoKey` PixelIsPoint (stored in `transform` using GDAL's corner convention;
   rotated `ModelTransformation` + PixelIsPoint also round-trips). It also parses
-  `GDAL_METADATA` `SCALE`/`OFFSET` items into `scale`/`offset`, and GDAL internal mask
-  IFDs (`NewSubfileType` bit 4, 8-bit single-band strips/tiles) into the explicit `mask`. The tiled
+  `GDAL_METADATA` `SCALE`/`OFFSET` items into `scale`/`offset`, vertical CRS GeoTIFF keys
+  (`VerticalCSTypeGeoKey` 4096, `VerticalCitationGeoKey` 4097, `VerticalUnitsGeoKey` 4099,
+  `GTCitationGeoKey` 1026 fallback) and `GDAL_METADATA` `LANDNAV_*` grid provenance items,
+  and GDAL internal mask IFDs (`NewSubfileType` bit 4, 8-bit single-band strips/tiles) into
+  the explicit `mask`. The tiled
   Deflate/LZW + predictor-3 Float32 combinations used by Copernicus GLO-30 and USGS 3DEP
   COGs are covered by GDAL-generated fixtures; a full real USGS 10812×10812 Float32
   3DEP COG (43×43 256×256 LZW + predictor-3 tiles, nodata `-999999`) also decoded and
@@ -53,7 +62,12 @@ layout are in [`packages/landnav-raster/README.md`](../packages/landnav-raster/R
   uncompressed so JS can decode without inflate). When `scale != 1`/`offset != 0` the
   writers emit an out-of-line `GDAL_METADATA` tag; when a well-formed explicit `mask` is
   present they append a classic uncompressed 8-bit internal mask IFD linked from the first
-  IFD (`NewSubfileType = 4`), which `parse_geotiff` reads back.
+  IFD (`NewSubfileType = 4`), which `parse_geotiff` reads back. Vertical metadata writes
+  `VerticalCSTypeGeoKey`/`VerticalCitationGeoKey`/`VerticalUnitsGeoKey` and
+  `GTCitationGeoKey` (GeoAsciiParams) with GeoKeyDirectory minor revision 1; GDAL 3.13 reads
+  the result as a compound CRS (e.g. `EPSG:4326+3855`). `GDAL_METADATA` items
+  `LANDNAV_HORIZONTAL_GRID`/`_METHOD`/`_ACCURACY_M` and `LANDNAV_VERTICAL_*` round-trip when
+  present; plain rasters without them keep byte-identical legacy output.
 - `Raster.sample`/`values_f64`/`data_type` are bounds-safe and never trap on ragged buffers;
   invalid/masked cells read back as the physical nodata sentinel (or NaN when absent).
 
@@ -72,8 +86,9 @@ no network access in the pure package (host `landnav-kit prep` owns live DEM dow
   raster), matching `dem.rs::clamp_sea` / `gdal raster calc`. An explicit `mask` and band
   scale/offset metadata are preserved (masked cells stay invalid rather than becoming sea).
 - `scale_linear(r, src_min, src_max, dst_min, dst_max)` / `write_feet(r)` — exact GDAL
-  `translate -scale` arithmetic; `write_feet` uses `0..1000 m -> 0..3280.839895013 ft`.
-  Both preserve the input mask and scale/offset metadata.
+  `translate -scale` arithmetic; `write_feet` uses `0..1000 m -> 0..3280.839895013 ft` and
+  changes a declared vertical unit from 9001 metre to 9002 foot. Both preserve the input
+  mask, scale/offset and vertical/grid provenance metadata.
 - `affine_values(r, scale, offset)`, `raster_from_values(template, values)`, `round_half_up`.
 - `translate_projwin(r, ulx, uly, lrx, lry, Resampling.Nearest|Bilinear)` — GDAL
   `-projwin` window semantics including PixelIsPoint corner-grid handling. Resampling uses
@@ -84,7 +99,9 @@ no network access in the pure package (host `landnav-kit prep` owns live DEM dow
 `hgt.blood`: `parse_hgt(name, bytes)` and `parse_hgt_gz(name, gz_bytes)` decode SRTM
 `.hgt`/`.hgt.gz` tiles (big-endian Int16, pixel-is-point) with `hgt_origin` and `base_name`.
 HGT keeps the SRTM `-32768` numeric nodata sentinel (no separate explicit mask); effective
-validity (`valid_mask`, `values_f64`, `sample`) excludes those samples consistently.
+validity (`valid_mask`, `values_f64`, `sample`) excludes those samples consistently. HGT
+tiles are tagged with explicit vertical CRS metadata (`vertical_epsg = 5773`, citation
+`EGM96 height`, units 9001) because SRTM elevations are EGM96 orthometric.
 
 `dem_plan.blood`: offline source planning and `dem_source.json` rendering. `plan_offline`
 selects the candidate family/chain (Copernicus GLO-30/GLO-90, Skadi SRTM, USGS 3DEP 1/3″,
@@ -108,9 +125,14 @@ When any contributing tile has an explicit mask the mosaic gains an explicit val
 - Kernels: `sample_nearest`, fixed 4-tap `sample_bilinear_four` (edge clamp, nodata taps
   skipped/renormalized) and `sample_bilinear_scaled` with GDAL 3.12 window-ratio scaling
   (`axis_range_scale`, 0.95 four-tap threshold).
-- CRS transforms: `nad83_to_wgs84`/`wgs84_to_nad83` implement null transform outside Hawaii
-  and Helmert `NAD83 to WGS 84 (3)` inside Hawaii (`is_hawaii`); unsupported CRS return
-  typed `OpError`.
+- CRS transforms: `nad83_to_wgs84`/`wgs84_to_nad83` implement the legacy null transform
+  outside Hawaii and Helmert `NAD83 to WGS 84 (3)` inside Hawaii (`is_hawaii`) for parity.
+  Grid-backed `warp_nad83_to_wgs84_with_grid`, `suggested_nad83_to_wgs84_grid_with_grid` and
+  `warp_geographic_to_utm_with_grid` call `landnav_geo.transform_horizontal` with an explicit
+  NTv2 grid/descriptor, reject missing/mismatched grids, and record grid name/method/declared
+  accuracy on the output (`horizontal_grid`, `horizontal_method`, `horizontal_accuracy_m`).
+  `OpError.Datum(DatumError)` carries policy/grid failures; unsupported CRS return typed
+  `OpError`.
 - `warp_geographic_to_utm(raster, dst_epsg, xmin, ymin, xmax, ymax, resolution, resampling,
   error_threshold)` transforms a WGS 84/NAD83 geographic raster onto a target UTM frame with
   GDAL/terrio's approximate row transformer (default error threshold 0.125 px, row chunking
@@ -120,6 +142,14 @@ When any contributing tile has an explicit mask the mosaic gains an explicit val
   Kernels operate on raw samples with invalid/masked cells excluded; an explicit input
   mask is resampled to an output mask, scale/offset metadata is preserved, and numeric
   nodata continues to use the nodata fill sentinel (no synthesized mask for legacy parity).
+
+`datum_ops.blood` adds pure vertical conversion:
+`convert_raster_vertical(src, src_crs, dst_crs, src_desc, src_grid, dst_desc, dst_grid)`
+applies `landnav_geo.transform_vertical` per cell on floating-point geographic/UTM rasters
+(`height = physical raw*scale+offset`, output identity scale/offset), carries explicit masks
+and nodata, rejects integer storage, missing grids, out-of-coverage and all-nodata taps
+with `OpError.Datum(...)`, and writes destination vertical EPSG/citation/units plus grid
+name(s), method and declared accuracy. It does not extrapolate or fall back to identity.
 
 `landnav-terrain.warp_dem_to_utm` / `resample_dem_nearest` / `resample_dem_bilinear` wrap the
 same warp for `DemGrid` (see [`TERRAIN.md`](TERRAIN.md)).
@@ -134,8 +164,11 @@ landnav-kit feet <in.tif> <out.tif>
 landnav-kit translate-projwin <in.tif> <out.tif> <ulx> <uly> <lrx> <lry>
 landnav-kit hgt <in.hgt|.hgt.gz> <out.tif> <ulx> <uly> <lrx> <lry> [--clamp]
 landnav-kit warp-utm <in.tif> <out.tif> <epsg> <xmin> <ymin> <xmax> <ymax> <res> \
-  [--bilinear|--near] [--et E]
-landnav-kit warp-nad83 <in.tif> <out.tif> [--bilinear|--near] [--et E]
+  [--bilinear|--near] [--et E] [--grid grid.gsb] [--grid-name N] [--grid-accuracy-m A]
+landnav-kit warp-nad83 <in.tif> <out.tif> [--bilinear|--near] [--et E] \
+  [--grid grid.gsb] [--grid-name N] [--grid-accuracy-m A]
+landnav-kit vertical-convert <in.tif> <out.tif> --from <datum> --to <datum> \
+  [--grid grid.gtx] [--src-grid grid.gtx] [--dst-grid grid.gtx] [--grid-name N] [--accuracy-m A]
 landnav-kit plan-dem <config.json> <out.json> [--cop30 FILE] [--cop90 FILE]
 ```
 
@@ -147,8 +180,11 @@ tile listings.
 
 ## Tests, parity and limits
 
-- 35 tests (`landnav_raster_tests.blood` 17, `prep_tests.blood` 10, `property_tests.blood`
-  3, `mask_tests.blood` 5): every data type round-trip, deflate/predictor/tile/big-endian
+- 39 tests (`landnav_raster_tests.blood` 17, `prep_tests.blood` 10, `property_tests.blood`
+  3, `mask_tests.blood` 5, `datum_raster_tests.blood` 4): every data type round-trip,
+  vertical GeoTIFF keys/provenance round-trip, NTv2 grid-backed warp provenance/shift and
+  refusal, GTX vertical conversion/shift/refusal, feet unit metadata and crop/scale metadata
+  preservation, deflate/predictor/tile/big-endian
   fixtures, tiled/striped LZW + predictor-3 Float32 fixtures, multi-strip DEFLATE
   `block_y`/array tags/partial last strip for both 8 KiB and 64 KiB budgets, rotated
   PixelIsPoint round-trips, malformed classification, arbitrary bytes never trap,
@@ -168,14 +204,16 @@ tile listings.
   `usgs_auto` offline paths).
 - The 45/45 terrio terrain/viewshed parity cases and `dump` checks exercise this reader/writer
   through the CLI and WASM demo.
-- Not implemented: generic CRS/geoid models, arbitrary projection support, raster algebra
-  beyond the prep ops, live network fetching in the pure package, GDAL VRT reading,
-  BigTIFF/multi-band, PackBits/JPEG compression. External `.msk` sidecar masks and
-  compressed mask IFDs are not written (internal masks are written uncompressed; mask IFDs
-  read accepts none/LZW/Deflate strips and tiles). `scale`/`offset` apply to single-band
-  values only; complex/multi-band scale-per-sample metadata is not supported.
+- Not implemented: a general EPSG catalog, arbitrary projection support, GeoTIFF grid
+  formats/NADCON5/velocity datums, raster algebra beyond the prep ops, live network
+  fetching in the pure package, GDAL VRT reading, BigTIFF/multi-band, PackBits/JPEG
+  compression. External `.msk` sidecar masks and compressed mask IFDs are not written
+  (internal masks are written uncompressed; mask IFDs read accepts none/LZW/Deflate strips
+  and tiles). `scale`/`offset` apply to single-band values only; complex/multi-band
+  scale-per-sample metadata is not supported. Derived terrain/hydro/viewshed/science
+  rasters do not yet copy vertical/grid provenance metadata.
 
 ```sh
-blood test .          # workspace: 287 tests
+blood test .          # workspace: 294 tests
 blood lint landnav-raster
 ```

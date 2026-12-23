@@ -27,7 +27,8 @@ Capabilities include:
   and inverse, GTX geoid grid parsing + bilinear vertical shifts (`h = H + N`), and an
   explicit CRS/datum policy layer requiring supplied grids (`MissingGrid`/`Unsupported`/
   `OutOfBounds`, no silent null transforms). See [`CRS_DATUM.md`](CRS_DATUM.md) for the API,
-  sign/unit conventions, citations and scope; it is not yet wired into raster/prep.
+  sign/unit conventions, citations and scope; wired into `landnav-raster` grid warps,
+  GeoTIFF vertical/compound metadata, `vertical-convert` and `prep.dem` config.
 
 The core package has no I/O and no FFI. A separate nested package, `wasm/` (`landnav-geo.wasm`),
 owns the `@export` C ABI because Blood 0.0.19 requires `ffi: Ffi { symbols: [...] }` to name
@@ -289,7 +290,7 @@ blood build wasm --target wasm32-unknown-unknown --emit cdylib -o landnav_geo.wa
 
 ```sh
 blood check
-blood test .            # 50 tests: 23 behavior (incl. 9 datum-grid/CRS policy), 7 WMM/declination, 7 shrinking properties, 13 parity suites
+blood test .            # 51 tests: 24 behavior (incl. 10 datum-grid/CRS policy), 7 WMM/declination, 7 shrinking properties, 13 parity suites
 blood lint landnav-geo
 blood lint landnav-geo.wasm
 blood build wasm --target wasm32-unknown-unknown --emit cdylib -o landnav_geo.wasm
@@ -435,9 +436,10 @@ per-call Vec allocation).
   from Rust libm-based `mgrs-convert` because Blood's pure math differs by ULPs; p0..p5
   (1 m cells) were 100% exact over 20k stress points.
 - `utm_forward`/`utm_inverse` cover WGS 84 only; no other map projections beyond UTM/UPS.
-  Pure NTv2/GTX grid transforms and CRS/vertical-datum policy exist in
-  [`CRS_DATUM.md`](CRS_DATUM.md), but are not yet wired into `landnav-raster`/`landnav-prep`
-  warp or GeoTIFF metadata and are not a full EPSG catalog or time-dependent datum engine.
+  Pure NTv2/GTX grid transforms and CRS/vertical-datum policy are implemented in
+  [`CRS_DATUM.md`](CRS_DATUM.md) and wired into `landnav-raster`/`landnav-prep` grid-backed
+  warp, vertical conversion and GeoTIFF metadata; they are not a full EPSG catalog or
+  time-dependent datum engine and grids must be supplied explicitly.
   WMM2020/WMM2025 declination is included (`geomag.blood`) and matches
   `world_magnetic_model 1.2025.0` within <0.001° except the physically singular dip pole.
 - Polygon area and bearing follow `map-core.js` exactly, including its naive antimeridian

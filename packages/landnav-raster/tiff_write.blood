@@ -95,13 +95,43 @@ priv fn push_f64_le(mut w: std.bytes.Writer, v: f64) {
     w.push_u64_le(std.f64.to_bits(v))
 }
 
+priv fn xml_escape(text: str) -> str {
+    let out: str = text.clone().replace("&", "&amp;")
+    out = out.replace("<", "&lt;")
+    out = out.replace(">", "&gt;")
+    out = out.replace("\"", "&quot;")
+    out = out.replace("'", "&apos;")
+    out
+}
+
 priv fn write_tiff(r: Raster, compression: u16, block_budget: u64) -> Vec<u8> {
     let (bits, format) = sample_layout(r)
     let t = r.transform
     let north_up = t.rx == 0.0 && t.ry == 0.0 && t.dx > 0.0 && t.dy < 0.0
     let has_epsg = r.epsg is .Some(_)
     let point = r.pixel_is_point
+    let v_epsg_code: u32 = match r.vertical_epsg {
+        .Some(v) => if v != 0u32 && v != 32767u32 && v <= 65535u32 { v } else { 0u32 },
+        .None => 0u32,
+    }
+    let has_v_epsg = v_epsg_code > 0u32
+    let v_citation_clean: str = match r.vertical_citation {
+        .Some(s) => {
+            let c = s.clone().replace("|", " ").replace("\n", " ").replace("\r", " ")
+            std.text.trim(c)
+        },
+        .None => "",
+    }
+    let has_v_cit = v_citation_clean.len() > 0u64
+    let v_units_val: u16 = match r.vertical_units {
+        .Some(u) => if u > 0u16 { u } else { 0u16 },
+        .None => if has_v_epsg || has_v_cit { 9001u16 } else { 0u16 },
+    }
+    let has_v_units = v_units_val > 0u16
     let geokey_count: u64 = (if point { 1u64 } else { 0u64 }) + (if has_epsg { 2u64 } else { 0u64 })
+        + (if has_v_epsg { 1u64 } else { 0u64 })
+        + (if has_v_cit { 2u64 } else { 0u64 })
+        + (if has_v_units { 1u64 } else { 0u64 })
     let has_geokeys = geokey_count > 0u64
     let epsg_code: u32 = match r.epsg {
         .Some(c) => c,
@@ -117,16 +147,69 @@ priv fn write_tiff(r: Raster, compression: u16, block_budget: u64) -> Vec<u8> {
     let has_nodata = nodata_ascii.len() > 0u64
     let nodata_inline = has_nodata && nodata_ascii.len() <= 4u64
     let has_nodata_extra = has_nodata && !nodata_inline
-    let has_meta = (r.scale != 1.0 || r.offset != 0.0) && std.f64.is_finite(r.scale) && std.f64.is_finite(r.offset)
+    let has_scale_meta = (r.scale != 1.0 || r.offset != 0.0) && std.f64.is_finite(r.scale) && std.f64.is_finite(r.offset)
+    let hgrid_txt: str = match r.horizontal_grid { .Some(v) => v.clone(), .None => "" }
+    let hmethod_txt: str = match r.horizontal_method { .Some(v) => v.clone(), .None => "" }
+    let vgrid_txt: str = match r.vertical_grid { .Some(v) => v.clone(), .None => "" }
+    let vmethod_txt: str = match r.vertical_method { .Some(v) => v.clone(), .None => "" }
+    let has_hacc = match r.horizontal_accuracy_m { .Some(v) => std.f64.is_finite(v), .None => false }
+    let has_vacc = match r.vertical_accuracy_m { .Some(v) => std.f64.is_finite(v), .None => false }
+    let has_meta = has_scale_meta || hgrid_txt.len() > 0u64 || hmethod_txt.len() > 0u64
+        || has_hacc || vgrid_txt.len() > 0u64 || vmethod_txt.len() > 0u64 || has_vacc
     let meta_s: str = ""
     if has_meta {
-        meta_s.push("<GDALMetadata>\n  <Item name=\"SCALE\" sample=\"0\" role=\"scale\">")
-        meta_s.push_f64_shortest(r.scale)
-        meta_s.push("</Item>\n  <Item name=\"OFFSET\" sample=\"0\" role=\"offset\">")
-        meta_s.push_f64_shortest(r.offset)
-        meta_s.push("</Item>\n</GDALMetadata>")
+        meta_s.push("<GDALMetadata>\n")
+        if has_scale_meta {
+            meta_s.push("  <Item name=\"SCALE\" sample=\"0\" role=\"scale\">")
+            meta_s.push_f64_shortest(r.scale)
+            meta_s.push("</Item>\n  <Item name=\"OFFSET\" sample=\"0\" role=\"offset\">")
+            meta_s.push_f64_shortest(r.offset)
+            meta_s.push("</Item>\n")
+        }
+        if hgrid_txt.len() > 0u64 {
+            meta_s.push("  <Item name=\"LANDNAV_HORIZONTAL_GRID\">")
+            meta_s.push(xml_escape(hgrid_txt))
+            meta_s.push("</Item>\n")
+        }
+        if hmethod_txt.len() > 0u64 {
+            meta_s.push("  <Item name=\"LANDNAV_HORIZONTAL_METHOD\">")
+            meta_s.push(xml_escape(hmethod_txt))
+            meta_s.push("</Item>\n")
+        }
+        if has_hacc {
+            meta_s.push("  <Item name=\"LANDNAV_HORIZONTAL_ACCURACY_M\">")
+            let accv = match r.horizontal_accuracy_m { .Some(v) => v, .None => 0.0 }
+            meta_s.push_f64_shortest(accv)
+            meta_s.push("</Item>\n")
+        }
+        if vgrid_txt.len() > 0u64 {
+            meta_s.push("  <Item name=\"LANDNAV_VERTICAL_GRID\">")
+            meta_s.push(xml_escape(vgrid_txt))
+            meta_s.push("</Item>\n")
+        }
+        if vmethod_txt.len() > 0u64 {
+            meta_s.push("  <Item name=\"LANDNAV_VERTICAL_METHOD\">")
+            meta_s.push(xml_escape(vmethod_txt))
+            meta_s.push("</Item>\n")
+        }
+        if has_vacc {
+            meta_s.push("  <Item name=\"LANDNAV_VERTICAL_ACCURACY_M\">")
+            let accv = match r.vertical_accuracy_m { .Some(v) => v, .None => 0.0 }
+            meta_s.push_f64_shortest(accv)
+            meta_s.push("</Item>\n")
+        }
+        meta_s.push("</GDALMetadata>")
     }
     let meta_ascii: Vec<u8> = if has_meta { std.bytes.of_str(meta_s) } else { Vec.new<u8>() }
+    let ascii_bytes: Vec<u8> = []
+    if has_v_cit {
+        let ab = std.bytes.of_str("${v_citation_clean}|")
+        ascii_bytes = ab
+        ascii_bytes.push_byte(0u8)
+    }
+    let has_ascii = has_v_cit
+    let ascii_count = ascii_bytes.len()
+    let cit_key_count: u64 = v_citation_clean.len() + 1u64
     let nodata_inline_val = 0u32
     if nodata_inline {
         let padded = Vec.zeroed_u8(4u64)
@@ -153,6 +236,7 @@ priv fn write_tiff(r: Raster, compression: u16, block_budget: u64) -> Vec<u8> {
     let geo_entries: u64 = if north_up { 2u64 } else { 1u64 }
     let n_entries: u64 = 12u64 + geo_entries
         + (if has_geokeys { 1u64 } else { 0u64 })
+        + (if has_ascii { 1u64 } else { 0u64 })
         + (if has_nodata { 1u64 } else { 0u64 })
         + (if has_meta { 1u64 } else { 0u64 })
     let ifd_end = 8u64 + 2u64 + n_entries * 12u64 + 4u64
@@ -183,6 +267,11 @@ priv fn write_tiff(r: Raster, compression: u16, block_budget: u64) -> Vec<u8> {
     if has_geokeys {
         geokey_off = cursor
         cursor += 8u64 + geokey_count * 8u64
+    }
+    let ascii_off = 0u64
+    if has_ascii {
+        ascii_off = cursor
+        cursor += ascii_count
     }
     let nodata_off = 0u64
     if has_nodata {
@@ -277,6 +366,10 @@ priv fn write_tiff(r: Raster, compression: u16, block_budget: u64) -> Vec<u8> {
         // 34735 GeoKeyDirectory
         push_entry(mut w, 34735u16, 3u16, (4u64 + geokey_count * 4u64).to_u32(), geokey_off.to_u32())
     }
+    if has_ascii {
+        // 34737 GeoAsciiParams
+        push_entry(mut w, 34737u16, 2u16, ascii_count.to_u32(), ascii_off.to_u32())
+    }
     if has_nodata {
         // 42113 GDAL_NODATA (ASCII values of <=4 bytes live inline in the entry field)
         let value: u32 = if nodata_inline { nodata_inline_val } else { nodata_off.to_u32() }
@@ -336,7 +429,7 @@ priv fn write_tiff(r: Raster, compression: u16, block_budget: u64) -> Vec<u8> {
     if has_geokeys {
         w.push_u16_le(1u16)
         w.push_u16_le(1u16)
-        w.push_u16_le(0u16)
+        w.push_u16_le(if has_v_epsg || has_v_cit || has_v_units { 1u16 } else { 0u16 })
         w.push_u16_le(geokey_count.to_u16())
         if has_epsg {
             w.push_u16_le(1024u16)
@@ -351,12 +444,39 @@ priv fn write_tiff(r: Raster, compression: u16, block_budget: u64) -> Vec<u8> {
             w.push_u16_le(1u16)
             w.push_u16_le(2u16)
         }
+        if has_v_cit {
+            w.push_u16_le(1026u16)
+            w.push_u16_le(34737u16)
+            w.push_u16_le(cit_key_count.to_u16())
+            w.push_u16_le(0u16)
+        }
         if has_epsg {
             w.push_u16_le(geokey_id)
             w.push_u16_le(0u16)
             w.push_u16_le(1u16)
             w.push_u16_le(epsg_code.to_u16())
         }
+        if has_v_epsg {
+            w.push_u16_le(4096u16)
+            w.push_u16_le(0u16)
+            w.push_u16_le(1u16)
+            w.push_u16_le(v_epsg_code.to_u16())
+        }
+        if has_v_cit {
+            w.push_u16_le(4097u16)
+            w.push_u16_le(34737u16)
+            w.push_u16_le(cit_key_count.to_u16())
+            w.push_u16_le(0u16)
+        }
+        if has_v_units {
+            w.push_u16_le(4099u16)
+            w.push_u16_le(0u16)
+            w.push_u16_le(1u16)
+            w.push_u16_le(v_units_val)
+        }
+    }
+    if has_ascii {
+        w.push_bytes(ascii_bytes.view_of())
     }
     if has_nodata_extra {
         w.push_bytes(nodata_ascii.view_of())

@@ -7,15 +7,17 @@ Pure-Blood orchestration planning for the `landnav-maps` prep stage (`src/prep.r
 `scripts/prep_area.py`). `caps: []`, no I/O.
 
 - `prep.blood` — `PrepOptions` parsing (`prep.bbox`, `units`, contour interval/levels/layer
-  filenames, `prep.dem`/sea/legacy, `prep.osm`), `StageMask`/`parse_only`, `PrepPlan`
+  filenames, `prep.dem`/sea/legacy plus `horizontal_grid*` and `vertical*` datum/geoid grid
+  options, `prep.osm`), `StageMask`/`parse_only`, `PrepPlan`
   (`make_plan` resolves config-gated hydro/terrain/viewshed/science/census plus standalone
   `--only` defaults), offline DEM source planning (`sea_mode_for`, `plan_dem_offline`,
   `dem_source_json_for`, `srtm_cache_names`) and `prepare_hydro` (shared UTM warp +
   `landnav-hydro` compute/output builders using configured layer filenames; supports the
   Blood `prep.hydro.buffer_km` buffered warp with frame-cropped rasters/clipped vectors and
   optional `prep.hydro.intermediates` rasters).
-- `landnav_prep_tests.blood` — pinned parsing/planning/DEM planning and tiny hydro tests
-  (5 tests) plus `mask_tests.blood` (1 test) for mask propagation through buffered hydro warp/crop/outputs: 6 total.
+- `landnav_prep_tests.blood` — pinned parsing/planning/DEM planning, datum grid config parsing
+  and tiny hydro tests (6 tests) plus `mask_tests.blood` (1 test) for mask propagation
+  through buffered hydro warp/crop/outputs: 7 total.
 
 The native host `packages/landnav-kit/prep_run.blood` wires these to cached files via
 `landnav-kit prep`:
@@ -50,6 +52,6 @@ tile fixtures are not committed). `--force` is accepted for explicit overwrite s
 (default overwrite behavior).
 
 ```sh
-blood test .               # workspace: 287 tests (this package: 6)
+blood test .               # workspace: 294 tests (this package: 7)
 blood lint landnav-prep
 ```

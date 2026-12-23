@@ -34,13 +34,13 @@ WASM.
 ## Packages
 
 Workspace members (`workspace.blood`) and their committed test counts (`blood test .`:
-**287 tests** total):
+**294 tests** total):
 
 | Package | Path | Tests | What it does |
 |---|---|---:|---|
-| `landnav-geo` | `.` (root) | 50 | WGS 84 ↔ UTM/UPS (Karney), MGRS squares/references/parse/cell centers, DMS, grid convergence, G-M/mils, WMM2020/WMM2025 declination + 1σ uncertainty + SVG, haversine/bearing/area/path length, pure NTv2/GTX datum-grid engine + explicit horizontal/vertical CRS policy (`docs/CRS_DATUM.md`) |
+| `landnav-geo` | `.` (root) | 51 | WGS 84 ↔ UTM/UPS (Karney), MGRS squares/references/parse/cell centers, DMS, grid convergence, G-M/mils, WMM2020/WMM2025 declination + 1σ uncertainty + SVG, haversine/bearing/area/path length, pure NTv2/GTX datum-grid engine + explicit horizontal/vertical CRS policy (`docs/CRS_DATUM.md`) |
 | `landnav-geo.wasm` | `wasm/` | 0 | Thin C-ABI WASM adapter for `landnav-geo`: 28 `lg_*` exports, 186,930 B, 0 imports |
-| `landnav-raster` | [`packages/landnav-raster`](packages/landnav-raster) | 35 | Raster model with explicit valid masks and band scale/offset + classic single-band GeoTIFF reader/writer (Deflate/LZW, predictor 1/2/3, PixelIsPoint, internal masks, GDAL metadata, official `BLOCKYSIZE` multi-strip DEFLATE), clamp-sea/feet/translate, SRTM HGT, offline DEM source planning, VRT/mosaic, GDAL-compatible NAD83/WGS84/UTM warp |
+| `landnav-raster` | [`packages/landnav-raster`](packages/landnav-raster) | 39 | Raster model with explicit valid masks, band scale/offset, vertical CRS + datum-grid provenance metadata + classic single-band GeoTIFF reader/writer (Deflate/LZW, predictor 1/2/3, PixelIsPoint, internal masks, vertical/compound GeoTIFF keys, GDAL metadata, official `BLOCKYSIZE` multi-strip DEFLATE), clamp-sea/feet/translate, SRTM HGT, offline DEM source planning, VRT/mosaic, GDAL-compatible NAD83/WGS84/UTM warp plus NTv2 grid warps and GTX vertical conversion |
 | `landnav-terrain` | [`packages/landnav-terrain`](packages/landnav-terrain) | 28 | Hillshade, slope, aspect (+ `aspect_f32`), TRI, TPI, roughness matching terrio 0.15.0 / GDAL 3.12; official science pack (Float32 hillshade/curvature/TPI r5, SPI/CTI, fill depth, depressions/stats); DemGrid warp/resample |
 | `landnav-viewshed` | [`packages/landnav-viewshed`](packages/landnav-viewshed) | 16 | Single-observer NORMAL/DEM/GROUND and cumulative viewsheds using GDAL's Wang edge recurrence; own `DemGrid` contract |
 | `landnav-build` | [`packages/landnav-build`](packages/landnav-build) | 11 | Pure port of the `landnav-maps` build command stream: ordered JSON/Python formatting, config/extends validation, defaults, cartography surround, detail/full/county sheet geometry, `emit_project`/`emit_layout`, normalization |
@@ -48,13 +48,13 @@ Workspace members (`workspace.blood`) and their committed test counts (`blood te
 | `landnav-osm` | [`packages/landnav-osm`](packages/landnav-osm) | 12 | Pure OSM XML parser, ordered JSON DOM, cache/Overpass/core-API planning, XML merge/cache building, military filter, exact GeoJSON vectorization |
 | `landnav-hydro` | [`packages/landnav-hydro`](packages/landnav-hydro) | 11 | Hydrology prototype on projected DEMs: Priority-Flood/D8/accumulation, Strahler streams, sliver-merge watersheds, TWI/HAND, GeoJSON/stats outputs; optional intermediate rasters and buffered prep warp |
 | `landnav-analysis` | [`packages/landnav-analysis`](packages/landnav-analysis) | 9 | Official prep-output wiring on warped UTM frames: terrain slope/aspect/TRI + cliffs, viewshed (all modes, peak selection, crop), science pack + depression polygons/stats, WGS 84 reprojection |
-| `landnav-prep` | [`packages/landnav-prep`](packages/landnav-prep) | 6 | Pure prep-stage planning: prep option/contours/stage masks, offline DEM source planning/sea rules, gated stage plan resolution and shared hydro warp/compute preparation (hosted by `landnav-kit prep`) |
+| `landnav-prep` | [`packages/landnav-prep`](packages/landnav-prep) | 7 | Pure prep-stage planning: prep option/contours/stage masks, offline DEM source planning/sea rules, gated stage plan resolution and shared hydro warp/compute preparation (hosted by `landnav-kit prep`) |
 | `landnav-export` | [`packages/landnav-export`](packages/landnav-export) | 9 | Pure derivative packagers: science pack README/ZIP, GeoLibre format 0.2.0 project builder/validator, field delivery pack manifest/checksums/README/rewrite, deterministic classic ZIP writer/reader, provenance/license registry and Python-style formatting |
 | `landnav-qa` | [`packages/landnav-qa`](packages/landnav-qa) | 10 | Pure delivery/QA stack: sources-registry provenance show/check-all/summary, schema-1 sheet/delivery catalog with `.rgis` scanner/LFS fallback, embedded SQLite GPKG metadata reader and OSM/vector QA reports |
 | `landnav-verify` | [`packages/landnav-verify`](packages/landnav-verify) | 12 | Pure project audit (`verify.rs` checks + raster overlay paths), structural summary/diff, command-fixture gate, `.rgis` `portabilize`/`strip_sources` |
 | `landnav-ingest` | [`packages/landnav-ingest`](packages/landnav-ingest) | 7 | Pure data-ingestion utilities: project layer materialization to GeoJSON/GeoPackage with R-tree, ArcGIS pagination/validation state machine, all-six-region Census 2026 Albers GPKG/ACLF parsing and WGS 84 UTM reprojection, read-only SQLite/GPKG reader |
 | `blood-gis` | [`packages/blood-gis`](packages/blood-gis) | 11 | Pure-Blood GIS core foundation: explicit horizontal/vertical CRS descriptors + no-fallback checks, validated Point/LineString/Polygon(holes), planar measures, Vincenty WGS 84 geodesic length, antimeridian-safe Chamberlain-Duquette area, GeoJSON, deterministic project/layer/feature model with provenance/license, attribute/bbox queries |
-| `landnav-kit` | [`packages/landnav-kit`](packages/landnav-kit) | 32 | Native CLI host (`[.Fs, .Stdio, .Env, .Process]`): all commands below, including materialize/fetch-arcgis/census-grid, geo audit, batch declination and live host DEM/OSM fetch; pure parsing/conversion modules with tests |
+| `landnav-kit` | [`packages/landnav-kit`](packages/landnav-kit) | 33 | Native CLI host (`[.Fs, .Stdio, .Env, .Process]`): all commands below, including materialize/fetch-arcgis/census-grid, geo audit, batch declination and live host DEM/OSM fetch; pure parsing/conversion modules with tests |
 | `landnav-kit-wasm` | [`packages/landnav-kit-wasm`](packages/landnav-kit-wasm) | 4 | Thin C-ABI WASM adapter over raster/terrain/viewshed: 10 `lk_*` exports; committed `demo/landnav_kit.wasm` 341,599 B, 0 imports |
 
 Supporting tree:
@@ -98,7 +98,7 @@ export HOME=/tmp/opencode/blood-home
 cd /mnt/development/blood-landnav
 blood pkg fetch
 blood check
-blood test .               # 287 tests across all workspace members
+blood test .               # 294 tests across all workspace members
 sh tools/verify_all.sh     # full local validation chain (see below)
 ```
 
@@ -153,12 +153,12 @@ See [`demo/README.md`](demo/README.md).
 
 - **Terrain/viewshed**: `dem <hillshade|slope|aspect|TRI|TPI|roughness>`, `viewshed`
 - **Raster/DEM prep**: `info`, `dump`, `clamp-sea`, `feet`, `translate-projwin`, `hgt`,
-  `warp-utm`, `warp-nad83`, `plan-dem`
+  `warp-utm`, `warp-nad83` (optional NTv2 `--grid`), `vertical-convert` (GTX), `plan-dem`
 - **Vector/OSM**: `contours`, `osm vectorize`, `osm import-cache`
 - **Analysis prep**: `prepare-terrain`, `prepare-viewshed`, `prepare-science`, `prep <slug>`,
   `hydro`
 - **Data ingestion**: `materialize`, `fetch-arcgis`, `census-grid`
-- **Geodesy/declination**: `geo utm|mgrs|dms|measure|convergence|gm|parse-latlon|wmm|wmm-date`,
+- **Geodesy/declination**: `geo utm|mgrs|dms|measure|convergence|gm|parse-latlon|wmm|wmm-date|datum|vertical`,
   `geo audit`, `declination`, `declination-svg`
 - **Build/verify**: `build`, `verify`, `summarize`, `portabilize`, `verify-pipeline`, `fixture`
 - **Derivative export**: `export science-pack`, `export geolibre`, `export field-pack`
@@ -278,7 +278,7 @@ boundary, tests, parity status and limitations:
 ```sh
 # Workspace
 blood check
-blood test .                                  # 287/287 tests
+blood test .                                  # 294/294 tests
 blood lint landnav-geo                        # and the other package lint targets; see AGENTS.md
 sh tools/verify_all.sh                        # full local chain incl. optional maps gates
 
@@ -326,7 +326,7 @@ python3 tools/check_docs_links.py             # relative Markdown links
 
 ### Verified evidence (current tree)
 
-- **Tests**: `blood test .` passes **287/287** (breakdown in
+- **Tests**: `blood test .` passes **294/294** (breakdown in
   [`docs/PARITY.md`](docs/PARITY.md#test-suite)); all package lints report 0 findings (see
   [`docs/PARITY.md`](docs/PARITY.md) for the current lint-target/CI script state).
 - **Terrio terrain/viewshed parity**: **45/45** deterministic cases pass strict mode through
@@ -335,7 +335,7 @@ python3 tools/check_docs_links.py             # relative Markdown links
   viewshed cases including `--md 120` crop, Byte outputs exact, Float32 tolerance abs 1e-3 /
   rel 1e-5. See [`docs/PARITY.md`](docs/PARITY.md#tolerances-and-expected-differences).
 - **Geodetic parity**: **4,050/4,050** judged Rust/JS/`mgrs-convert` checks pass. The
-  geodetic package has **50 tests** (behavior, shrinking properties, WMM/declination, pinned
+  geodetic package has **51 tests** (behavior, shrinking properties, WMM/declination, pinned
   parity suites); PROJ 9.9.1 `cs2cs` on 33 sheet centers gives max grid-convergence error
   **5.155e-10°**, UTM forward **4.773e-9 m**, UTM inverse **5.400e-13°**. Declination SVG
   parity is **28/28** exact. `landnav_geo.wasm` is **186,930 bytes**, **28 `lg_*` exports**,
@@ -459,10 +459,12 @@ This is intentionally **not full terrio/GDAL**. Current limits include: no arbit
 network/TLS/S3/cloud I/O beyond the host CLI's `curl`-based live DEM/OSM fetch fallback,
 `fetch-arcgis` and `census-grid` downloads (Blood's `pkg/http` TLS stack is explicitly
 pre-alpha/unaudited, so `curl` remains the safe host transport); no Shapefile/FileGDB; no
-PNG/JPEG/WebP image codecs; no point clouds; no full EPSG catalog, arbitrary projections
-or time-dependent geoid/datum pipelines (the pure NTv2/GTX grid engine and CRS policy are
-available in `landnav-geo` but not yet wired into raster/prep; pipeline paths remain WGS
-84/NAD83 geographic, WGS 84 UTM/UPS or the six Census regional Albers WKT1 grids); classic single-band GeoTIFF only (no BigTIFF,
+PNG/JPEG/WebP image codecs; no point clouds; no full EPSG catalog, arbitrary projections, auto-downloaded geoid models
+or time-dependent/datum-epoch pipelines (the pure NTv2/GTX grid engine and CRS policy are
+wired into grid-backed raster warps, `vertical-convert`, GeoTIFF vertical/compound keys and
+`prep.dem` config, but grids must be supplied explicitly; pipeline paths otherwise remain
+WGS 84/NAD83 geographic, WGS 84 UTM/UPS or the six Census regional Albers WKT1 grids);
+classic single-band GeoTIFF only (no BigTIFF,
 multi-band, overviews or PackBits/JPEG/WebP compression; LZW/Deflate/predictor 1/2/3
 decode and official multi-strip DEFLATE blocking are supported, while per-strip compressed
 stream bytes may differ from zlib/terrio); GeoPackage output covers contour/materialized

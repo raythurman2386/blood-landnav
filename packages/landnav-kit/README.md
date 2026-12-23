@@ -40,7 +40,8 @@ filesystem/stdio/env/process capabilities; the core packages stay `caps: []` and
   writers), error reporting
 - `kit_tests.blood`, `prep_tests.blood`, `osm_cli_tests.blood`, `prepare_cli_tests.blood`,
   `data_cli_tests.blood`, `geo_audit_tests.blood` — pure unit tests (32 total)
-- `geo datum` / `geo vertical` host wiring lives in `main.blood` + `args.blood`; JSON
+- `geo datum` / `geo vertical` and grid-backed `warp-nad83`/`warp-utm`/`vertical-convert`/
+  prep host wiring lives in `main.blood` + `args.blood` + `datum_host.blood` + `prep_run.blood`; JSON
   rendering in `report.blood`; pure NTv2/GTX parsing/transforms in `landnav-geo`
   (`docs/CRS_DATUM.md`)
 
@@ -85,9 +86,12 @@ landnav-kit clamp-sea <in.tif> <out.tif>
 landnav-kit feet <in.tif> <out.tif>
 landnav-kit translate-projwin <in.tif> <out.tif> ULX ULY LRX LRY
 landnav-kit hgt <in.hgt> <out.tif> ULX ULY LRX LRY [--clamp]
-landnav-kit warp-nad83 <in.tif> <out.tif> [--bilinear|--near] [--et E]
+landnav-kit warp-nad83 <in.tif> <out.tif> [--bilinear|--near] [--et E] \
+  [--grid grid.gsb] [--grid-name N] [--grid-accuracy-m A] [--grid-from D --grid-to D]
 landnav-kit warp-utm <in.tif> <out.tif> EPSG XMIN YMIN XMAX YMAX RES \
-  [--bilinear|--near] [--et E]
+  [--bilinear|--near] [--et E] [--grid grid.gsb] [--grid-name N] [--grid-accuracy-m A]
+landnav-kit vertical-convert <in.tif> <out.tif> --from DATUM --to DATUM \
+  [--grid grid.gtx] [--src-grid grid.gtx] [--dst-grid grid.gtx] [--grid-name N] [--accuracy-m A]
 landnav-kit plan-dem <config.json> <out.json> [--cop30 FILE] [--cop90 FILE]
 landnav-kit info <input.tif>
 landnav-kit dump <input.tif>
@@ -186,8 +190,9 @@ landnav-kit viewshed --ox 500045 --oy 4000155 --oz 2 --tz 0 --md 120 --om NORMAL
 ### `info` / `dump`
 
 `info` prints compact JSON metadata (`cols`, `rows`, `data_type`, `nodata`, `geo_transform`,
-`epsg`) without values. `dump` prints the full parity JSON object
-`{cols,rows,data_type,nodata,geo_transform,epsg,values}` using terrio/GDAL data-type names
+`epsg`) without values; explicit `vertical_epsg`/`vertical_citation`/`vertical_units` and
+`horizontal_*`/`vertical_*` grid provenance keys are appended only when present. `dump`
+prints the full parity JSON object with `values` using terrio/GDAL data-type names
 (`Byte`, `Int16`, `UInt16`, `Int32`, `UInt32`, `Float32`, `Float64`) and 9 significant digits for
 Float32 / 17 for Float64. On all seven fixture inputs `dump` matches
 `tools/terrio-parity/dump_tiff.py` byte-for-byte after canonical JSON compacting.
@@ -309,11 +314,11 @@ With the workspace including this package:
 
 ```sh
 blood check
-blood test .          # workspace: 287 tests (this package: 32)
+blood test .          # workspace: 294 tests (this package: 33)
 blood lint landnav_kit
 ```
 
-Results in this environment: `blood check` ok; workspace `blood test .` 287/287 passed;
+Results in this environment: `blood check` ok; workspace `blood test .` 294/294 passed;
 `blood lint landnav_kit` 0 findings.
 
 > Note: both CI and `tools/verify_all.sh` lint all 17 targets, including

@@ -67,19 +67,38 @@ landnav-kit feet <in.tif> <out.tif>
 landnav-kit translate-projwin <in.tif> <out.tif> <ulx> <uly> <lrx> <lry>
 landnav-kit hgt <in.hgt|.hgt.gz> <out.tif> <ulx> <uly> <lrx> <lry> [--clamp]
 landnav-kit warp-utm <in.tif> <out.tif> <epsg> <xmin> <ymin> <xmax> <ymax> <res> \
-  [--bilinear|--near] [--et E]
-landnav-kit warp-nad83 <in.tif> <out.tif> [--bilinear|--near] [--et E]
+  [--bilinear|--near] [--et E] [--grid grid.gsb] [--grid-name N] [--grid-accuracy-m A] \
+  [--grid-from DATUM --grid-to DATUM]
+landnav-kit warp-nad83 <in.tif> <out.tif> [--bilinear|--near] [--et E] \
+  [--grid grid.gsb] [--grid-name N] [--grid-accuracy-m A] \
+  [--grid-from DATUM --grid-to DATUM]
+landnav-kit vertical-convert <in.tif> <out.tif> --from <datum> --to <datum> \
+  [--grid grid.gtx] [--src-grid grid.gtx] [--dst-grid grid.gtx] \
+  [--grid-name N] [--src-grid-name N] [--dst-grid-name N] \
+  [--accuracy-m A] [--src-accuracy-m A] [--dst-accuracy-m A]
 landnav-kit plan-dem <config.json> <out.json> [--cop30 FILE] [--cop90 FILE]
 ```
 
 - `info` prints compact metadata JSON `{cols,rows,data_type,nodata,geo_transform,epsg}`
-  (no values); `dump` adds `values` using terrio/GDAL type names and 9/17 significant digits
-  for Float32/Float64, matching `tools/terrio-parity/dump_tiff.py` on the fixture inputs.
+  (no values); when present it also appends explicit vertical metadata
+  (`vertical_epsg`, `vertical_citation`, `vertical_units`) and grid provenance
+  (`horizontal_grid`/`_method`/`_accuracy_m`, `vertical_grid`/`_method`/`_accuracy_m`), so
+  plain-raster JSON is unchanged; `dump` adds `values` using terrio/GDAL type names and
+  9/17 significant digits for Float32/Float64, matching `tools/terrio-parity/dump_tiff.py`
+  on the fixture inputs.
 - `translate-projwin` uses nearest sampling; `hgt --clamp` applies `clamp_sea` after crop.
-- `warp-utm` `epsg` accepts `EPSG:32616` or `32616`; default error threshold 0.125 px,
+- `warp-utm` `epsg` accepts `EPSG:32616` or `32616`; `--grid` requires a NAD83 (EPSG:4269)
+  source and a matching NTv2 grid; default error threshold 0.125 px,
   default nearest, `--bilinear` selects bilinear.
 - `warp-nad83` emits the GDALSuggestedWarpOutput2 WGS 84 grid; `--et` overrides error
-  threshold.
+  threshold. With `--grid` it applies an NTv2 horizontal datum shift through the explicit
+  CRS policy layer, infers datum names from the grid header unless `--grid-from/--grid-to`
+  override them, and records grid name/method/accuracy in the output.
+- `vertical-convert` converts heights using a GTX geoid grid with `h = H + N`
+  (`ellipsoidal ↔ NAVD88/EGM96/EGM2008`; orthometric→orthometric needs `--src-grid` and
+  `--dst-grid`); floating-point rasters only; missing grids/out-of-coverage fail explicitly.
+  It writes GeoTIFF vertical CRS keys (`VerticalCSTypeGeoKey` etc.) plus `LANDNAV_*`
+  `GDAL_METADATA` provenance; GDAL reads compound CRS metadata.
 - `plan-dem` parses `prep.bbox`/`prep.dem` and renders `dem_source.json` offline; optional
   `--cop30`/`--cop90` read cached tile-list text; legacy explicit DEM sources are refused.
 
@@ -373,7 +392,11 @@ See [`QA.md`](QA.md) and [`packages/landnav-qa/README.md`](../packages/landnav-q
   accepted but unused. `--compute-edges` applies to all six terrain modes, including TPI and roughness.
 - Geographic scale derivation assumes WGS 84 degree units for any geographic EPSG because
   the raster model stores only the EPSG code, not full CRS WKT.
-- `geo`/WMM use WGS 84 only; WMM valid years are 2020–2029 and height 0 m; no geoid models.
+- `geo` projections/WMM use WGS 84 only; WMM valid years are 2020–2029 and height 0 m.
+  `geo datum`/`geo vertical`/`warp-* --grid`/`vertical-convert` use only explicitly supplied
+  NTv2/GTX grid files (no grid download, EPSG catalog, GeoTIFF grids, NADCON5 or velocity
+  models); supported named datums are WGS84, NAD83(+HARN/2011/CSRS), ETRS89 and vertical
+  ellipsoidal/NAVD88/EGM96/EGM2008.
 - `materialize`/GPKG output covers embedded vectors/contour line layers including the
   R-tree extension/shadow tables/triggers (read-only Census GPKG uses the pure SQLite
   reader; no generic GPKG writing beyond the contour/materialized writer; fixed

@@ -1,0 +1,135 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+//! Pure raster vertical-datum conversion using the `landnav-geo` GTX geoid engine and
+//! explicit CRS policy. No silent fallback: every valid cell is transformed through
+//! `transform_vertical`; out-of-grid/nodata/unsupported errors fail the operation.
+namespace landnav_raster
+
+priv fn cell_lon_lat(r: Raster, x: u64, y: u64) -> (f64, f64) fails { OpError } {
+    let t = r.transform
+    if t.rx != 0.0 || t.ry != 0.0 || t.dx == 0.0 || t.dy == 0.0 { fail OpError.UnsupportedTransform }
+    let wx = t.x0 + (x.to_f64() + 0.5) * t.dx
+    let wy = t.y0 + (y.to_f64() + 0.5) * t.dy
+    let epsg = match r.epsg {
+        .Some(e) => e,
+        .None => fail OpError.UnsupportedCrs,
+    }
+    if epsg == 4326u32 || epsg == 4269u32 || epsg == 4152u32 || epsg == 6318u32 || epsg == 4258u32 {
+        return (wx, wy)
+    }
+    if epsg >= 32601u32 && epsg <= 32660u32 {
+        let proj = landnav_geo.proj_tmerc_wgs84()
+        let ll = landnav_geo.proj_utm_inverse(proj, (epsg - 32600u32).to_u8(), true, wx, wy)
+        return (ll.1, ll.0)
+    }
+    if epsg >= 32701u32 && epsg <= 32760u32 {
+        let proj = landnav_geo.proj_tmerc_wgs84()
+        let ll = landnav_geo.proj_utm_inverse(proj, (epsg - 32700u32).to_u8(), false, wx, wy)
+        return (ll.1, ll.0)
+    }
+    fail OpError.UnsupportedCrs
+}
+
+priv fn descriptor_name(opt: Option<landnav_geo.GridDescriptor>) -> str {
+    match opt {
+        .Some(d) => d.name.clone(),
+        .None => "",
+    }
+}
+
+/// Convert a raster's vertical datum using explicit source/destination vertical CRSs and
+/// optional `landnav-geo` GTX descriptors/grids.
+///
+/// Height convention follows `landnav-geo.transform_vertical`: `h = H + N`. Only floating
+/// point rasters are accepted (integer storage would silently round sub-metre geoid shifts).
+/// Valid cells are physically scaled (`raw * scale + offset`), transformed, and written with
+/// identity scale/offset; invalid cells stay invalid with the physical nodata sentinel (or
+/// NaN when no nodata is declared). Metadata records the destination vertical EPSG/citation,
+/// grid name(s), method and declared accuracy; out-of-grid cells fail with
+/// `OpError.Datum(OutOfBounds)` rather than being extrapolated or silently zeroed.
+pub fn convert_raster_vertical(
+    src: Raster,
+    src_crs: landnav_geo.VerticalCrs,
+    dst_crs: landnav_geo.VerticalCrs,
+    src_desc: Option<landnav_geo.GridDescriptor>,
+    src_grid: Option<landnav_geo.GtxGrid>,
+    dst_desc: Option<landnav_geo.GridDescriptor>,
+    dst_grid: Option<landnav_geo.GtxGrid>,
+) -> Raster fails { OpError } {
+    let dt = Raster.data_type(src)
+    if !(dt is .F32) && !(dt is .F64) { fail OpError.BadOptions }
+    let n = cell_count(src)
+    let raw = Raster.raw_values_f64(src)
+    let valid = Raster.valid_mask(src)
+    let nd_phys = Raster.physical_nodata(src)
+    let fill: f64 = match nd_phys {
+        .Some(v) => v,
+        .None => std.f64.NAN,
+    }
+    let values: Vec<f64> = Vec.with_capacity<f64>(n)
+    let any = false
+    let used_src = false
+    let used_dst = false
+    let method_txt: str = ""
+    let acc_m: Option<f64> = .None
+    let i: u64 = 0u64
+    while i < n {
+        if i < valid.len() && valid[i] && i < raw.len() {
+            let x = i % src.cols
+            let y = i / src.cols
+            let (lon, lat) = cell_lon_lat(src, x, y)?
+            let phys = if src.scale_offset_valid() { raw[i] * src.scale + src.offset } else { std.f64.NAN }
+            if !std.f64.is_finite(phys) { fail OpError.Datum(landnav_geo.DatumError.NonFinite) }
+            let res = try {
+                landnav_geo.transform_vertical(
+                    src_crs, dst_crs,
+                    src_desc.clone(), src_grid.clone(),
+                    dst_desc.clone(), dst_grid.clone(),
+                    lat, lon, phys,
+                )?
+            } catch {
+                e => fail OpError.Datum(e),
+            }
+            if !std.f64.is_finite(res.height) { fail OpError.Datum(landnav_geo.DatumError.NonFinite) }
+            values.push(res.height)
+            if !any {
+                any = true
+                if res.src_undulation_m is .Some(_) { used_src = true }
+                if res.dst_undulation_m is .Some(_) { used_dst = true }
+                method_txt = res.method.clone()
+                acc_m = res.accuracy_m
+            }
+        } else {
+            values.push(fill)
+        }
+        i += 1u64
+    }
+    let out = raster_from_values(src, src.cols, src.rows, move values, src.transform, nd_phys, src.epsg, src.pixel_is_point)
+    out.scale = 1.0
+    out.offset = 0.0
+    out.nodata = nd_phys
+    out.mask = match src.mask { .Some(m) => .Some(m.clone()), .None => .None }
+    out.vertical_epsg = match dst_crs.epsg { .Some(e) => .Some(e), .None => landnav_geo.VerticalDatum.epsg(dst_crs.datum) }
+    out.vertical_citation = .Some(landnav_geo.VerticalDatum.citation(dst_crs.datum))
+    out.vertical_units = .Some(9001u16)
+    let gn: str = ""
+    if used_src && used_dst {
+        gn = "${descriptor_name(src_desc.clone())} + ${descriptor_name(dst_desc.clone())}"
+    } else if used_src {
+        gn = descriptor_name(src_desc.clone())
+    } else if used_dst {
+        gn = descriptor_name(dst_desc.clone())
+    }
+    if gn.len() > 0u64 {
+        out.vertical_grid = .Some(gn.clone())
+    } else {
+        out.vertical_grid = .None
+    }
+    if method_txt.len() > 0u64 {
+        out.vertical_method = .Some(method_txt.clone())
+    } else {
+        out.vertical_method = .None
+    }
+    out.vertical_accuracy_m = acc_m
+    out
+}

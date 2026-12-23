@@ -779,3 +779,59 @@ test "parse provenance, catalog and qa commands" {
     assert parse_failure(["qa", "a", "b"])
     assert parse_failure(["qa", "a", "--bogus"])
 }
+
+test "parse warp datum grid options and vertical convert command" {
+    match parse_command([
+        "warp-nad83", "in.tif", "out.tif", "--grid", "nad83.gsb", "--grid-name", "NAD83 to WGS84",
+        "--grid-accuracy-m", "0.05", "--grid-from", "NAD83", "--grid-to", "WGS84", "--bilinear",
+    ])? {
+        .WarpNad83(spec) => {
+            assert spec.input_path == "in.tif" && spec.output_path == "out.tif"
+            assert spec.bilinear && spec.grid_path == .Some("nad83.gsb")
+            assert spec.grid_name == .Some("NAD83 to WGS84")
+            assert spec.grid_accuracy_m == .Some(0.05)
+            assert spec.grid_from == .Some("NAD83") && spec.grid_to == .Some("WGS84")
+        },
+        _ => assert false,
+    }
+    match parse_command([
+        "warp-utm", "in.tif", "out.tif", "32617", "100", "200", "300", "400", "10",
+        "--grid", "nad83.gsb", "--et", "0.01",
+    ])? {
+        .WarpUtm(spec) => {
+            assert spec.epsg == 32617u32 && spec.grid_path == .Some("nad83.gsb")
+            assert spec.error_threshold == 0.01
+        },
+        _ => assert false,
+    }
+    match parse_command([
+        "vertical-convert", "in.tif", "out.tif", "--from", "ellipsoidal", "--to", "EGM2008",
+        "--grid", "egm2008.gtx", "--grid-name", "EGM2008", "--accuracy-m", "0.05",
+    ])? {
+        .VerticalConvert(spec) => {
+            assert spec.input_path == "in.tif" && spec.output_path == "out.tif"
+            assert spec.from_datum == "ellipsoidal" && spec.to_datum == "EGM2008"
+            assert spec.grid_path == .Some("egm2008.gtx")
+            assert spec.grid_name == .Some("EGM2008")
+            assert spec.accuracy_m == .Some(0.05)
+        },
+        _ => assert false,
+    }
+    match parse_command([
+        "vertical-convert", "in.tif", "out.tif", "--from", "NAVD88", "--to", "EGM2008",
+        "--src-grid", "navd88.gtx", "--dst-grid", "egm2008.gtx",
+        "--src-accuracy-m", "0.1", "--dst-accuracy-m", "0.05",
+    ])? {
+        .VerticalConvert(spec) => {
+            assert spec.src_grid_path == .Some("navd88.gtx")
+            assert spec.dst_grid_path == .Some("egm2008.gtx")
+            assert spec.src_accuracy_m == .Some(0.1) && spec.dst_accuracy_m == .Some(0.05)
+        },
+        _ => assert false,
+    }
+    assert parse_failure(["vertical-convert", "in.tif", "out.tif", "--from", "EGM2008"])
+    assert parse_failure(["vertical-convert", "in.tif", "out.tif", "--to", "EGM2008"])
+    assert parse_failure(["vertical-convert", "in.tif", "out.tif", "--from", "EGM2008", "--to", "EGM96", "--bogus"])
+    assert parse_failure(["warp-nad83", "in.tif", "out.tif", "--grid"])
+    assert parse_failure(["warp-nad83", "in.tif", "out.tif", "--grid-accuracy-m", "abc"])
+}

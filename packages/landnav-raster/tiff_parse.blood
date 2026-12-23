@@ -623,12 +623,25 @@ priv fn parse_transform(
     }
 }
 
-priv fn parse_epsg(
+priv struct GeoKeyMeta {
+    epsg: Option<u32>
+    vertical_epsg: Option<u32>
+    vertical_citation: Option<str>
+    vertical_units: Option<u16>
+}
+
+priv fn parse_geo_keys(
     bytes: [u8], little: bool, entries_start: u64, entry_count: u64,
-) -> Option<u32> fails { RasterError } {
+) -> GeoKeyMeta fails { RasterError } {
+    let meta = GeoKeyMeta {
+        epsg: .None,
+        vertical_epsg: .None,
+        vertical_citation: .None,
+        vertical_units: .None,
+    }
     let tr = match find_tag(bytes, little, entries_start, entry_count, 34735u16)? {
         .Some(t) => t,
-        .None => return .None,
+        .None => return meta,
     }
     if tr.typ != 3u16 { fail RasterError.BadTag }
     let n = tr.count.to_u64()
@@ -637,6 +650,7 @@ priv fn parse_epsg(
     if num_keys > (n - 4u64) / 4u64 { fail RasterError.BadTag }
     let projected: Option<u32> = .None
     let geographic: Option<u32> = .None
+    let gt_cit_opt: Option<str> = .None
     let k: u64 = 0u64
     while k < num_keys {
         let at = 4u64 + k * 4u64
@@ -649,12 +663,43 @@ priv fn parse_epsg(
                 projected = .Some(val.to_u32())
             } else if key == 2048u64 {
                 geographic = .Some(val.to_u32())
+            } else if key == 4096u64 {
+                meta.vertical_epsg = .Some(val.to_u32())
+            } else if key == 4099u64 && val <= 65535u64 {
+                meta.vertical_units = .Some(val.to_u16())
+            }
+        } else if (key == 4097u64 || key == 1026u64) && loc == 34737u64 && cnt > 0u64 {
+            let atr = find_tag(bytes, little, entries_start, entry_count, 34737u16)?
+            if atr is .Some(a) {
+                if a.typ != 2u16 { fail RasterError.BadTag }
+                if val > a.byte_len || cnt > a.byte_len - val { fail RasterError.Truncated }
+                let raw = bytes[a.data_off + val..a.data_off + val + cnt]
+                let txt = std.text.from_utf8_lossy(raw)
+                let cut_pipe = std.text.find(txt.clone(), "|") ?? txt.len()
+                let cit = std.text.trim(txt[0..cut_pipe].clone())
+                while cit.len() > 0u64 && cit.byte(cit.len() - 1u64) == 0u8 {
+                    cit = cit[0..cit.len() - 1u64].clone()
+                }
+                if cit.len() > 0u64 {
+                    if key == 4097u64 {
+                        meta.vertical_citation = .Some(cit)
+                    } else {
+                        gt_cit_opt = .Some(cit)
+                    }
+                }
             }
         }
         k += 1u64
     }
-    if projected is .Some(_) { return projected }
-    geographic
+    if projected is .Some(_) {
+        meta.epsg = projected
+    } else {
+        meta.epsg = geographic
+    }
+    if meta.vertical_citation is .None && meta.vertical_epsg is .Some(_) {
+        meta.vertical_citation = gt_cit_opt
+    }
+    meta
 }
 
 priv fn ascii_ws(b: u8) -> bool {
@@ -825,6 +870,53 @@ priv fn parse_gdal_metadata_scale_offset(
         .None => {},
     }
     if !parsed_scale && !parsed_offset { (1.0, 0.0) } else { (scale, offset) }
+}
+
+priv fn xml_unescape(text: str) -> str {
+    let out: str = text.clone().replace("&lt;", "<")
+    out = out.replace("&gt;", ">")
+    out = out.replace("&quot;", "\"")
+    out = out.replace("&apos;", "'")
+    out = out.replace("&amp;", "&")
+    out
+}
+
+/// Parse one string `<Item name="NAME">value</Item>` from GDAL_METADATA XML.
+priv fn parse_gdal_metadata_str(
+    bytes: [u8], little: bool, entries_start: u64, entry_count: u64, name: str,
+) -> Option<str> fails { RasterError } {
+    let tr = match find_tag(bytes, little, entries_start, entry_count, 42112u16)? {
+        .Some(t) => t,
+        .None => return .None,
+    }
+    if tr.typ != 2u16 { fail RasterError.BadTag }
+    let start = tr.data_off
+    let end = tr.data_off + tr.byte_len
+    let needle = "name=\"${name}\""
+    let at = match find_bytes(bytes, start, end, needle) { .Some(v) => v, .None => return .None }
+    let gt = match find_bytes(bytes, at, end, ">") { .Some(v) => v + 1u64, .None => fail RasterError.BadTag }
+    let close = match find_bytes(bytes, gt, end, "</Item>") { .Some(v) => v, .None => fail RasterError.BadTag }
+    let a = gt
+    let b = close
+    while a < b && ascii_ws(bytes[a]) { a += 1u64 }
+    while b > a && ascii_ws(bytes[b - 1u64]) { b -= 1u64 }
+    if a >= b { return .Some("") }
+    .Some(xml_unescape(std.text.from_utf8_lossy(bytes[a..b])))
+}
+
+priv fn parse_gdal_metadata_f64_opt(
+    bytes: [u8], little: bool, entries_start: u64, entry_count: u64, name: str,
+) -> Option<f64> fails { RasterError } {
+    match parse_gdal_metadata_str(bytes, little, entries_start, entry_count, name)? {
+        .Some(text) => {
+            let v: f64 = try { std.num.parse_f64(text.trim())? } catch {
+                std.Malformed { .. } => fail RasterError.BadData,
+            }
+            if !std.f64.is_finite(v) { fail RasterError.BadData }
+            .Some(v)
+        },
+        .None => .None,
+    }
 }
 
 /// Decode a classic TIFF mask IFD (NewSubfileType bit 4) into a row-major valid mask.
@@ -1010,7 +1102,14 @@ pub fn parse_geotiff(bytes: [u8]) -> Raster fails { RasterError } {
         .None => .None,
     }
     let (scale, offset) = parse_gdal_metadata_scale_offset(bytes, little, entries_start, entry_count)?
-    let epsg = parse_epsg(bytes, little, entries_start, entry_count)?
+    let geo = parse_geo_keys(bytes, little, entries_start, entry_count)?
+    let epsg = geo.epsg
+    let hgrid = parse_gdal_metadata_str(bytes, little, entries_start, entry_count, "LANDNAV_HORIZONTAL_GRID")?
+    let hmethod = parse_gdal_metadata_str(bytes, little, entries_start, entry_count, "LANDNAV_HORIZONTAL_METHOD")?
+    let hacc = parse_gdal_metadata_f64_opt(bytes, little, entries_start, entry_count, "LANDNAV_HORIZONTAL_ACCURACY_M")?
+    let vgrid = parse_gdal_metadata_str(bytes, little, entries_start, entry_count, "LANDNAV_VERTICAL_GRID")?
+    let vmethod = parse_gdal_metadata_str(bytes, little, entries_start, entry_count, "LANDNAV_VERTICAL_METHOD")?
+    let vacc = parse_gdal_metadata_f64_opt(bytes, little, entries_start, entry_count, "LANDNAV_VERTICAL_ACCURACY_M")?
     let point = parse_pixel_is_point(bytes, little, entries_start, entry_count)?
     let transform = parse_transform(bytes, little, entries_start, entry_count, point)?
     let next_ifd = read_u32_at(bytes, entries_start + entry_count * 12u64, little)?.to_u64()
@@ -1019,5 +1118,14 @@ pub fn parse_geotiff(bytes: [u8]) -> Raster fails { RasterError } {
     Raster {
         cols, rows, data, nodata, epsg, transform, pixel_is_point: point,
         mask, scale, offset,
+        vertical_epsg: geo.vertical_epsg,
+        vertical_citation: geo.vertical_citation,
+        vertical_units: geo.vertical_units,
+        horizontal_grid: hgrid,
+        horizontal_method: hmethod,
+        horizontal_accuracy_m: hacc,
+        vertical_grid: vgrid,
+        vertical_method: vmethod,
+        vertical_accuracy_m: vacc,
     }
 }

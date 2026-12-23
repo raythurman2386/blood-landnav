@@ -45,7 +45,7 @@ OpenGeos is an **ecosystem**, not a single library. It should be compared to the
   (`detail`/`full`/`county`), prep stages, contour/OSM parity, science packs, GeoLibre 0.2.0
   export, field packs, provenance/license registry, `verify`, `qa`, and `summarize` are
   parity-gated against `landnav-maps` and terrio 0.15.0.
-- **Validation culture:** 287 tests, 45 terrio parity fixtures, PROJ 9.9.1 geodetic accuracy
+- **Validation culture:** 294 tests, 45 terrio parity fixtures, PROJ 9.9.1 geodetic accuracy
   checks, 28/28 declination SVG parity, a real 10,812×10,812 USGS 3DEP COG decoded with
   0 pixel diffs, and deterministic build/fixture gates. The terrio-compatible subset is
   unusually well pinned for its size.
@@ -74,7 +74,7 @@ OpenGeos is an **ecosystem**, not a single library. It should be compared to the
 
 | Area | Blood LandNav today | OpenGeos reference | Assessment |
 |---|---|---|---|
-| **Geodesy / projections** | WGS 84 UTM/UPS, MGRS, DMS, convergence, G–M, WMM2025 + 1σ; PROJ-compatible exact TM; NAD83↔WGS84 null outside Hawaii / Hawaii Helmert; six Census Albers grids → UTM; **no general EPSG catalog, geoid model or time-dependent datums** | `terrio-crs`: EPSG v13.108, ESRI, IAU; 89/117 PROJ conformance methods (28 explicitly refused); all 7,917 EPSG CRSs GDAL 3.13 transforms from/to WGS84 within **1 cm**; 99% between CRSs within **1 m**; NTv2/GTX/GeoTIFF grids, vertical CRSs/geoid models, coordinate epochs; 727/732 PROJ height points over 604 pairs; 31k geographic CRS chains | **Major gap** for sub-metre/scientific positioning. Our specialized land-nav math is strong; global datum/vertical handling is not. |
+| **Geodesy / projections** | WGS 84 UTM/UPS, MGRS, DMS, convergence, G–M, WMM2025 + 1σ; PROJ-compatible exact TM; pure NTv2/GTX grid engine + CRS/vertical policy wired into grid-backed raster warp, `vertical-convert`, GeoTIFF vertical/compound keys and `prep` config; legacy NAD83↔WGS84 null/Hawaii kept for parity; six Census Albers grids → UTM; **no general EPSG catalog, auto-downloaded geoid models or time-dependent datums** | `terrio-crs`: EPSG v13.108, ESRI, IAU; 89/117 PROJ conformance methods (28 explicitly refused); all 7,917 EPSG CRSs GDAL 3.13 transforms from/to WGS84 within **1 cm**; 99% between CRSs within **1 m**; NTv2/GTX/GeoTIFF grids, vertical CRSs/geoid models, coordinate epochs; 727/732 PROJ height points over 604 pairs; 31k geographic CRS chains | **Major gap** for sub-metre/scientific positioning. Our specialized land-nav math is strong; global datum/vertical handling is not. |
 | **Raster I/O** | Classic single-band GeoTIFF (Uncompressed/Deflate/LZW, predictor 1/2/3, PixelIsPoint), HGT, VRT/mosaic helpers, strict subset parity; **no BigTIFF, multi-band, overviews, COG lazy reads, JPEG/WebP/JPEG-XL/LERC/ZSTD, masks, scale/offset, Zarr/netCDF/HDF5** | `terrio`: COG read/write + range reads, BigTIFF, JPEG 2000/XL, LERC, ZSTD, masks, overviews (area-matched valid-area overviews), multidimensional/netCDF/HDF5/GeoZarr, STAC, point clouds; conformance vs GDAL 3.13 | **Major gap** in interoperability and large/remote workflows. Our subset is accurate and well-tested for LandNav prep, not general scientific raster I/O. |
 | **Terrain metrics** | Hillshade, slope, aspect, TRI, TPI, roughness, science hillshade/curvature/TPI/SPI/CTI/fill depth; Horn/ZeVenbergen–Thorne; parity vs terrio/GDAL | `richdem-rs`: slope/aspect, total/plan/profile curvature, SPI/CTI, surface area, perimeter, multiple flow accumulation; Whitebox/GeoLibre ~99 terrain tools incl. geomorphometry, filters | **Partial**: core derivative suite is sound and parity-pinned, but breadth and geomorphometric options are narrower. |
 | **Viewshed** | Single-observer NORMAL/DEM/GROUND + cumulative; observer/target heights, max distance, curvature coefficient; GDAL Wang edge recurrence; parity vs terrio 0.15 | `terrio` viewshed/cumulative viewshed validated against GDAL 3.13 on 15 real-USGS cases (exact except 1e-8-pixel geotransform allowance); Whitebox/GeoLibre viewshed tools | **Partial/near-parity**, but our test oracle stops at terrio 0.15; need independent GDAL 3.13 + richer validation and explicit nodata semantics. |
@@ -84,7 +84,7 @@ OpenGeos is an **ecosystem**, not a single library. It should be compared to the
 | **Remote sensing / AI** | None (deterministic cartography only) | GeoAI, segment-geospatial, HyperCoast, geoai-rs, Earth Engine/STAC tooling | Legitimately **out of scope** for this toolkit; should be stated explicitly, not implied. |
 | **Data acquisition** | USGS 3DEP, Copernicus GLO-30/90, SRTM, OSM API/Overpass, Census grid, ArcGIS fetch; local caches; `curl` host fetches | Broad catalogs (AWS/EE/Planetary Computer/STAC), `lidar-rs` federal download suite (3DEP 1/10/30 m DEMs + LiDAR point clouds, WBD, NHD, NWI, roads, NOAA Atlas 14), Cloud-native streaming | **Partial**: DEMs + OSM are adequate for sheet art; authoritative hydro/land-cover/wetlands/LiDAR are missing. |
 | **Provenance / reproducibility** | Source registry, license classes + commercial gate, sheet/delivery catalog, provenance JSON, deterministic ZIP/checksums, portabilize, build fixtures, parity gates | `PROCESSING_HISTORY` preservation, CRS/grid versions, published conformance reports, benchmarks, Zenodo DOIs, `CITATION.cff`, explicit algorithm publications/credits | **Different strengths.** Our license/provenance gate is strong; we lack standardized output metadata, citations/DOIs and independent conformance publication. |
-| **Platform / runtime** | Pure Blood `caps: []`, deterministic, 287 tests, native CLI + zero-import WASM; tiny dependency surface | Rust + Python + JS/WASM + Tauri/MapLibre/DuckDB; very large ecosystem, much broader reach, heavier supply chain | **Our advantage** in auditability and purity; **their advantage** in reach and interoperability. |
+| **Platform / runtime** | Pure Blood `caps: []`, deterministic, 294 tests, native CLI + zero-import WASM; tiny dependency surface | Rust + Python + JS/WASM + Tauri/MapLibre/DuckDB; very large ecosystem, much broader reach, heavier supply chain | **Our advantage** in auditability and purity; **their advantage** in reach and interoperability. |
 
 ## 4. What we should absolutely have (prioritized)
 
@@ -94,11 +94,11 @@ presented as scientific rather than illustrative cartography.
 ### P0 — correctness blockers
 
 1. **Vertical datum/geoid awareness and transformation**
-   - **Now:** configs/output labels say `NAVD88 / 3DEP`, `EGM96 / SRTM`,
-     `EGM2008 / COPERNICUS`, but the kernel does not apply geoid/vertical shifts; mixed-source
-     DEM work can silently compare different height systems. GPS/WGS 84 ellipsoidal height vs
-     orthometric height is tens of metres; NAVD88 vs EGM2008/EGM96 differs at the metre level
-     across CONUS.
+   - **Now:** explicit vertical CRS metadata (`vertical_epsg`/citation/units) and GTX
+     conversion are implemented in `landnav-raster`/`landnav-kit vertical-convert`/`prep`
+     (`prep.dem.vertical*`), with source tags for SRTM/USGS/Copernicus and typed refusal on
+     missing/out-of-grid grids; configs still do not auto-download geoid grids, and mixed
+     source DEMs without explicit conversion remain a user responsibility.
    - **Need:** represent horizontal + vertical CRS explicitly (compound CRS), apply a geoid
      model (e.g. EGM2008/PROJ grids, NAVD88 via VERTCON/grid) or refuse unsupported vertical
      transformations; record vertical CRS, geoid model name/version, epoch and conversion in
@@ -108,9 +108,10 @@ presented as scientific rather than illustrative cartography.
      mismatched vertical CRS merge is refused by default.
 
 2. **Horizontal datum grid shifts / general CRS policy**
-   - **Now:** WGS 84/NAD83→UTM subset; NAD83→WGS 84 uses identity outside Hawaii (real offset
-     ~1–2 m in CONUS), Hawaii Helmert only; no EPSG catalog, no NTv2/NADCON5, no warning when
-     the required operation is unavailable.
+   - **Now:** pure NTv2 grid engine + CRS policy is wired into `warp-nad83 --grid`,
+     `warp-utm --grid` and `prep.dem.horizontal_grid`, requiring an explicit matching grid
+     with declared accuracy; legacy null/Hawaii paths remain the default only when no grid is
+     supplied. Still no EPSG catalog, GeoTIFF grids/NADCON5 or automatic grid acquisition.
    - **Need:** a datum-operation registry that either performs the correct grid transformation
      (NADCON5/NTv2/GTX) or clearly marks/refuses non-metre-accurate fallbacks. Don’t silently
      call a null transform “WGS 84”. Use terrio-crs/GDAL/PROJ results as acceptance oracle
@@ -119,9 +120,10 @@ presented as scientific rather than illustrative cartography.
      explicit warning when a needed grid is absent.
 
 3. **Valid masks and nodata correctness end-to-end**
-   - **Now:** single numeric `nodata` only; no mask bands/alpha/scale-offset; viewshed treats
-     numeric nodata as ordinary elevation (matching current GDAL/terrio behavior); terrain/
-     hydro generally assume finite complete grids; outputs have no validity mask.
+   - **Now:** explicit valid masks, internal GeoTIFF mask IFDs, band scale/offset,
+     NaN/numeric-nodata/mask holes across warp/terrain/viewshed/hydro/analysis/prep;
+     viewshed treats numeric nodata as transparent holes by default (legacy elevation mode
+     is explicit opt-in). External `.msk` sidecars and gap-fill remain future work.
    - **Need:** mask-aware `Raster` (internal mask / `.msk` / NaN / nodata), scale/offset
      unpacking, propagate masks through warp/terrain/viewshed/hydro; **nodata cells must
      never act as barriers, valleys or 0 m**. Document/allow GDAL-compatible legacy behavior
@@ -131,9 +133,11 @@ presented as scientific rather than illustrative cartography.
      (`read_window_f64` style) on real USGS/Sentinel rasters.
 
 4. **Independent conformance and uncertainty reporting**
-   - **Now:** many parity gates compare against terrio 0.15 / `landnav-maps` (valuable, but
-     partly the same lineage); hydro parity is tied to the official Rust output, not an
-     independent hydrology reference; no published uncertainty/error budget per product.
+   - **Now:** `tools/scientific-conformance/` provides an independent 56-check analytic/
+     differential harness (54 PASS, 0 FAIL, 2 SKIP) plus 148 real/synthetic PROJ datum-grid
+     checks and a raster/prep integration gate; uncertainty budgets/tolerances are published
+     in `docs/SCIENTIFIC_CONFORMANCE.md` and `docs/CRS_DATUM.md`. Hydrology still lacks an
+     independent flow-accumulation oracle (richdem convention SKIP).
    - **Need:** CI conformance suite against **independent** references: GDAL 3.13, PROJ 9.x,
      C++ RichDEM / Whitebox / GRASS/richdem-rs, with max/RMS errors and documented tolerances
      per op; analytic test surfaces (planes, cones, pits, saddle, ridge, single-cell spikes);

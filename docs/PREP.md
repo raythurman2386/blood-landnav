@@ -14,8 +14,8 @@ filesystem/stdio/env and host live-network work lives in `packages/landnav-kit`
 
 | File | Contents |
 |---|---|
-| `prep.blood` | `PrepError`, `STAGES = [dem, contours, osm, hydro, terrain, viewshed, science, census]`, `StageMask`/`all()`/`none()`, `PrepOptions`/`parse_options` (`prep.bbox`, `units`, contour `interval`/`index_levels`/layer filenames, `prep.dem`/sea/legacy/tiles/fallback, `prep.osm`), `units_feet`, `contour_filenames`, `ContourSettings`/`contour_settings`, `parse_only`, `PrepPlan`/`make_plan`, `sea_mode_for`, `plan_dem_offline`, `dem_source_json_for`, `srtm_cache_names`, `HydroPrepResult`, `prepare_hydro` |
-| Tests | `landnav_prep_tests.blood` (5 tests) + `mask_tests.blood` (1 test): prep options/contours/plan mask, stage filter + standalone analysis defaults, invalid prep fields, offline DEM sea/source plan, tiny hydro warp+compute, buffered mask propagation through warp/crop/outputs |
+| `prep.blood` | `PrepError`, `STAGES = [dem, contours, osm, hydro, terrain, viewshed, science, census]`, `StageMask`/`all()`/`none()`, `PrepOptions`/`parse_options` (`prep.bbox`, `units`, contour `interval`/`index_levels`/layer filenames, `prep.dem`/sea/legacy/tiles/fallback plus `horizontal_grid*`, `vertical*`/`vertical_*_grid*` datum options, `prep.osm`), `units_feet`, `contour_filenames`, `ContourSettings`/`contour_settings`, `parse_only`, `PrepPlan`/`make_plan`, `sea_mode_for`, `plan_dem_offline`, `dem_source_json_for`, `srtm_cache_names`, `HydroPrepResult`, `prepare_hydro` |
+| Tests | `landnav_prep_tests.blood` (6 tests) + `mask_tests.blood` (1 test): prep options/contours/plan mask, stage filter + standalone analysis defaults, invalid prep fields, offline DEM sea/source plan, datum grid options parsing, tiny hydro warp+compute, buffered mask propagation through warp/crop/outputs |
 
 ## CLI (`landnav-kit prep`)
 
@@ -47,6 +47,18 @@ Options and semantics (verified in `args.blood`/`prep_run.blood`):
   (default 0; DEM margin around the map frame, requires a DEM covering that margin) and
   `intermediates` (default false; writes `hydro_filled.tif`, `hydro_fdir.tif`,
   `hydro_stream_order.tif`, `hydro_basin_label.tif`).
+- **Datum/geoid grids (`prep.dem.*`, opt-in):** `horizontal_grid` supplies an NTv2 (`.gsb`)
+  grid used wherever the stage warps NAD83→WGS 84 (e.g. USGS DEMs), with optional
+  `horizontal_grid_name` and `horizontal_grid_accuracy_m`; datum names default to the NTv2
+  `SYSTEM_F`/`SYSTEM_T` header. `vertical` (alias `vertical_datum`) requests a target
+  vertical datum (`ellipsoidal`, `NAVD88`, `EGM96`, `EGM2008`); `vertical_grid` and
+  `vertical_out_grid` supply the GTX geoid grid(s) (ellipsoidal→orthometric uses
+  `vertical_out_grid` or `vertical_grid`; orthometric→ellipsoidal uses `vertical_grid`;
+  orthometric→orthometric needs both), with optional `*_grid_name` and
+  `*_grid_accuracy_m`. Source metadata is assigned from the source plan (HGT/SRTM = EGM96,
+  USGS = NAVD88, Copernicus = EGM2008), conversions are recorded in GeoTIFF vertical keys and
+  `LANDNAV_*` provenance metadata, and `dem_ft.tif` keeps the vertical datum with vertical
+  units changed to feet (9002). Missing/mismatched/out-of-grid operations fail explicitly.
 - `--skip-existing` skips writing outputs that already exist; `--force` is mutually
   exclusive with it (normal runs overwrite/refresh outputs); `--skip-osm` requires the full
   cached `os_*.json` set in the input (otherwise fails with missing cache names).
@@ -87,7 +99,9 @@ Options and semantics (verified in `args.blood`/`prep_run.blood`):
    listings and Copernicus/Skadi/USGS tiles or prepared `dem_wgs84.tif`), writes the
    `dem_nad83.tif` NW/NAD83 intermediate for USGS legacy/auto sources as official does,
    applies sea `clamp`/`keep`, writes `dem_source.json` for non-legacy sources (removes
-   stale one for legacy), and writes `dem_ft.tif` when `prep.units == "feet"`.
+   stale one for legacy), assigns known source vertical metadata (HGT/USGS/Copernicus),
+   optionally warps with `prep.dem.horizontal_grid` and applies GTX vertical conversion, and
+   writes `dem_ft.tif` (vertical units 9002) when `prep.units == "feet"`.
 2. **contours**: requires `prep.interval`, `prep.index_levels` and `Intermediate Contours`/
    `Index Contours` layer filenames; writes intermediate/index contour GeoPackages from
    `dem_ft.tif` (feet) or `dem_wgs84.tif` (metres).
@@ -161,6 +175,6 @@ Options and semantics (verified in `args.blood`/`prep_run.blood`):
   and viewshed mark hole-affected cells invalid instead of treating nodata as elevation.
 
 ```sh
-blood test .               # workspace: 287 tests (this package: 6)
+blood test .               # workspace: 294 tests (this package: 7)
 blood lint landnav-prep    # 0 findings
 ```

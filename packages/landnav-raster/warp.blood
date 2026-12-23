@@ -329,11 +329,64 @@ priv fn apply_gt(gt: GeoTransform, x: f64, y: f64) -> (f64, f64) {
     (gt.x0 + gt.dx * x + gt.rx * y, gt.y0 + gt.ry * x + gt.dy * y)
 }
 
+/// Internal warp transform context: legacy null/Hawaii NAD83<->WGS84 or a grid-backed
+/// NTv2 operation applied through the explicit `landnav-geo` CRS policy layer.
+priv struct Xform {
+    kind: WarpKind
+    src_datum: landnav_geo.HorizontalDatum
+    desc: Option<landnav_geo.GridDescriptor>
+    grid: Option<landnav_geo.Ntv2Grid>
+}
+
+priv fn horizontal_crs(datum: landnav_geo.HorizontalDatum) -> landnav_geo.HorizontalCrs {
+    landnav_geo.HorizontalCrs { datum: datum, epsg: landnav_geo.HorizontalDatum.epsg(datum) }
+}
+
+/// Convert output WGS 84 lon/lat (`lon, lat`) back to the source horizontal datum.
+/// Legacy path keeps the historical null-outside-Hawaii/Hawaii-Helmert behavior; a grid
+/// context calls `transform_horizontal(WGS 84 -> source datum)` and returns `.None` on any
+/// datum/coverage failure (the caller writes nodata for that cell; preflight surfaced
+/// missing/unsupported grid errors before the warp loop).
+priv fn to_source_datum(xf: Xform, lon: f64, lat: f64) -> Option<(f64, f64)> {
+    match (xf.desc.clone(), xf.grid.clone()) {
+        (.Some(d), .Some(g)) => {
+            if xf.src_datum == .Wgs84 { return .Some((lon, lat)) }
+            let src_crs = horizontal_crs(xf.src_datum)
+            let res: Option<landnav_geo.HorizontalResult> = try {
+                Option.Some(landnav_geo.transform_horizontal(
+                    landnav_geo.HorizontalCrs.wgs84(), src_crs, Option.Some(d), Option.Some(g), lat, lon,
+                )?)
+            } catch {
+                landnav_geo.DatumError.MissingGrid | landnav_geo.DatumError.Unsupported
+                | landnav_geo.DatumError.OutOfBounds | landnav_geo.DatumError.NoData
+                | landnav_geo.DatumError.NonFinite | landnav_geo.DatumError.InvalidInput
+                | landnav_geo.DatumError.NotConverged => Option.None,
+                landnav_geo.DatumError.Truncated | landnav_geo.DatumError.BadHeader
+                | landnav_geo.DatumError.BadEndian | landnav_geo.DatumError.BadSubgrid
+                | landnav_geo.DatumError.BadDimensions => Option.None,
+            }
+            match res {
+                .Some(r) => .Some((r.lon, r.lat)),
+                .None => Option.None,
+            }
+        },
+        _ => {
+            if xf.src_datum == .Nad83 {
+                .Some(wgs84_to_nad83(lon, lat))
+            } else if xf.src_datum == .Wgs84 {
+                .Some((lon, lat))
+            } else {
+                Option.None
+            }
+        },
+    }
+}
+
 /// Convert an output-grid coordinate `(xout, yout)` (pixel coordinates, corners at integers)
-/// to source pixel coordinates (pixel centres at col+0.5, row+0.5) for `kind` warp.
+/// to source pixel coordinates (pixel centres at col+0.5, row+0.5) for the warp context.
 priv fn exact_map(
     r: Raster,
-    kind: WarpKind,
+    xf: Xform,
     proj: landnav_geo.ProjTmerc,
     zone: u8,
     north: bool,
@@ -342,16 +395,16 @@ priv fn exact_map(
     yout: f64,
 ) -> Option<(f64, f64)> {
     let (wx, wy) = apply_gt(dst_gt, xout, yout)
-    let lonlat: (f64, f64) = match kind {
+    let wgs = match xf.kind {
         .GeographicToUtm => {
             let ll: (f64, f64) = landnav_geo.proj_utm_inverse(proj, zone, north, wx, wy)
-            if r.epsg is .Some(4269u32) {
-                wgs84_to_nad83(ll.1, ll.0)
-            } else {
-                (ll.1, ll.0)
-            }
+            (ll.1, ll.0)
         },
-        .Nad83ToWgs84 => wgs84_to_nad83(wx, wy),
+        .Nad83ToWgs84 => (wx, wy),
+    }
+    let lonlat = match to_source_datum(xf, wgs.0, wgs.1) {
+        .Some(p) => p,
+        .None => return .None,
     }
     let t = r.transform
     if t.rx != 0.0 || t.ry != 0.0 || t.dx == 0.0 || t.dy == 0.0 { return .None }
@@ -361,9 +414,42 @@ priv fn exact_map(
     .Some((sx, sy))
 }
 
+priv fn raster_center_lon_lat(r: Raster) -> Option<(f64, f64)> {
+    let t = r.transform
+    if t.rx != 0.0 || t.ry != 0.0 || t.dx == 0.0 || t.dy == 0.0 { return .None }
+    let cx = t.x0 + (r.cols.to_f64() * 0.5) * t.dx
+    let cy = t.y0 + (r.rows.to_f64() * 0.5) * t.dy
+    .Some((cx, cy))
+}
+
+/// Validate a grid-backed NAD83<->WGS84 warp on the source raster center and return the
+/// operation method label for source->target provenance. Missing/unsupported descriptor
+/// or grid/out-of-coverage at the center fails the warp instead of silently falling back.
+priv fn validate_grid_warp(
+    r: Raster,
+    src_datum: landnav_geo.HorizontalDatum,
+    dst_datum: landnav_geo.HorizontalDatum,
+    desc: landnav_geo.GridDescriptor,
+    grid: landnav_geo.Ntv2Grid,
+) -> str fails { OpError } {
+    let center = match raster_center_lon_lat(r) {
+        .Some(c) => c,
+        .None => fail OpError.UnsupportedTransform,
+    }
+    let res = try {
+        landnav_geo.transform_horizontal(
+            horizontal_crs(src_datum), horizontal_crs(dst_datum),
+            Option.Some(desc.clone()), Option.Some(grid.clone()), center.1, center.0,
+        )?
+    } catch {
+        e => fail OpError.Datum(e),
+    }
+    res.method.clone()
+}
+
 priv fn approx_rec(
     r: Raster,
-    kind: WarpKind,
+    xf: Xform,
     proj: landnav_geo.ProjTmerc,
     zone: u8,
     north: bool,
@@ -382,7 +468,7 @@ priv fn approx_rec(
     if exact_all {
         let i = lo
         while i <= hi {
-            match exact_map(r, kind, proj, zone, north, dst_gt, xs[i], y) {
+            match exact_map(r, xf, proj, zone, north, dst_gt, xs[i], y) {
                 .Some(p) => {
                     ox[i] = p.0
                     oy[i] = p.1
@@ -399,14 +485,14 @@ priv fn approx_rec(
         return
     }
     let mid = lo + (n - 1u64) / 2u64
-    let p0 = exact_map(r, kind, proj, zone, north, dst_gt, xs[lo], y)
-    let pm = exact_map(r, kind, proj, zone, north, dst_gt, xs[mid], y)
-    let p1 = exact_map(r, kind, proj, zone, north, dst_gt, xs[hi], y)
+    let p0 = exact_map(r, xf, proj, zone, north, dst_gt, xs[lo], y)
+    let pm = exact_map(r, xf, proj, zone, north, dst_gt, xs[mid], y)
+    let p1 = exact_map(r, xf, proj, zone, north, dst_gt, xs[hi], y)
     let ok_anchors = p0 is .Some(_) && pm is .Some(_) && p1 is .Some(_)
     if !ok_anchors {
         let i = lo
         while i <= hi {
-            match exact_map(r, kind, proj, zone, north, dst_gt, xs[i], y) {
+            match exact_map(r, xf, proj, zone, north, dst_gt, xs[i], y) {
                 .Some(p) => {
                     ox[i] = p.0
                     oy[i] = p.1
@@ -431,14 +517,14 @@ priv fn approx_rec(
     let xm = xs[mid] - xs[lo]
     let err = std.f64.abs((a0.0 + ddx * xm) - am.0) + std.f64.abs((a0.1 + ddy * xm) - am.1)
     if err > max_error {
-        approx_rec(r, kind, proj, zone, north, dst_gt, xs, y, mut ox, mut oy, mut ook, lo, mid, max_error)
-        approx_rec(r, kind, proj, zone, north, dst_gt, xs, y, mut ox, mut oy, mut ook, mid, hi, max_error)
+        approx_rec(r, xf, proj, zone, north, dst_gt, xs, y, mut ox, mut oy, mut ook, lo, mid, max_error)
+        approx_rec(r, xf, proj, zone, north, dst_gt, xs, y, mut ox, mut oy, mut ook, mid, hi, max_error)
         return
     }
     // grid_invariant aliasing probe halfway between the first anchor and the next point.
     let step = xspan / (n - 1u64).to_f64() / 2.0
     let probe_x = xs[lo] + step
-    let faithful = match exact_map(r, kind, proj, zone, north, dst_gt, probe_x, y) {
+    let faithful = match exact_map(r, xf, proj, zone, north, dst_gt, probe_x, y) {
         .Some(pp) => {
             let pe = std.f64.abs(pp.0 - (a0.0 + ddx * step)) + std.f64.abs(pp.1 - (a0.1 + ddy * step))
             pe <= max_error
@@ -448,7 +534,7 @@ priv fn approx_rec(
     if !faithful {
         let i = lo
         while i <= hi {
-            match exact_map(r, kind, proj, zone, north, dst_gt, xs[i], y) {
+            match exact_map(r, xf, proj, zone, north, dst_gt, xs[i], y) {
                 .Some(p) => {
                     ox[i] = p.0
                     oy[i] = p.1
@@ -495,7 +581,7 @@ priv struct RowCoords {
 /// approximate transformer (`-et`, default 0.125 pixels).
 priv fn transform_row(
     r: Raster,
-    kind: WarpKind,
+    xf: Xform,
     proj: landnav_geo.ProjTmerc,
     zone: u8,
     north: bool,
@@ -512,7 +598,7 @@ priv fn transform_row(
     if max_error == 0.0 {
         let i = 0u64
         while i < n {
-            match exact_map(r, kind, proj, zone, north, dst_gt, out_xs[i], y) {
+            match exact_map(r, xf, proj, zone, north, dst_gt, out_xs[i], y) {
                 .Some(p) => {
                     sx[i] = p.0
                     sy[i] = p.1
@@ -553,7 +639,7 @@ priv fn transform_row(
         let cx: Vec<f64> = zeros_f64(513u64)
         let cy: Vec<f64> = zeros_f64(513u64)
         let cok: Vec<u8> = Vec.zeroed_u8(513u64)
-        approx_rec(r, kind, proj, zone, north, dst_gt, bx, y, mut cx, mut cy, mut cok, 0u64, 512u64, max_error)
+        approx_rec(r, xf, proj, zone, north, dst_gt, bx, y, mut cx, mut cy, mut cok, 0u64, 512u64, max_error)
         let lo = if begin > start { begin } else { start }
         let hi = if end < start + 512i64 { end } else { start + 512i64 }
         let pos = lo
@@ -609,6 +695,47 @@ pub fn warp_geographic_to_utm(
     resampling: Resampling,
     error_threshold: f64,
 ) -> Raster fails { OpError } {
+    warp_geographic_to_utm_core(
+        src, dst_epsg, xmin, ymin, xmax, ymax, resolution, resampling, error_threshold,
+        Option.None, Option.None,
+    )?
+}
+
+/// Same as [[warp_geographic_to_utm]] for a NAD83 (EPSG:4269) source, using an explicit
+/// NTv2 grid + descriptor for the NAD83 <-> WGS 84 horizontal datum shift. Output records
+/// the grid name, method and declared accuracy; grid/datum failures fail explicitly.
+pub fn warp_geographic_to_utm_with_grid(
+    src: Raster,
+    dst_epsg: u32,
+    xmin: f64,
+    ymin: f64,
+    xmax: f64,
+    ymax: f64,
+    resolution: f64,
+    resampling: Resampling,
+    error_threshold: f64,
+    desc: landnav_geo.GridDescriptor,
+    grid: landnav_geo.Ntv2Grid,
+) -> Raster fails { OpError } {
+    warp_geographic_to_utm_core(
+        src, dst_epsg, xmin, ymin, xmax, ymax, resolution, resampling, error_threshold,
+        Option.Some(desc.clone()), Option.Some(grid.clone()),
+    )?
+}
+
+priv fn warp_geographic_to_utm_core(
+    src: Raster,
+    dst_epsg: u32,
+    xmin: f64,
+    ymin: f64,
+    xmax: f64,
+    ymax: f64,
+    resolution: f64,
+    resampling: Resampling,
+    error_threshold: f64,
+    desc_opt: Option<landnav_geo.GridDescriptor>,
+    grid_opt: Option<landnav_geo.Ntv2Grid>,
+) -> Raster fails { OpError } {
     let (zone, north) = match utm_zone_north(dst_epsg) {
         .Some(z) => z,
         .None => fail OpError.UnsupportedCrs,
@@ -632,6 +759,18 @@ pub fn warp_geographic_to_utm(
     if cols > 100_000_000u64 / rows { fail OpError.TooManyCells }
     let dst_gt = GeoTransform { x0: xmin, dx: resolution, rx: 0.0, y0: ymax, ry: 0.0, dy: 0.0 - resolution }
     let proj: landnav_geo.ProjTmerc = landnav_geo.proj_tmerc_wgs84()
+    let src_datum: landnav_geo.HorizontalDatum = if sep == 4269u32 { .Nad83 } else { .Wgs84 }
+    let has_grid = desc_opt is .Some(_) && grid_opt is .Some(_)
+    let hgrid_name: str = match desc_opt { .Some(d) => d.name.clone(), .None => "" }
+    let hgrid_acc: Option<f64> = match desc_opt { .Some(d) => d.accuracy_m, .None => .None }
+    let hgrid_method: str = ""
+    if has_grid {
+        if sep != 4269u32 { fail OpError.UnsupportedCrs }
+        let dd = match desc_opt { .Some(d) => d.clone(), .None => fail OpError.BadOptions }
+        let gg = match grid_opt { .Some(g) => g.clone(), .None => fail OpError.BadOptions }
+        hgrid_method = validate_grid_warp(src, src_datum, .Wgs84, dd, gg)?
+    }
+    let xf = Xform { kind: .GeographicToUtm, src_datum, desc: desc_opt.clone(), grid: grid_opt.clone() }
     let n = cols * rows
     let fill = match src.nodata { .Some(nd) => nd, .None => 0.0 }
     let values: Vec<f64> = Vec.with_capacity<f64>(n)
@@ -645,7 +784,7 @@ pub fn warp_geographic_to_utm(
         let j = 0u64
         while j < rows {
             let ycenter = j.to_f64() + 0.5
-            let row = transform_row(src, .GeographicToUtm, proj, zone, north, dst_gt, centers, ycenter, error_threshold)
+            let row = transform_row(src, xf, proj, zone, north, dst_gt, centers, ycenter, error_threshold)
             let i = 0u64
             while i < cols {
                 if row.ok[i] == 1u8 {
@@ -662,12 +801,12 @@ pub fn warp_geographic_to_utm(
             j += 1u64
         }
     } else {
-        let top = transform_row(src, .GeographicToUtm, proj, zone, north, dst_gt, corners, 0.0, error_threshold)
+        let top = transform_row(src, xf, proj, zone, north, dst_gt, corners, 0.0, error_threshold)
         let j = 0u64
         while j < rows {
             let ycenter = j.to_f64() + 0.5
-            let center = transform_row(src, .GeographicToUtm, proj, zone, north, dst_gt, centers, ycenter, error_threshold)
-            let bottom = transform_row(src, .GeographicToUtm, proj, zone, north, dst_gt, corners, (j + 1u64).to_f64(), error_threshold)
+            let center = transform_row(src, xf, proj, zone, north, dst_gt, centers, ycenter, error_threshold)
+            let bottom = transform_row(src, xf, proj, zone, north, dst_gt, corners, (j + 1u64).to_f64(), error_threshold)
             let i = 0u64
             while i < cols {
                 let sx = fill
@@ -694,6 +833,11 @@ pub fn warp_geographic_to_utm(
     }
     let out = raster_from_values(src, cols, rows, move values, dst_gt, src.nodata, .Some(dst_epsg), src.pixel_is_point)
     if explicit { out.mask = .Some(out_valid) }
+    if has_grid {
+        out.horizontal_grid = .Some(hgrid_name)
+        out.horizontal_method = .Some(hgrid_method)
+        out.horizontal_accuracy_m = hgrid_acc
+    }
     out
 }
 
@@ -701,6 +845,21 @@ pub fn warp_geographic_to_utm(
 /// `suggested_warp_output`): border samples plus transformed diagonal give square pixels
 /// and the output extent. Returns `(dst_gt, cols, rows)`.
 pub fn suggested_nad83_to_wgs84_grid(src: Raster) -> (GeoTransform, u64, u64) fails { OpError } {
+    suggested_nad83_to_wgs84_grid_core(src, Option.None, Option.None)?
+}
+
+/// Grid-backed `GDALSuggestedWarpOutput2` grid for NAD83 -> WGS 84.
+pub fn suggested_nad83_to_wgs84_grid_with_grid(
+    src: Raster, desc: landnav_geo.GridDescriptor, grid: landnav_geo.Ntv2Grid,
+) -> (GeoTransform, u64, u64) fails { OpError } {
+    suggested_nad83_to_wgs84_grid_core(src, Option.Some(desc.clone()), Option.Some(grid.clone()))?
+}
+
+priv fn suggested_nad83_to_wgs84_grid_core(
+    src: Raster,
+    desc_opt: Option<landnav_geo.GridDescriptor>,
+    grid_opt: Option<landnav_geo.Ntv2Grid>,
+) -> (GeoTransform, u64, u64) fails { OpError } {
     let t = src.transform
     if t.rx != 0.0 || t.ry != 0.0 || !(t.dx > 0.0) || !(t.dy < 0.0) { fail OpError.UnsupportedTransform }
     let wf = src.cols.to_f64()
@@ -719,9 +878,24 @@ pub fn suggested_nad83_to_wgs84_grid(src: Raster) -> (GeoTransform, u64, u64) fa
             let px = if edge == 0i64 || edge == 1i64 { r * wf } else if edge == 2i64 { 0.0 } else { wf }
             let py = if edge == 0i64 { 0.0 } else if edge == 1i64 { hf } else { r * hf }
             let (wx, wy) = apply_gt(t, px, py)
-            let w = nad83_to_wgs84(wx, wy)
-            xs.push(w.0)
-            ys.push(w.1)
+            if desc_opt is .Some(_) && grid_opt is .Some(_) {
+                let dd = match desc_opt { .Some(d) => d.clone(), .None => fail OpError.BadOptions }
+                let gg = match grid_opt { .Some(g) => g.clone(), .None => fail OpError.BadOptions }
+                let res = try {
+                    landnav_geo.transform_horizontal(
+                        landnav_geo.HorizontalCrs.nad83(), landnav_geo.HorizontalCrs.wgs84(),
+                        Option.Some(dd), Option.Some(gg), wy, wx,
+                    )?
+                } catch {
+                    e => fail OpError.Datum(e),
+                }
+                xs.push(res.lon)
+                ys.push(res.lat)
+            } else {
+                let w = nad83_to_wgs84(wx, wy)
+                xs.push(w.0)
+                ys.push(w.1)
+            }
             i += 1i64
         }
         edge += 1i64
@@ -758,9 +932,40 @@ pub fn suggested_nad83_to_wgs84_grid(src: Raster) -> (GeoTransform, u64, u64) fa
 /// Warp a NAD83 (EPSG:4269) geographic raster to WGS 84 (EPSG:4326) with the
 /// `GDALSuggestedWarpOutput2` output grid, matching `dem.rs::warp_nad83_to_wgs84`.
 pub fn warp_nad83_to_wgs84(src: Raster, resampling: Resampling, error_threshold: f64) -> Raster fails { OpError } {
+    warp_nad83_to_wgs84_core(src, resampling, error_threshold, Option.None, Option.None)?
+}
+
+/// Warp NAD83 (EPSG:4269) -> WGS 84 (EPSG:4326) with an explicit NTv2 grid + descriptor,
+/// recording grid provenance on the output. Missing/mismatched grids fail explicitly.
+pub fn warp_nad83_to_wgs84_with_grid(
+    src: Raster,
+    resampling: Resampling,
+    error_threshold: f64,
+    desc: landnav_geo.GridDescriptor,
+    grid: landnav_geo.Ntv2Grid,
+) -> Raster fails { OpError } {
+    warp_nad83_to_wgs84_core(src, resampling, error_threshold, Option.Some(desc.clone()), Option.Some(grid.clone()))?
+}
+
+priv fn warp_nad83_to_wgs84_core(
+    src: Raster,
+    resampling: Resampling,
+    error_threshold: f64,
+    desc_opt: Option<landnav_geo.GridDescriptor>,
+    grid_opt: Option<landnav_geo.Ntv2Grid>,
+) -> Raster fails { OpError } {
     if !(src.epsg is .Some(4269u32)) { fail OpError.UnsupportedCrs }
     if !std.f64.is_finite(error_threshold) || error_threshold < 0.0 { fail OpError.BadOptions }
-    let (dst_gt, cols, rows) = suggested_nad83_to_wgs84_grid(src)?
+    let has_grid = desc_opt is .Some(_) && grid_opt is .Some(_)
+    let hgrid_name: str = match desc_opt { .Some(d) => d.name.clone(), .None => "" }
+    let hgrid_acc: Option<f64> = match desc_opt { .Some(d) => d.accuracy_m, .None => .None }
+    let hgrid_method: str = ""
+    if has_grid {
+        let dd = match desc_opt { .Some(d) => d.clone(), .None => fail OpError.BadOptions }
+        let gg = match grid_opt { .Some(g) => g.clone(), .None => fail OpError.BadOptions }
+        hgrid_method = validate_grid_warp(src, .Nad83, .Wgs84, dd, gg)?
+    }
+    let (dst_gt, cols, rows) = suggested_nad83_to_wgs84_grid_core(src, desc_opt.clone(), grid_opt.clone())?
     let n = cols * rows
     if cols > 100_000_000u64 / rows { fail OpError.TooManyCells }
     let fill = match src.nodata { .Some(nd) => nd, .None => 0.0 }
@@ -771,10 +976,11 @@ pub fn warp_nad83_to_wgs84(src: Raster, resampling: Resampling, error_threshold:
     let centers = row_centers(cols)
     let corners = row_corners(cols)
     let proj: landnav_geo.ProjTmerc = landnav_geo.proj_tmerc_wgs84()
+    let xf = Xform { kind: .Nad83ToWgs84, src_datum: .Nad83, desc: desc_opt.clone(), grid: grid_opt.clone() }
     if resampling is .Nearest || src.data_type() is .U8 {
         let j = 0u64
         while j < rows {
-            let row = transform_row(src, .Nad83ToWgs84, proj, 0u8, true, dst_gt, centers, j.to_f64() + 0.5, error_threshold)
+            let row = transform_row(src, xf, proj, 0u8, true, dst_gt, centers, j.to_f64() + 0.5, error_threshold)
             let i = 0u64
             while i < cols {
                 if row.ok[i] == 1u8 {
@@ -791,11 +997,11 @@ pub fn warp_nad83_to_wgs84(src: Raster, resampling: Resampling, error_threshold:
             j += 1u64
         }
     } else {
-        let top = transform_row(src, .Nad83ToWgs84, proj, 0u8, true, dst_gt, corners, 0.0, error_threshold)
+        let top = transform_row(src, xf, proj, 0u8, true, dst_gt, corners, 0.0, error_threshold)
         let j = 0u64
         while j < rows {
-            let center = transform_row(src, .Nad83ToWgs84, proj, 0u8, true, dst_gt, centers, j.to_f64() + 0.5, error_threshold)
-            let bottom = transform_row(src, .Nad83ToWgs84, proj, 0u8, true, dst_gt, corners, (j + 1u64).to_f64(), error_threshold)
+            let center = transform_row(src, xf, proj, 0u8, true, dst_gt, centers, j.to_f64() + 0.5, error_threshold)
+            let bottom = transform_row(src, xf, proj, 0u8, true, dst_gt, corners, (j + 1u64).to_f64(), error_threshold)
             let i = 0u64
             while i < cols {
                 let outv = fill
@@ -820,5 +1026,10 @@ pub fn warp_nad83_to_wgs84(src: Raster, resampling: Resampling, error_threshold:
     }
     let out = raster_from_values(src, cols, rows, move values, dst_gt, src.nodata, .Some(4326u32), src.pixel_is_point)
     if explicit { out.mask = .Some(out_valid) }
+    if has_grid {
+        out.horizontal_grid = .Some(hgrid_name)
+        out.horizontal_method = .Some(hgrid_method)
+        out.horizontal_accuracy_m = hgrid_acc
+    }
     out
 }

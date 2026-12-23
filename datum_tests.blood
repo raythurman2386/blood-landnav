@@ -640,3 +640,25 @@ test "CRS vertical policy requires geoid grids for orthometric conversions" {
     } catch { e => e == DatumError.OutOfBounds }
     assert oob
 }
+
+test "CRS datum names, citations and EPSG mappings resolve explicitly" {
+    assert horizontal_datum_from_name("NAD83") == .Some(.Nad83)
+    assert horizontal_datum_from_name("NAD83(2011)") is .Some(.Nad83_2011)
+    assert horizontal_datum_from_name("NAD83_HARN") is .Some(.Nad83Harn)
+    assert horizontal_datum_from_name("WGS84") is .Some(.Wgs84)
+    assert horizontal_datum_from_name("ETRS89") is .Some(.Etrs89)
+    assert horizontal_datum_from_name("DHDN") is .None
+    assert horizontal_datum_from_epsg(4269u32) is .Some(.Nad83)
+    assert horizontal_datum_from_epsg(4326u32) is .Some(.Wgs84)
+    assert landnav_geo.HorizontalDatum.epsg(.Nad83Harn) == .Some(4152u32)
+    assert vertical_datum_from_name("ellipsoidal") is .Some(.Ellipsoidal)
+    assert vertical_datum_from_name("NAVD88") is .Some(.Navd88)
+    assert vertical_datum_from_name("EGM96") is .Some(.Egm96)
+    assert vertical_datum_from_name("EGM2008") is .Some(.Egm2008)
+    assert vertical_datum_from_name("weird") is .None
+    assert vertical_datum_from_epsg(3855u32) is .Some(.Egm2008)
+    assert landnav_geo.VerticalDatum.epsg(.Navd88) == .Some(5703u32)
+    assert landnav_geo.VerticalDatum.citation(.Egm2008) == "EGM2008 height"
+    let vc = landnav_geo.VerticalCrs.of_datum(.Egm96)
+    assert vc.epsg == .Some(5773u32)
+}

@@ -67,7 +67,7 @@ DemGrid warp helpers. All functions operate on owned values (`DemGrid`) and do n
 ## Tests and lints
 
 ```sh
-blood test .               # workspace: 287 tests (this package: 28)
+blood test .               # workspace: 294 tests (this package: 28)
 blood lint landnav-terrain
 ```
 

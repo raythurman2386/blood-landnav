@@ -123,6 +123,110 @@ pub fn VerticalCrs.other() -> VerticalCrs {
     VerticalCrs { datum: .Other, epsg: .None }
 }
 
+/// EPSG code for a horizontal datum in the policy subset (None for `Other`).
+pub fn HorizontalDatum.epsg(d: HorizontalDatum) -> Option<u32> {
+    match d {
+        .Wgs84 => .Some(4326u32),
+        .Nad83 => .Some(4269u32),
+        .Nad83Harn => .Some(4152u32),
+        .Nad83_2011 => .Some(6318u32),
+        .Nad83Csrs => .None,
+        .Etrs89 => .Some(4258u32),
+        .Other => .None,
+    }
+}
+
+/// EPSG code for a vertical datum in the policy subset (None for ellipsoidal/`Other`).
+pub fn VerticalDatum.epsg(d: VerticalDatum) -> Option<u32> {
+    match d {
+        .Ellipsoidal => .None,
+        .Navd88 => .Some(5703u32),
+        .Egm96 => .Some(5773u32),
+        .Egm2008 => .Some(3855u32),
+        .Other => .None,
+    }
+}
+
+/// GeoTIFF/WKT-style citation label for a supported vertical datum.
+pub fn VerticalDatum.citation(d: VerticalDatum) -> str {
+    match d {
+        .Ellipsoidal => "ellipsoidal height",
+        .Navd88 => "NAVD88 height",
+        .Egm96 => "EGM96 height",
+        .Egm2008 => "EGM2008 height",
+        .Other => "other height",
+    }
+}
+
+/// Parse a horizontal datum name/alias (case-insensitive, including EPSG labels and
+/// NTv2 `SYSTEM_F`/`SYSTEM_T` strings such as `NAD83`, `NAD83(2011)`, `WGS84`).
+pub fn horizontal_datum_from_name(text: str) -> Option<HorizontalDatum> {
+    let raw = std.text.lower(std.text.trim(text.clone()))
+    if raw.len() == 0u64 { return .None }
+    if raw == "epsg:4326" || raw == "wgs84" || raw == "wgs 84" || raw == "wgs_84" || raw == "wgs-84" || std.text.contains(raw.clone(), "world geodetic system 1984") {
+        return .Some(.Wgs84)
+    }
+    if raw == "epsg:4269" || raw == "epsg:4152" || raw == "epsg:6318" || raw == "epsg:4258"
+        || std.text.contains(raw.clone(), "nad83") || std.text.contains(raw.clone(), "north american datum 1983")
+        || std.text.contains(raw.clone(), "north_american_datum_1983") {
+        if std.text.contains(raw.clone(), "2011") { return .Some(.Nad83_2011) }
+        if std.text.contains(raw.clone(), "harn") || std.text.contains(raw.clone(), "high accuracy") { return .Some(.Nad83Harn) }
+        if std.text.contains(raw.clone(), "csrs") { return .Some(.Nad83Csrs) }
+        if raw == "epsg:4152" { return .Some(.Nad83Harn) }
+        if raw == "epsg:6318" { return .Some(.Nad83_2011) }
+        return .Some(.Nad83)
+    }
+    if raw == "epsg:4258" || raw == "etrs89" || raw == "etrs 89" || raw == "etrs_89" || raw == "etrs-89" || std.text.contains(raw.clone(), "european terrestrial reference system 1989") {
+        return .Some(.Etrs89)
+    }
+    if raw == "other" { return .Some(.Other) }
+    .None
+}
+
+/// Parse a vertical datum name/alias (case-insensitive): `ellipsoidal`, `NAVD88`,
+/// `EGM96`, `EGM2008`, or `other`.
+pub fn vertical_datum_from_name(text: str) -> Option<VerticalDatum> {
+    let raw = std.text.lower(std.text.trim(text.clone()))
+    if raw.len() == 0u64 { return .None }
+    if raw == "ellipsoidal" || raw == "ellipsoid" || raw == "ellipsoidal height" || raw == "ellipsoidal_height" || raw == "wgs84 ellipsoid" || raw == "epsg:4979" {
+        return .Some(.Ellipsoidal)
+    }
+    if raw == "navd88" || raw == "navd 88" || raw == "navd_88" || raw == "navd-88" || raw == "epsg:5703" || std.text.contains(raw.clone(), "north american vertical datum 1988") {
+        return .Some(.Navd88)
+    }
+    if raw == "egm96" || raw == "egm 96" || raw == "egm_96" || raw == "egm-96" || raw == "epsg:5773" || std.text.contains(raw.clone(), "earth gravitational model 1996") {
+        return .Some(.Egm96)
+    }
+    if raw == "egm2008" || raw == "egm 2008" || raw == "egm_2008" || raw == "egm-2008" || raw == "epsg:3855" || std.text.contains(raw.clone(), "earth gravitational model 2008") {
+        return .Some(.Egm2008)
+    }
+    if raw == "other" { return .Some(.Other) }
+    .None
+}
+
+/// Horizontal datum for an EPSG geographic code in the supported subset.
+pub fn horizontal_datum_from_epsg(epsg: u32) -> Option<HorizontalDatum> {
+    if epsg == 4326u32 { return .Some(.Wgs84) }
+    if epsg == 4269u32 { return .Some(.Nad83) }
+    if epsg == 4152u32 { return .Some(.Nad83Harn) }
+    if epsg == 6318u32 { return .Some(.Nad83_2011) }
+    if epsg == 4258u32 { return .Some(.Etrs89) }
+    .None
+}
+
+/// Vertical datum for an EPSG code in the supported subset.
+pub fn vertical_datum_from_epsg(epsg: u32) -> Option<VerticalDatum> {
+    if epsg == 5703u32 { return .Some(.Navd88) }
+    if epsg == 5773u32 { return .Some(.Egm96) }
+    if epsg == 3855u32 { return .Some(.Egm2008) }
+    .None
+}
+
+/// Vertical CRS descriptor with the policy EPSG tag for a datum.
+pub fn VerticalCrs.of_datum(d: VerticalDatum) -> VerticalCrs {
+    VerticalCrs { datum: d, epsg: d.epsg() }
+}
+
 /// Descriptor for a datum or geoid grid file/operation.
 ///
 /// For horizontal NTv2 grids set `source_horizontal`/`target_horizontal` and `vertical` to

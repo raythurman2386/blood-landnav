@@ -39,9 +39,9 @@ its Python-compatible formatting rules differ from the build package's JSON modu
 
 | Package/member | Path | Caps | FFI | Tests |
 |---|---|---|---:|---:|
-| `landnav-geo` | `.` (root) | `[]` | none | 50 |
+| `landnav-geo` | `.` (root) | `[]` | none | 51 |
 | `landnav-geo.wasm` | `wasm/` | `[]` | `Ffi { symbols: ["lg_*"] }` | 0 (geo tests exercise it) |
-| `landnav-raster` | `packages/landnav-raster` | `[]` | none | 35 |
+| `landnav-raster` | `packages/landnav-raster` | `[]` | none | 39 |
 | `landnav-terrain` | `packages/landnav-terrain` | `[]` | none | 28 |
 | `landnav-viewshed` | `packages/landnav-viewshed` | `[]` | none | 16 |
 | `landnav-build` | `packages/landnav-build` | `[]` | none | 11 |
@@ -49,15 +49,15 @@ its Python-compatible formatting rules differ from the build package's JSON modu
 | `landnav-osm` | `packages/landnav-osm` | `[]` | none | 12 |
 | `landnav-hydro` | `packages/landnav-hydro` | `[]` | none | 11 |
 | `landnav-analysis` | `packages/landnav-analysis` | `[]` | none | 9 |
-| `landnav-prep` | `packages/landnav-prep` | `[]` | none | 6 |
+| `landnav-prep` | `packages/landnav-prep` | `[]` | none | 7 |
 | `landnav-export` | `packages/landnav-export` | `[]` | none | 9 |
 | `landnav-qa` | `packages/landnav-qa` | `[]` | none | 10 |
 | `landnav-verify` | `packages/landnav-verify` | `[]` | none | 12 |
 | `landnav-ingest` | `packages/landnav-ingest` | `[]` | none | 7 |
 | `blood-gis` | `packages/blood-gis` | `[]` | none | 11 |
-| `landnav-kit` (`landnav_kit`) | `packages/landnav-kit` | `[.Fs, .Stdio, .Env, .Process]` | none | 32 |
+| `landnav-kit` (`landnav_kit`) | `packages/landnav-kit` | `[.Fs, .Stdio, .Env, .Process]` | none | 33 |
 | `landnav-kit-wasm` | `packages/landnav-kit-wasm` | `[]` | `Ffi { symbols: ["lk_*"] }` | 4 |
-| **Total** | | | | **287** |
+| **Total** | | | | **294** |
 
 All pure packages list `verify` only as a `test_deps` entry (`source: .Blood`); there are no
 runtime dependencies. `bench/native` is a workspace member for benchmarking only.

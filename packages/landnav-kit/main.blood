@@ -235,6 +235,66 @@ priv fn op_fail(e: landnav_raster.OpError) -> KitError {
     KitError { message: landnav_raster.OpError.message(e) }
 }
 
+priv fn run_vertical_convert(spec: VerticalConvertSpec) -> () needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let r = read_raster(spec.input_path)?
+    let src_crs = dh_vertical_crs(spec.from_datum)?
+    let dst_crs = dh_vertical_crs(spec.to_datum)?
+    let src_is_ell = match src_crs.datum { .Ellipsoidal => true, _ => false }
+    let dst_is_ell = match dst_crs.datum { .Ellipsoidal => true, _ => false }
+    let src_desc: Option<landnav_geo.GridDescriptor> = .None
+    let src_grid: Option<landnav_geo.GtxGrid> = .None
+    let dst_desc: Option<landnav_geo.GridDescriptor> = .None
+    let dst_grid: Option<landnav_geo.GtxGrid> = .None
+    if src_crs.datum != dst_crs.datum {
+        if src_is_ell {
+            let path = match dh_opt_text_or(spec.dst_grid_path.clone(), spec.grid_path.clone()) {
+                .Some(p) => p,
+                .None => fail KitError { message: "vertical-convert from ellipsoidal to ${spec.to_datum} requires --grid <geoid.gtx> or --dst-grid <geoid.gtx>" },
+            }
+            let nm = dh_opt_text_or(spec.dst_grid_name.clone(), spec.grid_name.clone())
+            let ac = match spec.dst_accuracy_m { .Some(a) => Option.Some(a), .None => spec.accuracy_m }
+            let (d, g) = dh_read_gtx(path, dst_crs.datum, nm, ac)?
+            dst_desc = .Some(d)
+            dst_grid = .Some(g)
+        } else if dst_is_ell {
+            let path = match dh_opt_text_or(spec.src_grid_path.clone(), spec.grid_path.clone()) {
+                .Some(p) => p,
+                .None => fail KitError { message: "vertical-convert from ${spec.from_datum} to ellipsoidal requires --grid <geoid.gtx> or --src-grid <geoid.gtx>" },
+            }
+            let nm = dh_opt_text_or(spec.src_grid_name.clone(), spec.grid_name.clone())
+            let ac = match spec.src_accuracy_m { .Some(a) => Option.Some(a), .None => spec.accuracy_m }
+            let (d, g) = dh_read_gtx(path, src_crs.datum, nm, ac)?
+            src_desc = .Some(d)
+            src_grid = .Some(g)
+        } else {
+            let spath = match dh_opt_text_or(spec.src_grid_path.clone(), spec.grid_path.clone()) {
+                .Some(p) => p,
+                .None => fail KitError { message: "vertical-convert ${spec.from_datum} -> ${spec.to_datum} requires --src-grid <source_geoid.gtx>" },
+            }
+            let dpath = match spec.dst_grid_path {
+                .Some(p) => p,
+                .None => fail KitError { message: "vertical-convert ${spec.from_datum} -> ${spec.to_datum} requires --dst-grid <target_geoid.gtx>" },
+            }
+            let snm = dh_opt_text_or(spec.src_grid_name.clone(), spec.grid_name.clone())
+            let dnm = dh_opt_text_or(spec.dst_grid_name.clone(), spec.grid_name.clone())
+            let sac = match spec.src_accuracy_m { .Some(a) => Option.Some(a), .None => spec.accuracy_m }
+            let dac = match spec.dst_accuracy_m { .Some(a) => Option.Some(a), .None => spec.accuracy_m }
+            let (sd, sg) = dh_read_gtx(spath, src_crs.datum, snm, sac)?
+            let (dd, dg) = dh_read_gtx(dpath, dst_crs.datum, dnm, dac)?
+            src_desc = .Some(sd)
+            src_grid = .Some(sg)
+            dst_desc = .Some(dd)
+            dst_grid = .Some(dg)
+        }
+    }
+    let out = try {
+        landnav_raster.convert_raster_vertical(r, src_crs, dst_crs, src_desc, src_grid, dst_desc, dst_grid)?
+    } catch {
+        e => fail op_fail(e),
+    }
+    write_raster_default(spec.output_path, out)?
+}
+
 priv fn hgt_fail(e: landnav_raster.HgtError) -> KitError {
     KitError { message: landnav_raster.HgtError.message(e) }
 }
@@ -539,13 +599,26 @@ priv fn execute(cmd: Command) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.E
         .WarpUtm(spec) => {
             let r = read_raster(spec.input_path)?
             let mode: landnav_raster.Resampling = if spec.bilinear { .Bilinear } else { .Nearest }
-            let out: landnav_raster.Raster = try {
-                landnav_raster.warp_geographic_to_utm(
-                    r, spec.epsg, spec.extent.x0, spec.extent.y0, spec.extent.x1, spec.extent.y1,
-                    spec.resolution, mode, spec.error_threshold,
-                )?
-            } catch {
-                e => fail op_fail(e),
+            let out: landnav_raster.Raster = match spec.grid_path {
+                .Some(gp) => {
+                    let (desc, grid) = dh_read_ntv2(gp, spec.grid_name, spec.grid_accuracy_m, spec.grid_from, spec.grid_to)?
+                    try {
+                        landnav_raster.warp_geographic_to_utm_with_grid(
+                            r, spec.epsg, spec.extent.x0, spec.extent.y0, spec.extent.x1, spec.extent.y1,
+                            spec.resolution, mode, spec.error_threshold, desc, grid,
+                        )?
+                    } catch {
+                        e => fail op_fail(e),
+                    }
+                },
+                .None => try {
+                    landnav_raster.warp_geographic_to_utm(
+                        r, spec.epsg, spec.extent.x0, spec.extent.y0, spec.extent.x1, spec.extent.y1,
+                        spec.resolution, mode, spec.error_threshold,
+                    )?
+                } catch {
+                    e => fail op_fail(e),
+                },
             }
             write_raster(spec.output_path, out)?
             0u8
@@ -553,12 +626,28 @@ priv fn execute(cmd: Command) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.E
         .WarpNad83(spec) => {
             let r = read_raster(spec.input_path)?
             let mode: landnav_raster.Resampling = if spec.bilinear { .Bilinear } else { .Nearest }
-            let out: landnav_raster.Raster = try {
-                landnav_raster.warp_nad83_to_wgs84(r, mode, spec.error_threshold)?
-            } catch {
-                e => fail op_fail(e),
+            let out: landnav_raster.Raster = match spec.grid_path {
+                .Some(gp) => {
+                    let (desc, grid) = dh_read_ntv2(gp, spec.grid_name, spec.grid_accuracy_m, spec.grid_from, spec.grid_to)?
+                    try {
+                        landnav_raster.warp_nad83_to_wgs84_with_grid(
+                            r, mode, spec.error_threshold, desc, grid,
+                        )?
+                    } catch {
+                        e => fail op_fail(e),
+                    }
+                },
+                .None => try {
+                    landnav_raster.warp_nad83_to_wgs84(r, mode, spec.error_threshold)?
+                } catch {
+                    e => fail op_fail(e),
+                },
             }
             write_raster(spec.output_path, out)?
+            0u8
+        },
+        .VerticalConvert(spec) => {
+            run_vertical_convert(spec)?
             0u8
         },
         .Export(ecmd) => {

@@ -530,6 +530,11 @@ pub struct WarpUtmSpec {
     pub resolution: f64
     pub bilinear: bool = false
     pub error_threshold: f64 = 0.125
+    pub grid_path: Option<str> = .None
+    pub grid_name: Option<str> = .None
+    pub grid_accuracy_m: Option<f64> = .None
+    pub grid_from: Option<str> = .None
+    pub grid_to: Option<str> = .None
 }
 
 /// Parsed `warp-nad83` request.
@@ -538,6 +543,28 @@ pub struct WarpNadSpec {
     pub output_path: str
     pub bilinear: bool = false
     pub error_threshold: f64 = 0.125
+    pub grid_path: Option<str> = .None
+    pub grid_name: Option<str> = .None
+    pub grid_accuracy_m: Option<f64> = .None
+    pub grid_from: Option<str> = .None
+    pub grid_to: Option<str> = .None
+}
+
+/// Parsed `vertical-convert` request.
+pub struct VerticalConvertSpec {
+    pub input_path: str
+    pub output_path: str
+    pub from_datum: str
+    pub to_datum: str
+    pub grid_path: Option<str> = .None
+    pub src_grid_path: Option<str> = .None
+    pub dst_grid_path: Option<str> = .None
+    pub grid_name: Option<str> = .None
+    pub src_grid_name: Option<str> = .None
+    pub dst_grid_name: Option<str> = .None
+    pub accuracy_m: Option<f64> = .None
+    pub src_accuracy_m: Option<f64> = .None
+    pub dst_accuracy_m: Option<f64> = .None
 }
 
 /// Parsed `hgt` request.
@@ -654,6 +681,7 @@ pub enum Command {
     Hgt(HgtSpec)
     WarpUtm(WarpUtmSpec)
     WarpNad83(WarpNadSpec)
+    VerticalConvert(VerticalConvertSpec)
     PlanDem(PlanDemSpec)
     Verify(VerifySpec)
     Summarize(SummarizeSpec)
@@ -1059,6 +1087,9 @@ pub fn parse_command(args: [str]) -> Command fails { KitError } {
     if first == "warp-nad83" {
         return Command.WarpNad83(parse_warp_nad83(args)?)
     }
+    if first == "vertical-convert" {
+        return Command.VerticalConvert(parse_vertical_convert(args)?)
+    }
     if first == "plan-dem" {
         return Command.PlanDem(parse_plan_dem(args)?)
     }
@@ -1363,6 +1394,12 @@ priv fn parse_hemisphere(text: str) -> bool fails { KitError } {
     fail KitError { message: "hemisphere must be N or S (got '$text')" }
 }
 
+priv fn looks_like_negative_number(tok: str) -> bool {
+    if tok.len() < 2u64 || !tok.starts_with("-") { return false }
+    let b = tok.byte(1u64)
+    (b >= 48u8 && b <= 57u8) || b == 46u8
+}
+
 priv fn parse_geo(args: [str]) -> GeoCommand fails { KitError } {
     if args.len() < 2u64 {
         fail KitError { message: "geo requires a subcommand: utm, mgrs, dms, measure, convergence, gm or parse-latlon" }
@@ -1482,7 +1519,7 @@ priv fn parse_geo(args: [str]) -> GeoCommand fails { KitError } {
                 i += 1u64
             } else if tok == "--help" || tok == "-h" {
                 fail KitError { message: "run 'landnav-kit --help' for usage" }
-            } else if tok.starts_with("-") {
+            } else if tok.starts_with("-") && !looks_like_negative_number(tok) {
                 fail KitError { message: "unknown geo $sub option '$tok'" }
             } else {
                 positionals.push(tok.clone())
@@ -1683,7 +1720,7 @@ priv fn parse_epsg_arg(text: str) -> u32 fails { KitError } {
 
 priv fn parse_warp_utm(args: [str]) -> WarpUtmSpec fails { KitError } {
     if args.len() < 9u64 {
-        fail KitError { message: "usage: landnav-kit warp-utm <in.tif> <out.tif> <epsg> <xmin> <ymin> <xmax> <ymax> <res> [--bilinear|--near] [--et E]" }
+        fail KitError { message: "usage: landnav-kit warp-utm <in.tif> <out.tif> <epsg> <xmin> <ymin> <xmax> <ymax> <res> [--bilinear|--near] [--et E] [--grid grid.gsb] [--grid-name N] [--grid-accuracy-m A] [--grid-from DATUM --grid-to DATUM]" }
     }
     let spec = WarpUtmSpec {
         input_path: args[1].clone(),
@@ -1712,6 +1749,26 @@ priv fn parse_warp_utm(args: [str]) -> WarpUtmSpec fails { KitError } {
             let v = next_value(args, i, tok)?
             spec.error_threshold = parse_f64_arg(tok, v)?
             i += 2u64
+        } else if tok == "--grid" {
+            let v = next_value(args, i, tok)?
+            spec.grid_path = .Some(v)
+            i += 2u64
+        } else if tok == "--grid-name" {
+            let v = next_value(args, i, tok)?
+            spec.grid_name = .Some(v)
+            i += 2u64
+        } else if tok == "--grid-accuracy-m" {
+            let v = next_value(args, i, tok)?
+            spec.grid_accuracy_m = .Some(parse_f64_arg(tok, v)?)
+            i += 2u64
+        } else if tok == "--grid-from" {
+            let v = next_value(args, i, tok)?
+            spec.grid_from = .Some(v)
+            i += 2u64
+        } else if tok == "--grid-to" {
+            let v = next_value(args, i, tok)?
+            spec.grid_to = .Some(v)
+            i += 2u64
         } else {
             fail KitError { message: "unknown warp-utm option '$tok'" }
         }
@@ -1721,7 +1778,7 @@ priv fn parse_warp_utm(args: [str]) -> WarpUtmSpec fails { KitError } {
 
 priv fn parse_warp_nad83(args: [str]) -> WarpNadSpec fails { KitError } {
     if args.len() < 3u64 {
-        fail KitError { message: "usage: landnav-kit warp-nad83 <in.tif> <out.tif> [--bilinear|--near] [--et E]" }
+        fail KitError { message: "usage: landnav-kit warp-nad83 <in.tif> <out.tif> [--bilinear|--near] [--et E] [--grid grid.gsb] [--grid-name N] [--grid-accuracy-m A] [--grid-from DATUM --grid-to DATUM]" }
     }
     let spec = WarpNadSpec {
         input_path: args[1].clone(),
@@ -1742,10 +1799,89 @@ priv fn parse_warp_nad83(args: [str]) -> WarpNadSpec fails { KitError } {
             let v = next_value(args, i, tok)?
             spec.error_threshold = parse_f64_arg(tok, v)?
             i += 2u64
+        } else if tok == "--grid" {
+            let v = next_value(args, i, tok)?
+            spec.grid_path = .Some(v)
+            i += 2u64
+        } else if tok == "--grid-name" {
+            let v = next_value(args, i, tok)?
+            spec.grid_name = .Some(v)
+            i += 2u64
+        } else if tok == "--grid-accuracy-m" {
+            let v = next_value(args, i, tok)?
+            spec.grid_accuracy_m = .Some(parse_f64_arg(tok, v)?)
+            i += 2u64
+        } else if tok == "--grid-from" {
+            let v = next_value(args, i, tok)?
+            spec.grid_from = .Some(v)
+            i += 2u64
+        } else if tok == "--grid-to" {
+            let v = next_value(args, i, tok)?
+            spec.grid_to = .Some(v)
+            i += 2u64
         } else {
             fail KitError { message: "unknown warp-nad83 option '$tok'" }
         }
     }
+    spec
+}
+
+priv fn parse_vertical_convert(args: [str]) -> VerticalConvertSpec fails { KitError } {
+    if args.len() < 3u64 {
+        fail KitError { message: "usage: landnav-kit vertical-convert <in.tif> <out.tif> --from <ellipsoidal|NAVD88|EGM96|EGM2008> --to <datum> [--grid grid.gtx] [--src-grid grid.gtx] [--dst-grid grid.gtx] [--grid-name N] [--accuracy-m A]" }
+    }
+    let spec = VerticalConvertSpec {
+        input_path: args[1].clone(),
+        output_path: args[2].clone(),
+        from_datum: "",
+        to_datum: "",
+    }
+    let i = 3u64
+    while i < args.len() {
+        let tok = args[i]
+        if tok == "--from" {
+            spec.from_datum = next_value(args, i, tok)?
+            i += 2u64
+        } else if tok == "--to" {
+            spec.to_datum = next_value(args, i, tok)?
+            i += 2u64
+        } else if tok == "--grid" {
+            spec.grid_path = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--src-grid" {
+            spec.src_grid_path = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--dst-grid" {
+            spec.dst_grid_path = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--grid-name" {
+            spec.grid_name = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--src-grid-name" {
+            spec.src_grid_name = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--dst-grid-name" {
+            spec.dst_grid_name = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--accuracy-m" {
+            spec.accuracy_m = .Some(parse_f64_arg(tok, next_value(args, i, tok)?)?)
+            i += 2u64
+        } else if tok == "--src-accuracy-m" {
+            spec.src_accuracy_m = .Some(parse_f64_arg(tok, next_value(args, i, tok)?)?)
+            i += 2u64
+        } else if tok == "--dst-accuracy-m" {
+            spec.dst_accuracy_m = .Some(parse_f64_arg(tok, next_value(args, i, tok)?)?)
+            i += 2u64
+        } else if tok == "-h" || tok == "--help" {
+            fail KitError { message: "usage: landnav-kit vertical-convert <in.tif> <out.tif> --from <datum> --to <datum> [--grid grid.gtx] [--src-grid grid.gtx] [--dst-grid grid.gtx]" }
+        } else if tok.starts_with("-") {
+            fail KitError { message: "unknown vertical-convert option '$tok'" }
+        } else {
+            fail KitError { message: "unexpected vertical-convert argument '$tok'" }
+        }
+    }
+    if spec.from_datum.len() == 0u64 { fail KitError { message: "vertical-convert requires --from <datum>" } }
+    if spec.to_datum.len() == 0u64 { fail KitError { message: "vertical-convert requires --to <datum>" } }
     spec
 }
 
@@ -2263,8 +2399,9 @@ pub fn usage_text() -> str {
     s.push("  landnav-kit feet <in.tif> <out.tif>\n")
     s.push("  landnav-kit translate-projwin <in.tif> <out.tif> <ulx> <uly> <lrx> <lry>\n")
     s.push("  landnav-kit hgt <in.hgt|.hgt.gz> <out.tif> <ulx> <uly> <lrx> <lry> [--clamp]\n")
-    s.push("  landnav-kit warp-utm <in.tif> <out.tif> <epsg> <xmin> <ymin> <xmax> <ymax> <res> [--bilinear|--near] [--et E]\n")
-    s.push("  landnav-kit warp-nad83 <in.tif> <out.tif> [--bilinear|--near] [--et E]\n")
+    s.push("  landnav-kit warp-utm <in.tif> <out.tif> <epsg> <xmin> <ymin> <xmax> <ymax> <res> [--bilinear|--near] [--et E] [--grid grid.gsb] [--grid-name N] [--grid-accuracy-m A]\n")
+    s.push("  landnav-kit warp-nad83 <in.tif> <out.tif> [--bilinear|--near] [--et E] [--grid grid.gsb] [--grid-name N] [--grid-accuracy-m A]\n")
+    s.push("  landnav-kit vertical-convert <in.tif> <out.tif> --from <datum> --to <datum> [--grid grid.gtx] [--src-grid grid.gtx] [--dst-grid grid.gtx] [--grid-name N] [--accuracy-m A]\n")
     s.push("  landnav-kit plan-dem <config.json> <out.json> [--cop30 FILE] [--cop90 FILE]\n")
     s.push("  landnav-kit export science-pack <slug> [--root DIR] [--data-dir DIR] [--out DIR]\n")
     s.push("  landnav-kit export geolibre <slug> --web-dir DIR [--out PATH] [--base-url URL]\n")

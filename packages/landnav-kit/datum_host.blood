@@ -1,0 +1,95 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+//! Host-side datum/geoid grid file loading and CRS name helpers. All parsing/policy
+//! lives in the pure `landnav-geo` and `landnav-raster` packages.
+namespace landnav_kit
+
+pub fn dh_base_name(path: str) -> str {
+    let cut: u64 = 0u64
+    let i: u64 = 0u64
+    while i < path.len() {
+        if path.byte(i) == 47u8 { cut = i + 1u64 }
+        i += 1u64
+    }
+    path[cut..path.len()].clone()
+}
+
+pub fn dh_read_ntv2(
+    path: str,
+    name_opt: Option<str>,
+    acc_opt: Option<f64>,
+    from_opt: Option<str>,
+    to_opt: Option<str>,
+) -> (landnav_geo.GridDescriptor, landnav_geo.Ntv2Grid) needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let bytes = std.sys.Fs.read(path.clone())?
+    let grid: landnav_geo.Ntv2Grid = try {
+        landnav_geo.parse_ntv2(bytes.view_of())?
+    } catch {
+        e => fail KitError { message: "datum grid '$path': ${landnav_geo.DatumError.message(e)}" },
+    }
+    let from_name: str = match from_opt {
+        .Some(v) => v.clone(),
+        .None => grid.system_from.clone(),
+    }
+    let to_name: str = match to_opt {
+        .Some(v) => v.clone(),
+        .None => grid.system_to.clone(),
+    }
+    let from_d: landnav_geo.HorizontalDatum = match landnav_geo.horizontal_datum_from_name(from_name.clone()) {
+        .Some(d) => d,
+        .None => fail KitError { message: "cannot determine source datum from NTv2 grid '$path' (header '${from_name}'); pass --grid-from <WGS84|NAD83|NAD83_2011|NAD83_HARN|ETRS89>" },
+    }
+    let to_d: landnav_geo.HorizontalDatum = match landnav_geo.horizontal_datum_from_name(to_name.clone()) {
+        .Some(d) => d,
+        .None => fail KitError { message: "cannot determine target datum from NTv2 grid '$path' (header '${to_name}'); pass --grid-to <WGS84|NAD83|NAD83_2011|NAD83_HARN|ETRS89>" },
+    }
+    let acc: Option<f64> = acc_opt
+    match acc {
+        .Some(a) => if !std.f64.is_finite(a) || a < 0.0 { fail KitError { message: "--grid-accuracy-m must be finite and nonnegative" } },
+        .None => {},
+    }
+    let name: str = match name_opt {
+        .Some(n) => if n.len() > 0u64 { n } else { dh_base_name(path.clone()) },
+        .None => dh_base_name(path.clone()),
+    }
+    let desc = landnav_geo.GridDescriptor.ntv2(name, from_d, to_d, acc)
+    (desc, grid)
+}
+
+pub fn dh_read_gtx(
+    path: str,
+    datum: landnav_geo.VerticalDatum,
+    name_opt: Option<str>,
+    acc_opt: Option<f64>,
+) -> (landnav_geo.GridDescriptor, landnav_geo.GtxGrid) needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let bytes = std.sys.Fs.read(path.clone())?
+    let grid: landnav_geo.GtxGrid = try {
+        landnav_geo.parse_gtx(bytes.view_of())?
+    } catch {
+        e => fail KitError { message: "geoid grid '$path': ${landnav_geo.DatumError.message(e)}" },
+    }
+    match acc_opt {
+        .Some(a) => if !std.f64.is_finite(a) || a < 0.0 { fail KitError { message: "grid accuracy must be finite and nonnegative" } },
+        .None => {},
+    }
+    let name: str = match name_opt {
+        .Some(n) => if n.len() > 0u64 { n } else { dh_base_name(path.clone()) },
+        .None => dh_base_name(path.clone()),
+    }
+    let desc = landnav_geo.GridDescriptor.geoid(name, datum, acc_opt)
+    (desc, grid)
+}
+
+pub fn dh_vertical_crs(name: str) -> landnav_geo.VerticalCrs fails { KitError } {
+    match landnav_geo.vertical_datum_from_name(name) {
+        .Some(d) => landnav_geo.VerticalCrs.of_datum(d),
+        .None => fail KitError { message: "unknown vertical datum '$name' (expected ellipsoidal, NAVD88, EGM96, EGM2008 or other)" },
+    }
+}
+
+pub fn dh_opt_text_or(a: Option<str>, b: Option<str>) -> Option<str> {
+    match a {
+        .Some(v) => if v.len() > 0u64 { Option.Some(v.clone()) } else { match b { .Some(w) => Option.Some(w.clone()), .None => Option.None } },
+        .None => match b { .Some(w) => Option.Some(w.clone()), .None => Option.None },
+    }
+}

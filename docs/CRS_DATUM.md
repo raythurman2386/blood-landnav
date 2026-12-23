@@ -3,7 +3,7 @@
 Pure-Blood (`caps: []`) horizontal/vertical datum transformation primitives added to the root
 `landnav-geo` package: `datum_grid.blood`, `vertical_datum.blood` and `crs_policy.blood`, with
 tests in `datum_tests.blood`. This page documents the API, sign/unit conventions, citations,
-scope and what is **not yet wired** into the raster/prep pipeline.
+the raster/prep integration and remaining scope limits.
 
 ## Scope and status
 
@@ -23,11 +23,45 @@ Implemented and unit-tested in the pure core + host CLI:
 - Optional host CLI subcommands `landnav-kit geo datum` and `landnav-kit geo vertical`, with
   all parsing/validation in the pure modules.
 
-**Not yet wired** (documented limitations, not silently claimed):
+**Wired into raster, warp and prep (implemented):**
 
-- `packages/landnav-raster/warp.blood` and `packages/landnav-prep` still use their existing
-  NAD83→WGS 84 null-outside-Hawaii / Hawaii-Helmert subset; they do not load NTv2/GTX grids or
-  change GeoTIFF metadata/vertical CRS tags. No DEM prep output applies geoid shifts yet.
+- **`landnav-raster` metadata:** [[Raster]] carries explicit `vertical_epsg`,
+  `vertical_citation` and `vertical_units` plus datum-grid provenance
+  (`horizontal_grid`/`horizontal_method`/`horizontal_accuracy_m`,
+  `vertical_grid`/`vertical_method`/`vertical_accuracy_m`). The GeoTIFF reader/writer
+  round-trips GeoTIFF `VerticalCSTypeGeoKey` (4096), `VerticalCitationGeoKey` (4097),
+  `VerticalUnitsGeoKey` (4099) and `GTCitationGeoKey` (1026)/GeoAsciiParams, plus
+  `GDAL_METADATA` items `LANDNAV_HORIZONTAL_*` / `LANDNAV_VERTICAL_*`. GDAL 3.13 reads the
+  result as a `COMPOUNDCRS` with the vertical EPSG code (for example EPSG:3855 EGM2008).
+  `info`/`dump` expose the metadata fields when present (existing plain-raster JSON is
+  unchanged).
+- **Grid-backed horizontal warps:** `warp_nad83_to_wgs84_with_grid`,
+  `suggested_nad83_to_wgs84_grid_with_grid` and `warp_geographic_to_utm_with_grid` perform
+  the NAD83 <-> WGS 84 shift through `transform_horizontal` and fail explicitly (typed
+  `OpError.Datum(...)`) for missing/mismatched/grid-out-of-coverage data; the output records
+  grid name, method and declared accuracy. The legacy null/Hawaii functions remain available
+  for parity fixtures but the CLI uses the grid path whenever `--grid` is supplied.
+- **Pure vertical raster conversion:** `convert_raster_vertical` applies
+  `transform_vertical` cell-by-cell on floating-point rasters (geographic or UTM), writes
+  physical values with identity scale/offset, preserves masks/nodata, records the
+  destination vertical datum and grid provenance, and fails on missing grids/out-of-grid/
+  no-data instead of extrapolating. Integer rasters are refused because sub-metre geoid
+  shifts would silently round.
+- **Host CLI:** `landnav-kit warp-utm` / `warp-nad83` accept
+  `--grid <file.gsb> [--grid-name N] [--grid-accuracy-m A] [--grid-from DATUM --grid-to DATUM]`
+  (datum defaults come from the NTv2 `SYSTEM_F`/`SYSTEM_T` header; unknown headers require
+  explicit flags). `landnav-kit vertical-convert <in.tif> <out.tif> --from <datum> --to <datum>`
+  accepts `--grid`/`--src-grid`/`--dst-grid`, grid names and accuracy flags.
+- **`landnav-prep` pipeline:** `prep.dem` accepts `horizontal_grid` (NTv2 path used wherever
+  NAD83→WGS84 warping occurs), `horizontal_grid_name`, `horizontal_grid_accuracy_m`,
+  `vertical` (target datum), `vertical_grid`, `vertical_out_grid`, grid names and accuracy
+  fields. HGT/SRTM reads are tagged EGM96; USGS intermediates are tagged NAVD88; non-legacy
+  `dem_source.json` supplies the source datum; `dem_wgs84.tif` is converted when `prep.dem.vertical`
+  is set, and `dem_ft.tif` keeps the vertical datum with GeoTIFF vertical units changed to
+  9002 (foot). `dem_nad83.tif` intermediates record NAVD88.
+
+**Remaining limits** (documented, never silently approximated):
+
 - This is **not** a full EPSG catalog (no 7,000-CRS table). Supported named datums are
   `WGS 84`, `NAD83`, `NAD83(HARN)`, `NAD83(2011)`, `NAD83(CSRS)`, `ETRS89`, `Other`, and
   vertical datums are ellipsoidal, `NAVD88`, `EGM96`, `EGM2008`, `Other`.
@@ -36,11 +70,15 @@ Implemented and unit-tested in the pure core + host CLI:
   time-dependent datums, NAD83↔WGS84 7-parameter Helmert fallbacks, and on-the-fly vertical
   datum combinations not represented by a supplied GTX grid are refused (`Unsupported` /
   `MissingGrid`), not approximated.
-- Grid files are supplied by the host as bytes (`parse_ntv2` / `parse_gtx`); the pure package
-  has no file or network I/O. Each CLI call reads one grid file; there is no grid download or
-  caching yet.
-- No raster, vector, or GeoTIFF metadata integration: this is the pure transformation engine
-  and policy gate that a future raster/prep integration should call.
+- Grid files are supplied by the host as bytes (`parse_ntv2` / `parse_gtx`) or explicit file
+  paths in CLI/prep config; there is no grid download/caching or default grid search inside
+  the kernel. Each CLI/prep operation reads the grid file(s) it is told to use.
+- Derived analysis rasters (terrain/hydro/viewshed/science) do not yet copy `Raster`
+  vertical/grid provenance fields; the DEM, ND/feet intermediates, warps and vertical
+  conversions do.
+- Horizontal grid warps preflight the raster center and fail early for missing/unsupported
+  grids; a point that falls outside the grid during the warp loop becomes output nodata
+  rather than an extrapolated value.
 
 ## API (`landnav_geo`)
 
@@ -146,6 +184,80 @@ EPSG:4152, `NAD83(2011)` EPSG:6318, `ETRS89` EPSG:4258; vertical `NAVD88` EPSG:5
 EPSG:5773, `EGM2008` EPSG:3855 (ellipsoidal vertical has no single EPSG code here, so
 `None`). These are descriptive tags; callers may override/omit them.
 
+## Raster, warp and prep API (`landnav-raster`, `landnav-prep`)
+
+```blood
+// Metadata/provenance helpers on landnav-raster.Raster
+pub fn set_vertical_datum(r: Raster, name: str) -> Raster
+pub fn copy_crs_metadata(dst: Raster, src: Raster) -> Raster
+pub fn copy_vertical_metadata(dst: Raster, src: Raster) -> Raster
+pub fn Raster.vertical_crs(r: Raster) -> Option<landnav_geo.VerticalCrs>
+pub fn Raster.horizontal_datum(r: Raster) -> Option<landnav_geo.HorizontalDatum>
+
+// Grid-backed horizontal warps (fail OpError; OpError.Datum carries DatumError)
+pub fn warp_nad83_to_wgs84_with_grid(src: Raster, resampling: Resampling,
+    error_threshold: f64, desc: GridDescriptor, grid: Ntv2Grid) -> Raster fails { OpError }
+pub fn suggested_nad83_to_wgs84_grid_with_grid(src: Raster,
+    desc: GridDescriptor, grid: Ntv2Grid) -> (GeoTransform, u64, u64) fails { OpError }
+pub fn warp_geographic_to_utm_with_grid(src: Raster, dst_epsg: u32,
+    xmin, ymin, xmax, ymax, resolution: f64, resampling: Resampling,
+    error_threshold: f64, desc: GridDescriptor, grid: Ntv2Grid) -> Raster fails { OpError }
+
+// Vertical conversion (height = physical raw*scale+offset; output scale=1 offset=0)
+pub fn convert_raster_vertical(src: Raster,
+    src_crs: VerticalCrs, dst_crs: VerticalCrs,
+    src_desc: Option<GridDescriptor>, src_grid: Option<GtxGrid>,
+    dst_desc: Option<GridDescriptor>, dst_grid: Option<GtxGrid>) -> Raster fails { OpError }
+```
+
+The pure CRS policy helpers also include `horizontal_datum_from_name`,
+`vertical_datum_from_name`, `horizontal_datum_from_epsg`, `vertical_datum_from_epsg`,
+`HorizontalDatum.epsg`, `VerticalDatum.epsg`, `VerticalDatum.citation` and
+`VerticalCrs.of_datum`, used by the host CLI and prep config parsing.
+
+CLI examples:
+
+```sh
+# NAD83 -> WGS84 and NAD83 geographic -> UTM with an NTv2 grid
+landnav-kit warp-nad83 dem_nad83.tif dem_wgs84.tif --grid us_noaa_NAD83_2011_to_WGS84.gsb \
+  --grid-name "NAD83(2011) to WGS84" --grid-accuracy-m 0.02
+landnav-kit warp-utm dem_nad83.tif dem_utm.tif 32617 200000 4150000 300000 4250000 10 \
+  --bilinear --grid us_noaa_NAD83_2011_to_WGS84.gsb
+
+# Vertical datum conversion (GTX geoid grid)
+landnav-kit vertical-convert dem_wgs84.tif dem_egm2008.tif \
+  --from NAVD88 --to EGM2008 --grid navd88.gtx --grid-name "NAVD88 geoid" --accuracy-m 0.05
+landnav-kit vertical-convert dem_egm2008.tif dem_ellipsoidal.tif \
+  --from EGM2008 --to ellipsoidal --grid egm2008.gtx --accuracy-m 0.05
+```
+
+`prep.dem` config keys:
+
+```json
+{
+  "prep": {
+    "dem": {
+      "kind": "auto",
+      "horizontal_grid": "/grids/nad83_to_wgs84.gsb",
+      "horizontal_grid_name": "NAD83 to WGS84",
+      "horizontal_grid_accuracy_m": 0.02,
+      "vertical": "EGM2008",
+      "vertical_grid": "/grids/source_or_target.gtx",
+      "vertical_grid_name": "source/target geoid",
+      "vertical_grid_accuracy_m": 0.05,
+      "vertical_out_grid": "/grids/second_orthometric.gtx",
+      "vertical_out_grid_name": "second geoid",
+      "vertical_out_grid_accuracy_m": 0.05
+    }
+  }
+}
+```
+
+For ellipsoidal -> orthometric, the grid is taken from `vertical_out_grid` falling back to
+`vertical_grid`; for orthometric -> ellipsoidal from `vertical_grid`; orthometric A ->
+orthometric B requires both `vertical_grid` (source) and `vertical_out_grid` (target).
+`vertical` also accepts `vertical_datum` as an alias.
+
 ## Format conventions and authoritative references
 
 ### NTv2 (`.gsb`)
@@ -247,12 +359,15 @@ landnav-kit geo vertical <grid.gtx> <lat> <lon> <height_m> [--inverse]
 
 ```sh
 blood check
-blood test . -k "NTv2|GTX|CRS" --show-output   # 9 new pure tests, no external files
-blood test .                                   # workspace: 287 tests
+blood test . -k "NTv2|GTX|CRS" --show-output   # 10 pure datum/CRS tests, no external files
+blood test .                                   # workspace: 294 tests
 blood lint landnav-geo
+blood lint landnav-raster
+blood lint landnav-prep
 blood lint landnav_kit
 blood build landnav_kit.main -o /tmp/opencode/bin/landnav-kit
-python3 parity/crs_datum.py --kit /tmp/opencode/bin/landnav-kit [--skip-real]
+python3 parity/crs_datum.py --kit /tmp/opencode/bin/landnav-kit [--skip-real | --fetch-real]
+python3 parity/crs_raster.py --kit /tmp/opencode/bin/landnav-kit
 ```
 
 Pure tests (`datum_tests.blood`) use synthetic in-memory bytes built by the test file and
@@ -267,10 +382,25 @@ and bilinear values, 0..360 origins, nodata renormalization/all-nodata/out-of-bo
 `parity/crs_datum.py` is the optional PROJ interoperability gate (stdlib Python; skips cleanly
 when `landnav-kit` or PROJ `cct` is absent). It generates big-/little-endian and nested NTv2
 grids plus a GTX grid, compares forward and inverse values against PROJ `cct`
-`+proj=hgridshift` / `+proj=vgridshift` (tolerances 2e-9° and 2e-4 m), and scans standard PROJ
-data directories or `--grid-dir` for real `.gsb`/`.gtx` grids and cross-checks their interior
-center points when PROJ can read them. On this environment PROJ 9.9.1 `cct`/`cs2cs` exist under
-`/home/raymondthurman/.local/bin` (GDAL 3.13.4 installed nearby) but no published PROJ grid
-files are installed under `/usr/share/proj`; the synthetic cross-check passes 40 comparisons
-(big/little-endian NTv2 + nested subgrid + GTX, forward and inverse), and sampled ad-hoc
-`cs2cs` NAD27→NAD83 values match the same synthetic grid to its printed 1e-10° precision.
+`+proj=hgridshift` / `+proj=vgridshift` (synthetic tolerances 2e-9° and 2e-4 m), and scans
+standard PROJ data directories or `--grid-dir` for real `.gsb`/`.gtx` grids. Real grids are
+checked at 3×3 interior points with tighter tolerances (NTv2 1e-7°, GTX 1e-5 m).
+
+The pinned optional real-grid run (`--fetch-real`) downloads six published PROJ test-data
+grids (SHA-256 pinned in the script): `ntv2_0_downsampled.gsb` (Canada NAD27/NAD83),
+`BETA2007.gsb` (Germany DHDN/ETRS89), `ntf_r93.gsb` (France NTF/RGF93),
+`egm96_15_downsampled.gtx` (NOAA EGM96), and PROJ's big/little-endian `test_hgrid_*.gsb`.
+Result on this environment (PROJ 9.9.1 `cct`, GDAL 3.13.4): **148/148 comparisons passed**
+(40 synthetic + 6 real grids × 9 points × forward/inverse = 108 real comparisons; 54 real
+interior sample points). The measured real-grid maximum differences were ~3×10⁻⁸° for the
+synthetic test HGRID (float32 node quantization) and ~3×10⁻¹¹° for BETA2007/ntf_r93/ntv2_0,
+with EGM96 heights within ~2×10⁻⁹ m. Without network or installed grids, `--skip-real` still
+passes the 40 synthetic comparisons; `--grid-dir DIR` checks any local published grids.
+
+`parity/crs_raster.py` is the pure-Python integration gate for the host wiring (17 checks):
+synthetic grid + GeoTIFF fixtures exercise `warp-nad83 --grid`/`warp-utm --grid` frame
+shifts (also compared to PROJ when `cct` is available) and provenance, `vertical-convert`
+forward/inverse heights and metadata, GDAL `COMPOUNDCRS` recognition (when `gdalinfo` is
+installed), missing-grid refusal, and `prep --only dem` consuming NTv2 + GTX config options
+and writing source/converted vertical metadata (8/8 converted DEM cells match `100 + N`
+within 3 mm).

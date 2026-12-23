@@ -155,3 +155,29 @@ test "hydro preparation warps and computes on a tiny DEM" {
     assert rb.stats_json.contains("\"buffer_km\": 0.2")
     assert rb.stats_json.contains("\"frame_cols\": ")
 }
+
+test "parse prep datum grid and vertical conversion options" {
+    let cfg = landnav_build.jparse_trusted("{\"prep\":{\"bbox\":[-83.6,37.85,-83.55,37.88],\"units\":\"meters\",\"dem\":{\"kind\":\"auto\",\"sea\":\"keep\",\"horizontal_grid\":\"/grids/nad83.gsb\",\"horizontal_grid_name\":\"NAD83 to WGS84\",\"horizontal_grid_accuracy_m\":0.05,\"vertical\":\"EGM2008\",\"vertical_grid\":\"/grids/geoid.gtx\",\"vertical_grid_name\":\"GEOID test\",\"vertical_grid_accuracy_m\":0.02,\"vertical_out_grid\":\"/grids/out.gtx\",\"vertical_out_grid_name\":\"OUT\",\"vertical_out_grid_accuracy_m\":0.03}},\"layers\":[]}")
+    let o = parse_options(cfg)?
+    assert o.dem_horizontal_grid == .Some("/grids/nad83.gsb")
+    assert o.dem_horizontal_grid_name == .Some("NAD83 to WGS84")
+    assert o.dem_horizontal_grid_accuracy_m == .Some(0.05)
+    assert o.dem_vertical_out == .Some("EGM2008")
+    assert o.dem_vertical_grid == .Some("/grids/geoid.gtx")
+    assert o.dem_vertical_grid_name == .Some("GEOID test")
+    assert o.dem_vertical_grid_accuracy_m == .Some(0.02)
+    assert o.dem_vertical_out_grid == .Some("/grids/out.gtx")
+    assert o.dem_vertical_out_grid_name == .Some("OUT")
+    assert o.dem_vertical_out_grid_accuracy_m == .Some(0.03)
+    let cfg2 = landnav_build.jparse_trusted("{\"prep\":{\"bbox\":[0,0,1,1],\"dem\":{\"kind\":\"auto\",\"vertical_datum\":\"ellipsoidal\",\"horizontal_grid\":null}},\"layers\":[]}")
+    let o2 = parse_options(cfg2)?
+    assert o2.dem_vertical_out == .Some("ellipsoidal")
+    assert o2.dem_horizontal_grid is .None
+    let bad: bool = try {
+        let _ = parse_options(landnav_build.jparse_trusted("{\"prep\":{\"bbox\":[0,0,1,1],\"dem\":{\"kind\":\"auto\",\"horizontal_grid\":5}},\"layers\":[]}"))?
+        false
+    } catch {
+        PrepError { message } => message.contains("horizontal_grid must be a path string"),
+    }
+    assert bad
+}

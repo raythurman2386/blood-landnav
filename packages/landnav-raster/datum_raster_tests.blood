@@ -1,0 +1,242 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+//! Pure tests for explicit vertical CRS metadata, GeoTIFF vertical keys/provenance,
+//! grid-backed NTv2 warp and GTX vertical conversion in `landnav-raster`.
+namespace landnav_raster
+
+priv fn drm_near(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+priv fn drm_ntv2_const(lat_shift_arcsec: f64, west_shift_arcsec: f64) -> landnav_geo.Ntv2Grid {
+    let nodes: Vec<landnav_geo.Ntv2Node> = []
+    let i: u64 = 0u64
+    while i < 9u64 {
+        nodes.push(landnav_geo.Ntv2Node {
+            lat_shift: lat_shift_arcsec,
+            lon_shift: west_shift_arcsec,
+            lat_accuracy: 0.01,
+            lon_accuracy: 0.01,
+        })
+        i += 1u64
+    }
+    landnav_geo.Ntv2Grid {
+        little_endian: true,
+        gs_type: "SECONDS",
+        version: "TEST",
+        system_from: "NAD83",
+        system_to: "WGS84",
+        major_from: 6378137.0,
+        minor_from: 6356752.314140356,
+        major_to: 6378137.0,
+        minor_to: 6356752.314245179,
+        subgrids: [landnav_geo.Ntv2Subgrid {
+            name: "TEST",
+            parent: "NONE",
+            created: "20260101",
+            updated: "20260101",
+            south: 10.0,
+            north: 12.0,
+            west: 20.0,
+            east: 22.0,
+            lat_inc: 1.0,
+            lon_inc: 1.0,
+            rows: 3u64,
+            cols: 3u64,
+            depth: 0u32,
+            nodes,
+        }],
+    }
+}
+
+priv fn drm_gtx() -> landnav_geo.GtxGrid {
+    landnav_geo.GtxGrid {
+        lat_origin: 10.0,
+        lon_origin: 20.0,
+        lat_step: 1.0,
+        lon_step: 1.0,
+        rows: 2u64,
+        cols: 2u64,
+        values: [100.0f32, 200.0f32, 300.0f32, 400.0f32],
+    }
+}
+
+priv fn drm_dem_f64() -> Raster {
+    Raster {
+        cols: 2u64,
+        rows: 2u64,
+        data: RasterData.F64([100.0, 100.0, 100.0, 100.0]),
+        nodata: .None,
+        epsg: .Some(4326u32),
+        transform: GeoTransform { x0: 20.0, dx: 0.5, rx: 0.0, y0: 11.0, ry: 0.0, dy: -0.5 },
+        pixel_is_point: false,
+    }
+}
+
+priv fn drm_nad83_raster() -> Raster {
+    let vals: Vec<f32> = []
+    let i: u64 = 0u64
+    while i < 25u64 {
+        vals.push((i + 1u64).to_f32())
+        i += 1u64
+    }
+    Raster {
+        cols: 5u64,
+        rows: 5u64,
+        data: RasterData.F32(vals),
+        nodata: .Some(-9999.0),
+        epsg: .Some(4269u32),
+        transform: GeoTransform { x0: 20.4, dx: 0.05, rx: 0.0, y0: 10.65, ry: 0.0, dy: -0.05 },
+        pixel_is_point: false,
+    }
+}
+
+test "GeoTIFF vertical CRS keys and datum provenance round-trip" {
+    let r = Raster {
+        cols: 2u64,
+        rows: 2u64,
+        data: RasterData.F32([1.0, 2.0, 3.0, 4.0]),
+        nodata: .Some(-9999.0),
+        epsg: .Some(4326u32),
+        transform: GeoTransform { x0: 20.0, dx: 0.5, rx: 0.0, y0: 11.0, ry: 0.0, dy: -0.5 },
+        pixel_is_point: false,
+        vertical_epsg: .Some(3855u32),
+        vertical_citation: .Some("EGM2008 height"),
+        vertical_units: .Some(9001u16),
+        horizontal_grid: .Some("nad83_to_wgs84 <test>"),
+        horizontal_method: .Some("ntv2-forward"),
+        horizontal_accuracy_m: .Some(0.05),
+        vertical_grid: .Some("egm2008.gtx"),
+        vertical_method: .Some("ellipsoidal-to-orthometric"),
+        vertical_accuracy_m: .Some(0.5),
+    }
+    let d = parse_geotiff(write_geotiff(r).view_of())?
+    assert d.vertical_epsg == .Some(3855u32)
+    assert d.vertical_citation == .Some("EGM2008 height")
+    assert d.vertical_units == .Some(9001u16)
+    assert d.horizontal_grid == .Some("nad83_to_wgs84 <test>")
+    assert d.horizontal_method == .Some("ntv2-forward")
+    assert drm_near(d.horizontal_accuracy_m ?? -1.0, 0.05, 1e-12)
+    assert d.vertical_grid == .Some("egm2008.gtx")
+    assert d.vertical_method == .Some("ellipsoidal-to-orthometric")
+    assert drm_near(d.vertical_accuracy_m ?? -1.0, 0.5, 1e-12)
+    // No vertical metadata leaves ordinary GeoKeys/provenance untouched.
+    let plain = Raster {
+        cols: 1u64, rows: 1u64, data: RasterData.F32([7.0]), nodata: .None,
+        epsg: .Some(4326u32),
+        transform: GeoTransform { x0: 0.0, dx: 1.0, rx: 0.0, y0: 1.0, ry: 0.0, dy: -1.0 },
+        pixel_is_point: false,
+    }
+    let pd = parse_geotiff(write_geotiff(plain).view_of())?
+    assert pd.vertical_epsg is .None && pd.vertical_citation is .None
+    assert pd.horizontal_grid is .None && pd.vertical_grid is .None
+}
+
+test "grid-backed NAD83 to WGS 84 warp shifts coordinates and records provenance" {
+    let src = drm_nad83_raster()
+    let grid = drm_ntv2_const(1.0, 0.5)
+    let desc = landnav_geo.GridDescriptor.ntv2("test NAD83-WGS84", .Nad83, .Wgs84, .Some(0.05))
+    let legacy = warp_nad83_to_wgs84(src.clone(), .Nearest, 0.0)?
+    let out = warp_nad83_to_wgs84_with_grid(src.clone(), .Nearest, 0.0, desc.clone(), grid.clone())?
+    assert out.epsg == .Some(4326u32)
+    assert out.horizontal_grid == .Some("test NAD83-WGS84")
+    assert out.horizontal_method == .Some("ntv2-forward")
+    assert drm_near(out.horizontal_accuracy_m ?? -1.0, 0.05, 1e-12)
+    // Constant NTv2 forward shift: +1" north, 0.5" west (east-positive lon -0.5").
+    assert drm_near(out.transform.y0 - legacy.transform.y0, 1.0 / 3600.0, 1e-9)
+    assert drm_near(out.transform.x0 - legacy.transform.x0, -0.5 / 3600.0, 1e-9)
+    assert out.cols == legacy.cols && out.rows == legacy.rows
+    // Vertical metadata is preserved across the horizontal warp.
+    let vd = copy_vertical_metadata(src.clone(), src.clone())
+    let out2 = warp_nad83_to_wgs84_with_grid(set_vertical_datum(vd, "NAVD88"), .Nearest, 0.0, desc.clone(), grid.clone())?
+    assert out2.vertical_epsg == .Some(5703u32)
+    assert out2.vertical_citation == .Some("NAVD88 height")
+    // Missing/unsupported non-NAD83 grid source fails rather than falling back.
+    let wgs = drm_dem_f64()
+    let err: Option<OpError> = try {
+        let _ = warp_geographic_to_utm_with_grid(
+            wgs, 32634u32, 100.0, 100.0, 200.0, 200.0, 10.0, .Nearest, 0.125, desc, grid,
+        )?
+        .None
+    } catch {
+        e => .Some(e),
+    }
+    assert err == .Some(OpError.UnsupportedCrs)
+}
+
+test "vertical datum conversion applies GTX geoid shifts and records metadata" {
+    let src = drm_dem_f64()
+    let grid = drm_gtx()
+    let desc = landnav_geo.GridDescriptor.geoid("test egm2008.gtx", .Egm2008, .Some(0.5))
+    let out = convert_raster_vertical(
+        src, landnav_geo.VerticalCrs.ellipsoidal(), landnav_geo.VerticalCrs.egm2008(),
+        .None, .None, .Some(desc.clone()), .Some(grid.clone()),
+    )?
+    let vals = out.values_f64()
+    assert drm_near(vals[0u64], -175.0, 1e-9)
+    assert drm_near(vals[1u64], -225.0, 1e-9)
+    assert drm_near(vals[2u64], -75.0, 1e-9)
+    assert drm_near(vals[3u64], -125.0, 1e-9)
+    assert out.vertical_epsg == .Some(3855u32)
+    assert out.vertical_citation == .Some("EGM2008 height")
+    assert out.vertical_units == .Some(9001u16)
+    assert out.vertical_grid == .Some("test egm2008.gtx")
+    assert out.vertical_method == .Some("ellipsoidal-to-orthometric")
+    assert drm_near(out.vertical_accuracy_m ?? -1.0, 0.5, 1e-12)
+    assert out.scale == 1.0 && out.offset == 0.0
+    // Missing grid is a policy failure, not an identity fallback.
+    let miss: Option<OpError> = try {
+        let _ = convert_raster_vertical(
+            drm_dem_f64(), landnav_geo.VerticalCrs.ellipsoidal(), landnav_geo.VerticalCrs.egm2008(),
+            .None, .None, .None, .None,
+        )?
+        .None
+    } catch {
+        e => .Some(e),
+    }
+    assert miss == .Some(OpError.Datum(landnav_geo.DatumError.MissingGrid))
+    // Outside grid coverage fails explicitly.
+    let out_of_grid: Option<OpError> = try {
+        let _ = convert_raster_vertical(
+            drm_dem_f64(), landnav_geo.VerticalCrs.ellipsoidal(), landnav_geo.VerticalCrs.egm2008(),
+            .None, .None, .Some(landnav_geo.GridDescriptor.geoid("g", .Egm2008, .None)),
+            .Some(landnav_geo.GtxGrid {
+                lat_origin: 0.0, lon_origin: 0.0, lat_step: 1.0, lon_step: 1.0,
+                rows: 2u64, cols: 2u64, values: [0.0f32, 0.0f32, 0.0f32, 0.0f32],
+            }),
+        )?
+        .None
+    } catch {
+        e => .Some(e),
+    }
+    assert out_of_grid == .Some(OpError.Datum(landnav_geo.DatumError.OutOfBounds))
+    // Integer storage would silently round sub-metre geoid shifts.
+    let int_r = Raster {
+        cols: 1u64, rows: 1u64, data: RasterData.I16([100i16]), nodata: .None,
+        epsg: .Some(4326u32),
+        transform: GeoTransform { x0: 20.5, dx: 0.1, rx: 0.0, y0: 10.5, ry: 0.0, dy: -0.1 },
+        pixel_is_point: false,
+    }
+    let int_err: Option<OpError> = try {
+        let _ = convert_raster_vertical(
+            int_r, landnav_geo.VerticalCrs.ellipsoidal(), landnav_geo.VerticalCrs.egm2008(),
+            .None, .None, .Some(desc.clone()), .Some(grid.clone()),
+        )?
+        .None
+    } catch {
+        e => .Some(e),
+    }
+    assert int_err == .Some(OpError.BadOptions)
+}
+
+test "scale and crop operations preserve vertical metadata and feet change units" {
+    let src = set_vertical_datum(drm_dem_f64(), "NAVD88")
+    let feet = write_feet(src.clone())
+    assert feet.vertical_epsg == .Some(5703u32)
+    assert feet.vertical_units == .Some(9002u16)
+    let cropped = translate_projwin(src.clone(), 20.0, 11.0, 20.5, 10.5, .Nearest)?
+    assert cropped.vertical_epsg == .Some(5703u32)
+    assert cropped.vertical_citation == .Some("NAVD88 height")
+    let clamped = clamp_sea(src.clone())
+    assert clamped.vertical_epsg == .Some(5703u32)
+}

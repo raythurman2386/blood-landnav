@@ -25,6 +25,8 @@ pub enum OpError {
     UnsupportedCrs
     BadOptions
     TooManyCells
+    /// Datum/geoid grid parsing or CRS policy failure from `landnav-geo`.
+    Datum(landnav_geo.DatumError)
 }
 
 /// Human-readable explanation for an [[OpError]].
@@ -35,6 +37,7 @@ pub fn OpError.message(e: OpError) -> str {
         .UnsupportedCrs => "unsupported CRS (expected WGS 84 / NAD83 geographic to UTM)",
         .BadOptions => "invalid raster operation options",
         .TooManyCells => "requested output raster has too many cells",
+        .Datum(d) => "datum transformation failed: ${landnav_geo.DatumError.message(d)}",
     }
 }
 
@@ -102,7 +105,7 @@ pub fn clamp_sea(r: Raster) -> Raster {
             RasterData.F64(out)
         },
     }
-    Raster {
+    let out = Raster {
         cols: r.cols,
         rows: r.rows,
         data,
@@ -114,6 +117,7 @@ pub fn clamp_sea(r: Raster) -> Raster {
         scale: r.scale,
         offset: r.offset,
     }
+    copy_crs_metadata(out, r)
 }
 
 /// One stats value converted like GDAL's output type conversion (round half up for
@@ -184,7 +188,11 @@ pub fn raster_from_values(
         },
         .F64 => RasterData.F64(values),
     }
-    Raster { cols, rows, data, nodata, epsg, transform, pixel_is_point, mask: .None, scale: template.scale, offset: template.offset }
+    let out = Raster {
+        cols, rows, data, nodata, epsg, transform, pixel_is_point,
+        mask: .None, scale: template.scale, offset: template.offset,
+    }
+    copy_crs_metadata(out, template)
 }
 
 /// Linear rescaling of every sample exactly as `gdal_translate -scale s1 s2 d1 d2`
@@ -252,17 +260,22 @@ pub fn scale_linear(r: Raster, src_min: f64, src_max: f64, dst_min: f64, dst_max
             RasterData.F64(out)
         },
     }
-    Raster {
+    let out = Raster {
         cols: r.cols, rows: r.rows, data, nodata: r.nodata, epsg: r.epsg,
         transform: r.transform, pixel_is_point: r.pixel_is_point,
         mask: r.mask.clone(), scale: r.scale, offset: r.offset,
     }
+    copy_crs_metadata(out, r)
 }
 
 /// Convert a metre DEM to feet using the exact official scale
 /// `0..1000 m -> 0..3280.839895013 ft` (`prep.rs::write_feet`).
 pub fn write_feet(r: Raster) -> Raster {
-    scale_linear(r, 0.0, 1000.0, 0.0, 3280.839895013)
+    let out = scale_linear(r, 0.0, 1000.0, 0.0, 3280.839895013)
+    if out.vertical_epsg is .Some(_) || out.vertical_citation is .Some(_) || out.vertical_grid is .Some(_) {
+        out.vertical_units = .Some(9002u16)
+    }
+    out
 }
 
 /// Affine scale and translate: `out = v * scale + offset` (Float32 rounds to f32).

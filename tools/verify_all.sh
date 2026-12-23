@@ -94,4 +94,8 @@ node parity/run_parity.js | tail -n 4
 node parity/accuracy_proj.js
 node parity/declination_svg.js
 
+echo "== CRS datum/raster gates =="
+python3 parity/crs_datum.py --kit "$tmp/bin/landnav-kit" --skip-real
+python3 parity/crs_raster.py --kit "$tmp/bin/landnav-kit"
+
 echo "== all verification passed =="

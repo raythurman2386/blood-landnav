@@ -63,6 +63,26 @@ pub struct Raster {
     pub scale: f64 = 1.0
     /// GDAL-style band offset added after scaling (see `scale`). Defaults to 0.
     pub offset: f64 = 0.0
+    /// Explicit vertical CRS EPSG code (GeoTIFF `VerticalCSTypeGeoKey`), e.g. 5703 NAVD88,
+    /// 5773 EGM96, 3855 EGM2008. `.None` means vertical CRS is undeclared (never guessed).
+    pub vertical_epsg: Option<u32> = .None
+    /// Explicit vertical CRS citation (GeoTIFF `VerticalCitationGeoKey`), e.g. "NAVD88 height".
+    pub vertical_citation: Option<str> = .None
+    /// Vertical unit EPSG code (GeoTIFF `VerticalUnitsGeoKey`; 9001 metre, 9002 foot).
+    pub vertical_units: Option<u16> = .None
+    /// Horizontal datum grid operation provenance: descriptor/grid name recorded by a
+    /// grid-backed warp (GDAL_METADATA `LANDNAV_HORIZONTAL_GRID`).
+    pub horizontal_grid: Option<str> = .None
+    /// Horizontal datum operation method, e.g. "ntv2-forward"/"ntv2-inverse".
+    pub horizontal_method: Option<str> = .None
+    /// Declared horizontal grid accuracy in metres, when supplied by the grid descriptor.
+    pub horizontal_accuracy_m: Option<f64> = .None
+    /// Vertical geoid/height grid provenance name used by a conversion.
+    pub vertical_grid: Option<str> = .None
+    /// Vertical datum operation method reported by the CRS policy layer.
+    pub vertical_method: Option<str> = .None
+    /// Declared vertical grid accuracy in metres, when supplied by the grid descriptor.
+    pub vertical_accuracy_m: Option<f64> = .None
 }
 
 /// Failure modes of [[parse_geotiff]]; every malformed input maps to one of these.
@@ -289,4 +309,70 @@ pub fn Raster.sample(r: Raster, x: u64, y: u64) -> f64 {
     if !r.is_valid_cell(x, y) { return fallback }
     if !r.scale_offset_valid() { return std.f64.NAN }
     r.raw_sample(x, y) * r.scale + r.offset
+}
+
+
+/// Copy explicit horizontal/vertical CRS and datum-grid provenance metadata from `src`.
+pub fn copy_crs_metadata(dst: Raster, src: Raster) -> Raster {
+    let out = dst.clone()
+    out.vertical_epsg = src.vertical_epsg
+    out.vertical_citation = match src.vertical_citation { .Some(v) => .Some(v.clone()), .None => .None }
+    out.vertical_units = src.vertical_units
+    out.horizontal_grid = match src.horizontal_grid { .Some(v) => .Some(v.clone()), .None => .None }
+    out.horizontal_method = match src.horizontal_method { .Some(v) => .Some(v.clone()), .None => .None }
+    out.horizontal_accuracy_m = src.horizontal_accuracy_m
+    out.vertical_grid = match src.vertical_grid { .Some(v) => .Some(v.clone()), .None => .None }
+    out.vertical_method = match src.vertical_method { .Some(v) => .Some(v.clone()), .None => .None }
+    out.vertical_accuracy_m = src.vertical_accuracy_m
+    out
+}
+
+/// Copy only the vertical CRS and vertical grid provenance metadata from `src`.
+pub fn copy_vertical_metadata(dst: Raster, src: Raster) -> Raster {
+    let out = dst.clone()
+    out.vertical_epsg = src.vertical_epsg
+    out.vertical_citation = match src.vertical_citation { .Some(v) => .Some(v.clone()), .None => .None }
+    out.vertical_units = src.vertical_units
+    out.vertical_grid = match src.vertical_grid { .Some(v) => .Some(v.clone()), .None => .None }
+    out.vertical_method = match src.vertical_method { .Some(v) => .Some(v.clone()), .None => .None }
+    out.vertical_accuracy_m = src.vertical_accuracy_m
+    out
+}
+
+/// Set explicit vertical datum metadata from a datum name (`ellipsoidal`, `NAVD88`,
+/// `EGM96`, `EGM2008`; unknown names leave the raster unchanged). Clears stale grid
+/// provenance because the datum is being assigned, not converted.
+pub fn set_vertical_datum(r: Raster, name: str) -> Raster {
+    match landnav_geo.vertical_datum_from_name(name) {
+        .Some(d) => {
+            let out = r.clone()
+            out.vertical_epsg = landnav_geo.VerticalDatum.epsg(d)
+            out.vertical_citation = .Some(landnav_geo.VerticalDatum.citation(d))
+            out.vertical_units = .Some(9001u16)
+            out.vertical_grid = .None
+            out.vertical_method = .None
+            out.vertical_accuracy_m = .None
+            out
+        },
+        .None => r.clone(),
+    }
+}
+
+/// Vertical CRS descriptor implied by `r.vertical_epsg`, or `.None` when undeclared/unknown.
+pub fn Raster.vertical_crs(r: Raster) -> Option<landnav_geo.VerticalCrs> {
+    match r.vertical_epsg {
+        .Some(e) => match landnav_geo.vertical_datum_from_epsg(e) {
+            .Some(d) => .Some(landnav_geo.VerticalCrs { datum: d, epsg: .Some(e) }),
+            .None => .None,
+        },
+        .None => .None,
+    }
+}
+
+/// Horizontal datum implied by `r.epsg` when it is a supported geographic CRS.
+pub fn Raster.horizontal_datum(r: Raster) -> Option<landnav_geo.HorizontalDatum> {
+    match r.epsg {
+        .Some(e) => landnav_geo.horizontal_datum_from_epsg(e),
+        .None => .None,
+    }
 }

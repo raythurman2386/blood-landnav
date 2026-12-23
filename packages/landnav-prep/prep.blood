@@ -80,6 +80,16 @@ pub struct PrepOptions {
     pub dem_sea: Option<str> = .None
     pub dem_fallback: bool = true
     pub dem_legacy: bool = false
+    pub dem_horizontal_grid: Option<str> = .None
+    pub dem_horizontal_grid_name: Option<str> = .None
+    pub dem_horizontal_grid_accuracy_m: Option<f64> = .None
+    pub dem_vertical_out: Option<str> = .None
+    pub dem_vertical_grid: Option<str> = .None
+    pub dem_vertical_out_grid: Option<str> = .None
+    pub dem_vertical_grid_name: Option<str> = .None
+    pub dem_vertical_out_grid_name: Option<str> = .None
+    pub dem_vertical_grid_accuracy_m: Option<f64> = .None
+    pub dem_vertical_out_grid_accuracy_m: Option<f64> = .None
     pub osm_mode: str = ""
 }
 
@@ -242,6 +252,72 @@ pub fn parse_options(cfg: landnav_build.JValue) -> PrepOptions fails { PrepError
                             }
                         },
                         .None => {},
+                    }
+                } else if key == "horizontal_grid" {
+                    match val {
+                        .Str(s) => if s.len() > 0u64 { o.dem_horizontal_grid = .Some(s.clone()) },
+                        .Null => o.dem_horizontal_grid = .None,
+                        _ => prep_fail("prep.dem.horizontal_grid must be a path string or null")?,
+                    }
+                } else if key == "horizontal_grid_name" {
+                    match val {
+                        .Str(s) => if s.len() > 0u64 { o.dem_horizontal_grid_name = .Some(s.clone()) },
+                        .Null => o.dem_horizontal_grid_name = .None,
+                        _ => prep_fail("prep.dem.horizontal_grid_name must be a string or null")?,
+                    }
+                } else if key == "horizontal_grid_accuracy_m" {
+                    match val {
+                        .Null => o.dem_horizontal_grid_accuracy_m = .None,
+                        _ => match landnav_build.as_f64_opt(val.clone()) {
+                            .Some(x) => o.dem_horizontal_grid_accuracy_m = .Some(x),
+                            .None => prep_fail("prep.dem.horizontal_grid_accuracy_m must be a number")?,
+                        },
+                    }
+                } else if key == "vertical" || key == "vertical_datum" {
+                    match val {
+                        .Str(s) => if s.len() > 0u64 { o.dem_vertical_out = .Some(s.clone()) },
+                        .Null => o.dem_vertical_out = .None,
+                        _ => prep_fail("prep.dem.vertical must be a datum name string or null")?,
+                    }
+                } else if key == "vertical_grid" {
+                    match val {
+                        .Str(s) => if s.len() > 0u64 { o.dem_vertical_grid = .Some(s.clone()) },
+                        .Null => o.dem_vertical_grid = .None,
+                        _ => prep_fail("prep.dem.vertical_grid must be a path string or null")?,
+                    }
+                } else if key == "vertical_out_grid" {
+                    match val {
+                        .Str(s) => if s.len() > 0u64 { o.dem_vertical_out_grid = .Some(s.clone()) },
+                        .Null => o.dem_vertical_out_grid = .None,
+                        _ => prep_fail("prep.dem.vertical_out_grid must be a path string or null")?,
+                    }
+                } else if key == "vertical_grid_name" {
+                    match val {
+                        .Str(s) => if s.len() > 0u64 { o.dem_vertical_grid_name = .Some(s.clone()) },
+                        .Null => o.dem_vertical_grid_name = .None,
+                        _ => prep_fail("prep.dem.vertical_grid_name must be a string or null")?,
+                    }
+                } else if key == "vertical_out_grid_name" {
+                    match val {
+                        .Str(s) => if s.len() > 0u64 { o.dem_vertical_out_grid_name = .Some(s.clone()) },
+                        .Null => o.dem_vertical_out_grid_name = .None,
+                        _ => prep_fail("prep.dem.vertical_out_grid_name must be a string or null")?,
+                    }
+                } else if key == "vertical_grid_accuracy_m" {
+                    match val {
+                        .Null => o.dem_vertical_grid_accuracy_m = .None,
+                        _ => match landnav_build.as_f64_opt(val.clone()) {
+                            .Some(x) => o.dem_vertical_grid_accuracy_m = .Some(x),
+                            .None => prep_fail("prep.dem.vertical_grid_accuracy_m must be a number")?,
+                        },
+                    }
+                } else if key == "vertical_out_grid_accuracy_m" {
+                    match val {
+                        .Null => o.dem_vertical_out_grid_accuracy_m = .None,
+                        _ => match landnav_build.as_f64_opt(val.clone()) {
+                            .Some(x) => o.dem_vertical_out_grid_accuracy_m = .Some(x),
+                            .None => prep_fail("prep.dem.vertical_out_grid_accuracy_m must be a number")?,
+                        },
                     }
                 }
                 i += 1u64

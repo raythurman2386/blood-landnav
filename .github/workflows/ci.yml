@@ -99,5 +99,11 @@ jobs:
       - name: Geodetic parity
         run: node parity/run_parity.js
 
+      - name: CRS datum-grid parity (synthetic)
+        run: python3 parity/crs_datum.py --kit "$RUNNER_TEMP/landnav-kit" --skip-real
+
+      - name: CRS raster/prep integration
+        run: python3 parity/crs_raster.py --kit "$RUNNER_TEMP/landnav-kit"
+
       - name: Offline demo smoke (strict)
         run: node demo/smoke.js --strict --out "$RUNNER_TEMP/kit-wasm-out"

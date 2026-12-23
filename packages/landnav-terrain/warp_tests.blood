@@ -38,6 +38,7 @@ test "resample_dem_nearest and bilinear use the same UTM mapping" {
         landnav_raster.OpError.UnsupportedCrs => true,
         landnav_raster.OpError.BadOptions => false,
         landnav_raster.OpError.TooManyCells => false,
+        landnav_raster.OpError.Datum(_) => false,
     }
     assert bad
 }

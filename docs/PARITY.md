@@ -10,13 +10,13 @@ harness details.
 
 ## Test suite
 
-`blood test .` at the workspace root currently reports **287** tests passed, 0 failed. Breakdown
+`blood test .` at the workspace root currently reports **294** tests passed, 0 failed. Breakdown
 by workspace member/package:
 
 | Package | Test files | Count |
 |---|---|---:|
-| `landnav-geo` (root) | `landnav_geo_tests`, `geomag_tests`, `parity_tests`, `property_tests`, `datum_tests` | 50 |
-| `landnav-raster` | `landnav_raster_tests`, `prep_tests`, `property_tests`, `mask_tests` | 35 |
+| `landnav-geo` (root) | `landnav_geo_tests`, `geomag_tests`, `parity_tests`, `property_tests`, `datum_tests` | 51 |
+| `landnav-raster` | `landnav_raster_tests`, `prep_tests`, `property_tests`, `mask_tests`, `datum_raster_tests` | 39 |
 | `landnav-terrain` | `dem_tests`, `dem_property_tests`, `science_tests`, `warp_tests`, `mask_tests` | 28 |
 | `landnav-viewshed` | `viewshed_tests`, `viewshed_parity_tests`, `mask_tests` | 16 |
 | `landnav-build` | `landnav_build_tests` | 11 |
@@ -24,18 +24,18 @@ by workspace member/package:
 | `landnav-osm` | `landnav_osm_tests` | 12 |
 | `landnav-hydro` | `landnav_hydro_tests`, `mask_tests` | 11 |
 | `landnav-analysis` | `analysis_tests`, `mask_tests` | 9 |
-| `landnav-prep` | `landnav_prep_tests`, `mask_tests` | 6 |
+| `landnav-prep` | `landnav_prep_tests`, `mask_tests` | 7 |
 | `landnav-export` | `landnav_export_tests` | 9 |
 | `landnav-qa` | `landnav_qa_tests` | 10 |
 | `landnav-verify` | `landnav_verify_tests` | 12 |
 | `landnav-ingest` | `landnav_ingest_tests` | 7 |
 | `blood-gis` | `blood_gis_tests` | 11 |
-| `landnav-kit` | `kit_tests`, `prep_tests`, `osm_cli_tests`, `prepare_cli_tests`, `data_cli_tests`, `geo_audit_tests` | 32 |
+| `landnav-kit` | `kit_tests`, `prep_tests`, `osm_cli_tests`, `prepare_cli_tests`, `data_cli_tests`, `geo_audit_tests` | 33 |
 | `landnav-kit-wasm` | `landnav_kit_wasm_tests` | 4 |
-| **Total** | | **287** |
+| **Total** | | **294** |
 
 Blood may execute a subset fresh and report the rest cached depending on the store; the
-reported pass count is 287/287. Lints for all 18 package names (including `landnav-geo.wasm`,
+reported pass count is 294/294. Lints for all 18 package names (including `landnav-geo.wasm`,
 `landnav-prep`, `landnav-export`, `landnav-qa`, `landnav-ingest` and `blood-gis`) report 0 findings.
 `blood check` is clean; both CI and `tools/verify_all.sh` lint all 18 targets.
 
@@ -43,14 +43,15 @@ reported pass count is 287/287. Lints for all 18 package names (including `landn
 
 | Gate | Command | Current result / evidence |
 |---|---|---|
-| Workspace check/tests | `blood check`; `blood test .` | clean; 287/287 pass |
+| Workspace check/tests | `blood check`; `blood test .` | clean; 294/294 pass |
 | Package lints | `blood lint <18 package names>` | 0 findings; both CI and `tools/verify_all.sh` lint all 18 targets |
 | Native/WASM builds | see [`DEVELOPMENT.md`](DEVELOPMENT.md) | CLI builds; `landnav_geo.wasm` 186,930 B, 28 `lg_*` exports, 0 imports; `demo/landnav_kit.wasm` 341,599 B, 10 `lk_*` exports, 0 imports |
 | Terrio CLI parity | `python3 tools/terrio-parity/compare.py run --cmd "<kit> {subcommand} {args} {input} {output}" ...` | **45/45** cases pass; 7 inputs; includes 4 viewshed cases (`--md 120` crop), 10 aspect fixtures bit-identical |
 | WASM demo smoke/parity | `node demo/smoke.js --strict` | **45/45** cases pass; glue checks (`info`/`parseTiff`, `-1`, `-2`) pass |
 | Geodetic parity | `node parity/run_parity.js` | **4,050/4,050** judged checks (0 failures) |
 | PROJ accuracy | `node parity/accuracy_proj.js` | on 33 sheet centres vs PROJ 9.9.1 `cs2cs`: convergence max 5.155e-10°, UTM fwd max 4.773e-9 m, inverse max 5.400e-13° (skips if `cs2cs` unavailable) |
-| CRS datum-grid cross-check | `python3 parity/crs_datum.py --kit <kit>` | synthetic BE/LE/nested NTv2 + GTX forward/inverse vs PROJ 9.9.1 `cct` (tolerances 2e-9°, 2e-4 m); optional real grid scan; 40 comparisons passed here (no published PROJ grids installed); skips if kit or `cct` absent |
+| CRS datum-grid cross-check | `python3 parity/crs_datum.py --kit <kit> [--skip-real\|--fetch-real]` | synthetic BE/LE/nested NTv2 + GTX forward/inverse vs PROJ 9.9.1 `cct` (tolerances 2e-9°, 2e-4 m): **40/40**; with `--fetch-real` (or local `--grid-dir`) six pinned published PROJ test grids (ntv2_0, BETA2007, ntf_r93, egm96_15, big/little test HGRID) × 9 interior points × fwd/inv: **148/148** total, real max ~3e-8° / ~2e-9 m; skips if kit or `cct` absent |
+| CRS raster/prep integration | `python3 parity/crs_raster.py --kit <kit>` | **17/17**: synthetic NTv2 `warp-nad83`/`warp-utm` frame shift + provenance (PROJ `cct` and GDAL `COMPOUNDCRS` optional), GTX `vertical-convert` forward/inverse values + metadata + missing-grid refusal, `prep --only dem` horizontal grid + NAVD88->ellipsoidal conversion metadata and 8/8 cells matching `100 + N` within 3 mm |
 | Declination SVG parity | `node parity/declination_svg.js` | **28/28** SVG files exact (skips if `landnav-maps` checkout absent) |
 | Build command fixtures | `python3 parity/build_commands.py --kit <kit> --root <maps>` | **29/29** `*_commands.txt` byte-exact; with `--all-configs` **33/33** configs match official binary |
 | Project verify parity | `python3 tools/verify/parity.py --kit <kit>` | audit 29/29 (637 rows equal + extra raster row each), commands 29/29, summarize 29/29, portabilize 29/29, fixture 29/29 |
@@ -188,16 +189,19 @@ checkout) runs:
 3. builds `landnav_geo.wasm`, `demo/landnav_kit.wasm` (to `demo/`), and `landnav-kit` CLI
 4. native CLI terrio parity (`compare.py run`)
 5. `node parity/run_parity.js`
-6. `node demo/smoke.js --strict`
+6. `python3 parity/crs_datum.py --kit <kit> --skip-real` and
+   `python3 parity/crs_raster.py --kit <kit>`
+7. `node demo/smoke.js --strict`
 
 `tools/verify_all.sh` adds local-only gates when
 `/mnt/development/landnav-maps/areas` exists (override with `LANDNAV_MAPS_ROOT`):
 `parity/build_commands.py` (29 fixtures), `tools/verify/parity.py`, and the read-only
 `parity/{contours,osm,prep,analyses,geo_declination,materialize,arcgis,census,live_prep,exports,qa}.py`
 gates (the last two include the slow QA + field-pack sections skipped by
-`LANDNAV_VERIFY_SKIP_SLOW=1`); it also runs `node parity/accuracy_proj.js` and
-`node parity/declination_svg.js` (both skip cleanly when their external requirements are
-absent), builds into `$LANDNAV_VERIFY_TMP` instead of the tree, lints all 18 targets as
+`LANDNAV_VERIFY_SKIP_SLOW=1`); it also runs `node parity/accuracy_proj.js`,
+`node parity/declination_svg.js`, `python3 parity/crs_datum.py --skip-real` and
+`python3 parity/crs_raster.py` (external oracles skip cleanly when absent), builds into
+`$LANDNAV_VERIFY_TMP` instead of the tree, lints all 18 targets as
 above, and does not pass `--all-configs` to build parity. Neither CI nor `verify_all` runs
 the manual `tools/map-run` acceptance harness or the `bench/*` drivers.
 

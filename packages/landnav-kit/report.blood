@@ -165,6 +165,83 @@ priv fn push_values(mut out: str, r: landnav_raster.Raster) {
     out.push("]")
 }
 
+priv fn push_json_string(mut out: str, text: str) {
+    let escaped: str = text.clone().replace("\\", "\\\\")
+    escaped = escaped.replace("\"", "\\\"")
+    escaped = escaped.replace("\n", "\\n")
+    escaped = escaped.replace("\r", "\\r")
+    escaped = escaped.replace("\t", "\\t")
+    out.push("\"")
+    out.push(escaped)
+    out.push("\"")
+}
+
+priv fn push_datum_metadata(mut out: str, r: landnav_raster.Raster) {
+    match r.vertical_epsg {
+        .Some(v) => {
+            out.push(",\"vertical_epsg\":")
+            out.push_u64(v.to_u64())
+        },
+        .None => {},
+    }
+    match r.vertical_citation {
+        .Some(v) => {
+            out.push(",\"vertical_citation\":")
+            push_json_string(mut out, v)
+        },
+        .None => {},
+    }
+    match r.vertical_units {
+        .Some(v) => {
+            out.push(",\"vertical_units\":")
+            out.push_u64(v.to_u64())
+        },
+        .None => {},
+    }
+    match r.horizontal_grid {
+        .Some(v) => {
+            out.push(",\"horizontal_grid\":")
+            push_json_string(mut out, v)
+        },
+        .None => {},
+    }
+    match r.horizontal_method {
+        .Some(v) => {
+            out.push(",\"horizontal_method\":")
+            push_json_string(mut out, v)
+        },
+        .None => {},
+    }
+    match r.horizontal_accuracy_m {
+        .Some(v) => {
+            out.push(",\"horizontal_accuracy_m\":")
+            push_plain_number(mut out, v)
+        },
+        .None => {},
+    }
+    match r.vertical_grid {
+        .Some(v) => {
+            out.push(",\"vertical_grid\":")
+            push_json_string(mut out, v)
+        },
+        .None => {},
+    }
+    match r.vertical_method {
+        .Some(v) => {
+            out.push(",\"vertical_method\":")
+            push_json_string(mut out, v)
+        },
+        .None => {},
+    }
+    match r.vertical_accuracy_m {
+        .Some(v) => {
+            out.push(",\"vertical_accuracy_m\":")
+            push_plain_number(mut out, v)
+        },
+        .None => {},
+    }
+}
+
 /// Render the `dump` parity object: `{cols,rows,data_type,nodata,geo_transform,epsg,values}`.
 /// With `include_values == false` the `values` key is omitted (`info`).
 pub fn dump_json(r: landnav_raster.Raster, include_values: bool) -> str {
@@ -181,6 +258,7 @@ pub fn dump_json(r: landnav_raster.Raster, include_values: bool) -> str {
     push_transform(mut out, r.transform)
     out.push(",")
     push_epsg(mut out, r.epsg)
+    push_datum_metadata(mut out, r)
     if include_values {
         out.push(",")
         push_values(mut out, r)

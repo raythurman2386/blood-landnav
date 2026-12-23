@@ -20,6 +20,7 @@ tools are absent), 1 on any mismatch or tool failure.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -28,6 +29,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -238,23 +240,62 @@ def find_grids(dirs: list[str], max_depth: int = 4) -> list[Path]:
     return found
 
 
-def real_grid_probe(path: Path) -> tuple[str, float, float] | None:
-    """Return ('ntv2'|'gtx', lat, lon) for an interior point from a real grid header."""
+# Pinned PROJ test-data grids (MIT-licensed PROJ repository test fixtures; BETA2007 /
+# ntf_r93 / ntv2_0 / EGM96 are derived from published national/geoid grids). Downloaded
+# only when --fetch-real is passed; SHA-256 pins make the optional real-grid gate
+# reproducible against an explicit PROJ snapshot.
+REAL_PROJ_TEST_GRIDS: dict[str, str] = {
+    "ntv2_0_downsampled.gsb": "adf5357f48a3cc8374b89ed5e1ed6bc9b361f1b5e839e5a741fd47946777d027",
+    "BETA2007.gsb": "6588e7b5fcca7dfad848085b7b621bf4b2e73866a0af3c459daa955deaacc3da",
+    "ntf_r93.gsb": "08734dadf9158ceeee3590120a26710f4abcdacb7ecde2782370b1919fc19db2",
+    "egm96_15_downsampled.gtx": "d04f9af2e817e1b4db3a244f6c2fcfbb1b191e6c8ef470fc687cf1fb6f374e39",
+    "test_hgrid_big_endian.gsb": "ecf003c4f9452144c6394d2d2b098f8a249ca06c6b9e4e8a67334c1bdcdc7915",
+    "test_hgrid_little_endian.gsb": "32553c6c770fadb392e2607aeef91a9c320fd5bddc01fe778c0f23001524860b",
+}
+REAL_GRID_URL_BASE = "https://raw.githubusercontent.com/OSGeo/PROJ/master/data/tests/"
+
+
+def fetch_real_proj_grids(dest: Path) -> list[Path]:
+    dest.mkdir(parents=True, exist_ok=True)
+    out: list[Path] = []
+    for name, want_sha in REAL_PROJ_TEST_GRIDS.items():
+        target = dest / name
+        if not target.exists():
+            url = REAL_GRID_URL_BASE + name
+            with urllib.request.urlopen(url, timeout=60) as resp:
+                target.write_bytes(resp.read())
+        got_sha = hashlib.sha256(target.read_bytes()).hexdigest()
+        if got_sha != want_sha:
+            raise RuntimeError(f"real grid {name} sha256 {got_sha} != pinned {want_sha}")
+        out.append(target)
+    return out
+
+
+def real_grid_profile(path: Path) -> tuple[str, list[tuple[float, float]]] | None:
+    """Return ('ntv2'|'gtx', interior sample points) from a real grid header."""
     try:
         data = path.read_bytes()
     except OSError:
         return None
+    fracs = (0.5, 0.25, 0.75)
+
+    def grid_points(south: float, north: float, west: float, east: float) -> list[tuple[float, float]]:
+        pts: list[tuple[float, float]] = []
+        for fy in fracs:
+            for fx in fracs:
+                pts.append((south + (north - south) * fy, west + (east - west) * fx))
+        return pts
+
     if path.suffix.lower() == ".gtx" and len(data) >= 40:
         lat0, lon0, dlat, dlon, rows, cols = struct.unpack(">ddddii", data[:40])
         if not all(math.isfinite(v) for v in (lat0, lon0, dlat, dlon)):
             return None
         if not (dlat > 0 and dlon > 0 and rows > 1 and cols > 1):
             return None
-        lat = lat0 + dlat * (rows - 1) / 2.0
-        lon = lon0 + dlon * (cols - 1) / 2.0
-        if lon0 >= 180.0:
-            lon -= 360.0
-        return ("gtx", lat, lon)
+        lon_start = lon0 - 360.0 if lon0 >= 180.0 else lon0
+        lat1 = lat0 + dlat * (rows - 1)
+        lon1 = lon_start + dlon * (cols - 1)
+        return ("gtx", grid_points(lat0, lat1, lon_start, lon1))
     if path.suffix.lower() == ".gsb" and len(data) >= 176 + 176:
         num_orec_le = struct.unpack_from("<i", data, 8)[0]
         num_orec_be = struct.unpack_from(">i", data, 8)[0]
@@ -267,8 +308,8 @@ def real_grid_probe(path: Path) -> tuple[str, float, float] | None:
         try:
             if data[56:63] != b"SECONDS":
                 return None
-            off = num_orec_le * 16 if endian == "<" else 11 * 16
-            # subfile header starts after overview; NUM_SREC from record 2
+            num_orec = num_orec_le if endian == "<" else num_orec_be
+            off = num_orec * 16
             num_srec = struct.unpack_from(endian + "i", data, 24)[0]
             records = {}
             for r in range(num_srec):
@@ -281,10 +322,12 @@ def real_grid_probe(path: Path) -> tuple[str, float, float] | None:
             n_lat = struct.unpack(endian + "d", records["N_LAT"])[0]
             e_long = struct.unpack(endian + "d", records["E_LONG"])[0]
             w_long = struct.unpack(endian + "d", records["W_LONG"])[0]
-            lat = (s_lat + n_lat) / 2.0 / 3600.0
-            # Positive-west header values -> east-positive longitude.
-            lon = -((e_long + w_long) / 2.0) / 3600.0
-            return ("ntv2", lat, lon)
+            south, north = s_lat / 3600.0, n_lat / 3600.0
+            # Positive-west header values -> east-positive bounds.
+            west, east = -w_long / 3600.0, -e_long / 3600.0
+            if not (north > south and east > west):
+                return None
+            return ("ntv2", grid_points(south, north, west, east))
         except (KeyError, struct.error, UnicodeDecodeError):
             return None
     return None
@@ -295,6 +338,8 @@ def main() -> int:
     ap.add_argument("--kit", default=os.environ.get("LANDNAV_KIT", ""))
     ap.add_argument("--grid-dir", action="append", default=[])
     ap.add_argument("--skip-real", action="store_true")
+    ap.add_argument("--fetch-real", action="store_true",
+                    help="download pinned PROJ test-data grids (network) and include them")
     args = ap.parse_args()
 
     kit = args.kit or str(ROOT.parent / "landnav-verify" / "bin" / "landnav-kit")
@@ -347,43 +392,56 @@ def main() -> int:
 
         # 4) Optional real PROJ grids found under standard data dirs or --grid-dir.
         real_checked = 0
+        real_points = 0
         if not args.skip_real:
-            dirs = args.grid_dir or [
-                "/usr/share/proj",
-                "/home/raymondthurman/.local/opt/gdal/share/proj",
-                "/home/raymondthurman/.local/share/proj",
-                "/tmp/opencode",
-                "/tmp",
-            ]
+            dirs = list(args.grid_dir)
+            if args.fetch_real:
+                dirs.append(str(tmp / "real-proj"))
+                try:
+                    fetched = fetch_real_proj_grids(tmp / "real-proj")
+                    print(f"fetched {len(fetched)} pinned PROJ test-data grids")
+                except Exception as exc:  # network/hash failure is a real failure
+                    print(f"FAIL fetching pinned real grids: {exc}")
+                    return 1
+            if not dirs:
+                dirs = [
+                    "/usr/share/proj",
+                    "/home/raymondthurman/.local/opt/gdal/share/proj",
+                    "/home/raymondthurman/.local/share/proj",
+                    "/tmp/opencode",
+                    "/tmp",
+                ]
             for grid in find_grids(dirs, max_depth=4):
                 try:
-                    if str(grid.resolve()).startswith(str(tmp.resolve())):
+                    if str(grid.resolve()).startswith(str(tmp.resolve())) and not args.fetch_real:
                         continue
                 except OSError:
                     pass
-                probe = real_grid_probe(grid)
+                probe = real_grid_profile(grid)
                 if not probe:
                     continue
-                kind, lat, lon = probe
+                kind, points = probe
                 if kind == "ntv2":
-                    pok, _, perr = proj_cct(cct, "+proj=hgridshift", str(grid), lon, lat)
+                    pok, _, perr = proj_cct(cct, "+proj=hgridshift", str(grid), points[0][1], points[0][0])
                     if not pok:
                         print(f"skip: real grid {grid} is not readable by PROJ cct ({perr})")
                         continue
-                    n, ok = check_ntv2(kit, cct, grid, [(lat, lon)], f"real {grid.name}", tol_deg=1e-5)
+                    n, ok = check_ntv2(kit, cct, grid, points, f"real {grid.name}", tol_deg=1e-7)
                 else:
-                    pok, _, perr = proj_cct(cct, "+proj=vgridshift", str(grid), lon, lat, 0.0)
+                    pok, _, perr = proj_cct(cct, "+proj=vgridshift", str(grid), points[0][1], points[0][0], 0.0)
                     if not pok:
                         print(f"skip: real grid {grid} is not readable by PROJ cct ({perr})")
                         continue
-                    n, ok = check_gtx(kit, cct, grid, [(lat, lon)], 0.0, f"real {grid.name}", tol_m=1e-2)
+                    n, ok = check_gtx(kit, cct, grid, points, 0.0, f"real {grid.name}", tol_m=1e-5)
                 idx += n
                 real_checked += 1
+                real_points += len(points)
                 if not ok:
                     print(f"FAILED real grid {grid}")
                     return 1
         print(f"ok: {idx} PROJ/GDAL cross-check comparisons passed "
-              f"(synthetic NTv2 BE/LE/nested + GTX; real grids checked: {real_checked})")
+              f"(synthetic NTv2 BE/LE/nested + GTX; real grids checked: {real_checked}, "
+              f"real interior sample points: {real_points})")
     return 0
 
 

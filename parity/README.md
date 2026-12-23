@@ -24,8 +24,15 @@ tolerances in [`docs/PARITY.md`](../docs/PARITY.md), geodetic conventions in
 - `crs_datum.py` — optional PROJ `cct` interoperability check for the pure NTv2/GTX engine
   (`landnav-kit geo datum`/`geo vertical`): synthetic big/little-endian NTv2, nested
   subgrids, GTX forward/inverse, plus any real `.gsb`/`.gtx` grids found under PROJ data
-  dirs or `--grid-dir`; skips cleanly if the kit binary or `cct` is absent (see
-  [`docs/CRS_DATUM.md`](../docs/CRS_DATUM.md)).
+  dirs or `--grid-dir` (checked at 3×3 interior points). `--fetch-real` downloads six pinned
+  published PROJ test-data grids (SHA-256 verified) and runs the full 148-comparison gate;
+  `--skip-real` keeps the 40 synthetic comparisons. Skips cleanly if the kit binary or
+  `cct` is absent (see [`docs/CRS_DATUM.md`](../docs/CRS_DATUM.md)).
+- `crs_raster.py` — host raster/prep integration gate: synthetic NTv2/GTX grids and
+  GeoTIFF fixtures test `warp-nad83 --grid`/`warp-utm --grid` frame shift + provenance,
+  `vertical-convert` forward/inverse values + metadata + missing-grid refusal, optional
+  GDAL `COMPOUNDCRS` parsing, and `prep --only dem` horizontal grid + vertical conversion
+  config/metadata (17 checks, stdlib Python, optional `cct`/`gdalinfo` oracles).
 - `declination_svg.js` — compares the WASM `declinationSvg` output against
   `landnav-maps/scripts/declination_*.svg`; current result **28/28 exact**; skips cleanly if
   the `landnav-maps` checkout is absent (`--wasm`/`--landnav-maps` override paths).

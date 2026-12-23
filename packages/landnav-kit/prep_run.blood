@@ -224,6 +224,161 @@ priv fn po_op_error(e: landnav_raster.OpError) -> KitError {
     KitError { message: landnav_raster.OpError.message(e) }
 }
 
+priv fn po_json_string_field(text: str, key: str) -> Option<str> {
+    let needle = "\"${key}\""
+    let at: u64 = std.text.find(text.clone(), needle.clone()) ?? std.u64.MAX
+    if at == std.u64.MAX { return Option.None }
+    let after = text[at + needle.len()..text.len()]
+    let i = 0u64
+    while i < after.len() {
+        let b = after.byte(i)
+        if b == 32u8 || b == 58u8 || b == 9u8 || b == 10u8 || b == 13u8 {
+            i += 1u64
+        } else {
+            break
+        }
+    }
+    if i >= after.len() || after.byte(i) != 34u8 { return Option.None }
+    let rest = after[i + 1u64..after.len()]
+    let end: u64 = std.text.find(rest.clone(), "\"") ?? (rest.len() + 1u64)
+    if end > rest.len() { return Option.None }
+    Option.Some(rest[0u64..end].clone())
+}
+
+priv fn po_warp_nad83(r: landnav_raster.Raster, opts: landnav_prep.PrepOptions) -> landnav_raster.Raster needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    match opts.dem_horizontal_grid {
+        .Some(gp) => {
+            let (desc, grid) = dh_read_ntv2(gp, opts.dem_horizontal_grid_name, opts.dem_horizontal_grid_accuracy_m, Option.None, Option.None)?
+            try {
+                landnav_raster.warp_nad83_to_wgs84_with_grid(r, .Nearest, 0.125, desc, grid)?
+            } catch {
+                e => fail po_op_error(e),
+            }
+        },
+        .None => try {
+            landnav_raster.warp_nad83_to_wgs84(r, .Nearest, 0.125)?
+        } catch {
+            e => fail po_op_error(e),
+        },
+    }
+}
+
+priv fn po_dem_source_vertical(opts: landnav_prep.PrepOptions, out_dir: str) -> Option<str> needs { std.sys.Fs } {
+    if opts.dem_legacy {
+        match opts.dem_kind {
+            .Some(k) => {
+                if k.starts_with("srtm") { return Option.Some("EGM96") }
+                if k.starts_with("usgs") { return Option.Some("NAVD88") }
+                Option.None
+            },
+            .None => Option.None,
+        }
+    } else {
+        match po_read_optional_text(po_join(out_dir.clone(), "dem_source.json")) {
+            .Some(t) => match po_json_string_field(t, "vertical_datum") {
+                .Some(v) => if v.len() > 0u64 { Option.Some(v) } else { Option.None },
+                .None => Option.None,
+            },
+            .None => match opts.dem_kind {
+                .Some(k) => {
+                    if k == "copernicus" { Option.Some("EGM2008") }
+                    else if k.starts_with("srtm") { Option.Some("EGM96") }
+                    else if k.starts_with("usgs") { Option.Some("NAVD88") }
+                    else { Option.None }
+                },
+                .None => Option.None,
+            },
+        }
+    }
+}
+
+priv fn po_apply_dem_vertical(
+    opts: landnav_prep.PrepOptions,
+    out_dir: str,
+    dem_out: str,
+) needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    if !po_exists(dem_out.clone()) { return }
+    let r = po_read_raster(dem_out.clone())?
+    let r0 = r.clone()
+    let changed = false
+    if r0.vertical_epsg is .None && r0.vertical_citation is .None {
+        match po_dem_source_vertical(opts.clone(), out_dir.clone()) {
+            .Some(nm) => {
+                r0 = landnav_raster.set_vertical_datum(r0, nm)
+                changed = true
+            },
+            .None => {},
+        }
+    }
+    let out = r0.clone()
+    match opts.dem_vertical_out {
+        .Some(target_name) => {
+            let dst_crs = dh_vertical_crs(target_name.clone())?
+            let src_crs = match r0.vertical_crs() {
+                .Some(c) => c,
+                .None => fail KitError { message: "prep.dem.vertical '$target_name' requires a known source vertical datum or existing vertical CRS metadata in '$dem_out'" },
+            }
+            if src_crs.datum == dst_crs.datum {
+                out = landnav_raster.set_vertical_datum(r0, target_name)
+                changed = true
+            } else {
+                let src_is_ell = match src_crs.datum { .Ellipsoidal => true, _ => false }
+                let dst_is_ell = match dst_crs.datum { .Ellipsoidal => true, _ => false }
+                let src_desc: Option<landnav_geo.GridDescriptor> = .None
+                let src_grid: Option<landnav_geo.GtxGrid> = .None
+                let dst_desc: Option<landnav_geo.GridDescriptor> = .None
+                let dst_grid: Option<landnav_geo.GtxGrid> = .None
+                if src_is_ell {
+                    let path = match dh_opt_text_or(opts.dem_vertical_out_grid.clone(), opts.dem_vertical_grid.clone()) {
+                        .Some(p) => p,
+                        .None => fail KitError { message: "prep.dem.vertical '${target_name}' from ellipsoidal needs prep.dem.vertical_grid or vertical_out_grid (GTX path)" },
+                    }
+                    let nm = dh_opt_text_or(opts.dem_vertical_out_grid_name.clone(), opts.dem_vertical_grid_name.clone())
+                    let ac = match opts.dem_vertical_out_grid_accuracy_m { .Some(a) => Option.Some(a), .None => opts.dem_vertical_grid_accuracy_m }
+                    let (d, g) = dh_read_gtx(path, dst_crs.datum, nm, ac)?
+                    dst_desc = .Some(d)
+                    dst_grid = .Some(g)
+                } else if dst_is_ell {
+                    let path = match dh_opt_text_or(opts.dem_vertical_grid.clone(), opts.dem_vertical_out_grid.clone()) {
+                        .Some(p) => p,
+                        .None => fail KitError { message: "prep.dem.vertical '${target_name}' (ellipsoidal) needs prep.dem.vertical_grid or vertical_out_grid (GTX path)" },
+                    }
+                    let nm = dh_opt_text_or(opts.dem_vertical_grid_name.clone(), opts.dem_vertical_out_grid_name.clone())
+                    let ac = match opts.dem_vertical_grid_accuracy_m { .Some(a) => Option.Some(a), .None => opts.dem_vertical_out_grid_accuracy_m }
+                    let (d, g) = dh_read_gtx(path, src_crs.datum, nm, ac)?
+                    src_desc = .Some(d)
+                    src_grid = .Some(g)
+                } else {
+                    let spath = match opts.dem_vertical_grid {
+                        .Some(p) => p,
+                        .None => fail KitError { message: "prep.dem.vertical '${target_name}' from orthometric '${src_crs.datum.label()}' needs prep.dem.vertical_grid" },
+                    }
+                    let dpath = match opts.dem_vertical_out_grid {
+                        .Some(p) => p,
+                        .None => fail KitError { message: "prep.dem.vertical '${target_name}' from orthometric '${src_crs.datum.label()}' needs prep.dem.vertical_out_grid" },
+                    }
+                    let (sd, sg) = dh_read_gtx(spath, src_crs.datum, opts.dem_vertical_grid_name, opts.dem_vertical_grid_accuracy_m)?
+                    let (dd, dg) = dh_read_gtx(dpath, dst_crs.datum, opts.dem_vertical_out_grid_name, opts.dem_vertical_out_grid_accuracy_m)?
+                    src_desc = .Some(sd)
+                    src_grid = .Some(sg)
+                    dst_desc = .Some(dd)
+                    dst_grid = .Some(dg)
+                }
+                out = try {
+                    landnav_raster.convert_raster_vertical(r0, src_crs, dst_crs, src_desc, src_grid, dst_desc, dst_grid)?
+                } catch {
+                    e => fail po_op_error(e),
+                }
+                changed = true
+            }
+        },
+        .None => {},
+    }
+    if changed {
+        po_write_raster(dem_out, out, false)?
+    }
+}
+
 priv fn po_read_hgt(path: str) -> landnav_raster.Raster needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
     let bytes = std.sys.Fs.read(path)?
     let r: landnav_raster.Raster = try {
@@ -260,6 +415,15 @@ priv fn po_dem_from_prepared(in_dem: str, out_dem: str, sea: str, skip: bool) ne
             std.sys.Fs.write(out_dem, bytes)?
         }
     }
+}
+
+priv fn po_write_dem_nad83(r: landnav_raster.Raster, out_dir: str, skip: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = if r.vertical_epsg is .None && r.vertical_citation is .None {
+        landnav_raster.set_vertical_datum(r, "NAVD88")
+    } else {
+        r.clone()
+    }
+    po_write_raster(po_join(out_dir, "dem_nad83.tif"), out, skip)?
 }
 
 priv fn po_write_dem_raster(r: landnav_raster.Raster, out_dem: str, sea: str, skip: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -492,12 +656,8 @@ priv fn po_prepare_legacy_dem(
         match nad_opt {
             Option.Some(nad) => {
                 let r = po_read_raster(nad)?
-                po_write_raster(po_join(out_dir.clone(), "dem_nad83.tif"), r.clone(), skip)?
-                let wgs: landnav_raster.Raster = try {
-                    landnav_raster.warp_nad83_to_wgs84(r, .Nearest, 0.125)?
-                } catch {
-                    e => fail po_op_error(e),
-                }
+                po_write_dem_nad83(r.clone(), out_dir.clone(), skip)?
+                let wgs = po_warp_nad83(r, opts)?
                 po_write_dem_raster(wgs, out_dem, sea, skip)?
                 return ()
             },
@@ -525,12 +685,8 @@ priv fn po_prepare_legacy_dem(
             } catch {
                 e => fail po_op_error(e),
             }
-            po_write_raster(po_join(out_dir.clone(), "dem_nad83.tif"), nad_r.clone(), skip)?
-            let wgs: landnav_raster.Raster = try {
-                landnav_raster.warp_nad83_to_wgs84(nad_r, .Nearest, 0.125)?
-            } catch {
-                e => fail po_op_error(e),
-            }
+            po_write_dem_nad83(nad_r.clone(), out_dir.clone(), skip)?
+            let wgs = po_warp_nad83(nad_r, opts)?
             po_write_dem_raster(wgs, out_dem, sea, skip)?
             return ()
         }
@@ -567,12 +723,8 @@ priv fn po_prepare_legacy_dem(
             } catch {
                 e => fail po_op_error(e),
             }
-            po_write_raster(po_join(out_dir.clone(), "dem_nad83.tif"), nad_r.clone(), skip)?
-            let wgs: landnav_raster.Raster = try {
-                landnav_raster.warp_nad83_to_wgs84(nad_r, .Nearest, 0.125)?
-            } catch {
-                e => fail po_op_error(e),
-            }
+            po_write_dem_nad83(nad_r.clone(), out_dir.clone(), skip)?
+            let wgs = po_warp_nad83(nad_r, opts)?
             po_write_dem_raster(wgs, out_dem, sea, skip)?
             return ()
         }
@@ -811,12 +963,8 @@ priv fn po_live_usgs_source(
     } catch {
         e => fail KitError { message: landnav_raster.OpError.message(e) },
     }
-    let wgs: landnav_raster.Raster = try {
-        landnav_raster.warp_nad83_to_wgs84(nad_r.clone(), .Nearest, 0.125)?
-    } catch {
-        e => fail KitError { message: landnav_raster.OpError.message(e) },
-    }
-    po_write_raster(po_join(out_dir, "dem_nad83.tif"), nad_r, false)?
+    let wgs = po_warp_nad83(nad_r.clone(), opts)?
+    po_write_dem_nad83(nad_r, out_dir.clone(), false)?
     std.sys.Fs.write(out_path, landnav_raster.write_geotiff_deflate(wgs))?
     (urls, Vec.new<str>())
 }
@@ -862,12 +1010,8 @@ priv fn po_prepare_nonlegacy_dem_offline(
             match nad {
                 Option.Some(p) => {
                     let r = po_read_raster(p)?
-                    po_write_raster(po_join(out_dir.clone(), "dem_nad83.tif"), r.clone(), skip)?
-                    let wgs: landnav_raster.Raster = try {
-                        landnav_raster.warp_nad83_to_wgs84(r, .Nearest, 0.125)?
-                    } catch {
-                        e => fail po_op_error(e),
-                    }
+                    po_write_dem_nad83(r.clone(), out_dir.clone(), skip)?
+                    let wgs = po_warp_nad83(r, opts)?
                     po_write_dem_raster(wgs, out_dem, sea, skip)?
                 },
                 Option.None => match prepared {
@@ -891,12 +1035,8 @@ priv fn po_prepare_nonlegacy_dem_offline(
             } catch {
                 e => fail po_op_error(e),
             }
-            po_write_raster(po_join(out_dir.clone(), "dem_nad83.tif"), nad_r.clone(), skip)?
-            let wgs: landnav_raster.Raster = try {
-                landnav_raster.warp_nad83_to_wgs84(nad_r, .Nearest, 0.125)?
-            } catch {
-                e => fail po_op_error(e),
-            }
+            po_write_dem_nad83(nad_r.clone(), out_dir.clone(), skip)?
+            let wgs = po_warp_nad83(nad_r, opts)?
             po_write_dem_raster(wgs, out_dem, sea, skip)?
         } else {
             fail KitError {
@@ -1056,6 +1196,7 @@ priv fn po_prepare_dem_stage(
         } else {
             po_prepare_nonlegacy_dem(plan, in_dir, dem_out, out_dir, skip)?
         }
+        po_apply_dem_vertical(plan.opts, out_dir, dem_out)?
     }
     if plan.opts.dem_legacy {
         let ds = po_join(out_dir, "dem_source.json")
