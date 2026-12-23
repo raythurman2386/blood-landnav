@@ -1,0 +1,6 @@
+/// `image`: vendored subset of Blood 0.0.19 (`pkg/image`), MIT.
+Package {
+    name: "image"
+    src: "."
+    caps: []
+}

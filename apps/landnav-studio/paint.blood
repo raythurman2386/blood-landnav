@@ -1,0 +1,561 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+//! Canvas painters: world locator, parchment pseudo-map, blueprint grid, compass and blood FX.
+namespace landnav_studio
+
+// ---------- palette ----------
+
+pub fn c_blood() -> ui.Color { ui.Color.srgb(164u8, 14u8, 28u8, 1.0) }
+pub fn c_blood_hi() -> ui.Color { ui.Color.srgb(239u8, 44u8, 60u8, 1.0) }
+pub fn c_blood_hot() -> ui.Color { ui.Color.srgb(255u8, 106u8, 112u8, 1.0) }
+pub fn c_ink() -> ui.Color { ui.Color.srgb(244u8, 232u8, 228u8, 1.0) }
+pub fn c_amber() -> ui.Color { ui.Color.srgb(236u8, 180u8, 96u8, 1.0) }
+pub fn c_paper() -> ui.Color { ui.Color.srgb(233u8, 223u8, 201u8, 1.0) }
+pub fn c_contour() -> ui.Color { ui.Color.srgb(128u8, 70u8, 52u8, 1.0) }
+pub fn c_contour_dark() -> ui.Color { ui.Color.srgb(94u8, 44u8, 36u8, 1.0) }
+pub fn c_hydro() -> ui.Color { ui.Color.srgb(154u8, 15u8, 27u8, 1.0) }
+pub fn c_grid_ink() -> ui.Color { ui.Color.srgb(48u8, 34u8, 30u8, 1.0) }
+
+// ---------- helpers ----------
+
+pub fn fill_circle(mut c: ui.canvas.Ctx, cx: f32, cy: f32, r: f32, ink: ui.Color, segs: u64) {
+    if !(r > 0.2) || segs < 3u64 { return }
+    let ctr = ui.canvas.Pt.new(cx, cy)
+    let prev = ui.canvas.Pt.new(cx + r, cy)
+    for i in 1..=segs {
+        let ang: f32 = (i.to_f32() / segs.to_f32()) * ui.motion.TAU
+        let p = ui.canvas.Pt.new(cx + std.f32.cos(ang) * r, cy + std.f32.sin(ang) * r)
+        c.tri_solid(ctr, prev, p, ink, 0u32)
+        prev = p
+    }
+}
+
+pub fn rnd(a: f32, b: f32) -> f32 {
+    let x: f32 = std.f32.sin(a * 12.9898 + b * 78.233 + 0.37) * 43758.5453
+    x - std.f32.floor(x)
+}
+
+pub fn sheet_rect(w: f32, h: f32, aspect: f32) -> ui.Rect {
+    let max_w: f32 = ui.nonneg_f32(w - 38.0)
+    let max_h: f32 = ui.nonneg_f32(h - 38.0)
+    let sw: f32 = max_w
+    let sh: f32 = max_w / aspect
+    if sh > max_h {
+        sh = max_h
+        sw = max_h * aspect
+    }
+    ui.Rect.new((w - sw) * 0.5, (h - sh) * 0.5, sw, sh)
+}
+
+pub fn world_x(lon: f32) -> f32 {
+    7.0 + ((lon + 180.0) / 360.0) * (WORLD_W - 14.0)
+}
+
+pub fn world_y(lat: f32) -> f32 {
+    7.0 + ((84.0 - lat) / 144.0) * (WORLD_H - 14.0)
+}
+
+pub fn seed_of(st: Studio) -> f32 {
+    if st.custom {
+        st.custom_lat * 3.17 + st.custom_lon * 1.31 + 2.3
+    } else {
+        st.selected.to_f32() * 7.31 + 1.7
+    }
+}
+
+pub fn cur_decl(st: Studio) -> f32 {
+    match site_ix(st) {
+        .Some(i) => SITES[i].decl,
+        .None => 8.0f32,
+    }
+}
+
+pub fn cur_conv(st: Studio) -> f32 {
+    match site_ix(st) {
+        .Some(i) => SITES[i].conv,
+        .None => 0.0f32,
+    }
+}
+
+pub fn image_fade(st: Studio, t: u64) -> f32 {
+    if !st.use_cache || !st.image_ready || st.custom { return 0.0 }
+    smooth(progress_between(t, T_INK_START, T_INK_END))
+}
+
+// ---------- brand mark ----------
+
+pub fn paint_logo(mut c: ui.canvas.Ctx) {
+    fill_circle(mut c, 17.0, 26.0, 10.5, c_blood_hi(), 16u64)
+    let tip = ui.canvas.Pt.new(17.0, 2.5)
+    let l = ui.canvas.Pt.new(9.2, 21.0)
+    let r = ui.canvas.Pt.new(24.8, 21.0)
+    c.tri_solid(tip, l, r, c_blood_hi(), 0u32)
+    c.tri_solid(ui.canvas.Pt.new(17.0, 7.0), l, r, c_blood_hi(), 0u32)
+    let hl = ui.canvas.StrokeStyle { width: 2.0, ink: ui.Color.srgb(255u8, 196u8, 196u8, 0.72), caps: ui.CAP_ROUND }
+    c.quad_bezier(ui.canvas.Pt.new(11.8, 26.5), ui.canvas.Pt.new(12.6, 22.0), ui.canvas.Pt.new(15.6, 19.8), hl)
+}
+
+// ---------- world locator ----------
+
+pub fn paint_world(mut c: ui.canvas.Ctx, now_ms: u64, selected: u64, custom: bool, clat: f32, clon: f32) {
+    let grid = ui.canvas.StrokeStyle { width: 0.7, ink: ui.Color.srgb(200u8, 150u8, 146u8, 0.13) }
+    for i in 0..12u64 {
+        let lon: f32 = -165.0 + i.to_f32() * 30.0
+        let x: f32 = world_x(lon)
+        c.line(ui.canvas.Pt.new(x, 6.0), ui.canvas.Pt.new(x, WORLD_H - 6.0), grid)
+    }
+    for i in 0..5u64 {
+        let lat: f32 = 60.0 - i.to_f32() * 30.0
+        let y: f32 = world_y(lat)
+        c.line(ui.canvas.Pt.new(6.0, y), ui.canvas.Pt.new(WORLD_W - 6.0, y), grid)
+    }
+    let eq = ui.canvas.StrokeStyle { width: 0.8, ink: ui.Color.srgb(222u8, 170u8, 92u8, 0.22), dash_period: 5.0, dash_duty: 0.45, caps: ui.CAP_DASH }
+    c.line(ui.canvas.Pt.new(6.0, world_y(0.0)), ui.canvas.Pt.new(WORLD_W - 6.0, world_y(0.0)), eq)
+
+    let land = ui.canvas.StrokeStyle { width: 1.05, ink: ui.Color.srgb(214u8, 184u8, 170u8, 0.66), caps: ui.CAP_ROUND }
+    for r in 0..WORLD_RING_COUNT {
+        let a: u64 = WORLD_RING_START[r]
+        let b: u64 = WORLD_RING_START[r + 1u64]
+        if b <= a + 1u64 { continue }
+        for i in (a + 1u64)..b {
+            let p0 = ui.canvas.Pt.new(world_x(WORLD_LON[i - 1u64]), world_y(WORLD_LAT[i - 1u64]))
+            let p1 = ui.canvas.Pt.new(world_x(WORLD_LON[i]), world_y(WORLD_LAT[i]))
+            c.line(p0, p1, land)
+        }
+        c.line(
+            ui.canvas.Pt.new(world_x(WORLD_LON[b - 1u64]), world_y(WORLD_LAT[b - 1u64])),
+            ui.canvas.Pt.new(world_x(WORLD_LON[a]), world_y(WORLD_LAT[a])), land)
+    }
+
+    let pulse: f32 = 0.5 + 0.5 * std.f32.sin(now_ms.to_f32() * 0.0042)
+    for i in 0..SITE_COUNT {
+        let site = SITES[i]
+        let p = ui.canvas.Pt.new(world_x(site.lon), world_y(site.lat))
+        let active: bool = !custom && i == selected
+        if active {
+            let halo = ui.canvas.StrokeStyle { width: 1.3, ink: ui.Color.srgb(255u8, 96u8, 96u8, 0.38 + 0.30 * (1.0 - pulse)), caps: ui.CAP_ROUND }
+            c.arc(p, 5.0 + pulse * 3.6, 0.0, ui.motion.TAU, halo)
+            let core = ui.canvas.StrokeStyle { width: 2.0, ink: c_blood_hot(), caps: ui.CAP_ROUND }
+            c.line(ui.canvas.Pt.new(p.x - 6.5, p.y), ui.canvas.Pt.new(p.x + 6.5, p.y), core)
+            c.line(ui.canvas.Pt.new(p.x, p.y - 6.5), ui.canvas.Pt.new(p.x, p.y + 6.5), core)
+        } else {
+            let dot = ui.canvas.StrokeStyle { width: 5.0, ink: ui.Color.srgb(190u8, 34u8, 44u8, 0.82), caps: ui.CAP_ROUND }
+            c.line(ui.canvas.Pt.new(p.x - 0.2, p.y), ui.canvas.Pt.new(p.x + 0.2, p.y), dot)
+        }
+    }
+    if custom {
+        let p = ui.canvas.Pt.new(world_x(clon), world_y(clat))
+        let ring = ui.canvas.StrokeStyle { width: 1.6, ink: ui.Color.srgb(255u8, 190u8, 96u8, 0.95), caps: ui.CAP_ROUND }
+        c.arc(p, 6.0 + pulse * 3.0, 0.0, ui.motion.TAU, ring)
+        c.line(ui.canvas.Pt.new(p.x - 10.0, p.y), ui.canvas.Pt.new(p.x - 4.0, p.y), ring)
+        c.line(ui.canvas.Pt.new(p.x + 4.0, p.y), ui.canvas.Pt.new(p.x + 10.0, p.y), ring)
+        c.line(ui.canvas.Pt.new(p.x, p.y - 10.0), ui.canvas.Pt.new(p.x, p.y - 4.0), ring)
+        c.line(ui.canvas.Pt.new(p.x, p.y + 4.0), ui.canvas.Pt.new(p.x, p.y + 10.0), ring)
+        fill_circle(mut c, p.x, p.y, 2.2, ui.Color.srgb(255u8, 204u8, 112u8, 1.0), 6u64)
+    }
+}
+
+// ---------- procedural field sheet (parchment + ink) ----------
+
+pub fn paint_stage_map(mut c: ui.canvas.Ctx, st: Studio, w: f32, h: f32) {
+    let t: u64 = anim_t(st)
+    let seed: f32 = seed_of(st)
+    let sr: ui.Rect = sheet_rect(w, h, cur_aspect(st))
+    let cx: f32 = sr.x + sr.w * 0.5
+    let cy: f32 = sr.y + sr.h * 0.48
+    let rp: f32 = progress_between(t, T_RELIEF_START, T_RELIEF_END)
+
+    c.set_clip(sr)
+
+    // Survey ticks on the paper margin.
+    let tick = ui.canvas.StrokeStyle { width: 0.7, ink: ui.Color.srgb(66u8, 44u8, 38u8, 0.28) }
+    for i in 0..14u64 {
+        let x: f32 = sr.x + sr.w * (i.to_f32() + 0.5) / 14.0
+        c.line(ui.canvas.Pt.new(x, sr.y + 4.0), ui.canvas.Pt.new(x, sr.y + 10.0), tick)
+    }
+
+    if rp > 0.0 {
+        // Nine nested relief contours drawn progressively, each a closed organic loop.
+        let loops: u64 = 8u64
+        let pts: u64 = 20u64
+        let span: f32 = std.num.min<f32>(sr.w, sr.h)
+        for li in 0..loops {
+            let fi: f32 = li.to_f32()
+            let lp: f32 = clamp01(rp * 1.42 - fi * 0.052)
+            if lp <= 0.0 { continue }
+            let index: bool = li == 0u64 || li == 4u64 || li == 7u64
+            let rx: f32 = (0.085 + fi * 0.064) * span * (0.86 + 0.28 * rnd(seed, fi + 0.4))
+            let ry: f32 = rx * (0.66 + 0.20 * rnd(seed + 3.0, fi))
+            let ccx: f32 = cx + (rnd(seed + 7.0, fi) - 0.5) * span * 0.16
+            let ccy: f32 = cy + (rnd(seed + 11.0, fi) - 0.5) * span * 0.20
+            let ink: ui.Color = c_contour()
+            if index { ink = c_contour_dark() }
+            let stl = ui.canvas.StrokeStyle { width: if index { 2.0 } else { 1.0 }, ink: ink.with_alpha(if index { 0.88 } else { 0.58 }), caps: ui.CAP_ROUND }
+            let prev = ui.canvas.Pt.new(ccx, ccy)
+            for p in 0..pts {
+                let a: f32 = (p.to_f32() / pts.to_f32()) * ui.motion.TAU
+                let bump: f32 = 1.0 + 0.17 * std.f32.sin(a * 2.0 + seed + fi * 0.57) + 0.08 * std.f32.sin(a * 3.0 + seed * 1.7 + fi * 0.22)
+                let q = ui.canvas.Pt.new(ccx + std.f32.cos(a) * rx * bump, ccy + std.f32.sin(a) * ry * bump)
+                if p > 0u64 {
+                    let s: f32 = p.to_f32() / pts.to_f32()
+                    if lp > s + 1.0 / pts.to_f32() {
+                        c.line(prev, q, stl)
+                    } else if lp > s {
+                        let part: f32 = (lp - s) * pts.to_f32()
+                        let st_part = ui.canvas.StrokeStyle { s0: 0.0, s1: part, ..stl }
+                        c.line(prev, q, st_part)
+                    }
+                }
+                prev = q
+            }
+            // closing edge
+            if lp > (pts - 1u64).to_f32() / pts.to_f32() {
+                let a0: f32 = 0.0
+                let bump: f32 = 1.0 + 0.17 * std.f32.sin(a0 * 2.0 + seed + fi * 0.57) + 0.08 * std.f32.sin(a0 * 3.0 + seed * 1.7 + fi * 0.22)
+                let first = ui.canvas.Pt.new(ccx + rx * bump, ccy + ry * bump)
+                let s: f32 = (pts - 1u64).to_f32() / pts.to_f32()
+                if lp > s {
+                    let part: f32 = clamp01((lp - s) * pts.to_f32())
+                    let st_part = ui.canvas.StrokeStyle { s0: 0.0, s1: part, ..stl }
+                    c.line(prev, first, st_part)
+                }
+            }
+        }
+    }
+
+    // Drainage: eight main reaches with two tributaries each, drawn with a glowing blood tail.
+    let hp_all: f32 = progress_between(t, T_HYDRO_START, T_HYDRO_END)
+    if hp_all > 0.0 {
+        let span: f32 = std.num.min<f32>(sr.w, sr.h)
+        for b in 0..8u64 {
+            let fb: f32 = b.to_f32()
+            let hp: f32 = clamp01(hp_all * 1.35 - fb * 0.042)
+            if hp <= 0.0 { continue }
+            let ang: f32 = seed * 0.9 + fb * 0.785 + 0.35
+            let x: f32 = cx + (rnd(seed + 19.0, fb) - 0.5) * span * 0.12
+            let y: f32 = cy + (rnd(seed + 23.0, fb) - 0.5) * span * 0.12
+            let segs: u64 = 6u64
+            let width: f32 = if b % 3u64 == 0u64 { 2.7 } else { 1.55 }
+            let stl = ui.canvas.StrokeStyle { width, ink: c_hydro().with_alpha(0.92), caps: ui.CAP_ROUND }
+            let pts_x: [f32; 7] = [0.0; 7]
+            let pts_y: [f32; 7] = [0.0; 7]
+            pts_x[0] = x; pts_y[0] = y
+            for k in 0..segs {
+                let len: f32 = (0.055 + 0.035 * rnd(seed + fb * 3.0, k.to_f32())) * span
+                ang += (rnd(seed + fb * 5.0, k.to_f32() + 1.0) - 0.5) * 1.2
+                let nx: f32 = x + std.f32.cos(ang) * len
+                let ny: f32 = y + std.f32.sin(ang) * len
+                let s: f32 = k.to_f32() / segs.to_f32()
+                if hp > s {
+                    let part: f32 = clamp01((hp - s) * segs.to_f32())
+                    let st_part = ui.canvas.StrokeStyle { s0: 0.0, s1: part, ..stl }
+                    c.line(ui.canvas.Pt.new(x, y), ui.canvas.Pt.new(nx, ny), st_part)
+                }
+                x = nx; y = ny
+                pts_x[k + 1u64] = x; pts_y[k + 1u64] = y
+            }
+            let trs: u64 = 2u64
+            for tr in 0..trs {
+                let at: u64 = if tr == 0u64 { 2u64 } else { 4u64 }
+                let tx0: f32 = pts_x[at]
+                let ty0: f32 = pts_y[at]
+                let ta: f32 = ang + (if tr == 0u64 { 1.15 } else { -1.25 }) + (rnd(seed + fb, 10.0 + tr.to_f32()) - 0.5) * 0.6
+                let tp: f32 = clamp01((hp - at.to_f32() / segs.to_f32() - 0.05) * 3.0)
+                if tp <= 0.0 { continue }
+                let tx: f32 = tx0
+                let ty: f32 = ty0
+                let tst = ui.canvas.StrokeStyle { width: 1.15, ink: c_hydro().with_alpha(0.82), caps: ui.CAP_ROUND }
+                for s2 in 0..2u64 {
+                    let len: f32 = (0.034 + 0.016 * rnd(seed + fb * 2.0, s2.to_f32())) * span
+                    ta += (rnd(seed + 31.0, fb + s2.to_f32() + tr.to_f32()) - 0.5) * 0.9
+                    let nx: f32 = tx + std.f32.cos(ta) * len
+                    let ny: f32 = ty + std.f32.sin(ta) * len
+                    let s: f32 = s2.to_f32() / 2.0
+                    if tp > s {
+                        let part: f32 = clamp01((tp - s) * 2.0)
+                        let stp = ui.canvas.StrokeStyle { s0: 0.0, s1: part, ..tst }
+                        c.line(ui.canvas.Pt.new(tx, ty), ui.canvas.Pt.new(nx, ny), stp)
+                    }
+                    tx = nx; ty = ny
+                }
+            }
+        }
+    }
+
+    // A handful of surveyed roads once relief exists.
+    let roadp: f32 = progress_between(t, T_RELIEF_END - 250u64, T_GRID_END)
+    if roadp > 0.0 {
+        let road = ui.canvas.StrokeStyle { width: 1.1, ink: ui.Color.srgb(88u8, 62u8, 48u8, 0.42), dash_period: 4.0, dash_duty: 0.55, caps: ui.CAP_DASH }
+        for i in 0..5u64 {
+            let fi: f32 = i.to_f32()
+            let y0: f32 = sr.y + sr.h * (0.14 + 0.17 * fi + 0.05 * rnd(seed, fi + 3.0))
+            let sag: f32 = (rnd(seed + 5.0, fi) - 0.5) * sr.h * 0.16
+            let stl = ui.canvas.StrokeStyle { s0: 0.0, s1: clamp01(roadp * 1.2 - fi * 0.04), ..road }
+            c.quad_bezier(
+                ui.canvas.Pt.new(sr.x + 8.0, y0),
+                ui.canvas.Pt.new(sr.x + sr.w * 0.5, y0 + sag),
+                ui.canvas.Pt.new(sr.x + sr.w - 8.0, y0 + sag * 0.4), stl)
+        }
+    }
+
+    c.clear_clip()
+}
+
+// ---------- grid, compass & scan ----------
+
+pub fn paint_stage_grid(mut c: ui.canvas.Ctx, st: Studio, w: f32, h: f32) {
+    let t: u64 = anim_t(st)
+    let seed: f32 = seed_of(st)
+    let sr: ui.Rect = sheet_rect(w, h, cur_aspect(st))
+    let fade: f32 = image_fade(st, t)
+
+    // Blueprint survey lines in the dark margins.
+    let bg = ui.canvas.StrokeStyle { width: 0.6, ink: ui.Color.srgb(210u8, 150u8, 150u8, 0.055) }
+    for i in 1..26u64 {
+        let x: f32 = w * i.to_f32() / 26.0
+        if x > sr.x - 6.0 && x < sr.x + sr.w + 6.0 { continue }
+        c.line(ui.canvas.Pt.new(x, 0.0), ui.canvas.Pt.new(x, h), bg)
+    }
+    for i in 1..18u64 {
+        let y: f32 = h * i.to_f32() / 18.0
+        if y > sr.y - 6.0 && y < sr.y + sr.h + 6.0 { continue }
+        c.line(ui.canvas.Pt.new(0.0, y), ui.canvas.Pt.new(w, y), bg)
+    }
+
+    // Sheet neatline: outer dark ink edge on the paper.
+    let nr: f32 = progress_between(t, T_GRID_START, T_GRID_START + 420u64)
+    if nr > 0.0 {
+        let frame = ui.canvas.StrokeStyle { width: 1.4, ink: ui.Color.srgb(34u8, 24u8, 22u8, 0.82), caps: ui.CAP_ROUND }
+        let p0 = ui.canvas.Pt.new(sr.x, sr.y)
+        let p1 = ui.canvas.Pt.new(sr.x + sr.w, sr.y)
+        let p2 = ui.canvas.Pt.new(sr.x + sr.w, sr.y + sr.h)
+        let p3 = ui.canvas.Pt.new(sr.x, sr.y + sr.h)
+        let a = ui.canvas.StrokeStyle { s0: 0.0, s1: clamp01(nr * 4.0), ..frame }
+        let b = ui.canvas.StrokeStyle { s0: 0.0, s1: clamp01(nr * 4.0 - 1.0), ..frame }
+        let d = ui.canvas.StrokeStyle { s0: 0.0, s1: clamp01(nr * 4.0 - 2.0), ..frame }
+        let e = ui.canvas.StrokeStyle { s0: 0.0, s1: clamp01(nr * 4.0 - 3.0), ..frame }
+        c.line(p0, p1, a)
+        c.line(p1, p2, b)
+        c.line(p2, p3, d)
+        c.line(p3, p0, e)
+        // corner registration ticks outside the sheet
+        let reg = ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color.srgb(230u8, 150u8, 140u8, 0.55) }
+        let k: f32 = 10.0
+        for cx in [sr.x, sr.x + sr.w] {
+            for cy in [sr.y, sr.y + sr.h] {
+                let dx: f32 = if cx < sr.x + sr.w * 0.5 { -1.0 } else { 1.0 }
+                let dy: f32 = if cy < sr.y + sr.h * 0.5 { -1.0 } else { 1.0 }
+                c.line(ui.canvas.Pt.new(cx + dx * 5.0, cy), ui.canvas.Pt.new(cx + dx * (5.0 + k), cy), reg)
+                c.line(ui.canvas.Pt.new(cx, cy + dy * 5.0), ui.canvas.Pt.new(cx, cy + dy * (5.0 + k)), reg)
+            }
+        }
+    }
+
+    // UTM grid drawing on the sheet while the blood ink builds.
+    let gp: f32 = progress_between(t, T_GRID_START + 120u64, T_GRID_END);
+    if gp > 0.0 && fade < 0.98 {
+        c.set_clip(sr)
+        let alpha: f32 = 0.42 * (1.0 - fade)
+        let grid = ui.canvas.StrokeStyle { width: 0.85, ink: c_grid_ink().with_alpha(alpha) }
+        let vcount: u64 = 8u64
+        for i in 1..vcount {
+            let x: f32 = sr.x + sr.w * i.to_f32() / vcount.to_f32()
+            let stl = ui.canvas.StrokeStyle { s0: 0.0, s1: clamp01(gp * 1.15 - i.to_f32() * 0.015), ..grid }
+            c.line(ui.canvas.Pt.new(x, sr.y + 3.0), ui.canvas.Pt.new(x, sr.y + sr.h - 3.0), stl)
+        }
+        let hcount: u64 = 10u64
+        for i in 1..hcount {
+            let y: f32 = sr.y + sr.h * i.to_f32() / hcount.to_f32()
+            let stl = ui.canvas.StrokeStyle { s0: 0.0, s1: clamp01(gp * 1.15 - i.to_f32() * 0.012), ..grid }
+            c.line(ui.canvas.Pt.new(sr.x + 3.0, y), ui.canvas.Pt.new(sr.x + sr.w - 3.0, y), stl)
+        }
+        c.clear_clip()
+    }
+
+    // Ink scanline while the cached sheet fades in.
+    if fade > 0.002 && fade < 0.998 {
+        c.set_clip(sr)
+        let y: f32 = sr.y + sr.h * fade
+        let glow = ui.canvas.StrokeStyle { width: 14.0, ink: ui.Color.srgb(255u8, 60u8, 70u8, 0.10) }
+        let body = ui.canvas.StrokeStyle { width: 2.2, ink: ui.Color.srgb(255u8, 120u8, 122u8, 0.85) }
+        c.line(ui.canvas.Pt.new(sr.x, y), ui.canvas.Pt.new(sr.x + sr.w, y), glow)
+        c.line(ui.canvas.Pt.new(sr.x, y), ui.canvas.Pt.new(sr.x + sr.w, y), body)
+        let gate = ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color.srgb(255u8, 180u8, 150u8, 0.45) }
+        for k in 0..6u64 {
+            let sy: f32 = y + (k.to_f32() - 2.5) * 7.0
+            if sy > sr.y && sy < sr.y + sr.h {
+                c.line(ui.canvas.Pt.new(sr.x, sy), ui.canvas.Pt.new(sr.x + sr.w, sy), gate)
+            }
+        }
+        c.clear_clip()
+    }
+
+    // Compass rose in the left dark margin, clear of the paper.
+    let cp: f32 = progress_between(t, T_GRID_START + 260u64, T_GRID_END - 120u64)
+    if cp > 0.0 {
+        let cx: f32 = std.num.max<f32>(sr.x * 0.5, 54.0) + 6.0
+        let cy: f32 = sr.y + sr.h * 0.62
+        if sr.x > 104.0 {
+            let col = ui.Color.srgb(244u8, 226u8, 214u8, 0.72)
+            let dim = ui.Color.srgb(244u8, 226u8, 214u8, 0.26)
+            let ring = ui.canvas.StrokeStyle { width: 1.0, ink: dim }
+            c.arc(ui.canvas.Pt.new(cx, cy), 39.0, 0.0, ui.motion.TAU, ring)
+            c.arc(ui.canvas.Pt.new(cx, cy), 31.0, -0.7, 0.7, ring)
+            for i in 0..12u64 {
+                let a: f32 = i.to_f32() * ui.motion.TAU / 12.0
+                let r0: f32 = if i % 3u64 == 0u64 { 33.0 } else { 36.0 }
+                let p0 = ui.canvas.Pt.new(cx + std.f32.cos(a) * r0, cy + std.f32.sin(a) * r0)
+                let p1 = ui.canvas.Pt.new(cx + std.f32.cos(a) * 39.0, cy + std.f32.sin(a) * 39.0)
+                c.line(p0, p1, ring)
+            }
+            let grow: f32 = 0.25 + 0.75 * ease_out(cp)
+            let north = ui.canvas.StrokeStyle { width: 2.2, ink: col, caps: ui.CAP_ROUND }
+            c.line(ui.canvas.Pt.new(cx, cy), ui.canvas.Pt.new(cx, cy - 34.0 * grow), north)
+            let decl_rad: f32 = cur_decl(st) * 0.017453292f32
+            let conv_rad: f32 = cur_conv(st) * 0.017453292f32
+            let mag = ui.canvas.StrokeStyle { width: 2.2, ink: c_blood_hi().with_alpha(0.95), caps: ui.CAP_ROUND }
+            c.line(ui.canvas.Pt.new(cx, cy), ui.canvas.Pt.new(cx + std.f32.sin(decl_rad) * 30.0 * grow, cy - std.f32.cos(decl_rad) * 30.0 * grow), mag)
+            let gridn = ui.canvas.StrokeStyle { width: 2.0, ink: c_amber().with_alpha(0.95), caps: ui.CAP_ROUND }
+            c.line(ui.canvas.Pt.new(cx, cy), ui.canvas.Pt.new(cx + std.f32.sin(conv_rad) * 30.0 * grow, cy - std.f32.cos(conv_rad) * 30.0 * grow), gridn)
+            // arrowhead on true north
+            let tipy: f32 = cy - 34.0 * grow
+            c.tri_solid(
+                ui.canvas.Pt.new(cx, tipy - 5.0),
+                ui.canvas.Pt.new(cx - 4.0, tipy + 3.0),
+                ui.canvas.Pt.new(cx + 4.0, tipy + 3.0), col, 0u32)
+            fill_circle(mut c, cx, cy, 2.6, col, 6u64)
+            // orbit dot while the grid draws
+            if cp < 1.0 {
+                let oa: f32 = seed + cp * 9.0
+                fill_circle(mut c, cx + std.f32.cos(oa) * 39.0, cy + std.f32.sin(oa) * 39.0, 2.2, c_blood_hot().with_alpha(0.8), 6u64)
+            }
+        }
+    }
+
+    // Completion glint once the sheet is inked.
+    let done_p: f32 = progress_between(t, T_INK_END + 80u64, T_INK_END + 520u64)
+    if done_p > 0.0 && done_p < 1.0 {
+        let sweep: f32 = ease_out(done_p)
+        let gx: f32 = sr.x + sr.w * sweep
+        let gl = ui.canvas.StrokeStyle { width: 1.2, ink: ui.Color.srgb(255u8, 232u8, 190u8, (1.0 - done_p) * 0.55), caps: ui.CAP_ROUND }
+        c.line(ui.canvas.Pt.new(gx, sr.y), ui.canvas.Pt.new(gx + 24.0, sr.y + 24.0), gl)
+    }
+}
+
+// ---------- blood drop, splatter and proof seal ----------
+
+pub fn paint_stage_fx(mut c: ui.canvas.Ctx, st: Studio, w: f32, h: f32) {
+    let t: u64 = anim_t(st)
+    let seed: f32 = seed_of(st)
+    let sr: ui.Rect = sheet_rect(w, h, cur_aspect(st))
+    let cx: f32 = sr.x + sr.w * 0.5
+    let cy: f32 = sr.y + sr.h * 0.48
+    let impact_t: u64 = 560u64
+
+    if t < impact_t {
+        // The drop falls in.
+        let fall: f32 = progress_between(t, 0u64, impact_t)
+        let y: f32 = (sr.y - 46.0) + (cy - (sr.y - 46.0)) * ease_in(fall)
+        let sway: f32 = std.f32.sin(t.to_f32() * 0.008 + seed) * 8.0 * (1.0 - fall * 0.6)
+        let x: f32 = cx + sway
+        let rad: f32 = 8.2 + 2.0 * fall
+        let streak = ui.canvas.StrokeStyle { width: 2.0, ink: c_blood().with_alpha(0.35), caps: ui.CAP_ROUND }
+        c.line(ui.canvas.Pt.new(x + sway * 0.3, y - 58.0), ui.canvas.Pt.new(x, y - 10.0), streak)
+        fill_circle(mut c, x, y, rad, c_blood_hi(), 16u64)
+        c.tri_solid(ui.canvas.Pt.new(x, y - 30.0 - 6.0 * fall), ui.canvas.Pt.new(x - rad * 0.72, y - 2.0), ui.canvas.Pt.new(x + rad * 0.72, y - 2.0), c_blood_hi(), 0u32)
+        c.tri_solid(ui.canvas.Pt.new(x, y - 22.0 - 4.0 * fall), ui.canvas.Pt.new(x - rad * 0.5, y), ui.canvas.Pt.new(x + rad * 0.5, y), c_blood_hi(), 0u32)
+        fill_circle(mut c, x - rad * 0.32, y - rad * 0.22, rad * 0.26, ui.Color.srgb(255u8, 214u8, 210u8, 0.72), 6u64)
+    } else {
+        let it: u64 = t - impact_t
+        let p: f32 = ease_out(progress_between(it, 0u64, 520u64))
+        let linger: f32 = 1.0 - smooth(progress_between(it, 420u64, 1250u64))
+        // pooled blood
+        if linger > 0.0 {
+            let pool_r: f32 = 9.0 + 48.0 * p
+            let a: f32 = 0.60 * linger
+            fill_circle(mut c, cx, cy, pool_r, c_blood().with_alpha(a), 18u64)
+            fill_circle(mut c, cx - pool_r * 0.28, cy - pool_r * 0.26, pool_r * 0.46, c_blood_hi().with_alpha(a * 0.75), 8u64)
+            for b in 0..8u64 {
+                let fb: f32 = b.to_f32()
+                let ang: f32 = seed + fb * 0.785 + (rnd(seed, fb) - 0.5) * 0.5
+                let dist: f32 = pool_r * (1.05 + 0.65 * p * rnd(seed + 4.0, fb))
+                let br: f32 = (3.0 + 6.5 * rnd(seed + 9.0, fb)) * p * linger
+                fill_circle(mut c, cx + std.f32.cos(ang) * dist, cy + std.f32.sin(ang) * dist, br, c_blood().with_alpha(a * 0.92), 5u64)
+            }
+        }
+        // shock rings
+        let ring_a: f32 = 1.0 - smooth(progress_between(it, 140u64, 780u64))
+        if ring_a > 0.0 {
+            let rr: f32 = 12.0 + it.to_f32() * 0.145
+            let ring = ui.canvas.StrokeStyle { width: 2.0, ink: c_blood_hi().with_alpha(0.72 * ring_a), caps: ui.CAP_ROUND }
+            c.arc(ui.canvas.Pt.new(cx, cy), rr, 0.0, ui.motion.TAU, ring)
+            if it > 110u64 {
+                let rr2: f32 = 8.0 + (it - 110u64).to_f32() * 0.10
+                let ring2 = ui.canvas.StrokeStyle { width: 1.2, ink: c_blood().with_alpha(0.45 * ring_a), caps: ui.CAP_ROUND }
+                c.arc(ui.canvas.Pt.new(cx, cy), rr2, 0.0, ui.motion.TAU, ring2)
+            }
+        }
+        // radial splatter streaks
+        let streak_a: f32 = 1.0 - smooth(progress_between(it, 60u64, 620u64))
+        if streak_a > 0.0 {
+            let streak = ui.canvas.StrokeStyle { width: 1.5, ink: c_blood().with_alpha(0.55 * streak_a), caps: ui.CAP_ROUND }
+            for d in 0..12u64 {
+                let fd: f32 = d.to_f32()
+                let ang: f32 = seed * 0.7 + fd * 0.5236 + (rnd(seed + 2.0, fd) - 0.5) * 0.35
+                let r0: f32 = 22.0 + 34.0 * p + 8.0 * rnd(seed + 6.0, fd)
+                let r1: f32 = r0 + (10.0 + 26.0 * rnd(seed + 8.0, fd)) * p
+                c.line(
+                    ui.canvas.Pt.new(cx + std.f32.cos(ang) * r0, cy + std.f32.sin(ang) * r0),
+                    ui.canvas.Pt.new(cx + std.f32.cos(ang) * r1, cy + std.f32.sin(ang) * r1), streak)
+            }
+        }
+        // ballistic droplets
+        let life: f32 = 1.0 - progress_between(it, 520u64, 1120u64)
+        if life > 0.0 && it < 1120u64 {
+            let tf: f32 = it.to_f32() * 0.001
+            for d in 0..10u64 {
+                let fd: f32 = d.to_f32()
+                let ang: f32 = seed + fd * 0.6283 + (rnd(seed + 12.0, fd) - 0.5) * 0.4
+                let speed: f32 = 150.0 + 150.0 * rnd(seed + 17.0, fd)
+                let dx: f32 = std.f32.cos(ang) * speed * tf
+                let dy: f32 = std.f32.sin(ang) * speed * tf + 210.0 * tf * tf
+                let dr: f32 = (2.2 + 3.8 * rnd(seed + 21.0, fd)) * clamp01(life * 1.3)
+                fill_circle(mut c, cx + dx, cy + dy, dr, c_blood_hi().with_alpha(0.88 * clamp01(life * 1.5)), 5u64)
+            }
+        }
+    }
+
+    // A slow heartbeat ring while the sheet grows.
+    if t >= impact_t && t < T_INK_END {
+        let since: f32 = ((t - impact_t) % 1150u64).to_f32() / 1150.0
+        let a: f32 = (1.0 - since) * 0.28
+        let rr: f32 = 30.0 + since * 150.0
+        let beat = ui.canvas.StrokeStyle { width: 1.1, ink: c_blood_hi().with_alpha(a), caps: ui.CAP_ROUND }
+        c.arc(ui.canvas.Pt.new(cx, cy), rr, 0.0, ui.motion.TAU, beat)
+    }
+
+    // Proof seal stamped on the finished sheet.
+    let sealp: f32 = progress_between(t, T_INK_END + 40u64, T_INK_END + 430u64)
+    if sealp > 0.0 {
+        let sp: f32 = ease_out(sealp)
+        let sx: f32 = sr.x + sr.w - 46.0
+        let sy: f32 = sr.y + sr.h - 50.0
+        let r: f32 = 27.0 * (0.72 + 0.28 * sp)
+        let a: f32 = 0.86 * sp
+        let seal = ui.canvas.StrokeStyle { width: 2.2, ink: c_blood().with_alpha(a), caps: ui.CAP_ROUND }
+        let thin = ui.canvas.StrokeStyle { width: 1.0, ink: c_blood().with_alpha(a * 0.85), caps: ui.CAP_ROUND }
+        c.arc(ui.canvas.Pt.new(sx, sy), r, 0.0, ui.motion.TAU, seal)
+        c.arc(ui.canvas.Pt.new(sx, sy), r - 4.5, 0.0, ui.motion.TAU, thin)
+        // check mark
+        let chk = ui.canvas.StrokeStyle { width: 2.8, ink: c_blood().with_alpha(a), caps: ui.CAP_ROUND }
+        c.line(ui.canvas.Pt.new(sx - 10.0, sy + 1.0), ui.canvas.Pt.new(sx - 3.0, sy + 8.0), chk)
+        c.line(ui.canvas.Pt.new(sx - 3.0, sy + 8.0), ui.canvas.Pt.new(sx + 11.5, sy - 8.0), chk)
+        // tiny tick marks around the ring
+        for i in 0..12u64 {
+            let ang: f32 = i.to_f32() * ui.motion.TAU / 12.0
+            let p0 = ui.canvas.Pt.new(sx + std.f32.cos(ang) * (r + 2.5), sy + std.f32.sin(ang) * (r + 2.5))
+            let p1 = ui.canvas.Pt.new(sx + std.f32.cos(ang) * (r + 5.5), sy + std.f32.sin(ang) * (r + 5.5))
+            c.line(p0, p1, thin)
+        }
+    }
+}

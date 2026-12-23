@@ -1,0 +1,399 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+//! Studio model: selection, locator, build timeline, formatting and update loop.
+namespace landnav_studio
+
+pub const TOTAL_MS: u64 = 6200u64
+pub const T_BLOOD_END: u64 = 900u64
+pub const T_HYDRO_START: u64 = 700u64
+pub const T_HYDRO_END: u64 = 2100u64
+pub const T_RELIEF_START: u64 = 1950u64
+pub const T_RELIEF_END: u64 = 3500u64
+pub const T_GRID_START: u64 = 3450u64
+pub const T_GRID_END: u64 = 4700u64
+pub const T_INK_START: u64 = 4600u64
+pub const T_INK_END: u64 = 5750u64
+pub const WINDOW_W: f32 = 1560.0
+pub const WINDOW_H: f32 = 960.0
+pub const WORLD_W: f32 = 316.0
+pub const WORLD_H: f32 = 178.0
+
+@derive(Eq, Show)
+pub enum Msg {
+    Select(u64)
+    Pin { lat: f32, lon: f32 }
+    Build
+    Replay
+    ToggleAuto
+    ToggleCache
+    Query(str)
+    SnapNearest
+    Quit
+}
+
+pub struct Studio {
+    pub now_ms: u64 = 0u64
+    pub anim_start_ms: u64 = 0u64
+    pub animating: bool = false
+    pub selected: u64 = 0u64
+    pub custom: bool = false
+    pub custom_lat: f32 = 0.0
+    pub custom_lon: f32 = 0.0
+    pub nearest_idx: u64 = 0u64
+    pub query: str = ""
+    pub filtered: Vec<u64> = []
+    pub auto_replay: bool = true
+    pub use_cache: bool = true
+    pub pending_load: bool = true
+    pub loaded_key: u64 = 0u64
+    pub image_ready: bool = false
+    pub sheet_img: ui.ImageId
+    pub image_note: str = ""
+}
+
+pub fn make_studio(selected: u64) -> Studio {
+    let filtered: Vec<u64> = []
+    for i in 0..SITE_COUNT { filtered.push(i) }
+    let start: u64 = 9_000_000u64
+    Studio {
+        now_ms: start
+        anim_start_ms: start - TOTAL_MS - 400u64
+        animating: false
+        selected
+        filtered: move filtered
+        pending_load: true
+        loaded_key: 0u64
+        sheet_img: ui.ImageId.none()
+    }
+}
+
+pub fn clamp01(x: f32) -> f32 {
+    if !std.f32.is_finite(x) || x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x }
+}
+
+pub fn ease_out(x: f32) -> f32 {
+    let t: f32 = clamp01(x)
+    1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t)
+}
+
+pub fn ease_in(x: f32) -> f32 {
+    let t: f32 = clamp01(x)
+    t * t * t
+}
+
+pub fn smooth(x: f32) -> f32 {
+    let t: f32 = clamp01(x)
+    t * t * (3.0 - 2.0 * t)
+}
+
+pub fn progress_between(t: u64, start: u64, end: u64) -> f32 {
+    if end <= start { return if t >= end { 1.0 } else { 0.0 } }
+    if t <= start { return 0.0 }
+    if t >= end { return 1.0 }
+    (t - start).to_f32() / (end - start).to_f32()
+}
+
+pub fn anim_t(s: Studio) -> u64 {
+    if s.now_ms <= s.anim_start_ms { return 0u64 }
+    let t: u64 = s.now_ms - s.anim_start_ms
+    if t > TOTAL_MS + 2000u64 { TOTAL_MS } else { t }
+}
+
+pub fn start_anim(mut s: Studio) {
+    s.anim_start_ms = s.now_ms
+    s.animating = true
+}
+
+pub fn finish_anim(mut s: Studio) {
+    s.anim_start_ms = s.now_ms - TOTAL_MS - 400u64
+    s.animating = false
+}
+
+pub fn select_site(mut s: Studio, idx: u64) {
+    if idx >= SITE_COUNT { return }
+    s.selected = idx
+    s.custom = false
+    s.pending_load = true
+    if s.auto_replay { start_anim(mut s) } else { finish_anim(mut s) }
+}
+
+pub fn nearest_to(lat: f32, lon: f32) -> (u64, f32) {
+    let best: u64 = 0u64
+    let best_d: f32 = 100000.0
+    for i in 0..SITE_COUNT {
+        let dlon: f32 = SITES[i].lon - lon
+        if dlon > 180.0 { dlon -= 360.0 }
+        if dlon < -180.0 { dlon += 360.0 }
+        let d: f32 = (SITES[i].lat - lat).abs() + (dlon * 0.82).abs()
+        if d < best_d { best_d = d; best = i }
+    }
+    (best, best_d)
+}
+
+pub fn pin_at(mut s: Studio, lat: f32, lon: f32) {
+    let (idx, dist) = nearest_to(lat, lon)
+    if dist <= 5.2 {
+        select_site(mut s, idx)
+    } else {
+        s.custom = true
+        s.custom_lat = lat
+        s.custom_lon = lon
+        s.nearest_idx = idx
+        s.pending_load = true
+        if s.auto_replay { start_anim(mut s) } else { finish_anim(mut s) }
+    }
+}
+
+pub fn site_ix(s: Studio) -> Option<u64> {
+    if s.custom { Option.None } else if s.selected < SITE_COUNT { Option.Some(s.selected) } else { Option.None }
+}
+
+pub fn active_key(s: Studio) -> u64 {
+    if s.custom { 1_000_000u64 + s.nearest_idx + 1u64 } else { s.selected + 1u64 }
+}
+
+pub fn custom_zone(lon: f32, lat: f32) -> (u8, bool) {
+    let z: i64 = ((lon + 180.0) / 6.0).to_i64() + 1i64
+    let zc: u64 = if z < 1i64 { 1u64 } else if z > 60i64 { 60u64 } else { z.to_u64() }
+    (zc.to_u8(), lat < 0.0)
+}
+
+pub fn zone_text(zone: u8, south: bool) -> str {
+    if south { "${zone}S" } else { "${zone}N" }
+}
+
+pub fn cur_title(s: Studio) -> str {
+    match site_ix(s) {
+        .Some(i) => SITES[i].title.clone(),
+        .None => "UNCHARTED FIELD SECTOR",
+    }
+}
+
+pub fn cur_subtitle(s: Studio) -> str {
+    match site_ix(s) {
+        .Some(i) => SITES[i].subtitle.clone(),
+        .None => "CUSTOM LOCATOR PIN  •  PROCEDURAL CARTOGRAPHY  •  20 m CONTOURS",
+    }
+}
+
+pub fn cur_lat(s: Studio) -> f32 {
+    match site_ix(s) {
+        .Some(i) => SITES[i].lat,
+        .None => s.custom_lat,
+    }
+}
+
+pub fn cur_lon(s: Studio) -> f32 {
+    match site_ix(s) {
+        .Some(i) => SITES[i].lon,
+        .None => s.custom_lon,
+    }
+}
+
+pub fn cur_aspect(s: Studio) -> f32 {
+    match site_ix(s) {
+        .Some(i) => SITES[i].aspect,
+        .None => 0.75f32,
+    }
+}
+
+pub fn cur_zone(s: Studio) -> (u8, bool) {
+    match site_ix(s) {
+        .Some(i) => (SITES[i].zone, SITES[i].south),
+        .None => custom_zone(s.custom_lon, s.custom_lat),
+    }
+}
+
+pub fn cur_utm_e(s: Studio) -> u32 {
+    match site_ix(s) {
+        .Some(i) => SITES[i].utm_e.to_u32(),
+        .None => 500000u32,
+    }
+}
+
+pub fn cur_utm_n(s: Studio) -> u32 {
+    match site_ix(s) {
+        .Some(i) => SITES[i].utm_n.to_u32(),
+        .None => 500000u32,
+    }
+}
+
+pub fn cur_source(s: Studio) -> str {
+    match site_ix(s) {
+        .Some(i) => SITES[i].source.clone(),
+        .None => "Procedural (live)",
+    }
+}
+
+pub fn cur_mgrs(s: Studio) -> str {
+    match site_ix(s) {
+        .Some(i) => SITES[i].mgrs.clone(),
+        .None => "—",
+    }
+}
+
+pub fn cur_crs(s: Studio) -> str {
+    let (z, south) = cur_zone(s)
+    let base: u64 = if south { 327u64 } else { 326u64 }
+    "EPSG:${base}${z}"
+}
+
+pub fn cur_contour(s: Studio) -> f32 {
+    match site_ix(s) {
+        .Some(i) => SITES[i].contour,
+        .None => 20.0f32,
+    }
+}
+
+pub fn count_digits(n: u64) -> u64 {
+    if n < 10u64 { 1u64 } else if n < 100u64 { 2u64 } else if n < 1000u64 { 3u64 } else if n < 10000u64 { 4u64 } else if n < 100000u64 { 5u64 } else { 6u64 }
+}
+
+pub fn fmt_fixed(v: f32, digits: u64) -> str {
+    let neg: bool = v < 0.0
+    let x: f32 = if neg { -v } else { v }
+    let scale: u64 = if digits == 4u64 { 10000u64 } else if digits == 3u64 { 1000u64 } else if digits == 2u64 { 100u64 } else if digits == 1u64 { 10u64 } else { 1u64 }
+    let n: u64 = (x * scale.to_f32() + 0.5).to_u64()
+    let whole: u64 = n / scale
+    let frac: u64 = n % scale
+    let out: str = ""
+    if neg && n > 0u64 { out.push("-") }
+    out.push("${whole}")
+    if digits > 0u64 {
+        out.push(".")
+        let fd: u64 = if frac == 0u64 { 1u64 } else { count_digits(frac) }
+        let lead: u64 = if digits > fd { digits - fd } else { 0u64 }
+        for _ in 0..lead { out.push("0") }
+        out.push("${frac}")
+    }
+    out
+}
+
+pub fn fmt_lat(lat: f32) -> str {
+    let a: f32 = if lat < 0.0 { -lat } else { lat }
+    let h: str = if lat < 0.0 { "S" } else { "N" }
+    "${fmt_fixed(a, 3)}° $h"
+}
+
+pub fn fmt_lon(lon: f32) -> str {
+    let a: f32 = if lon < 0.0 { -lon } else { lon }
+    let h: str = if lon < 0.0 { "W" } else { "E" }
+    "${fmt_fixed(a, 3)}° $h"
+}
+
+pub fn fmt_signed(v: f32, digits: u64) -> str {
+    if v >= 0.0 { "+${fmt_fixed(v, digits)}°" } else { "${fmt_fixed(v, digits)}°" }
+}
+
+pub fn fmt_clock(ms: u64) -> str {
+    let secs: u64 = ms / 1000u64
+    let deci: u64 = (ms % 1000u64) / 100u64
+    if secs < 10u64 { "00:0${secs}.${deci}" } else { "00:${secs}.${deci}" }
+}
+
+pub fn truncate(s: str, max_chars: u64) -> str {
+    if s.len <= max_chars { return s.clone() }
+    let out: str = ""
+    let n: u64 = 0u64
+    let i: u64 = 0u64
+    while i < s.len && n + 1u64 < max_chars {
+        let b: u8 = s.byte(i)
+        let w: u64 = if b < 128u8 { 1u64 } else if b < 224u8 { 2u64 } else if b < 240u8 { 3u64 } else { 4u64 }
+        if i + w > s.len { break }
+        out.push(s[i..i + w])
+        i += w
+        n += 1u64
+    }
+    out.push("…")
+    out
+}
+
+pub fn rebuild_filter(mut s: Studio) {
+    let raw: str = std.text.trim(s.query)
+    let q: str = std.text.ascii_lower_str(raw)
+    let out: Vec<u64> = []
+    for i in 0..SITE_COUNT {
+        let st = SITES[i]
+        let keep: bool = q.len == 0u64
+        if !keep {
+            let hay: str = std.text.ascii_lower_str("${st.title} ${st.subtitle} ${st.area} ${st.country} ${st.slug}")
+            keep = std.text.contains(hay, q)
+        }
+        if keep { out.push(i) }
+    }
+    s.filtered = move out
+}
+
+pub fn cycle_site(mut s: Studio, delta: i64) {
+    if s.custom {
+        let d: i64 = s.nearest_idx.to_i64() + delta
+        let n: i64 = SITE_COUNT.to_i64()
+        let x: i64 = ((d % n) + n) % n
+        select_site(mut s, x.to_u64())
+    } else {
+        let d: i64 = s.selected.to_i64() + delta
+        let n: i64 = SITE_COUNT.to_i64()
+        let x: i64 = ((d % n) + n) % n
+        select_site(mut s, x.to_u64())
+    }
+}
+
+pub fn stage_index(t: u64) -> u64 {
+    if t < T_BLOOD_END { 0u64 }
+    else if t < T_HYDRO_END { 1u64 }
+    else if t < T_RELIEF_END { 2u64 }
+    else if t < T_GRID_END { 3u64 }
+    else { 4u64 }
+}
+
+pub fn stage_name(ix: u64) -> str {
+    match ix {
+        0u64 => "BLOOD DROP",
+        1u64 => "HYDROGRAPHY",
+        2u64 => "RELIEF",
+        3u64 => "GRID + DECLINATION",
+        _ => "INK + PROOF",
+    }
+}
+
+pub fn stage_detail(ix: u64) -> str {
+    match ix {
+        0u64 => "Seed drop · sheet datum",
+        1u64 => "D8 streams · watersheds",
+        2u64 => "Contours · hillshade",
+        3u64 => "UTM grid · WMM2025 prongs",
+        _ => "Ink · cached sheet proof",
+    }
+}
+
+pub fn stage_window(ix: u64) -> (u64, u64) {
+    match ix {
+        0u64 => (0u64, T_BLOOD_END),
+        1u64 => (T_HYDRO_START, T_HYDRO_END),
+        2u64 => (T_RELIEF_START, T_RELIEF_END),
+        3u64 => (T_GRID_START, T_GRID_END),
+        _ => (T_INK_START, TOTAL_MS),
+    }
+}
+
+impl ui.App<Msg> for Studio {
+    fn draw(s: Studio, mut v: ui.View<Msg>) {
+        draw_studio(s, mut v)
+    }
+    fn on(mut s: Studio, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg {
+            Msg.Select(i) => select_site(mut s, i),
+            Msg.Pin { lat, lon } => pin_at(mut s, lat, lon),
+            Msg.Build => start_anim(mut s),
+            Msg.Replay => start_anim(mut s),
+            Msg.ToggleAuto => s.auto_replay = !s.auto_replay,
+            Msg.ToggleCache => s.use_cache = !s.use_cache,
+            Msg.Query(text) => {
+                s.query = text.clone()
+                rebuild_filter(mut s)
+            }
+            Msg.SnapNearest => select_site(mut s, s.nearest_idx),
+            Msg.Quit => cmds.quit(),
+        }
+    }
+}

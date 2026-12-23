@@ -1,0 +1,5 @@
+/// `ui.render_plan`: vendored subset of Blood 0.0.19 (`pkg/ui/render_plan`), MIT.
+Package {
+    name: "ui.render_plan"
+    caps: []
+}

@@ -1,0 +1,263 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+//! LandNav Studio: native Blood desktop atelier for selecting a place and watching
+//! a land-navigation sheet build from a blood drop through drainage, relief, grid and print.
+namespace landnav_studio
+
+struct Options {
+    site_slug: str = ""
+    query: str = ""
+    at_ms: Option<u64> = Option.None
+    custom_lat: Option<f32> = Option.None
+    custom_lon: Option<f32> = Option.None
+    headless: bool = false
+    no_cache: bool = false
+}
+
+fn parse_options(args: Vec<str>) -> Options {
+    let o = Options {}
+    let i: u64 = 1u64
+    while i < args.len() {
+        let a: str = args[i]
+        if a == "--site" && i + 1u64 < args.len() {
+            o.site_slug = args[i + 1u64].clone()
+            i += 2u64
+        } else if a == "--query" && i + 1u64 < args.len() {
+            o.query = args[i + 1u64].clone()
+            i += 2u64
+        } else if a == "--at" && i + 1u64 < args.len() {
+            let ms: u64 = std.num.parse_u64(args[i + 1u64]) ?? 0u64
+            o.at_ms = .Some(ms)
+            i += 2u64
+        } else if a == "--custom" && i + 2u64 < args.len() {
+            o.custom_lat = .Some(std.num.parse_f32(args[i + 1u64]) ?? 0.0f32)
+            o.custom_lon = .Some(std.num.parse_f32(args[i + 2u64]) ?? 0.0f32)
+            i += 3u64
+        } else if a == "--headless-render" {
+            o.headless = true
+            i += if i + 1u64 < args.len() { 2u64 } else { 1u64 }
+        } else if a == "--frames" && i + 1u64 < args.len() {
+            i += 2u64
+        } else if a == "--no-cache" {
+            o.no_cache = true
+            i += 1u64
+        } else {
+            i += 1u64
+        }
+    }
+    o
+}
+
+fn exists(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+}
+
+fn preview_candidates(slug: str) -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    let name: str = "${slug}.jpg"
+    out.push("assets/previews/$name")
+    out.push("apps/landnav-studio/assets/previews/$name")
+    match std.sys.Env.var_non_empty("LANDNAV_STUDIO_ROOT") {
+        .Some(root) => out.push("${root}/assets/previews/$name"),
+        .None => {},
+    }
+    match std.sys.Env.var_non_empty("LANDNAV_STUDIO_PREVIEWS") {
+        .Some(dir) => out.push("${dir}/$name"),
+        .None => {},
+    }
+    out
+}
+
+fn preview_path(slug: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let paths: Vec<str> = preview_candidates(slug)
+    for p in paths {
+        if exists(p) { return .Some(p.clone()) }
+    }
+    .None
+}
+
+fn clear_image(mut s: Studio, mut sh: ui.Window) needs { ui.WindowHost } {
+    if !s.sheet_img.is_none() {
+        sh.release_image(s.sheet_img)
+        s.sheet_img = ui.ImageId.none()
+    }
+    s.image_ready = false
+    s.image_note = ""
+}
+
+fn sync_image(mut s: Studio, mut sh: ui.Window, mut w: ui.Scene<Msg>) -> bool needs { ui.WindowHost, std.sys.Fs, std.sys.Env } {
+    if !s.pending_load { return false }
+    s.pending_load = false
+    s.loaded_key = active_key(s)
+    if s.custom {
+        clear_image(mut s, mut sh)
+        return true
+    }
+    let path_opt: Option<str> = preview_path(SITES[s.selected].slug)
+    let path: str = match path_opt {
+        .Some(p) => p,
+        .None => { clear_image(mut s, mut sh); return true }
+    }
+    let bytes_opt: Option<Vec<u8>> = try { .Some(std.sys.Fs.read(path)?) } catch { std.sys.IoError { .. } => .None }
+    let bytes: Vec<u8> = match move bytes_opt {
+        .Some(b) => move b,
+        .None => { clear_image(mut s, mut sh); return true }
+    }
+    let dec_opt: Option<image.Image> = try { .Some(image.decode(bytes.view_of(), image.Caps {})?) } catch {
+        image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => .None
+    }
+    match move dec_opt {
+        .Some(img) => {
+            if img.w == 0u32 || img.h == 0u32 || img.pixels.len() != img.w.to_u64() * img.h.to_u64() * 4u64 {
+                clear_image(mut s, mut sh)
+                return true
+            }
+            let new_id: ui.ImageId = if s.sheet_img.is_none() {
+                sh.upload_image(img.pixels.view_of(), img.w.to_u64(), img.h.to_u64())
+            } else {
+                sh.replace_image(s.sheet_img, img.pixels.view_of(), img.w.to_u64(), img.h.to_u64())
+            }
+            if new_id.is_none() {
+                clear_image(mut s, mut sh)
+            } else {
+                s.sheet_img = new_id
+                s.image_ready = true
+                s.image_note = "${img.w}x${img.h}"
+            }
+        }
+        .None => clear_image(mut s, mut sh),
+    }
+    w.invalidate()
+    true
+}
+
+fn now_ms() -> u64 {
+    std.perf.now_ns() / 1_000_000u64
+}
+
+fn setup_from_options(o: Options) -> Studio {
+    let selected: u64 = default_site()
+    if o.site_slug.len > 0u64 {
+        match site_index(o.site_slug) {
+            .Some(i) => { selected = i }
+            .None => {},
+        }
+    }
+    let s: Studio = make_studio(selected)
+    s.use_cache = !o.no_cache
+    if o.query.len > 0u64 {
+        s.query = o.query.clone()
+        rebuild_filter(mut s)
+    }
+    match o.custom_lat {
+        .Some(lat) => {
+            let lon: f32 = o.custom_lon ?? 0.0f32
+            let (idx, _d) = nearest_to(lat, lon)
+            s.custom = true
+            s.custom_lat = lat
+            s.custom_lon = lon
+            s.nearest_idx = idx
+        }
+        .None => {},
+    }
+    match o.at_ms {
+        .Some(at) => {
+            s.now_ms = 9_000_000u64
+            s.anim_start_ms = s.now_ms - std.num.min<u64>(at, 30_000u64)
+            s.animating = false
+        }
+        .None => {
+            s.now_ms = 9_000_000u64
+            finish_anim(mut s)
+        }
+    }
+    s.pending_load = true
+    s
+}
+
+fn render_offscreen(mut app: Studio, mut sh: ui.Window) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env } {
+    let w = ui.Scene.open<Msg>(512u64, WINDOW_W, WINDOW_H)
+    let _ = sync_image(mut app, mut sh, mut w)
+    w.invalidate()
+    let text = ui.OutlineText {}
+    let guard: u64 = 0u64
+    while guard < 4u64 {
+        let kind: ui.engine.FrameKind = w.step(app, mut sh, text)
+        if kind is ui.engine.FrameKind.Idle { break }
+        let active: bool = w.wants_frame()
+        let _ = sh.present_offscreen(mut w, kind, active)
+        let _ = sh.present(mut w, kind, active)
+        guard += 1u64
+    }
+    sh.close()
+    0u8
+}
+
+fn run_live(mut app: Studio, mut sh: ui.Window) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env } {
+    let w = ui.Scene.open<Msg>(512u64, WINDOW_W, WINDOW_H)
+    let text = ui.OutlineText {}
+    let _ = sync_image(mut app, mut sh, mut w)
+    w.invalidate()
+    let kind0: ui.engine.FrameKind = w.step_host(app, mut sh)
+    if !(kind0 is ui.engine.FrameKind.Idle) {
+        let _ = sh.present(mut w, kind0, w.wants_frame())
+    }
+
+    let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32u64, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+    let last_wall: u64 = now_ms()
+    let last_frame: u64 = last_wall
+    let open: bool = true
+    while open {
+        open = {
+            let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 32u64)
+            sh.poll_inputs(12u64, mut into, mut w, mut app, text)
+        }
+        if !open { break }
+        let wall: u64 = now_ms()
+        let dt: u64 = if wall > last_wall { wall - last_wall } else { 0u64 }
+        last_wall = wall
+        app.now_ms += dt
+        let loaded: bool = sync_image(mut app, mut sh, mut w)
+        if app.animating && anim_t(app) >= TOTAL_MS {
+            app.animating = false
+        }
+        if loaded || app.now_ms >= last_frame + 30u64 {
+            w.invalidate()
+            last_frame = app.now_ms
+        }
+        let kind: ui.engine.FrameKind = w.step_host(app, mut sh)
+        if !(kind is ui.engine.FrameKind.Idle) {
+            let _ = sh.present(mut w, kind, w.wants_frame())
+        }
+    }
+    sh.close()
+    0u8
+}
+
+pub fn run() -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let args: Vec<str> = std.os.args()
+    let opts: Options = parse_options(args)
+    let headless: bool = opts.headless
+    let app: Studio = setup_from_options(opts)
+
+    let sh = ui.Window.open(
+        WINDOW_W, WINDOW_H, "LandNav Studio",
+        ui.tokens.Theme.Dark,
+        ui.SurfaceMode.Standard { unified_toolbar: false, min_w_pt: 1180.0, min_h_pt: 840.0 })
+    if !sh.is_open() {
+        std.sys.Stdio.eprintln("landnav-studio: could not open a native window (need Wayland or X11 + wgpu)")
+        return 2u8
+    }
+    if headless {
+        render_offscreen(mut app, mut sh)
+    } else {
+        run_live(mut app, mut sh)
+    }
+}
+
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio } {
+        run()
+    }
+}

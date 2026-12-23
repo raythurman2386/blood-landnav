@@ -1,0 +1,524 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+//! Declarative studio shell: header, locator/catalog, live build stage and engine panel.
+namespace landnav_studio
+
+pub const PAD: f32 = 14.0
+pub const GAP: f32 = 12.0
+pub const HEADER_H: f32 = 52.0
+pub const FOOTER_H: f32 = 22.0
+pub const LEFT_W: f32 = 344.0
+pub const RIGHT_W: f32 = 332.0
+pub const CARD_PAD: f32 = 14.0
+pub const CENTER_HEADER_H: f32 = 54.0
+pub const STAGE_GAP: f32 = 10.0
+pub const STAGE_FOOTER_H: f32 = 42.0
+
+fn c_bg() -> ui.Color { ui.Color.from_rgb(0x0c0809u32, 1.0) }
+fn c_card() -> ui.Color { ui.Color.from_rgb(0x150d0fu32, 1.0) }
+fn c_card_hi() -> ui.Color { ui.Color.from_rgb(0x1c1114u32, 1.0) }
+fn c_border() -> ui.Color { ui.Color.from_rgb(0x352025u32, 1.0) }
+fn c_border_hi() -> ui.Color { ui.Color.from_rgb(0x6d1d2au32, 1.0) }
+fn c_text() -> ui.Color { ui.Color.from_rgb(0xf6eae6u32, 1.0) }
+fn c_muted() -> ui.Color { ui.Color.from_rgb(0xb59c9cu32, 1.0) }
+fn c_dim() -> ui.Color { ui.Color.from_rgb(0x7e6568u32, 1.0) }
+fn c_red() -> ui.Color { ui.Color.from_rgb(0xd8283cu32, 1.0) }
+fn c_red_hi() -> ui.Color { ui.Color.from_rgb(0xf04a5cu32, 1.0) }
+fn c_red_lo() -> ui.Color { ui.Color.from_rgb(0x9c1424u32, 1.0) }
+fn c_amber_ui() -> ui.Color { ui.Color.from_rgb(0xe9b666u32, 1.0) }
+fn c_panel() -> ui.Color { ui.Color.from_rgb(0x0e0a0bu32, 1.0) }
+fn c_paper_dim() -> ui.Color { ui.Color.from_rgb(0x8f7d69u32, 1.0) }
+
+fn pad2(i: u64) -> str {
+    if i < 10u64 { "0${i}" } else { "${i}" }
+}
+
+fn world_pin_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
+    if e.kind is .Down { button: .Left, .. } {
+        let u: f32 = clamp01((e.x - 7.0) / (WORLD_W - 14.0))
+        let v: f32 = clamp01((e.y - 7.0) / (WORLD_H - 14.0))
+        let lon: f32 = -180.0 + u * 360.0
+        let lat: f32 = 84.0 - v * 144.0
+        return .Send(.Pin { lat, lon })
+    }
+    .Pass
+}
+
+fn pill_button(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    w: ui.Sizing,
+    h: ui.Sizing,
+    face_st: ui.StyleId,
+    label_st: ui.StyleId,
+    hit_st: ui.StyleId,
+    move msg: Msg,
+) {
+    v.stack(key, ui.Box { w, h }) { mut v =>
+        v.row("face", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, style: face_st }) { mut v =>
+            v.text("t", label, label_st)
+        }
+        v.button_box("hit", label, .Fill, .Fill, hit_st, move msg)
+    }
+}
+
+fn log_entry(ix: u64, cached: bool, s: Studio) -> str {
+    let contour: str = fmt_fixed(cur_contour(s), 0u64)
+    let (zone, south) = cur_zone(s)
+    match ix {
+        0u64 => "00.0  seed drop released · ${fmt_lat(cur_lat(s))}"
+        1u64 => "00.7  drainage graph · D8 flow accumulation"
+        2u64 => "02.0  relief · ${contour} m contours rising"
+        3u64 => "03.5  UTM ${zone_text(zone, south)} grid · WMM2025 prongs"
+        4u64 => if cached { "04.6  ink pass · cached sheet revealed" } else { "04.6  ink pass · field study inked" }
+        _ => "06.2  proof complete · 1 artifact ready"
+    }
+}
+
+fn log_threshold(ix: u64) -> u64 {
+    match ix {
+        0u64 => 0u64,
+        1u64 => 660u64,
+        2u64 => 1960u64,
+        3u64 => 3460u64,
+        4u64 => 4600u64,
+        _ => TOTAL_MS,
+    }
+}
+
+pub fn draw_studio(s: Studio, mut v: ui.View<Msg>) {
+    let vw: f32 = v.width()
+    let vh: f32 = v.height()
+    let body_h: f32 = std.num.max<f32>(420.0, vh - 2.0 * PAD - HEADER_H - FOOTER_H - 2.0 * GAP)
+    let body_w: f32 = std.num.max<f32>(900.0, vw - 2.0 * PAD)
+    let center_w: f32 = std.num.max<f32>(460.0, body_w - LEFT_W - RIGHT_W - 2.0 * GAP)
+    let stage_w: f32 = center_w - 2.0 * CARD_PAD
+    let stage_h: f32 = std.num.max<f32>(300.0, body_h - 2.0 * CARD_PAD - CENTER_HEADER_H - 2.0 * STAGE_GAP - STAGE_FOOTER_H)
+
+    let t: u64 = anim_t(s)
+    let (zone, south) = cur_zone(s)
+    let zone_s: str = zone_text(zone, south)
+    let contour_s: str = fmt_fixed(cur_contour(s), 0u64)
+    let cached: bool = s.use_cache && s.image_ready && !s.custom
+    let fade: f32 = image_fade(s, t)
+    let overall: f32 = progress_between(t, 0u64, TOTAL_MS)
+    let stage_ix: u64 = stage_index(t)
+    let sr: ui.Rect = sheet_rect(stage_w, stage_h, cur_aspect(s))
+    let hud_lat: str = fmt_lat(cur_lat(s))
+    let hud_lon: str = fmt_lon(cur_lon(s))
+
+    // Reused styles.
+    let root_st = v.style(ui.Style { bg: .Some(c_bg()), pad: ui.Insets.all(PAD) })
+    let card_st = v.style(ui.Style { bg: .Some(c_card()), border_w: 1.0, border: .Some(c_border()), radius: 16.0, clip_children: true, pad: ui.Insets.all(14.0) })
+    let center_st = v.style(ui.Style {
+        bg: .Some(c_card())
+        gradient: .Some(ui.Gradient { from: ui.Color.from_rgb(0x1a0e11u32, 1.0), to: ui.Color.from_rgb(0x0f0a0bu32, 1.0), vertical: true })
+        border_w: 1.0, border: .Some(c_border()), radius: 16.0, clip_children: true, pad: ui.Insets.all(CARD_PAD)
+    })
+    let brand_t = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_BOLD), color: .Some(c_text()) })
+    let brand_s = v.style(ui.Style { font: ui.Font.sized(9.0, ui.FACE_SEMIBOLD), color: .Some(c_muted()) })
+    let section_st = v.style(ui.Style { font: ui.Font.sized(10.5, ui.FACE_BOLD), color: .Some(c_amber_ui()) })
+    let tiny_st = v.style(ui.Style { font: ui.Font.sized(8.8, ui.FACE_SEMIBOLD), color: .Some(c_dim()) })
+    let title_st = v.style(ui.Style { font: ui.Font.sized(14.5, ui.FACE_BOLD), color: .Some(c_text()) })
+    let sub_st = v.style(ui.Style { font: ui.Font.sized(9.8, ui.FACE_MEDIUM), color: .Some(c_muted()) })
+    let mono_st = v.style(ui.Style { font: ui.Font.sized(10.0, ui.FACE_TABULAR_MONO), color: .Some(c_text()) })
+    let mono_sm = v.style(ui.Style { font: ui.Font.sized(9.0, ui.FACE_TABULAR_MONO), color: .Some(c_muted()) })
+    let mono_right = v.style(ui.Style { font: ui.Font.aligned(10.5, ui.FACE_TABULAR_MONO, .Right), color: .Some(c_text()) })
+    let mono_right_sm = v.style(ui.Style { font: ui.Font.aligned(8.8, ui.FACE_TABULAR_MONO, .Right), color: .Some(c_muted()) })
+
+    v.col("root", ui.Box { h: .Fill, w: .Fill, gap: GAP, style: root_st }) { mut v =>
+        v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.Quit)
+
+        // ---------------- header ----------------
+        v.row("header", ui.Box { w: .Fill, h: .Fixed(HEADER_H), gap: 11.0, align: .Center }) { mut v =>
+            v.canvas_static("logo", ui.Size { w: 34.0, h: 42.0 }, |mut c| paint_logo(mut c))
+            v.col("brand", ui.Box { w: .Hug, h: .Hug, gap: 1.0, justify: .Center }) { mut v =>
+                v.text("brand-name", "LANDNAV STUDIO", brand_t)
+                v.text("brand-line", "BLOOD CARTOGRAPHY ATELIER  /  NATIVE BLOOD UI", brand_s)
+            }
+            v.space()
+            let chip_row = v.style(ui.Style { bg: .Some(c_card()), border_w: 1.0, border: .Some(c_border()), radius: 13.0, pad: ui.Insets.xy(11.0, 0.0) })
+            let chip_red = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x2a0d13u32, 1.0)), border_w: 1.0, border: .Some(c_border_hi()), radius: 13.0, pad: ui.Insets.xy(11.0, 0.0) })
+            let chip_txt = v.style(ui.Style { font: ui.Font.sized(9.2, ui.FACE_BOLD), color: .Some(c_text()) })
+            let chip_txt_red = v.style(ui.Style { font: ui.Font.sized(9.2, ui.FACE_BOLD), color: .Some(c_red_hi()) })
+            v.row("chips", ui.Box { w: .Hug, h: .Fixed(26.0), gap: 7.0, align: .Center }) { mut v =>
+                v.row("chip-pure", ui.Box { style: chip_red, w: .Hug, h: .Fixed(26.0), align: .Center, justify: .Center }) { mut v =>
+                    v.text("t", "PURE BLOOD 0.0.19", chip_txt_red)
+                }
+                v.row("chip-ui", ui.Box { style: chip_row, w: .Hug, h: .Fixed(26.0), align: .Center, justify: .Center }) { mut v =>
+                    v.text("t", "NATIVE WGPU  /  NO WEBVIEW", chip_txt)
+                }
+                v.row("chip-sh", ui.Box { style: chip_row, w: .Hug, h: .Fixed(26.0), align: .Center, justify: .Center }) { mut v =>
+                    v.text("t", "${SITE_COUNT} SHEETS INDEXED", chip_txt)
+                }
+            }
+        }
+
+        // ---------------- body ----------------
+        v.row("body", ui.Box { w: .Fill, h: .Fill, gap: GAP }) { mut v =>
+
+            // ===== left: location + catalog =====
+            v.col("left", ui.Box { style: card_st, w: .Fixed(LEFT_W), h: .Fill, gap: 9.0 }) { mut v =>
+                v.row("left-head", ui.Box { w: .Fill, h: .Fixed(18.0), align: .Center }) { mut v =>
+                    v.text("l", "01  LOCATION", section_st)
+                    v.space()
+                    v.text("r", "WORLD LOCATOR", tiny_st)
+                }
+                let world_bg = v.style(ui.Style {
+                    bg: .Some(c_panel())
+                    gradient: .Some(ui.Gradient { from: ui.Color.from_rgb(0x140c10u32, 1.0), to: ui.Color.from_rgb(0x090607u32, 1.0), vertical: true })
+                    border_w: 1.0, border: .Some(c_border()), radius: 11.0, clip_children: true
+                })
+                v.stack("world-wrap", ui.Box { w: .Fixed(WORLD_W), h: .Fixed(WORLD_H), style: world_bg }) { mut v =>
+                    v.canvas("world", ui.Size { w: WORLD_W, h: WORLD_H }, |mut c, _t| {
+                        paint_world(mut c, s.now_ms, s.selected, s.custom, s.custom_lat, s.custom_lon)
+                    })
+                    v.on_input(world_pin_reply)
+                }
+
+                // selected site summary
+                let lat_s: str = fmt_lat(cur_lat(s))
+                let lon_s: str = fmt_lon(cur_lon(s))
+                let e_s: str = "${cur_utm_e(s)}"
+                let n_s: str = "${cur_utm_n(s)}"
+                let sel_st = v.style(ui.Style {
+                    bg: .Some(c_card_hi()), border_w: 1.0, border: .Some(ui.Color.from_rgb(0x44242au32, 1.0)), radius: 10.0, pad: ui.Insets.xy(10.0, 8.0)
+                })
+                let region_st = v.style(ui.Style { font: ui.Font.sized(9.2, ui.FACE_BOLD), color: .Some(c_amber_ui()) })
+                let sel_title = v.style(ui.Style { font: ui.Font.sized(13.2, ui.FACE_BOLD), color: .Some(c_text()) })
+                v.col("sel", ui.Box { style: sel_st, w: .Fill, h: .Hug, gap: 3.0 }) { mut v =>
+                    v.row("sel-top", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                        let reg_txt: str = if s.custom { "CUSTOM FIELD PIN" } else { truncate(SITES[s.selected].area, 22) }
+                        v.text("region", std.text.ascii_upper_str(reg_txt), region_st)
+                        v.space()
+                        let tag_txt: str = if s.custom { "UNCHARTED" } else { "SHEET ${pad2(s.selected + 1u64)} / ${SITE_COUNT}" }
+                        v.text("tag", tag_txt, tiny_st)
+                    }
+                    v.text("title", cur_title(s), sel_title)
+                    v.text("coords", "$lat_s   $lon_s", mono_st)
+                    v.text("utm", "UTM $zone_s   E $e_s   N $n_s   ·   $contour_s m", mono_sm)
+                    if s.custom {
+                        let near_txt: str = truncate(SITES[s.nearest_idx].title, 28)
+                        v.row("near-row", ui.Box { w: .Fill, h: .Fixed(25.0), align: .Center, gap: 6.0 }) { mut v =>
+                            let nt = v.style(ui.Style { font: ui.Font.sized(8.8, ui.FACE_MEDIUM), color: .Some(c_muted()) })
+                            let snap_bg = v.style(ui.Style { bg: .Some(c_red_lo()), radius: 6.0 })
+                            let snap_lbl = v.style(ui.Style { font: ui.Font.sized(8.0, ui.FACE_BOLD), color: .Some(c_text()) })
+                            let hit_clear = v.style(ui.Style {
+                                bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.from_rgb(0xffffffu32, 0.09)), pressed_bg: .Some(ui.Color.from_rgb(0x000000u32, 0.18))
+                                radius: 6.0, pad: ui.Insets.zero(), color: .Some(ui.Color.clear()), font: ui.Font.sized(0.0, ui.FACE_REGULAR)
+                            })
+                            v.text("nearest", "NEAREST  $near_txt", nt)
+                            v.space()
+                            pill_button(mut v, "snap", "SNAP TO SHEET", .Fixed(88.0), .Fixed(23.0), snap_bg, snap_lbl, hit_clear, .SnapNearest)
+                        }
+                    }
+                }
+
+                // search
+                v.row("cat-head", ui.Box { w: .Fill, h: .Fixed(16.0), align: .Center }) { mut v =>
+                    v.text("l", "SHEET CATALOG", section_st)
+                    v.space()
+                    v.text("count", "${s.filtered.len()} / ${SITE_COUNT}", tiny_st)
+                }
+                let fld_st = v.style(ui.Style {
+                    bg: .Some(c_panel()), border_w: 1.0, border: .Some(c_border()), radius: 8.0, pad: ui.Insets.xy(9.0, 0.0)
+                    color: .Some(c_text()), font: ui.Font.sized(11.0, ui.FACE_REGULAR), caret_ink: .Some(c_red_hi())
+                })
+                v.stack("search-wrap", ui.Box { w: .Fill, h: .Fixed(32.0) }) { mut v =>
+                    v.field("search", "Search places, regions or countries", s.query, ui.FieldSpec { w: .Fill, h: .Fixed(32.0), style: fld_st }, |move text| .Query(move text))
+                }
+
+                // scrollable filtered catalog
+                v.scroll("catalog", ui.Box { gap: 4.0, w: .Fill, h: .Fill }, |mut v| {
+                    if s.filtered.len() == 0u64 {
+                        let empty_st = v.style(ui.Style { font: ui.Font.sized(10.5, ui.FACE_MEDIUM), color: .Some(c_muted()), pad: ui.Insets.xy(8.0, 14.0) })
+                        v.text("empty", "No sheets match that search.", empty_st)
+                    }
+                    for k in 0..s.filtered.len() {
+                        let idx: u64 = s.filtered[k]
+                        let active: bool = !s.custom && idx == s.selected
+                        let row_bg: ui.Color = if active { ui.Color.from_rgb(0x2b1118u32, 1.0) } else { ui.Color.from_rgb(0x110b0du32, 1.0) }
+                        let row_border: ui.Color = if active { ui.Color.from_rgb(0x842333u32, 1.0) } else { ui.Color.from_rgb(0x24161au32, 1.0) }
+                        let row_st = v.style(ui.Style {
+                            bg: .Some(row_bg), hover_bg: .Some(ui.Color.from_rgb(0x211318u32, 1.0)), pressed_bg: .Some(ui.Color.from_rgb(0x30151du32, 1.0))
+                            border_w: 1.0, border: .Some(row_border), radius: 8.0, clip_children: true
+                        })
+                        let iname = v.style(ui.Style { font: ui.Font.sized(10.2, ui.FACE_BOLD), color: .Some(if active { c_text() } else { ui.Color.from_rgb(0xe5d4d0u32, 1.0) }) })
+                        let isub = v.style(ui.Style { font: ui.Font.sized(8.8, ui.FACE_MEDIUM), color: .Some(c_muted()) })
+                        let iidx = v.style(ui.Style { font: ui.Font.sized(9.0, ui.FACE_TABULAR_MONO), color: .Some(if active { c_red_hi() } else { c_dim() }) })
+                        let izn = v.style(ui.Style { font: ui.Font.sized(8.6, ui.FACE_BOLD), color: .Some(if active { c_amber_ui() } else { c_dim() }) })
+                        let nm: str = truncate(SITES[idx].title, 30)
+                        let rg: str = truncate("${SITES[idx].area} · ${SITES[idx].country}", 34)
+                        let zn: str = zone_text(SITES[idx].zone, SITES[idx].south)
+                        v.stack("cat-$k", ui.Box { w: .Fill, h: .Fixed(46.0), style: row_st }) { mut v =>
+                            v.row("c", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 7.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                                v.text("ix", pad2(idx + 1u64), iidx)
+                                v.col("meta", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+                                    v.text("nm", nm, iname)
+                                    v.text("rg", rg, isub)
+                                }
+                                v.text("zn", zn, izn)
+                            }
+                        }
+                        v.on_click(.Select(idx))
+                    }
+                })
+            }
+
+            // ===== center: live build stage =====
+            v.col("center", ui.Box { style: center_st, w: .Fill, h: .Fill, gap: STAGE_GAP }) { mut v =>
+                v.row("center-head", ui.Box { w: .Fill, h: .Fixed(CENTER_HEADER_H), gap: 10.0, align: .Center }) { mut v =>
+                    v.col("titles", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                        v.text("ct", cur_title(s), title_st)
+                        v.text("cs", truncate(cur_subtitle(s), 72), sub_st)
+                    }
+                    v.row("pills", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        let p1 = v.style(ui.Style { bg: .Some(c_card_hi()), border_w: 1.0, border: .Some(c_border()), radius: 13.0, pad: ui.Insets.xy(9.0, 5.0) })
+                        let p2 = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x291116u32, 1.0)), border_w: 1.0, border: .Some(c_border_hi()), radius: 13.0, pad: ui.Insets.xy(9.0, 5.0) })
+                        let p1t = v.style(ui.Style { font: ui.Font.sized(8.8, ui.FACE_BOLD), color: .Some(c_muted()) })
+                        let p2t = v.style(ui.Style { font: ui.Font.sized(8.8, ui.FACE_BOLD), color: .Some(c_red_hi()) })
+                        v.col("zpill", ui.Box { style: p1, w: .Hug, h: .Hug }) { mut v => v.text("t", "UTM $zone_s", p1t) }
+                        v.col("cpill", ui.Box { style: p2, w: .Hug, h: .Hug }) { mut v => v.text("t", "$contour_s m CONTOURS", p2t) }
+                    }
+                }
+
+                let stage_bg = v.style(ui.Style {
+                    bg: .Some(ui.Color.from_rgb(0x080607u32, 1.0))
+                    gradient: .Some(ui.Gradient { from: ui.Color.from_rgb(0x120b0du32, 1.0), to: ui.Color.from_rgb(0x080607u32, 1.0), vertical: true })
+                    border_w: 1.0, border: .Some(ui.Color.from_rgb(0x2c181cu32, 1.0)), radius: 10.0, clip_children: true
+                })
+                v.stack("stage", ui.Box { w: .Fill, h: .Fill, style: stage_bg }) { mut v =>
+                    // parchment sheet backdrop
+                    let paper_st = v.style(ui.Style {
+                        bg: .Some(c_paper()), radius: 1.5, border_w: 1.0, border: .Some(ui.Color.from_rgb(0x3c2923u32, 0.8))
+                        shadow_blur: 22.0, shadow_dy: 7.0, shadow_alpha: 0.55
+                    })
+                    v.col("paper-layer", ui.Box { w: .Fixed(stage_w), h: .Fixed(stage_h), gap: 0.0 }) { mut v =>
+                        v.spacer("pt", .Fill, .Fixed(sr.y))
+                        v.row("pm", ui.Box { w: .Fill, h: .Fixed(sr.h), gap: 0.0 }) { mut v =>
+                            v.spacer("pl", .Fixed(sr.x), .Fill)
+                            v.rect("paper", ui.Box { w: .Fixed(sr.w), h: .Fixed(sr.h), style: paper_st })
+                            v.spacer("pr", .Fill, .Fill)
+                        }
+                        v.spacer("pb", .Fill, .Fill)
+                    }
+
+                    // procedural ink map
+                    v.canvas("stage-map", ui.Size { w: stage_w, h: stage_h }, |mut c, _tm| {
+                        paint_stage_map(mut c, s, stage_w, stage_h)
+                    })
+
+                    // cached preview sheet fading over the drawn paper
+                    if cached && fade > 0.002 {
+                        let img_st = v.style(ui.Style { opacity: fade, radius: 1.0 })
+                        v.col("image-layer", ui.Box { w: .Fixed(stage_w), h: .Fixed(stage_h), gap: 0.0 }) { mut v =>
+                            v.spacer("it", .Fill, .Fixed(sr.y))
+                            v.row("im", ui.Box { w: .Fill, h: .Fixed(sr.h), gap: 0.0 }) { mut v =>
+                                v.spacer("il", .Fixed(sr.x), .Fill)
+                                v.image_styled("sheet", ui.Size { w: sr.w, h: sr.h }, s.sheet_img, img_st)
+                                v.spacer("ir", .Fill, .Fill)
+                            }
+                            v.spacer("ib", .Fill, .Fill)
+                        }
+                    }
+
+                    // blueprint grid, neatline, compass, scanline
+                    v.canvas("stage-grid", ui.Size { w: stage_w, h: stage_h }, |mut c, _tm| {
+                        paint_stage_grid(mut c, s, stage_w, stage_h)
+                    })
+
+                    // blood drop, splatter, heartbeat and proof seal
+                    v.canvas("stage-fx", ui.Size { w: stage_w, h: stage_h }, |mut c, _tm| {
+                        paint_stage_fx(mut c, s, stage_w, stage_h)
+                    })
+
+                    // floating HUD labels in the stage margins
+                    let hud_st = v.style(ui.Style { font: ui.Font.sized(8.6, ui.FACE_BOLD), color: .Some(ui.Color.srgb(220u8, 154u8, 146u8, 0.78)) })
+                    let hud_dim = v.style(ui.Style { font: ui.Font.sized(8.2, ui.FACE_SEMIBOLD), color: .Some(ui.Color.srgb(190u8, 140u8, 138u8, 0.55)) })
+                    if sr.x > 112.0 {
+                        v.col("hud-l", ui.Box { w: .Fixed(126.0), h: .Hug, gap: 3.0, pad: ui.Insets { left: 12.0, top: 14.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                            v.text("h1", "FIELD SHEET", hud_st)
+                            v.text("h2", hud_lat, hud_dim)
+                            v.text("h3", hud_lon, hud_dim)
+                        }
+                    }
+                    if stage_w - (sr.x + sr.w) > 100.0 {
+                        let hud_right = v.style(ui.Style { font: ui.Font.aligned(8.6, ui.FACE_BOLD, .Right), color: .Some(ui.Color.srgb(220u8, 154u8, 146u8, 0.78)) })
+                        let hud_right_dim = v.style(ui.Style { font: ui.Font.aligned(8.2, ui.FACE_SEMIBOLD, .Right), color: .Some(ui.Color.srgb(190u8, 140u8, 138u8, 0.55)) })
+                        v.row("hud-r-row", ui.Box { w: .Fixed(stage_w), h: .Hug, gap: 0.0 }) { mut v =>
+                            v.spacer("sp", .Fill, .Fixed(1.0))
+                            v.col("hud-r", ui.Box { w: .Fixed(126.0), h: .Hug, gap: 3.0, align: .End, pad: ui.Insets { left: 0.0, top: 14.0, right: 12.0, bottom: 0.0 } }) { mut v =>
+                                v.text("h1", "SCALE 1:50,000", hud_right)
+                                v.text("h2", "CONTOUR INTERVAL", hud_right_dim)
+                                v.text("h3", "$contour_s M", hud_right)
+                            }
+                        }
+                    }
+                }
+
+                // stage footer with build progress
+                let track_st = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x2a1a1eu32, 1.0)), radius: 3.0 })
+                let fill_st = v.style(ui.Style {
+                    bg: .Some(c_red())
+                    gradient: .Some(ui.Gradient { from: c_red_hi(), to: c_red_lo(), vertical: false })
+                    radius: 3.0
+                })
+                let foot_stage_st = v.style(ui.Style { font: ui.Font.sized(10.5, ui.FACE_BOLD), color: .Some(c_amber_ui()) })
+                let foot_det_st = v.style(ui.Style { font: ui.Font.sized(9.2, ui.FACE_MEDIUM), color: .Some(c_muted()) })
+                let bar_w: f32 = std.num.max<f32>(40.0, stage_w - 190.0 - 78.0 - 20.0)
+                v.row("stage-foot", ui.Box { w: .Fill, h: .Fixed(STAGE_FOOTER_H), gap: 10.0, align: .Center }) { mut v =>
+                    v.col("sf-l", ui.Box { w: .Fixed(190.0), h: .Hug, gap: 1.0 }) { mut v =>
+                        v.text("sn", "${pad2(stage_ix + 1u64)}/05  ·  ${stage_name(stage_ix)}", foot_stage_st)
+                        v.text("sd", stage_detail(stage_ix), foot_det_st)
+                    }
+                    v.stack("sf-bar", ui.Box { w: .Fill, h: .Fixed(6.0), style: track_st }) { mut v =>
+                        v.rect("fill", ui.Box { w: .Fixed(bar_w * overall), h: .Fill, style: fill_st })
+                    }
+                    v.col("sf-r", ui.Box { w: .Fixed(78.0), h: .Hug, gap: 1.0, align: .End }) { mut v =>
+                        v.text("tm", fmt_clock(if t > TOTAL_MS { TOTAL_MS } else { t }), mono_right)
+                        v.text("pc", "${(overall * 100.0).to_u64()}%", mono_right_sm)
+                    }
+                }
+            }
+
+            // ===== right: build sequence + engine =====
+            v.col("right", ui.Box { style: card_st, w: .Fixed(RIGHT_W), h: .Fill, gap: 10.0 }) { mut v =>
+                let status_txt: str = if s.animating { "● LIVE BUILD" } else if cached { "● CACHED READY" } else { "● FIELD READY" }
+                let status_bg = v.style(ui.Style {
+                    bg: .Some(ui.Color.from_rgb(0x2a0d13u32, 1.0)), border_w: 1.0, border: .Some(c_border_hi()), radius: 11.0, pad: ui.Insets.xy(9.0, 4.0)
+                })
+                let status_fg = v.style(ui.Style { font: ui.Font.sized(8.6, ui.FACE_BOLD), color: .Some(c_red_hi()) })
+                v.row("right-head", ui.Box { w: .Fill, h: .Fixed(22.0), align: .Center }) { mut v =>
+                    v.text("l", "02  BUILD SEQUENCE", section_st)
+                    v.space()
+                    v.col("st", ui.Box { style: status_bg, w: .Hug, h: .Hug }) { mut v => v.text("t", status_txt, status_fg) }
+                }
+
+                v.col("steps", ui.Box { gap: 6.0, w: .Fill, h: .Fixed(314.0) }, |mut v| {
+                    for i in 0..5u64 {
+                        let (a, b) = stage_window(i)
+                        let p: f32 = if t >= b { 1.0 } else if t <= a { 0.0 } else { progress_between(t, a, b) }
+                        let is_done: bool = t >= b
+                        let is_active: bool = t >= a && t < b
+                        let sbg: ui.Color = if is_active { ui.Color.from_rgb(0x251015u32, 1.0) } else if is_done { ui.Color.from_rgb(0x171012u32, 1.0) } else { ui.Color.from_rgb(0x100b0cu32, 1.0) }
+                        let sbd: ui.Color = if is_active { ui.Color.from_rgb(0x792132u32, 1.0) } else if is_done { ui.Color.from_rgb(0x382226u32, 1.0) } else { ui.Color.from_rgb(0x211519u32, 1.0) }
+                        let step_st = v.style(ui.Style { bg: .Some(sbg), border_w: 1.0, border: .Some(sbd), radius: 9.0, pad: ui.Insets.xy(10.0, 7.0), clip_children: true })
+                        let num_st = v.style(ui.Style { font: ui.Font.sized(9.6, ui.FACE_TABULAR_MONO), color: .Some(if is_active { c_red_hi() } else if is_done { c_amber_ui() } else { c_dim() }) })
+                        let lab_st = v.style(ui.Style { font: ui.Font.sized(10.8, ui.FACE_BOLD), color: .Some(if is_active { c_text() } else if is_done { ui.Color.from_rgb(0xe8d6d2u32, 1.0) } else { c_dim() }) })
+                        let det_st = v.style(ui.Style { font: ui.Font.sized(8.8, ui.FACE_MEDIUM), color: .Some(if is_active { c_muted() } else { c_dim() }) })
+                        let st_st = v.style(ui.Style {
+                            font: ui.Font.aligned(8.8, ui.FACE_BOLD, .Right)
+                            color: .Some(if is_active { c_red_hi() } else if is_done { c_amber_ui() } else { c_dim() })
+                        })
+                        let trk = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x2a1b1fu32, 1.0)), radius: 2.0 })
+                        let fil = v.style(ui.Style { bg: .Some(if is_active { c_red_hi() } else if is_done { c_amber_ui() } else { ui.Color.from_rgb(0x3a262au32, 1.0) }), radius: 2.0 })
+                        let stat: str = if is_active { "${(p * 100.0).to_u64()}%" } else if is_done { "DONE" } else { "WAIT" }
+                        v.col("step-$i", ui.Box { w: .Fill, h: .Fixed(58.0), gap: 5.0, style: step_st }) { mut v =>
+                            v.row("top", ui.Box { w: .Fill, h: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                                v.text("n", pad2(i + 1u64), num_st)
+                                v.col("tx", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
+                                    v.text("l", stage_name(i), lab_st)
+                                    v.text("d", stage_detail(i), det_st)
+                                }
+                                v.text("s", stat, st_st)
+                            }
+                            v.stack("bar", ui.Box { w: .Fill, h: .Fixed(3.0), style: trk }) { mut v =>
+                                v.rect("f", ui.Box { w: .Fixed(284.0 * p), h: .Fill, style: fil })
+                            }
+                        }
+                    }
+                })
+
+                // engine log
+                let log_card = v.style(ui.Style { bg: .Some(c_panel()), border_w: 1.0, border: .Some(c_border()), radius: 10.0, pad: ui.Insets.xy(10.0, 8.0), clip_children: true })
+                v.col("log", ui.Box { style: log_card, w: .Fill, h: .Fill, min_h: 110.0, gap: 5.0 }) { mut v =>
+                    v.row("log-head", ui.Box { w: .Fill, h: .Fixed(14.0), align: .Center }) { mut v =>
+                        v.text("l", "ENGINE LOG", tiny_st)
+                        v.space()
+                        let live_txt = v.style(ui.Style { font: ui.Font.sized(8.2, ui.FACE_SEMIBOLD), color: .Some(c_dim()) })
+                        v.text("r", if s.animating { "STREAMING" } else { "IDLE" }, live_txt)
+                    }
+                    let log_on = v.style(ui.Style { font: ui.Font.sized(8.7, ui.FACE_TABULAR_MONO), color: .Some(ui.Color.from_rgb(0xdcc6c2u32, 1.0)) })
+                    let log_off = v.style(ui.Style { font: ui.Font.sized(8.7, ui.FACE_TABULAR_MONO), color: .Some(ui.Color.from_rgb(0x4d3a3du32, 1.0)) })
+                    let log_now = v.style(ui.Style { font: ui.Font.sized(8.7, ui.FACE_TABULAR_MONO), color: .Some(c_amber_ui()) })
+                    v.col("lines", ui.Box { gap: 4.0, w: .Fill, h: .Fill }, |mut v| {
+                        let last_on: u64 = if t >= TOTAL_MS { 5u64 } else { stage_ix }
+                        for i in 0..6u64 {
+                            let on: bool = t >= log_threshold(i)
+                            let ls = if on && i == last_on && t < TOTAL_MS { log_now } else if on { log_on } else { log_off }
+                            let txt: str = if on { log_entry(i, cached, s) } else { "··  awaiting stage" }
+                            v.text("lg-$i", truncate(txt, 42), ls)
+                        }
+                    })
+                }
+
+                // metadata grid
+                let meta_card = v.style(ui.Style { bg: .Some(c_card_hi()), border_w: 1.0, border: .Some(c_border()), radius: 10.0, pad: ui.Insets.xy(10.0, 7.0) })
+                let mk = v.style(ui.Style { font: ui.Font.sized(8.2, ui.FACE_BOLD), color: .Some(c_dim()) })
+                let mv = v.style(ui.Style { font: ui.Font.sized(9.2, ui.FACE_TABULAR_MONO), color: .Some(c_text()) })
+                let crs_s: str = cur_crs(s)
+                let mgrs_s: str = cur_mgrs(s)
+                let src_s: str = truncate(cur_source(s), 20)
+                let sheet_kind: str = if s.custom { "FIELD STUDY" } else if s.use_cache && s.image_ready { "CACHED JPG" } else { "PROCEDURAL" }
+                v.col("meta", ui.Box { style: meta_card, w: .Fill, h: .Fixed(92.0), gap: 5.0 }) { mut v =>
+                    v.row("m1", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        v.col("a", ui.Box { w: .Fixed(140.0), h: .Hug, gap: 0.0 }) { mut v => v.text("k", "FRAME", mk); v.text("v", "UTM $zone_s", mv) }
+                        v.col("b", ui.Box { w: .Fixed(140.0), h: .Hug, gap: 0.0 }) { mut v => v.text("k", "MGRS SQUARE", mk); v.text("v", mgrs_s, mv) }
+                    }
+                    v.row("m2", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        v.col("a", ui.Box { w: .Fixed(140.0), h: .Hug, gap: 0.0 }) { mut v => v.text("k", "CRS", mk); v.text("v", crs_s, mv) }
+                        v.col("b", ui.Box { w: .Fixed(140.0), h: .Hug, gap: 0.0 }) { mut v => v.text("k", "CONTOURS", mk); v.text("v", "$contour_s m", mv) }
+                    }
+                    v.row("m3", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                        v.col("a", ui.Box { w: .Fixed(140.0), h: .Hug, gap: 0.0 }) { mut v => v.text("k", "DEM SOURCE", mk); v.text("v", src_s, mv) }
+                        v.col("b", ui.Box { w: .Fixed(140.0), h: .Hug, gap: 0.0 }) { mut v => v.text("k", "PRESENTATION", mk); v.text("v", sheet_kind, mv) }
+                    }
+                }
+
+                // actions
+                let build_bg = v.style(ui.Style {
+                    bg: .Some(c_red())
+                    gradient: .Some(ui.Gradient { from: c_red_hi(), to: c_red_lo(), vertical: true })
+                    border_w: 1.0, border: .Some(ui.Color.srgb(255u8, 120u8, 130u8, 0.45)), radius: 10.0
+                    shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.35
+                })
+                let build_lbl = v.style(ui.Style { font: ui.Font.sized(12.5, ui.FACE_BOLD), color: .Some(ui.Color.from_rgb(0xfff6f4u32, 1.0)) })
+                let hit_dark = v.style(ui.Style {
+                    bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.from_rgb(0xffffffu32, 0.08)), pressed_bg: .Some(ui.Color.from_rgb(0x000000u32, 0.18))
+                    radius: 10.0, pad: ui.Insets.zero(), color: .Some(ui.Color.clear()), font: ui.Font.sized(0.0, ui.FACE_REGULAR)
+                })
+                let build_txt: str = if s.animating { "REBUILD SHEET" } else { "BUILD SHEET" }
+                pill_button(mut v, "build", build_txt, .Fill, .Fixed(44.0), build_bg, build_lbl, hit_dark, .Build)
+
+                let small_on = v.style(ui.Style {
+                    bg: .Some(ui.Color.from_rgb(0x301219u32, 1.0)), border_w: 1.0, border: .Some(c_border_hi()), radius: 7.0
+                })
+                let small_off = v.style(ui.Style {
+                    bg: .Some(ui.Color.from_rgb(0x130c0eu32, 1.0)), border_w: 1.0, border: .Some(c_border()), radius: 7.0
+                })
+                let sm_on_lbl = v.style(ui.Style { font: ui.Font.sized(8.4, ui.FACE_BOLD), color: .Some(c_text()) })
+                let sm_off_lbl = v.style(ui.Style { font: ui.Font.sized(8.4, ui.FACE_BOLD), color: .Some(c_muted()) })
+                let hit_sm = v.style(ui.Style {
+                    bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.from_rgb(0xffffffu32, 0.07)), pressed_bg: .Some(ui.Color.from_rgb(0x000000u32, 0.16))
+                    radius: 7.0, pad: ui.Insets.zero(), color: .Some(ui.Color.clear()), font: ui.Font.sized(0.0, ui.FACE_REGULAR)
+                })
+                v.row("toggles", ui.Box { w: .Fill, h: .Fixed(28.0), gap: 5.0 }) { mut v =>
+                    pill_button(mut v, "replay", "REPLAY", .Fixed(72.0), .Fixed(28.0), small_off, sm_off_lbl, hit_sm, .Replay)
+                    pill_button(mut v, "auto", if s.auto_replay { "AUTO  ON" } else { "AUTO  OFF" }, .Fill, .Fixed(28.0),
+                        if s.auto_replay { small_on } else { small_off }, if s.auto_replay { sm_on_lbl } else { sm_off_lbl }, hit_sm, .ToggleAuto)
+                    pill_button(mut v, "cache", if s.use_cache { "CACHE  ON" } else { "CACHE  OFF" }, .Fill, .Fixed(28.0),
+                        if s.use_cache { small_on } else { small_off }, if s.use_cache { sm_on_lbl } else { sm_off_lbl }, hit_sm, .ToggleCache)
+                }
+            }
+        }
+
+        // ---------------- footer ----------------
+        let foot_l = v.style(ui.Style { font: ui.Font.sized(8.6, ui.FACE_SEMIBOLD), color: .Some(c_dim()) })
+        v.row("footer", ui.Box { w: .Fill, h: .Fixed(FOOTER_H), align: .Center, gap: 10.0 }) { mut v =>
+            v.text("fl", "PURE BLOOD FIELD KERNEL  ·  NATIVE WGPU UI  ·  LOCAL-FIRST PREVIEWS", foot_l)
+            v.space()
+            v.text("fr", "CLICK WORLD MAP TO DROP A PIN   ·   ESC QUIT", foot_l)
+        }
+    }
+}

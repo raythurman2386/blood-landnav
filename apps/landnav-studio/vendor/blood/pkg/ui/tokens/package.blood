@@ -1,0 +1,5 @@
+/// `ui.tokens`: vendored subset of Blood 0.0.19 (`pkg/ui/tokens`), MIT.
+Package {
+    name: "ui.tokens"
+    caps: []
+}

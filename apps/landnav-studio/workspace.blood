@@ -1,0 +1,18 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Standalone workspace for the native studio: the vendored Blood 0.0.19 UI/image subset lives
+// as local workspace members so the desktop package builds offline while the repository's core
+// workspace stays pure Blood with `caps: []` packages.
+Workspace {
+    members: [
+        ".",
+        "vendor/blood/pkg/abi",
+        "vendor/blood/pkg/image",
+        "vendor/blood/pkg/ui",
+        "vendor/blood/pkg/ui/authority",
+        "vendor/blood/pkg/ui/doc",
+        "vendor/blood/pkg/ui/handoff",
+        "vendor/blood/pkg/ui/render_plan",
+        "vendor/blood/pkg/ui/tokens",
+    ]
+}

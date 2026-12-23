@@ -1,0 +1,5 @@
+/// `ui.authority`: vendored subset of Blood 0.0.19 (`pkg/ui/authority`), MIT.
+Package {
+    name: "ui.authority"
+    caps: []
+}

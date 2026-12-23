@@ -1,0 +1,5 @@
+/// `ui.doc`: vendored subset of Blood 0.0.19 (`pkg/ui/doc`), MIT.
+Package {
+    name: "ui.doc"
+    caps: []
+}

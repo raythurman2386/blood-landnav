@@ -1,0 +1,15 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// `landnav_studio`: pure-Blood native desktop map atelier for the LandNav field kernel.
+Package {
+    name: "landnav_studio"
+    version: "0.1.0"
+    entry: "landnav_studio.main"
+    src: "."
+    caps: [.Fs, .Env, .Stdio]
+    deps: [
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "ui.tokens" }
+        Dep { name: "image" }
+    ]
+}

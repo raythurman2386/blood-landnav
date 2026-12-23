@@ -1,0 +1,115 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+namespace landnav_studio
+
+test "default studio opens on the latest field build with the whole catalog" {
+    let s = make_studio(default_site())
+    assert SITE_COUNT >= 30u64
+    assert !s.custom
+    assert SITES[s.selected].slug == "choctaw_county"
+    assert s.filtered.len() == SITE_COUNT
+    assert s.pending_load
+    assert s.auto_replay && s.use_cache
+    let t = anim_t(s)
+    assert t >= TOTAL_MS
+    assert stage_index(t) == 4u64
+    assert image_fade(s, t) == 0.0 // not uploaded yet
+}
+
+test "catalog search folds case and filters on title, region and country" {
+    let s = make_studio(default_site())
+    s.query = "TEXAS"
+    rebuild_filter(mut s)
+    assert s.filtered.len() == 1u64
+    assert SITES[s.filtered[0u64]].slug == "san_antonio"
+
+    s.query = "easter"
+    rebuild_filter(mut s)
+    assert s.filtered.len() == 1u64
+    assert SITES[s.filtered[0u64]].slug == "rapa_nui"
+
+    s.query = "zzzz-no-sheet"
+    rebuild_filter(mut s)
+    assert s.filtered.len() == 0u64
+
+    s.query = ""
+    rebuild_filter(mut s)
+    assert s.filtered.len() == SITE_COUNT
+}
+
+test "world pins snap to the closest sheet and drop custom pins in open country" {
+    let (ix, dist) = nearest_to(-27.108f32, -109.29f32)
+    assert SITES[ix].slug == "rapa_nui" && dist < 0.2f32
+
+    let s = make_studio(default_site())
+    s.auto_replay = false
+    pin_at(mut s, 33.81f32, -84.14f32)
+    assert !s.custom && SITES[s.selected].slug == "stone_mountain"
+    assert anim_t(s) >= TOTAL_MS
+
+    let (far, _) = nearest_to(0.0f32, -140.0f32)
+    pin_at(mut s, 0.0f32, -140.0f32)
+    assert s.custom
+    assert s.custom_lat == 0.0f32 && s.custom_lon == -140.0f32
+    assert s.nearest_idx == far
+    assert cur_title(s) == "UNCHARTED FIELD SECTOR"
+    assert cur_mgrs(s) == "—"
+
+    select_site(mut s, far)
+    assert !s.custom
+    assert anim_t(s) >= TOTAL_MS
+}
+
+test "UTM zones and coordinate formatting" {
+    let (z, south) = custom_zone(-109.29f32, -27.11f32)
+    assert z == 12u8 && south
+    let (z2, s2) = custom_zone(-84.14f32, 33.81f32)
+    assert z2 == 16u8 && !s2
+
+    assert fmt_fixed(33.8076f32, 3u64) == "33.808"
+    assert fmt_fixed(-0.5f32, 1u64) == "-0.5"
+    assert fmt_fixed(2.0f32, 4u64) == "2.0000"
+    assert fmt_lat(-27.1075f32) == "27.108° S"
+    assert fmt_lon(86.883f32) == "86.883° E"
+    assert fmt_clock(6200u64) == "00:06.2"
+    assert zone_text(16u8, false) == "16N"
+    assert zone_text(12u8, true) == "12S"
+    assert truncate("STONE MOUNTAIN, GEORGIA", 12u64) == "STONE MOUNT…"
+}
+
+test "timeline stages progress from blood drop to proof" {
+    let s = make_studio(default_site())
+    s.auto_replay = true
+    s.now_ms = 5_000_000u64
+    start_anim(mut s)
+    assert s.animating && anim_t(s) == 0u64
+    s.now_ms += 700u64
+    assert stage_index(anim_t(s)) == 0u64
+    s.now_ms += 700u64
+    assert stage_index(anim_t(s)) == 1u64
+    s.now_ms += 1400u64
+    assert stage_index(anim_t(s)) == 2u64
+    s.now_ms += 1000u64
+    assert stage_index(anim_t(s)) == 3u64
+    s.now_ms += 1700u64
+    assert stage_index(anim_t(s)) == 4u64
+    s.now_ms += 1000u64
+    assert anim_t(s) >= TOTAL_MS
+    assert progress_between(anim_t(s), 0u64, TOTAL_MS) == 1.0f32
+}
+
+test "embedded preview JPEGs decode to the catalog dimensions" {
+    provide { std.sys.SystemFs } {
+        let path = "assets/previews/choctaw_county.jpg"
+        let bytes: Vec<u8> = std.sys.Fs.read(path) ?? []
+        assert bytes.len() > 1000u64
+        let img = image.decode(bytes.view_of(), image.Caps {}) ?? image.Image { w: 0u32, h: 0u32, pixels: Vec.new() }
+        assert img.w == 1200u32 && img.h == 630u32
+        assert img.pixels.len() == 1200u64 * 630u64 * 4u64
+
+        let p2 = "assets/previews/rapa_nui.jpg"
+        let b2: Vec<u8> = std.sys.Fs.read(p2) ?? []
+        let img2 = image.decode(b2.view_of(), image.Caps {}) ?? image.Image { w: 0u32, h: 0u32, pixels: Vec.new() }
+        assert img2.w == 900u32 && img2.h == 1200u32
+    }
+}
