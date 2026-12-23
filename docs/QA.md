@@ -69,7 +69,7 @@ pipeline (standard `gpkg_contents`/`gpkg_geometry_columns` and simple attribute 
 GeoTIFF metadata assumes a north-up single-band raster with WGS 84 transform (matching all
 repo DEMs); `--no-gdal` intentionally reproduces the GDAL-unavailable path. The root
 `blood-lint.json` allows clone-heavy JValue DOM access perf advice for this port.
-`tools/verify_all.sh` and CI lint all 18 targets including `landnav-qa`,
+`tools/verify_all.sh` and CI lint all 19 targets including `landnav-qa`,
 `landnav-ingest` and `blood-gis`; `LANDNAV_VERIFY_SKIP_SLOW=1` skips this gate in `verify_all.sh`.
 
 ```sh

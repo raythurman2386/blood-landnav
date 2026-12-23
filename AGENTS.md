@@ -67,9 +67,10 @@ blood lint landnav-ingest
 blood lint blood-gis
 blood lint landnav_kit
 blood lint landnav-kit-wasm
+blood lint blood_rustgis_plugin
 ```
 
-Both `tools/verify_all.sh` and `.github/workflows/ci.yml` lint all 18 targets above.
+Both `tools/verify_all.sh` and `.github/workflows/ci.yml` lint all 19 targets above.
 
 Builds:
 
@@ -91,7 +92,7 @@ runs `parity/build_commands.py`, `tools/verify/parity.py`, `parity/contours.py`,
 `parity/run_parity.js`, `parity/accuracy_proj.js` and `parity/declination_svg.js`.
 `LANDNAV_VERIFY_SKIP_SLOW=1` skips QA parity and the field-pack export section. CI
 (`.github/workflows/ci.yml`) runs
-check/test/18 lints/both WASM + CLI builds/CLI terrio parity/geodetic parity/strict demo
+check/test/19 lints/both WASM + CLI builds/CLI terrio parity/geodetic parity/strict demo
 smoke; it has no `landnav-maps` checkout.
 
 ## Package notes
@@ -264,6 +265,16 @@ smoke; it has no `landnav-maps` checkout.
   `landnav-ingest`; `geo audit` and batch `declination` live in `geo_audit.blood`/
   `declination_cli.blood`; live host HTTP transport is `http_host.blood` (`curl`).
   `docs/CLI.md` is the complete reference.
+- **`plugins/rustgis`** (`blood_rustgis_plugin`): pure-Blood RustGIS WASM plugin adapter
+  (`ffi` symbols only; core packages stay `caps: []`). `host.blood` implements the RustGIS
+  ABI (`rustgis_alloc`/`rustgis_call`, host imports patched deterministically from `env.*` to
+  `rustgis.call`/`rustgis.result`); `tools.blood` adds `field-check` plus `terrain-inspect`,
+  `terrain-contours` and `terrain-metric` (hillshade/slope/aspect/TRI/TPI/roughness). Build
+  with `BLOOD_CPU=-mno-simd128` via `python3 plugins/rustgis/scripts/package.py`; verify with
+  `python3 plugins/rustgis/scripts/smoke.py --strict` (Python stdlib + official `rustgis-cli`
+  0.11.0). Official LandNav project/DEM smoke checks
+  use the read-only `landnav-maps` checkout when present. Hydrological/bloodsheds tools are
+  intentionally out of scope for this plugin.
 - **`packages/landnav-kit-wasm`**: `exports.blood` (`lk_*` exports: `lk_abi_version`,
   `lk_terrain`, `lk_hillshade`, `lk_slope`, `lk_aspect`, `lk_tri`, `lk_tpi`,
   `lk_roughness`, `lk_viewshed`, `lk_info`), `landnav_kit_wasm_tests.blood` (4 tests).

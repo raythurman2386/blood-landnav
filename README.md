@@ -56,9 +56,11 @@ Workspace members (`workspace.blood`) and their committed test counts (`blood te
 | `blood-gis` | [`packages/blood-gis`](packages/blood-gis) | 11 | Pure-Blood GIS core foundation: explicit horizontal/vertical CRS descriptors + no-fallback checks, validated Point/LineString/Polygon(holes), planar measures, Vincenty WGS 84 geodesic length, antimeridian-safe Chamberlain-Duquette area, GeoJSON, deterministic project/layer/feature model with provenance/license, attribute/bbox queries |
 | `landnav-kit` | [`packages/landnav-kit`](packages/landnav-kit) | 33 | Native CLI host (`[.Fs, .Stdio, .Env, .Process]`): all commands below, including materialize/fetch-arcgis/census-grid, geo audit, batch declination and live host DEM/OSM fetch; pure parsing/conversion modules with tests |
 | `landnav-kit-wasm` | [`packages/landnav-kit-wasm`](packages/landnav-kit-wasm) | 4 | Thin C-ABI WASM adapter over raster/terrain/viewshed: 10 `lk_*` exports; committed `demo/landnav_kit.wasm` 341,599 B, 0 imports |
+| `blood_rustgis_plugin` | [`plugins/rustgis`](plugins/rustgis) | 0 | Pure-Blood RustGIS WASM plugin adapter (ABI 1, `files` permission): `field-check` command + terrain inspect/contours/metric tools; deterministic `env→rustgis` import post-link; official `rustgis-cli` smoke gate |
 
 Supporting tree:
 
+- [`plugins/rustgis/`](plugins/rustgis/README.md) — pure-Blood RustGIS plugin adapter (`field-check`, terrain inspect/contours/metric tools) built and smoke-tested against official `rustgis-cli` 0.11.0
 - [`docs/`](docs/README.md) — subsystem guides, CLI reference, parity/testing, development, assets
 - [`demo/`](demo/README.md) — no-build fully offline browser Field Kit (drag/drop GeoTIFF, terrain/viewshed rendering, GeoTIFF download)
 - [`tools/terrio-parity/`](tools/terrio-parity/README.md) — 45 offline terrio 0.15.0 reference cases + Python-stdlib oracle/comparison harness
@@ -102,7 +104,7 @@ blood test .               # 294 tests across all workspace members
 sh tools/verify_all.sh     # full local validation chain (see below)
 ```
 
-`tools/verify_all.sh` runs `blood check`, `blood test .`, all 18 lints, native CLI + both
+`tools/verify_all.sh` runs `blood check`, `blood test .`, all 19 lints, native CLI + both
 WASM builds, terrio CLI/WASM parity, then when
 `${LANDNAV_MAPS_ROOT:-/mnt/development/landnav-maps}/areas` exists runs build-command,
 project-verify, contour/GeoPackage, OSM cache/vector, prep orchestration, analysis-stage,

@@ -1,0 +1,825 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+//! Commands and geoprocessing tools built directly on the pure Blood Field Kit packages.
+namespace blood_rustgis_plugin
+
+priv const MAX_TOOL_CELLS: u64 = 6_000_000u64
+priv const MAX_SAMPLE_POINTS: u64 = 500u64
+
+// ------------------------------------------------------------------ request helpers
+
+fn req_kind(req: landnav_build.JValue) -> str {
+    match landnav_build.obj_get(req, "kind") {
+        .Some(v) => match landnav_build.as_str_opt(v) {
+            .Some(s) => s.clone(),
+            .None => "command",
+        },
+        .None => "command",
+    }
+}
+
+fn req_id(req: landnav_build.JValue) -> str {
+    match landnav_build.obj_get(req, "id") {
+        .Some(v) => match landnav_build.as_str_opt(v) {
+            .Some(s) => s.clone(),
+            .None => "",
+        },
+        .None => "",
+    }
+}
+
+fn req_params(req: landnav_build.JValue) -> landnav_build.JValue {
+    landnav_build.obj_get_or(req, "params", landnav_build.jnull())
+}
+
+fn param_str(params: landnav_build.JValue, name: str) -> Option<str> {
+    match landnav_build.obj_get(params, name) {
+        .Some(v) => match landnav_build.as_str_opt(v) {
+            .Some(s) => if s.len() > 0u64 { Option.Some(s.clone()) } else { Option.None },
+            .None => Option.None,
+        },
+        .None => Option.None,
+    }
+}
+
+fn param_f64(params: landnav_build.JValue, name: str) -> Option<f64> {
+    match landnav_build.obj_get(params, name) {
+        .Some(v) => {
+            match landnav_build.as_f64_opt(v.clone()) {
+                .Some(x) => if std.f64.is_finite(x) { Option.Some(x) } else { Option.None },
+                .None => match landnav_build.as_str_opt(v) {
+                    .Some(s) => {
+                        let x: Option<f64> = try {
+                            Option.Some(std.num.parse_f64(s.trim())?)
+                        } catch {
+                            std.Malformed { .. } => Option.None,
+                        }
+                        match x {
+                            .Some(y) => if std.f64.is_finite(y) { Option.Some(y) } else { Option.None },
+                            .None => Option.None,
+                        }
+                    },
+                    .None => Option.None,
+                },
+            }
+        },
+        .None => Option.None,
+    }
+}
+
+fn param_bool(params: landnav_build.JValue, name: str, default: bool) -> bool {
+    match landnav_build.obj_get(params, name) {
+        .Some(v) => match landnav_build.as_bool_opt(v.clone()) {
+            .Some(b) => b,
+            .None => match landnav_build.as_str_opt(v) {
+                .Some(s) => {
+                    let t = std.text.lower(s.trim())
+                    t == "true" || t == "yes" || t == "1" || t == "on"
+                },
+                .None => default,
+            },
+        },
+        .None => default,
+    }
+}
+
+// ------------------------------------------------------------------ JSON helpers
+
+fn jfloat(x: f64) -> landnav_build.JValue {
+    if std.f64.is_finite(x) {
+        landnav_build.jfloat(x)
+    } else {
+        landnav_build.jnull()
+    }
+}
+
+fn jarr(items: Vec<landnav_build.JValue>) -> landnav_build.JValue {
+    landnav_build.jarr(items)
+}
+
+fn jobj(rows: Vec<(str, landnav_build.JValue)>) -> landnav_build.JValue {
+    landnav_build.JValue.Obj(rows.clone())
+}
+
+fn merge_rows(out: Vec<(str, landnav_build.JValue)>, extra: Vec<(str, landnav_build.JValue)>) -> Vec<(str, landnav_build.JValue)> {
+    let res = out.clone()
+    for pair in extra {
+        res.push((pair.0.clone(), pair.1.clone()))
+    }
+    res
+}
+
+fn point_feature(lon: f64, lat: f64, props: landnav_build.JValue) -> landnav_build.JValue {
+    let c = Vec.with_capacity<landnav_build.JValue>(2u64)
+    c.push(jfloat(lon))
+    c.push(jfloat(lat))
+    let gr = landnav_build.obj_new()
+    landnav_build.obj_put(mut gr, "type", landnav_build.jstr("Point"))
+    landnav_build.obj_put(mut gr, "coordinates", jarr(c))
+    let rows = landnav_build.obj_new()
+    landnav_build.obj_put(mut rows, "type", landnav_build.jstr("Feature"))
+    landnav_build.obj_put(mut rows, "geometry", jobj(gr))
+    landnav_build.obj_put(mut rows, "properties", props)
+    jobj(rows)
+}
+
+fn table_feature(props: landnav_build.JValue) -> landnav_build.JValue {
+    let rows = landnav_build.obj_new()
+    landnav_build.obj_put(mut rows, "type", landnav_build.jstr("Feature"))
+    landnav_build.obj_put(mut rows, "geometry", landnav_build.jnull())
+    landnav_build.obj_put(mut rows, "properties", props)
+    jobj(rows)
+}
+
+fn collection(features: Vec<landnav_build.JValue>) -> landnav_build.JValue {
+    let rows = landnav_build.obj_new()
+    landnav_build.obj_put(mut rows, "type", landnav_build.jstr("FeatureCollection"))
+    landnav_build.obj_put(mut rows, "features", jarr(features))
+    jobj(rows)
+}
+
+fn layer_entry(name: str, geojson: landnav_build.JValue) -> landnav_build.JValue {
+    let rows = landnav_build.obj_new()
+    landnav_build.obj_put(mut rows, "name", landnav_build.jstr(name))
+    landnav_build.obj_put(mut rows, "geojson", geojson)
+    jobj(rows)
+}
+
+fn tool_output(
+    layers: Vec<landnav_build.JValue>,
+    tables: Vec<landnav_build.JValue>,
+    messages: Vec<str>,
+) -> landnav_build.JValue {
+    let rows = landnav_build.obj_new()
+    landnav_build.obj_put(mut rows, "layers", jarr(layers))
+    landnav_build.obj_put(mut rows, "tables", jarr(tables))
+    landnav_build.obj_put(mut rows, "messages", json_string_array(messages))
+    jobj(rows)
+}
+
+fn num_text(x: f64) -> str {
+    if !std.f64.is_finite(x) { return "NaN" }
+    let s = ""
+    s.push_f64_shortest(x)
+    s
+}
+
+fn file_stem(name: str) -> str {
+    let lower = std.text.lower(name.clone())
+    if lower.ends_with(".tiff") { return name[0u64..name.len() - 5u64].clone() }
+    if lower.ends_with(".tif") { return name[0u64..name.len() - 4u64].clone() }
+    name.clone()
+}
+
+// ------------------------------------------------------------------ geodetic helpers
+
+fn crs_to_lonlat(epsg_opt: Option<u32>, x: f64, y: f64) -> Option<(f64, f64)> {
+    match epsg_opt {
+        .Some(4326u32) => Option.Some((x, y)),
+        .Some(4269u32) => Option.Some((x, y)),
+        .Some(code) => {
+            if code >= 32601u32 && code <= 32660u32 {
+                let u = landnav_geo.Utm {
+                    zone: (code - 32600u32).to_u8(),
+                    north: true,
+                    easting: x,
+                    northing: y,
+                }
+                let ll: Option<landnav_geo.LatLon> = try {
+                    Option.Some(landnav_geo.utm_inverse(u)?)
+                } catch {
+                    landnav_geo.GeoError.BadLatitude | landnav_geo.GeoError.BadLongitude
+                    | landnav_geo.GeoError.BadZone | landnav_geo.GeoError.BadPrecision
+                    | landnav_geo.GeoError.BadEasting | landnav_geo.GeoError.BadNorthing
+                    | landnav_geo.GeoError.OutsideMgrsExtent | landnav_geo.GeoError.BadMgrs
+                    | landnav_geo.GeoError.BadDate | landnav_geo.GeoError.NonFinite => Option.None,
+                }
+                match ll {
+                    .Some(v) => Option.Some((v.lon, v.lat)),
+                    .None => Option.None,
+                }
+            } else if code >= 32701u32 && code <= 32760u32 {
+                let u = landnav_geo.Utm {
+                    zone: (code - 32700u32).to_u8(),
+                    north: false,
+                    easting: x,
+                    northing: y,
+                }
+                let ll: Option<landnav_geo.LatLon> = try {
+                    Option.Some(landnav_geo.utm_inverse(u)?)
+                } catch {
+                    landnav_geo.GeoError.BadLatitude | landnav_geo.GeoError.BadLongitude
+                    | landnav_geo.GeoError.BadZone | landnav_geo.GeoError.BadPrecision
+                    | landnav_geo.GeoError.BadEasting | landnav_geo.GeoError.BadNorthing
+                    | landnav_geo.GeoError.OutsideMgrsExtent | landnav_geo.GeoError.BadMgrs
+                    | landnav_geo.GeoError.BadDate | landnav_geo.GeoError.NonFinite => Option.None,
+                }
+                match ll {
+                    .Some(v) => Option.Some((v.lon, v.lat)),
+                    .None => Option.None,
+                }
+            } else {
+                Option.None
+            }
+        },
+        .None => Option.None,
+    }
+}
+
+fn crs_is_wgs84_convertible(epsg_opt: Option<u32>) -> bool {
+    match epsg_opt {
+        .Some(4326u32) => true,
+        .Some(4269u32) => true,
+        .Some(code) => (code >= 32601u32 && code <= 32660u32) || (code >= 32701u32 && code <= 32760u32),
+        .None => false,
+    }
+}
+
+fn geo_props(lon: f64, lat: f64) -> Vec<(str, landnav_build.JValue)> {
+    let out = landnav_build.obj_new()
+    landnav_build.obj_put(mut out, "center_lon", jfloat(lon))
+    landnav_build.obj_put(mut out, "center_lat", jfloat(lat))
+    landnav_build.obj_put(mut out, "center_dms", landnav_build.jstr(landnav_geo.format_dms_pair(lon, lat)))
+    let utm_opt: Option<landnav_geo.Utm> = try {
+        Option.Some(landnav_geo.utm_forward(lat, lon)?)
+    } catch {
+        landnav_geo.GeoError.BadLatitude | landnav_geo.GeoError.BadLongitude
+                    | landnav_geo.GeoError.BadZone | landnav_geo.GeoError.BadPrecision
+                    | landnav_geo.GeoError.BadEasting | landnav_geo.GeoError.BadNorthing
+                    | landnav_geo.GeoError.OutsideMgrsExtent | landnav_geo.GeoError.BadMgrs
+                    | landnav_geo.GeoError.BadDate | landnav_geo.GeoError.NonFinite => Option.None,
+    }
+    match utm_opt {
+        .Some(u) => {
+            landnav_build.obj_put(mut out, "utm_zone", landnav_build.juint(u.zone.to_u64()))
+            landnav_build.obj_put(mut out, "utm_hemisphere", landnav_build.jstr(u.hemisphere()))
+            landnav_build.obj_put(mut out, "utm_easting", jfloat(u.easting))
+            landnav_build.obj_put(mut out, "utm_northing", jfloat(u.northing))
+            let conv_opt: Option<f64> = try {
+                Option.Some(landnav_geo.grid_convergence(u)?)
+            } catch {
+                landnav_geo.GeoError.BadLatitude | landnav_geo.GeoError.BadLongitude
+                    | landnav_geo.GeoError.BadZone | landnav_geo.GeoError.BadPrecision
+                    | landnav_geo.GeoError.BadEasting | landnav_geo.GeoError.BadNorthing
+                    | landnav_geo.GeoError.OutsideMgrsExtent | landnav_geo.GeoError.BadMgrs
+                    | landnav_geo.GeoError.BadDate | landnav_geo.GeoError.NonFinite => Option.None,
+            }
+            match conv_opt {
+                .Some(c) => landnav_build.obj_put(mut out, "grid_convergence_deg", jfloat(c)),
+                .None => {},
+            }
+        },
+        .None => {},
+    }
+    let mgrs_opt: Option<str> = try {
+        Option.Some(landnav_geo.mgrs_at(lat, lon, 5u8)?)
+    } catch {
+        landnav_geo.GeoError.BadLatitude | landnav_geo.GeoError.BadLongitude
+                    | landnav_geo.GeoError.BadZone | landnav_geo.GeoError.BadPrecision
+                    | landnav_geo.GeoError.BadEasting | landnav_geo.GeoError.BadNorthing
+                    | landnav_geo.GeoError.OutsideMgrsExtent | landnav_geo.GeoError.BadMgrs
+                    | landnav_geo.GeoError.BadDate | landnav_geo.GeoError.NonFinite => Option.None,
+    }
+    match mgrs_opt {
+        .Some(s) => landnav_build.obj_put(mut out, "center_mgrs", landnav_build.jstr(s)),
+        .None => {},
+    }
+    out
+}
+
+// ------------------------------------------------------------------ file helpers
+
+struct InputFile {
+    name: str
+    bytes: Vec<u8>
+}
+
+struct RasterInput {
+    name: str
+    r: landnav_raster.Raster
+}
+
+fn request_file(req: landnav_build.JValue, param: str) -> InputFile fails { PluginError } {
+    let params = req_params(req.clone())
+    match param_str(params, param) {
+        .Some(_) => {},
+        .None => fail PluginError { message: "'${param}' is required" },
+    }
+    let files = landnav_build.obj_get_or(req, "files", landnav_build.jnull())
+    let fobj = match landnav_build.obj_get(files, param) {
+        .Some(v) => v,
+        .None => fail PluginError { message: "'${param}': this RustGIS did not hand the plugin a file; update RustGIS and select a GeoTIFF" },
+    }
+    let fname = match param_str(fobj.clone(), "name") { .Some(s) => s, .None => "raster.tif".clone() }
+    let data = match param_str(fobj, "data") {
+        .Some(s) => s,
+        .None => fail PluginError { message: "'${fname}': file has no contents" },
+    }
+    let data_bytes = std.bytes.of_str(data)
+    let decoded: Vec<u8> = try {
+        std.enc.base64_decode_vec(data_bytes.view_of(), .Standard)?
+    } catch {
+        std.Malformed { .. } => fail PluginError { message: "'${fname}': file contents are not valid base64" },
+    }
+    InputFile { name: fname, bytes: decoded }
+}
+
+fn load_raster_input(req: landnav_build.JValue) -> RasterInput fails { PluginError } {
+    let file = request_file(req, "raster")?
+    let r: landnav_raster.Raster = try {
+        landnav_raster.parse_geotiff(file.bytes.view_of())?
+    } catch {
+        e => fail PluginError { message: "cannot read GeoTIFF '${file.name}': ${landnav_raster.RasterError.message(e)}" },
+    }
+    let cells = landnav_raster.cell_count(r)
+    if cells == 0u64 {
+        fail PluginError { message: "'${file.name}' has no raster cells" }
+    }
+    if cells > MAX_TOOL_CELLS {
+        fail PluginError { message: "'${file.name}' has ${cells} cells; this plugin tool's in-module limit is ${MAX_TOOL_CELLS}" }
+    }
+    RasterInput { name: file.name, r: r }
+}
+
+fn raster_center_lonlat(r: landnav_raster.Raster) -> Option<(f64, f64)> {
+    let t = r.transform
+    if t.rx != 0.0 || t.ry != 0.0 || t.dx == 0.0 || t.dy == 0.0 { return Option.None }
+    let x = t.x0 + (r.cols.to_f64() * 0.5) * t.dx
+    let y = t.y0 + (r.rows.to_f64() * 0.5) * t.dy
+    crs_to_lonlat(r.epsg, x, y)
+}
+
+fn cell_center_lonlat(r: landnav_raster.Raster, col: u64, row: u64) -> Option<(f64, f64)> {
+    let t = r.transform
+    if t.rx != 0.0 || t.ry != 0.0 || t.dx == 0.0 || t.dy == 0.0 { return Option.None }
+    let x = t.x0 + (col.to_f64() + 0.5) * t.dx
+    let y = t.y0 + (row.to_f64() + 0.5) * t.dy
+    crs_to_lonlat(r.epsg, x, y)
+}
+
+fn append_metadata_rows(
+    base: Vec<(str, landnav_build.JValue)>,
+    r: landnav_raster.Raster,
+) -> Vec<(str, landnav_build.JValue)> {
+    let out = base.clone()
+    match r.epsg {
+        .Some(e) => landnav_build.obj_put(mut out, "epsg", landnav_build.juint(e.to_u64())),
+        .None => landnav_build.obj_put(mut out, "epsg", landnav_build.jnull()),
+    }
+    match r.vertical_epsg {
+        .Some(e) => landnav_build.obj_put(mut out, "vertical_epsg", landnav_build.juint(e.to_u64())),
+        .None => {},
+    }
+    match r.vertical_citation {
+        .Some(s) => landnav_build.obj_put(mut out, "vertical_citation", landnav_build.jstr(s)),
+        .None => {},
+    }
+    match r.vertical_units {
+        .Some(u) => landnav_build.obj_put(mut out, "vertical_units", landnav_build.juint(u.to_u64())),
+        .None => {},
+    }
+    match r.horizontal_grid {
+        .Some(s) => landnav_build.obj_put(mut out, "horizontal_grid", landnav_build.jstr(s)),
+        .None => {},
+    }
+    match r.vertical_grid {
+        .Some(s) => landnav_build.obj_put(mut out, "vertical_grid", landnav_build.jstr(s)),
+        .None => {},
+    }
+    out
+}
+
+// ------------------------------------------------------------------ command: field-check
+
+fn command_field_check(req: landnav_build.JValue) -> landnav_build.JValue needs { Host, Alloc, std.Unsafe } fails { PluginError } {
+    let _ = req
+    let empty = landnav_build.JValue.Obj(landnav_build.obj_new())
+    let view = host_command("host.view", empty.clone())?
+    let layers = host_command("host.layers", empty)?
+    let center = match landnav_build.obj_get(view.clone(), "center") {
+        .Some(v) => v,
+        .None => fail PluginError { message: "host.view returned no center" },
+    }
+    let coords = match landnav_build.as_arr_opt(center) {
+        .Some(a) => a,
+        .None => fail PluginError { message: "host.view center is not [lon, lat]" },
+    }
+    if coords.len() < 2u64 { fail PluginError { message: "host.view center is not [lon, lat]" } }
+    let lon = match landnav_build.as_f64_opt(coords[0].clone()) {
+        .Some(v) => v,
+        .None => fail PluginError { message: "host.view center longitude is not a number" },
+    }
+    let lat = match landnav_build.as_f64_opt(coords[1].clone()) {
+        .Some(v) => v,
+        .None => fail PluginError { message: "host.view center latitude is not a number" },
+    }
+    let scale: landnav_build.JValue = match landnav_build.obj_get(view.clone(), "scale") {
+        .Some(v) => v,
+        .None => landnav_build.jnull(),
+    }
+    let projection: landnav_build.JValue = match landnav_build.obj_get(view, "projection") {
+        .Some(v) => v,
+        .None => landnav_build.jnull(),
+    }
+    let utm = try {
+        landnav_geo.utm_forward(lat, lon)?
+    } catch {
+        e => fail PluginError { message: "geodetic conversion failed: ${e}" },
+    }
+    let conv: landnav_build.JValue = try {
+        jfloat(landnav_geo.grid_convergence(utm)?)
+    } catch {
+        landnav_geo.GeoError.BadLatitude | landnav_geo.GeoError.BadLongitude
+                    | landnav_geo.GeoError.BadZone | landnav_geo.GeoError.BadPrecision
+                    | landnav_geo.GeoError.BadEasting | landnav_geo.GeoError.BadNorthing
+                    | landnav_geo.GeoError.OutsideMgrsExtent | landnav_geo.GeoError.BadMgrs
+                    | landnav_geo.GeoError.BadDate | landnav_geo.GeoError.NonFinite => landnav_build.jnull(),
+    }
+    let mgrs = try {
+        landnav_geo.mgrs_at(lat, lon, 5u8)?
+    } catch {
+        e => fail PluginError { message: "MGRS conversion failed: ${e}" },
+    }
+    let dms = landnav_geo.format_dms_pair(lon, lat)
+
+    let arr = match landnav_build.as_arr_opt(layers) {
+        .Some(a) => a,
+        .None => Vec.new<landnav_build.JValue>(),
+    }
+    let total: u64 = arr.len()
+    let rasters = 0u64
+    let vectors = 0u64
+    let features = 0u64
+    let names: Vec<str> = Vec.with_capacity<str>(total)
+    for item in arr {
+        let name = match landnav_build.obj_get(item.clone(), "name") {
+            .Some(v) => match landnav_build.as_str_opt(v) { .Some(s) => s.clone(), .None => "".clone() },
+            .None => "".clone(),
+        }
+        names.push(name)
+        let is_raster = match landnav_build.obj_get(item.clone(), "raster") {
+            .Some(v) => match landnav_build.as_bool_opt(v) { .Some(b) => b, .None => false },
+            .None => false,
+        }
+        if is_raster { rasters = rasters + 1u64 } else { vectors = vectors + 1u64 }
+        match landnav_build.obj_get(item, "features") {
+            .Some(v) => match landnav_build.as_u64_opt(v) {
+                .Some(n) => features = features + n,
+                .None => {},
+            },
+            .None => {},
+        }
+    }
+
+    let utm_rows = landnav_build.obj_new()
+    landnav_build.obj_put(mut utm_rows, "zone", landnav_build.juint(utm.zone.to_u64()))
+    landnav_build.obj_put(mut utm_rows, "hemisphere", landnav_build.jstr(utm.hemisphere()))
+    landnav_build.obj_put(mut utm_rows, "easting", jfloat(utm.easting))
+    landnav_build.obj_put(mut utm_rows, "northing", jfloat(utm.northing))
+    let center_rows = landnav_build.obj_new()
+    landnav_build.obj_put(mut center_rows, "lon", jfloat(lon))
+    landnav_build.obj_put(mut center_rows, "lat", jfloat(lat))
+    let layer_rows = landnav_build.obj_new()
+    landnav_build.obj_put(mut layer_rows, "total", landnav_build.juint(total))
+    landnav_build.obj_put(mut layer_rows, "raster", landnav_build.juint(rasters))
+    landnav_build.obj_put(mut layer_rows, "vector", landnav_build.juint(vectors))
+    landnav_build.obj_put(mut layer_rows, "features", landnav_build.juint(features))
+    landnav_build.obj_put(mut layer_rows, "names", json_string_array(names))
+
+    let ans = landnav_build.obj_new()
+    landnav_build.obj_put(mut ans, "command", landnav_build.jstr("field-check"))
+    landnav_build.obj_put(mut ans, "center", jobj(center_rows))
+    landnav_build.obj_put(mut ans, "scale", scale)
+    landnav_build.obj_put(mut ans, "projection", projection)
+    landnav_build.obj_put(mut ans, "utm", jobj(utm_rows))
+    landnav_build.obj_put(mut ans, "mgrs", landnav_build.jstr(mgrs.clone()))
+    landnav_build.obj_put(mut ans, "dms", landnav_build.jstr(dms.clone()))
+    landnav_build.obj_put(mut ans, "gridConvergenceDeg", conv)
+    landnav_build.obj_put(mut ans, "layers", jobj(layer_rows))
+
+    let msg = "Blood LandNav field check: ${dms} • ${mgrs} • UTM ${utm.zone_label()} ${num_text(utm.easting)}E ${num_text(utm.northing)}N • ${total} layers"
+    let np = landnav_build.obj_new()
+    landnav_build.obj_put(mut np, "text", landnav_build.jstr(msg))
+    host_command("host.notify", jobj(np))?
+    jobj(ans)
+}
+
+// ------------------------------------------------------------------ tool: terrain-inspect
+
+fn tool_terrain_inspect(req: landnav_build.JValue) -> landnav_build.JValue fails { PluginError } {
+    let input = load_raster_input(req)?
+    let r = input.r
+    let stem = file_stem(input.name.clone())
+    let n = landnav_raster.cell_count(r)
+    let valid = landnav_raster.Raster.valid_mask(r)
+    let values = landnav_raster.Raster.values_f64(r)
+    let count = 0u64
+    let lo = std.f64.INFINITY
+    let hi = 0.0 - std.f64.INFINITY
+    let sum = 0.0
+    let i: u64 = 0u64
+    while i < n {
+        if i < valid.len() && valid[i] && i < values.len() && std.f64.is_finite(values[i]) {
+            let v = values[i]
+            if v < lo { lo = v }
+            if v > hi { hi = v }
+            sum += v
+            count = count + 1u64
+        }
+        i = i + 1u64
+    }
+    if count == 0u64 { fail PluginError { message: "'${input.name}' has no valid elevation cells" } }
+    let mean = sum / count.to_f64()
+
+    let props = landnav_build.obj_new()
+    landnav_build.obj_put(mut props, "name", landnav_build.jstr(input.name.clone()))
+    landnav_build.obj_put(mut props, "cols", landnav_build.juint(r.cols))
+    landnav_build.obj_put(mut props, "rows", landnav_build.juint(r.rows))
+    landnav_build.obj_put(mut props, "cells", landnav_build.juint(n))
+    landnav_build.obj_put(mut props, "valid_cells", landnav_build.juint(count))
+    landnav_build.obj_put(mut props, "nodata_cells", landnav_build.juint(n - count))
+    landnav_build.obj_put(mut props, "min_elevation_m", jfloat(lo))
+    landnav_build.obj_put(mut props, "max_elevation_m", jfloat(hi))
+    landnav_build.obj_put(mut props, "mean_elevation_m", jfloat(mean))
+    landnav_build.obj_put(mut props, "role", landnav_build.jstr("dem-report"))
+    let mut_props = append_metadata_rows(props.clone(), r)
+
+    let layers: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+    let center = raster_center_lonlat(r)
+    match center {
+        .Some(c) => {
+            mut_props = merge_rows(mut_props.clone(), geo_props(c.0, c.1))
+            let feats = Vec.with_capacity<landnav_build.JValue>(1u64)
+            feats.push(point_feature(c.0, c.1, jobj(mut_props.clone())))
+            layers.push(layer_entry("${stem} center", collection(feats)))
+        },
+        .None => {},
+    }
+    let tables: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+    let tf = Vec.with_capacity<landnav_build.JValue>(1u64)
+    tf.push(table_feature(jobj(mut_props.clone())))
+    tables.push(layer_entry("${stem} report", collection(tf)))
+    let messages: Vec<str> = Vec.new<str>()
+    messages.push("${input.name}: ${r.cols}×${r.rows} cells, ${count} valid, elevation ${num_text(lo)}..${num_text(hi)} m (mean ${num_text(mean)}).")
+    tool_output(layers, tables, messages)
+}
+
+// ------------------------------------------------------------------ tool: terrain-contours
+
+fn transform_layer_wgs84(
+    layer: landnav_vector.ContourLayer,
+) -> landnav_vector.ContourLayer fails { PluginError } {
+    let feats: Vec<landnav_vector.LineFeature> = Vec.with_capacity<landnav_vector.LineFeature>(layer.features.len())
+    for f in layer.features {
+        let coords: Vec<landnav_vector.Vec2> = Vec.with_capacity<landnav_vector.Vec2>(f.coords.len())
+        for pt in f.coords {
+            let ll = match crs_to_lonlat(layer.epsg, pt.x, pt.y) {
+                .Some(v) => v,
+                .None => fail PluginError { message: "cannot convert contour coordinates to WGS 84 (EPSG:${layer.epsg})" },
+            }
+            coords.push(landnav_vector.Vec2 { x: ll.0, y: ll.1 })
+        }
+        feats.push(landnav_vector.LineFeature { id: f.id, elev: f.elev, coords: coords })
+    }
+    landnav_vector.ContourLayer {
+        layer_name: layer.layer_name.clone(),
+        field_name: layer.field_name.clone(),
+        epsg: Option.Some(4326u32),
+        features: feats,
+        has_bounds: false,
+        min_x: 0.0,
+        min_y: 0.0,
+        max_x: 0.0,
+        max_y: 0.0,
+    }
+}
+
+fn tool_terrain_contours(req: landnav_build.JValue) -> landnav_build.JValue fails { PluginError } {
+    let input = load_raster_input(req.clone())?
+    let r = input.r
+    let params = req_params(req)
+    let interval = match param_f64(params.clone(), "interval") { .Some(v) => v, .None => 20.0 }
+    if !(interval > 0.0) || !std.f64.is_finite(interval) {
+        fail PluginError { message: "contour interval must be a positive finite number" }
+    }
+    let offset = match param_f64(params, "offset") { .Some(v) => v, .None => 0.0 }
+    if !std.f64.is_finite(offset) {
+        fail PluginError { message: "contour offset must be finite" }
+    }
+    if !crs_is_wgs84_convertible(r.epsg) {
+        fail PluginError { message: "terrain-contours supports EPSG:4326, EPSG:4269 and UTM 326xx/327xx (got ${r.epsg})" }
+    }
+    let opts = landnav_vector.ContourOptions {
+        interval: Option.Some(interval),
+        offset: offset,
+        levels: Vec.new<f64>(),
+        field_name: "ELEV",
+        layer_name: "Elevation",
+        nodata: Option.None,
+        ignore_nodata: false,
+    }
+    let raw_layer: landnav_vector.ContourLayer = try {
+        landnav_vector.contour_raster(r.clone(), opts)?
+    } catch {
+        e => fail PluginError { message: "contour computation failed: ${landnav_vector.VectorError.message(e)}" },
+    }
+    let nfeat = raw_layer.features.len()
+    let layer = transform_layer_wgs84(raw_layer)?
+    let gj_text = landnav_vector.contour_layer_geojson(layer.clone())
+    let gj = parse_json_text(gj_text)?
+    let stem = file_stem(input.name.clone())
+    let layers: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+    layers.push(layer_entry("${stem} contours", gj))
+    let tables: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+    let props = landnav_build.obj_new()
+    landnav_build.obj_put(mut props, "name", landnav_build.jstr(input.name.clone()))
+    landnav_build.obj_put(mut props, "kind", landnav_build.jstr("contours"))
+    landnav_build.obj_put(mut props, "features", landnav_build.juint(nfeat))
+    landnav_build.obj_put(mut props, "interval_m", jfloat(interval))
+    landnav_build.obj_put(mut props, "offset_m", jfloat(offset))
+    landnav_build.obj_put(mut props, "output_crs", landnav_build.jstr("EPSG:4326 (GeoJSON WGS 84)"))
+    let mut_props = append_metadata_rows(props.clone(), r)
+    let tf = Vec.with_capacity<landnav_build.JValue>(1u64)
+    tf.push(table_feature(jobj(mut_props)))
+    tables.push(layer_entry("${stem} contour report", collection(tf)))
+    let messages: Vec<str> = Vec.new<str>()
+    messages.push("${input.name}: ${nfeat} contour lines at ${num_text(interval)} m interval (WGS 84 GeoJSON).")
+    tool_output(layers, tables, messages)
+}
+
+// ------------------------------------------------------------------ tool: terrain-metric
+
+fn metric_dem(r: landnav_raster.Raster) -> landnav_terrain.DemGrid fails { PluginError } {
+    let cells = landnav_raster.cell_count(r)
+    let values = landnav_raster.Raster.values_f64(r)
+    let nd: Option<f64> = match landnav_raster.Raster.physical_nodata(r) {
+        .Some(v) => if std.f64.is_finite(v) { Option.Some(v) } else { Option.None },
+        .None => Option.None,
+    }
+    let t = r.transform
+    if t.rx != 0.0 || t.ry != 0.0 || !(t.dx > 0.0) || !(t.dy < 0.0) {
+        fail PluginError { message: "terrain analysis requires a north-up raster with positive east and negative north pixel steps" }
+    }
+    let mut_cx = t.dx
+    let mut_cy = 0.0 - t.dy
+    let geographic = match r.epsg {
+        .Some(code) => code >= 4000u32 && code <= 4999u32 && code != 4978u32,
+        .None => false,
+    }
+    if geographic {
+        let deg_rad = std.f64.PI / 180.0
+        let yunit = 6378137.0 * 0.0174532925199433
+        let mean_lat = (t.y0 + r.rows.to_f64() * t.dy / 2.0) * deg_rad
+        let xunit = yunit * std.f64.cos(mean_lat)
+        mut_cx = t.dx * xunit
+        mut_cy = (0.0 - t.dy) * yunit
+    }
+    let cx: f64 = mut_cx
+    let cy: f64 = mut_cy
+    if !std.f64.is_finite(cx) || !std.f64.is_finite(cy) || cx <= 0.0 || cy <= 0.0 {
+        fail PluginError { message: "raster has an invalid geotransform for terrain analysis" }
+    }
+    let mask: Option<Vec<bool>> = match r.mask {
+        .Some(m) => if m.len() == cells { Option.Some(m.clone()) } else { Option.None },
+        .None => Option.None,
+    }
+    landnav_terrain.DemGrid {
+        cols: r.cols,
+        rows: r.rows,
+        cell_x: cx,
+        cell_y: cy,
+        values: values,
+        nodata: nd,
+        mask: mask,
+    }
+}
+
+fn compute_metric(
+    g: landnav_terrain.DemGrid, mode: str, edges: bool, radius: u64,
+) -> landnav_terrain.DemGrid fails { landnav_terrain.TerrainError } {
+    if mode == "hillshade" {
+        return landnav_terrain.hillshade(g, landnav_terrain.HillshadeOptions { compute_edges: edges, ..landnav_terrain.HillshadeOptions.default() })?
+    }
+    if mode == "slope" {
+        return landnav_terrain.slope(g, landnav_terrain.SlopeOptions { compute_edges: edges, ..landnav_terrain.SlopeOptions.default() })?
+    }
+    if mode == "aspect" {
+        return landnav_terrain.aspect(g, landnav_terrain.AspectOptions { compute_edges: edges, ..landnav_terrain.AspectOptions.default() })?
+    }
+    if mode == "tri" {
+        return landnav_terrain.tri(g, landnav_terrain.TriOptions { compute_edges: edges, ..landnav_terrain.TriOptions.default() })?
+    }
+    if mode == "tpi" {
+        return landnav_terrain.tpi_with_edges(g, radius, edges)?
+    }
+    landnav_terrain.roughness_with_edges(g, edges)?
+}
+
+fn tool_terrain_metric(req: landnav_build.JValue) -> landnav_build.JValue fails { PluginError } {
+    let input = load_raster_input(req.clone())?
+    let r = input.r
+    let params = req_params(req)
+    let mode_raw = match param_str(params.clone(), "mode") { .Some(s) => s, .None => "slope".clone() }
+    let mode = std.text.lower(std.text.trim(mode_raw))
+    let edges = param_bool(params.clone(), "compute_edges", false)
+    let radius_f = match param_f64(params, "radius") { .Some(v) => v, .None => 1.0 }
+    if !std.f64.is_finite(radius_f) || radius_f < 1.0 || radius_f > 1000.0 {
+        fail PluginError { message: "TPI radius must be between 1 and 1000 cells" }
+    }
+    let radius = std.f64.round(radius_f).to_u64()
+    let g = metric_dem(r.clone())?
+
+    if mode != "hillshade" && mode != "slope" && mode != "aspect" && mode != "tri" && mode != "tpi" && mode != "roughness" {
+        fail PluginError { message: "unknown terrain mode '${mode_raw}' (expected hillshade, slope, aspect, TRI, TPI or roughness)" }
+    }
+    let out: landnav_terrain.DemGrid = try {
+        compute_metric(g, mode.clone(), edges, radius)?
+    } catch {
+        e => fail PluginError { message: "terrain computation failed: ${landnav_terrain.TerrainError.message(e)}" },
+    }
+    let unit = if mode == "hillshade" { "8-bit shade" } else if mode == "slope" || mode == "aspect" { "degrees" } else { "metres" }
+
+    let n = out.cols * out.rows
+    let count = 0u64
+    let lo = std.f64.INFINITY
+    let hi = 0.0 - std.f64.INFINITY
+    let sum = 0.0
+    let i: u64 = 0u64
+    while i < n {
+        if landnav_terrain.cell_valid(out, i) && std.f64.is_finite(out.values[i]) {
+            let v = out.values[i]
+            if v < lo { lo = v }
+            if v > hi { hi = v }
+            sum += v
+            count = count + 1u64
+        }
+        i = i + 1u64
+    }
+    if count == 0u64 { fail PluginError { message: "terrain metric '${mode}' produced no valid cells (try compute_edges or a larger raster)" } }
+    let mean = sum / count.to_f64()
+    let stem = file_stem(input.name.clone())
+
+    let props = landnav_build.obj_new()
+    landnav_build.obj_put(mut props, "name", landnav_build.jstr(input.name.clone()))
+    landnav_build.obj_put(mut props, "kind", landnav_build.jstr("terrain-metric"))
+    landnav_build.obj_put(mut props, "mode", landnav_build.jstr(mode.clone()))
+    landnav_build.obj_put(mut props, "unit", landnav_build.jstr(unit))
+    landnav_build.obj_put(mut props, "cols", landnav_build.juint(out.cols))
+    landnav_build.obj_put(mut props, "rows", landnav_build.juint(out.rows))
+    landnav_build.obj_put(mut props, "valid_cells", landnav_build.juint(count))
+    landnav_build.obj_put(mut props, "min_value", jfloat(lo))
+    landnav_build.obj_put(mut props, "max_value", jfloat(hi))
+    landnav_build.obj_put(mut props, "mean_value", jfloat(mean))
+    landnav_build.obj_put(mut props, "compute_edges", landnav_build.jbool(edges))
+    if mode == "tpi" { landnav_build.obj_put(mut props, "radius", landnav_build.juint(radius)) }
+    let mut_props = append_metadata_rows(props.clone(), r.clone())
+
+    let layers: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+    let samples: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+    let step: u64 = if n <= MAX_SAMPLE_POINTS { 1u64 } else { (n / MAX_SAMPLE_POINTS) + 1u64 }
+    let idx: u64 = 0u64
+    while idx < n && samples.len() < MAX_SAMPLE_POINTS {
+        if landnav_terrain.cell_valid(out, idx) && std.f64.is_finite(out.values[idx]) {
+            let col = idx % out.cols
+            let row = idx / out.cols
+            match cell_center_lonlat(r.clone(), col, row) {
+                .Some(c) => {
+                    let pr = landnav_build.obj_new()
+                    landnav_build.obj_put(mut pr, "value", jfloat(out.values[idx]))
+                    landnav_build.obj_put(mut pr, "mode", landnav_build.jstr(mode.clone()))
+                    landnav_build.obj_put(mut pr, "col", landnav_build.juint(col))
+                    landnav_build.obj_put(mut pr, "row", landnav_build.juint(row))
+                    samples.push(point_feature(c.0, c.1, jobj(pr)))
+                },
+                .None => {},
+            }
+        }
+        idx = idx + step
+    }
+    if samples.len() > 0u64 {
+        layers.push(layer_entry("${stem} ${mode} samples", collection(samples)))
+    }
+    let tables: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+    let tf = Vec.with_capacity<landnav_build.JValue>(1u64)
+    tf.push(table_feature(jobj(mut_props)))
+    tables.push(layer_entry("${stem} ${mode} report", collection(tf)))
+    let messages: Vec<str> = Vec.new<str>()
+    messages.push("${input.name} ${mode}: ${count} valid cells, ${unit} ${num_text(lo)}..${num_text(hi)} (mean ${num_text(mean)}).")
+    tool_output(layers, tables, messages)
+}
+
+// ------------------------------------------------------------------ dispatch
+
+fn dispatch_request(req: landnav_build.JValue) -> landnav_build.JValue needs { Host, Alloc, std.Unsafe } fails { PluginError } {
+    let kind = req_kind(req.clone())
+    let id = req_id(req.clone())
+    if kind == "tool" {
+        if id == "terrain-inspect" { return tool_terrain_inspect(req)? }
+        if id == "terrain-contours" { return tool_terrain_contours(req)? }
+        if id == "terrain-metric" { return tool_terrain_metric(req)? }
+        fail PluginError { message: "Blood LandNav has no tool '${id}'" }
+    } else {
+        if id == "field-check" { return command_field_check(req)? }
+        fail PluginError { message: "Blood LandNav has no command '${id}'" }
+    }
+}

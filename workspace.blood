@@ -21,5 +21,6 @@ Workspace {
         "packages/landnav-verify",
         "packages/landnav-ingest",
         "packages/blood-gis",
+        "plugins/rustgis",
     ]
 }

@@ -35,16 +35,16 @@ by workspace member/package:
 | **Total** | | **294** |
 
 Blood may execute a subset fresh and report the rest cached depending on the store; the
-reported pass count is 294/294. Lints for all 18 package names (including `landnav-geo.wasm`,
+reported pass count is 294/294. Lints for all 19 package names (including `landnav-geo.wasm`,
 `landnav-prep`, `landnav-export`, `landnav-qa`, `landnav-ingest` and `blood-gis`) report 0 findings.
-`blood check` is clean; both CI and `tools/verify_all.sh` lint all 18 targets.
+`blood check` is clean; both CI and `tools/verify_all.sh` lint all 19 targets.
 
 ## Validation gates
 
 | Gate | Command | Current result / evidence |
 |---|---|---|
 | Workspace check/tests | `blood check`; `blood test .` | clean; 294/294 pass |
-| Package lints | `blood lint <18 package names>` | 0 findings; both CI and `tools/verify_all.sh` lint all 18 targets |
+| Package lints | `blood lint <19 package names>` | 0 findings; both CI and `tools/verify_all.sh` lint all 19 targets |
 | Native/WASM builds | see [`DEVELOPMENT.md`](DEVELOPMENT.md) | CLI builds; `landnav_geo.wasm` 186,930 B, 28 `lg_*` exports, 0 imports; `demo/landnav_kit.wasm` 341,599 B, 10 `lk_*` exports, 0 imports |
 | Terrio CLI parity | `python3 tools/terrio-parity/compare.py run --cmd "<kit> {subcommand} {args} {input} {output}" ...` | **45/45** cases pass; 7 inputs; includes 4 viewshed cases (`--md 120` crop), 10 aspect fixtures bit-identical |
 | WASM demo smoke/parity | `node demo/smoke.js --strict` | **45/45** cases pass; glue checks (`info`/`parseTiff`, `-1`, `-2`) pass |
@@ -63,6 +63,7 @@ reported pass count is 294/294. Lints for all 18 package names (including `landn
 | Live USGS DEM validation (optional) | `LANDNAV_LIVE=1 python3 parity/live_dem.py --kit <kit> --landnav-maps <maps>` | skips by default/offline (`SKIP`, exit 0); `--live` downloads real historical `n38w084` tile (454,604,429 B, MD5 verified), runs `prep --only dem`, and checks `dem_nad83`/`dem_wgs84`/`dem_ft` 0 diffs vs committed `slade`; not wired into `verify_all.sh`/CI |
 | Map-run acceptance | `python3 tools/map-run/run_map.py --slug <slug> --kit <kit> ...` | manual harness; preflight results below |
 | Three-way map build | `python3 tools/map-run/three_way.py --kit <kit> --slugs ...` (or `--all --render`) | manual harness comparing legacy Python, pure Rust and Blood/RustGIS command streams/projects/timings/PNG output; needs `rustgis-cli`; not in `verify_all.sh`/CI. Latest 29-sheet run: [`bench/three_way_results.md`](../bench/three_way_results.md) — all exact/identical, build totals 207.53 s / 37.49 s / 31.27 s |
+| RustGIS plugin smoke (optional) | `python3 plugins/rustgis/scripts/smoke.py --strict` | **15/15** with official `rustgis-cli` 0.11.0: manifest load, World Atlas `field-check`, official `stone_mountain` `.rgis` project field-check (12 layers, MGRS `16SGC6451944487`), GeoTIFF fixture inspect/contours/slope/aspect/hillshade/TPI/TRI/roughness, official `stone_mountain/dem_wgs84.tif` inspect (1546×1458), `.rgplugin` install+run, clean error envelopes; registry `scripts/build.py` manifest/module checks pass. Not in `verify_all.sh`/CI (needs `rustgis-cli` + optional `landnav-maps`) |
 | Markdown docs links | see [`DEVELOPMENT.md`](DEVELOPMENT.md#documentation-link-check) | all relative links resolve |
 
 Parity metrics recorded from development validation (not all have standalone `verify_all.sh`
@@ -182,7 +183,7 @@ gates because they need read-only `landnav-maps` data or precomputed expectation
 checkout) runs:
 
 1. `blood pkg fetch`, `blood check`, `blood test .`
-2. lints for all 18 package names (`landnav-geo`, `landnav-geo.wasm`, `landnav-raster`,
+2. lints for all 19 package names (`landnav-geo`, `landnav-geo.wasm`, `landnav-raster`,
    `landnav-terrain`, `landnav-viewshed`, `landnav-build`, `landnav-vector`, `landnav-osm`,
    `landnav-hydro`, `landnav-analysis`, `landnav-verify`, `landnav-export`, `landnav-qa`,
    `landnav-prep`, `landnav-ingest`, `blood-gis`, `landnav_kit`, `landnav-kit-wasm`)
@@ -201,7 +202,7 @@ gates (the last two include the slow QA + field-pack sections skipped by
 `LANDNAV_VERIFY_SKIP_SLOW=1`); it also runs `node parity/accuracy_proj.js`,
 `node parity/declination_svg.js`, `python3 parity/crs_datum.py --skip-real` and
 `python3 parity/crs_raster.py` (external oracles skip cleanly when absent), builds into
-`$LANDNAV_VERIFY_TMP` instead of the tree, lints all 18 targets as
+`$LANDNAV_VERIFY_TMP` instead of the tree, lints all 19 targets as
 above, and does not pass `--all-configs` to build parity. Neither CI nor `verify_all` runs
 the manual `tools/map-run` acceptance harness or the `bench/*` drivers.
 

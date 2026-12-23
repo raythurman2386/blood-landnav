@@ -43,16 +43,16 @@ blood test .                         # 294/294 workspace tests (some cached)
 sh tools/verify_all.sh               # full local validation chain
 ```
 
-Lints (all 18 package names; run each `blood lint <name>`):
+Lints (all 19 package names; run each `blood lint <name>`):
 
 ```text
 landnav-geo  landnav-geo.wasm  landnav-raster  landnav-terrain  landnav-viewshed
 landnav-build  landnav-vector  landnav-osm  landnav-hydro  landnav-analysis
 landnav-prep  landnav-export  landnav-qa  landnav-verify  landnav-ingest  blood-gis
-landnav_kit  landnav-kit-wasm
+landnav_kit  landnav-kit-wasm  blood_rustgis_plugin
 ```
 
-Both CI and `tools/verify_all.sh` list all 18 lint targets.
+Both CI and `tools/verify_all.sh` list all 19 lint targets.
 
 Builds:
 
@@ -74,7 +74,7 @@ point `parity/run_parity.js` at the fresh file).
 
 `.github/workflows/ci.yml` runs on push to `main`, pull requests and manual dispatch with
 Ubuntu, pinned Blood 0.0.19 and Clang/lld: `blood pkg fetch`, `blood check`, `blood test .`,
-the 18 lint targets (including `landnav-export`/`landnav-qa`/`landnav-prep`/
+the 19 lint targets (including `landnav-export`/`landnav-qa`/`landnav-prep`/
 `landnav-ingest`/`blood-gis`), the geo + kit WASM builds, the kit CLI build, CLI terrio parity, geodetic
 parity (`node parity/run_parity.js`), and strict demo smoke (`node demo/smoke.js --strict`).
 

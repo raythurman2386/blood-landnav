@@ -1,0 +1,55 @@
+{
+  "id": "blood-landnav",
+  "name": "Blood LandNav",
+  "version": "0.1.0",
+  "description": "Pure-Blood geospatial field check and terrain tools: report the current map view in MGRS/UTM/DMS, inspect GeoTIFF DEMs, contour them into WGS 84 lines, and compute terrain-metric statistics.",
+  "author": "Ravenwood Software",
+  "homepage": "https://github.com/raythurman2386/blood-landnav",
+  "license": "MIT",
+  "entry": "plugin.wasm",
+  "abi": 1,
+  "minRustgisVersion": "0.11.0",
+  "permissions": ["files"],
+  "commands": [
+    {
+      "id": "field-check",
+      "label": "Field\nCheck",
+      "help": "Report the current map center as MGRS, UTM, DMS and grid convergence with layer counts.",
+      "icon": "stats"
+    }
+  ],
+  "tools": [
+    {
+      "id": "terrain-inspect",
+      "name": "Terrain Inspect",
+      "summary": "Inspect a GeoTIFF DEM: CRS, vertical datum, elevation statistics and center position.",
+      "toolbox": "Blood LandNav",
+      "params": [
+        { "name": "raster", "label": "GeoTIFF DEM", "kind": "file", "required": true, "extensions": ["tif", "tiff"] }
+      ]
+    },
+    {
+      "id": "terrain-contours",
+      "name": "Terrain Contours",
+      "summary": "Trace contours from a GeoTIFF DEM as a WGS 84 line layer.",
+      "toolbox": "Blood LandNav",
+      "params": [
+        { "name": "raster", "label": "GeoTIFF DEM", "kind": "file", "required": true, "extensions": ["tif", "tiff"] },
+        { "name": "interval", "label": "Contour interval (metres)", "kind": "number", "required": true, "default": 20 },
+        { "name": "offset", "label": "Level offset (metres)", "kind": "number", "default": 0 }
+      ]
+    },
+    {
+      "id": "terrain-metric",
+      "name": "Terrain Metric",
+      "summary": "Compute hillshade, slope, aspect, TRI, TPI or roughness statistics and sample points from a GeoTIFF DEM.",
+      "toolbox": "Blood LandNav",
+      "params": [
+        { "name": "raster", "label": "GeoTIFF DEM", "kind": "file", "required": true, "extensions": ["tif", "tiff"] },
+        { "name": "mode", "label": "Mode", "kind": "choice", "choices": ["hillshade", "slope", "aspect", "TRI", "TPI", "roughness"], "default": "slope" },
+        { "name": "compute_edges", "label": "Compute edges and nodata-adjacent cells", "kind": "bool", "default": false },
+        { "name": "radius", "label": "TPI radius (cells)", "kind": "number", "default": 1 }
+      ]
+    }
+  ]
+}

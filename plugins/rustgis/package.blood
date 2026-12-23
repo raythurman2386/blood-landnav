@@ -1,0 +1,25 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Pure-Blood RustGIS plugin adapter for the Blood LandNav Field Kit.
+///
+/// All geospatial processing lives in the pure `landnav-*` packages (`caps: []`).
+/// This adapter package owns only the RustGIS WebAssembly ABI imports/exports; a
+/// deterministic post-link import rewriter maps the two host imports from Blood's
+/// default `env.*` module to RustGIS's `rustgis.call`/`rustgis.result`.
+Package {
+    name: "blood_rustgis_plugin"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    ffi: Ffi {
+        symbols: ["host_call", "host_result", "blood_alloc", "rustgis_*"]
+        common: Link { ld_flags: ["--allow-undefined"] }
+    }
+    deps: [
+        Dep { name: "landnav-geo", source: .Path { path: "../.." } }
+        Dep { name: "landnav-raster", source: .Path { path: "../../packages/landnav-raster" } }
+        Dep { name: "landnav-terrain", source: .Path { path: "../../packages/landnav-terrain" } }
+        Dep { name: "landnav-vector", source: .Path { path: "../../packages/landnav-vector" } }
+        Dep { name: "landnav-build", source: .Path { path: "../../packages/landnav-build" } }
+    ]
+}

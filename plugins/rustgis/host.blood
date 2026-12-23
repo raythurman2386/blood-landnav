@@ -1,0 +1,142 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+//! RustGIS WASM ABI adapter and host-request bridge for the pure-Blood plugin.
+namespace blood_rustgis_plugin
+
+/// A plugin-level error returned to RustGIS as `{"error": "..."}`.
+pub struct PluginError {
+    pub message: str
+}
+
+pub fn PluginError.message(e: PluginError) -> str {
+    e.message.clone()
+}
+
+extern service Host {
+    fn call(req: [u8]) -> i32 = "host_call";
+    fn result(ptr: u32) = "host_result";
+}
+
+extern service Alloc {
+    fn alloc(size: u32, align: u32) -> u32 = "blood_alloc";
+}
+
+pub fn parse_json_text(text: str) -> landnav_build.JValue fails { PluginError } {
+    let v = try {
+        landnav_build.jparse(text)?
+    } catch {
+        landnav_build.BuildError { message } => {
+            let m = message.clone()
+            fail PluginError { message: "invalid JSON: ${m}" }
+        },
+    }
+    v
+}
+
+fn json_object() -> Vec<(str, landnav_build.JValue)> {
+    landnav_build.obj_new()
+}
+
+fn json_string_array(items: Vec<str>) -> landnav_build.JValue {
+    let out: Vec<landnav_build.JValue> = Vec.with_capacity<landnav_build.JValue>(items.len())
+    for item in items { out.push(landnav_build.jstr(item)) }
+    landnav_build.jarr(out)
+}
+
+pub fn host_command(op: str, params: landnav_build.JValue) -> landnav_build.JValue needs { Host, Alloc, std.Unsafe } fails { PluginError } {
+    let rows = landnav_build.obj_new()
+    landnav_build.obj_put(mut rows, "op", landnav_build.jstr(op))
+    landnav_build.obj_put(mut rows, "params", params)
+    let req_text = landnav_build.py_json_dumps(landnav_build.JValue.Obj(rows), false)
+    let req_bytes = std.bytes.of_str(req_text)
+    let n: i32 = Host.call(req_bytes.view_of())
+    if n <= 0i32 {
+        fail PluginError { message: "RustGIS did not answer '${op}'" }
+    }
+    let n_u: u64 = n.to_u64()
+    let ptr: u32 = Alloc.alloc(n.to_u32(), 16u32)
+    if ptr == 0u32 {
+        fail PluginError { message: "RustGIS result allocation failed for '${op}'" }
+    }
+    Host.result(ptr)
+    let raw: Vec<u8> = Vec.with_capacity<u8>(n_u)
+    {
+        let p = std.ffi.Ptr.from_raw<u8>(ptr.to_u64())
+        let i: u64 = 0u64
+        while i < n_u {
+            raw.push(p.read_at(i))
+            i += 1u64
+        }
+    }
+    let reply_text: str = try {
+        std.bytes.to_str(raw.view_of())?
+    } catch {
+        std.Malformed { .. } => fail PluginError { message: "RustGIS returned non-UTF-8 JSON for '${op}'" },
+    }
+    let reply = parse_json_text(reply_text)?
+    match landnav_build.obj_get(reply.clone(), "error") {
+        .Some(v) => {
+            let msg: str = match landnav_build.as_str_opt(v.clone()) {
+                .Some(s) => s.clone(),
+                .None => landnav_build.py_json_dumps(v, false),
+            }
+            fail PluginError { message: msg }
+        },
+        .None => {},
+    }
+    match landnav_build.obj_get(reply, "ok") {
+        .Some(v) => v,
+        .None => landnav_build.jnull(),
+    }
+}
+
+fn write_reply(reply: str) -> i64 needs { Alloc, std.Unsafe } {
+    let ptr: u32 = Alloc.alloc(reply.len.to_u32(), 16u32)
+    if ptr == 0u32 { return 0i64 }
+    {
+        let p = std.ffi.MutPtr.from_raw<u8>(ptr.to_u64())
+        let i: u64 = 0u64
+        while i < reply.len {
+            p.write_at(i, reply.byte(i))
+            i += 1u64
+        }
+    }
+    (ptr.to_i64() << 32) | reply.len.to_i64()
+}
+
+fn handle_request_bytes(req: [u8]) -> str needs { Host, Alloc, std.Unsafe } fails { PluginError } {
+    let text: str = try {
+        std.bytes.to_str(req)?
+    } catch {
+        std.Malformed { .. } => fail PluginError { message: "request is not valid UTF-8" },
+    }
+    let root = parse_json_text(text)?
+    let value = dispatch_request(root)?
+    let rows = landnav_build.obj_new()
+    landnav_build.obj_put(mut rows, "ok", value)
+    landnav_build.py_json_dumps(landnav_build.JValue.Obj(rows), false)
+}
+
+fn error_reply(message: str) -> str {
+    let rows = landnav_build.obj_new()
+    landnav_build.obj_put(mut rows, "error", landnav_build.jstr(message))
+    landnav_build.py_json_dumps(landnav_build.JValue.Obj(rows), false)
+}
+
+@export("rustgis_alloc")
+pub fn rustgis_alloc(len: i32) -> i32 {
+    let n: u32 = if len < 0i32 { 0u32 } else { len.to_u32() }
+    provide { Alloc } { Alloc.alloc(n, 16u32).to_i32() }
+}
+
+@export("rustgis_call")
+pub fn rustgis_call(req: [u8]) -> i64 {
+    provide { Host, Alloc, std.Unsafe } {
+        let reply = try {
+            handle_request_bytes(req)?
+        } catch {
+            e => error_reply(PluginError.message(e)),
+        }
+        write_reply(reply)
+    }
+}
