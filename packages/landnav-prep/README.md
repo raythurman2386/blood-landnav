@@ -48,6 +48,6 @@ tile fixtures are not committed). `--force` is accepted for explicit overwrite s
 (default overwrite behavior).
 
 ```sh
-blood test .               # workspace: 249 tests (this package: 5)
+blood test .               # workspace: 258 tests (this package: 5)
 blood lint landnav-prep
 ```

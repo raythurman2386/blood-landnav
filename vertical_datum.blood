@@ -1,0 +1,39 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Explicit vertical-datum height conversions using a GTX geoid/height grid.
+///
+/// Convention (documented in `docs/CRS_DATUM.md`):
+/// - `N = geoid_undulation_m(grid, lat, lon)` is the grid value in metres: geoid height
+///   above the WGS 84/NAD83 ellipsoid, positive where the geoid lies outside the ellipsoid
+///   (EGM96/EGM2008/NAVD88 geoid grids use this convention).
+/// - Ellipsoidal height `h`, orthometric height `H` and undulation `N` satisfy
+///   `h = H + N`, hence `H = h - N`.
+/// - This matches PROJ `cct +proj=vgridshift +grids=geoid.gtx` forward (`z -= grid_value`,
+///   i.e. ellipsoidal -> orthometric) and reverse (`z += grid_value`). PROJ 9.9.1 `cct` was
+///   used as the interoperability oracle for sign and row ordering.
+namespace landnav_geo
+
+/// Geoid undulation `N` in metres at geographic `(lat, lon)` degrees.
+pub fn geoid_undulation_m(grid: GtxGrid, lat: f64, lon: f64) -> f64 fails { DatumError } {
+    gtx_sample(grid, lat, lon)?
+}
+
+/// Convert ellipsoidal height `h` (metres) to orthometric height `H = h - N` using a GTX
+/// geoid grid. Fails with [[DatumError.OutOfBounds]]/[NoData] outside valid grid data.
+pub fn orthometric_from_ellipsoidal(
+    grid: GtxGrid, lat: f64, lon: f64, ellipsoidal_h: f64,
+) -> f64 fails { DatumError } {
+    if !std.f64.is_finite(ellipsoidal_h) { fail DatumError.NonFinite }
+    let n: f64 = gtx_sample(grid, lat, lon)?
+    ellipsoidal_h - n
+}
+
+/// Convert orthometric height `H` (metres) to ellipsoidal height `h = H + N` using a GTX
+/// geoid grid. Fails with [[DatumError.OutOfBounds]]/[NoData] outside valid grid data.
+pub fn ellipsoidal_from_orthometric(
+    grid: GtxGrid, lat: f64, lon: f64, orthometric_h: f64,
+) -> f64 fails { DatumError } {
+    if !std.f64.is_finite(orthometric_h) { fail DatumError.NonFinite }
+    let n: f64 = gtx_sample(grid, lat, lon)?
+    orthometric_h + n
+}

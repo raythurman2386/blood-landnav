@@ -115,6 +115,6 @@ the licensing audit.
 
 ```sh
 blood check
-blood test .               # workspace: 260 tests (this package: 11)
+blood test .               # workspace: 269 tests (this package: 11)
 blood lint blood-gis       # 0 findings
 ```

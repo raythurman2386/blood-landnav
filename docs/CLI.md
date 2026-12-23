@@ -159,6 +159,8 @@ landnav-kit geo gm <decl_deg> <conv_deg>
 landnav-kit geo parse-latlon "<lat DMS>  <lon DMS>"
 landnav-kit geo wmm <lat> <lon> <year>
 landnav-kit geo wmm-date <lat> <lon> <year> <month> <day>
+landnav-kit geo datum <grid.gsb> <lat> <lon> [--inverse]
+landnav-kit geo vertical <grid.gtx> <lat> <lon> <height_m> [--inverse]
 landnav-kit geo audit [slugs...] [--root DIR] [--json]
 landnav-kit declination-svg <decl> <conv> <gm> <year> <out.svg>
 landnav-kit declination [--root DIR] [--area SLUG ...] [--out DIR]
@@ -176,6 +178,12 @@ The helper `geo` subcommands print JSON to stdout:
 - `parse-latlon`: `{lat, lon}` (N/S + E/W labels; last wins)
 - `wmm`: `{min_deg, max_deg}` — WMM declination span across the calendar year (years 2020–2029)
 - `wmm-date`: `{declination_deg}` — WMM declination for the given date (years 2020–2029)
+- `datum`: `{kind, direction, in_lat, in_lon, lat, lon, north_shift_arcsec,
+  east_shift_arcsec, gs_type, little_endian, subgrids}` — NTv2 `.gsb` forward (or inverse)
+  transform; see [`CRS_DATUM.md`](CRS_DATUM.md)
+- `vertical`: `{kind, direction, lat, lon, input_height_m, height_m, geoid_undulation_m}` —
+  GTX geoid transform (`H = h - N` forward, `h = H + N` with `--inverse`); see
+  [`CRS_DATUM.md`](CRS_DATUM.md)
 
 `geo audit` reports the six geodetic checks per sheet (declination/WMM, convergence, G-M
 angle, collar text, MGRS square, corner DMS) in the same human-readable format and exit

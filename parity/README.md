@@ -21,6 +21,11 @@ tolerances in [`docs/PARITY.md`](../docs/PARITY.md), geodetic conventions in
   compact-DMS/mils references; `--points/--segments/--polygons/--format/--zone-cases` scale it.
 - `accuracy_proj.js` — optional independent PROJ `cs2cs` check of convergence, UTM forward
   and UTM inverse on all sheet centers; skips cleanly if `cs2cs` is unavailable.
+- `crs_datum.py` — optional PROJ `cct` interoperability check for the pure NTv2/GTX engine
+  (`landnav-kit geo datum`/`geo vertical`): synthetic big/little-endian NTv2, nested
+  subgrids, GTX forward/inverse, plus any real `.gsb`/`.gtx` grids found under PROJ data
+  dirs or `--grid-dir`; skips cleanly if the kit binary or `cct` is absent (see
+  [`docs/CRS_DATUM.md`](../docs/CRS_DATUM.md)).
 - `declination_svg.js` — compares the WASM `declinationSvg` output against
   `landnav-maps/scripts/declination_*.svg`; current result **28/28 exact**; skips cleanly if
   the `landnav-maps` checkout is absent (`--wasm`/`--landnav-maps` override paths).

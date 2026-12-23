@@ -10,12 +10,12 @@ harness details.
 
 ## Test suite
 
-`blood test .` at the workspace root currently reports **260** tests passed, 0 failed. Breakdown
+`blood test .` at the workspace root currently reports **269** tests passed, 0 failed. Breakdown
 by workspace member/package:
 
 | Package | Test files | Count |
 |---|---|---:|
-| `landnav-geo` (root) | `landnav_geo_tests`, `geomag_tests`, `parity_tests`, `property_tests` | 41 |
+| `landnav-geo` (root) | `landnav_geo_tests`, `geomag_tests`, `parity_tests`, `property_tests`, `datum_tests` | 50 |
 | `landnav-raster` | `landnav_raster_tests`, `prep_tests`, `property_tests` | 30 |
 | `landnav-terrain` | `dem_tests`, `dem_property_tests`, `science_tests`, `warp_tests` | 25 |
 | `landnav-viewshed` | `viewshed_tests`, `viewshed_parity_tests` | 12 |
@@ -32,10 +32,10 @@ by workspace member/package:
 | `blood-gis` | `blood_gis_tests` | 11 |
 | `landnav-kit` | `kit_tests`, `prep_tests`, `osm_cli_tests`, `prepare_cli_tests`, `data_cli_tests`, `geo_audit_tests` | 32 |
 | `landnav-kit-wasm` | `landnav_kit_wasm_tests` | 4 |
-| **Total** | | **260** |
+| **Total** | | **269** |
 
 Blood may execute a subset fresh and report the rest cached depending on the store; the
-reported pass count is 260/260. Lints for all 18 package names (including `landnav-geo.wasm`,
+reported pass count is 269/269. Lints for all 18 package names (including `landnav-geo.wasm`,
 `landnav-prep`, `landnav-export`, `landnav-qa`, `landnav-ingest` and `blood-gis`) report 0 findings.
 `blood check` is clean; both CI and `tools/verify_all.sh` lint all 18 targets.
 
@@ -43,13 +43,14 @@ reported pass count is 260/260. Lints for all 18 package names (including `landn
 
 | Gate | Command | Current result / evidence |
 |---|---|---|
-| Workspace check/tests | `blood check`; `blood test .` | clean; 260/260 pass |
+| Workspace check/tests | `blood check`; `blood test .` | clean; 269/269 pass |
 | Package lints | `blood lint <18 package names>` | 0 findings; both CI and `tools/verify_all.sh` lint all 18 targets |
 | Native/WASM builds | see [`DEVELOPMENT.md`](DEVELOPMENT.md) | CLI builds; `landnav_geo.wasm` 186,930 B, 28 `lg_*` exports, 0 imports; `demo/landnav_kit.wasm` 341,599 B, 10 `lk_*` exports, 0 imports |
 | Terrio CLI parity | `python3 tools/terrio-parity/compare.py run --cmd "<kit> {subcommand} {args} {input} {output}" ...` | **45/45** cases pass; 7 inputs; includes 4 viewshed cases (`--md 120` crop), 10 aspect fixtures bit-identical |
 | WASM demo smoke/parity | `node demo/smoke.js --strict` | **45/45** cases pass; glue checks (`info`/`parseTiff`, `-1`, `-2`) pass |
 | Geodetic parity | `node parity/run_parity.js` | **4,050/4,050** judged checks (0 failures) |
 | PROJ accuracy | `node parity/accuracy_proj.js` | on 33 sheet centres vs PROJ 9.9.1 `cs2cs`: convergence max 5.155e-10°, UTM fwd max 4.773e-9 m, inverse max 5.400e-13° (skips if `cs2cs` unavailable) |
+| CRS datum-grid cross-check | `python3 parity/crs_datum.py --kit <kit>` | synthetic BE/LE/nested NTv2 + GTX forward/inverse vs PROJ 9.9.1 `cct` (tolerances 2e-9°, 2e-4 m); optional real grid scan; 40 comparisons passed here (no published PROJ grids installed); skips if kit or `cct` absent |
 | Declination SVG parity | `node parity/declination_svg.js` | **28/28** SVG files exact (skips if `landnav-maps` checkout absent) |
 | Build command fixtures | `python3 parity/build_commands.py --kit <kit> --root <maps>` | **29/29** `*_commands.txt` byte-exact; with `--all-configs` **33/33** configs match official binary |
 | Project verify parity | `python3 tools/verify/parity.py --kit <kit>` | audit 29/29 (637 rows equal + extra raster row each), commands 29/29, summarize 29/29, portabilize 29/29, fixture 29/29 |

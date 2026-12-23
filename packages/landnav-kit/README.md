@@ -40,6 +40,9 @@ filesystem/stdio/env/process capabilities; the core packages stay `caps: []` and
   writers), error reporting
 - `kit_tests.blood`, `prep_tests.blood`, `osm_cli_tests.blood`, `prepare_cli_tests.blood`,
   `data_cli_tests.blood`, `geo_audit_tests.blood` — pure unit tests (32 total)
+- `geo datum` / `geo vertical` host wiring lives in `main.blood` + `args.blood`; JSON
+  rendering in `report.blood`; pure NTv2/GTX parsing/transforms in `landnav-geo`
+  (`docs/CRS_DATUM.md`)
 
 ## Build
 
@@ -97,6 +100,8 @@ landnav-kit geo gm <decl_deg> <conv_deg>
 landnav-kit geo parse-latlon "<lat DMS>  <lon DMS>"
 landnav-kit geo wmm <lat> <lon> <year>
 landnav-kit geo wmm-date <lat> <lon> <year> <month> <day>
+landnav-kit geo datum <grid.gsb> <lat> <lon> [--inverse]
+landnav-kit geo vertical <grid.gtx> <lat> <lon> <height_m> [--inverse]
 landnav-kit geo audit [slugs...] [--root DIR] [--json]
 landnav-kit declination [--root DIR] [--area SLUG ...] [--out DIR]
 landnav-kit declination-svg <decl> <conv> <gm> <year> <out.svg>
@@ -304,11 +309,11 @@ With the workspace including this package:
 
 ```sh
 blood check
-blood test .          # workspace: 249 tests (this package: 32)
+blood test .          # workspace: 258 tests (this package: 32)
 blood lint landnav_kit
 ```
 
-Results in this environment: `blood check` ok; workspace `blood test .` 249/249 passed;
+Results in this environment: `blood check` ok; workspace `blood test .` 258/258 passed;
 `blood lint landnav_kit` 0 findings.
 
 > Note: both CI and `tools/verify_all.sh` lint all 17 targets, including

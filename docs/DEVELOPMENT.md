@@ -39,7 +39,7 @@ Blood 0.0.19 source/docs are at `/tmp/opencode/blood-src` (`docs/guide/`, `blood
 cd /mnt/development/blood-landnav
 blood pkg fetch
 blood check
-blood test .                         # 260/260 workspace tests (some cached)
+blood test .                         # 269/269 workspace tests (some cached)
 sh tools/verify_all.sh               # full local validation chain
 ```
 

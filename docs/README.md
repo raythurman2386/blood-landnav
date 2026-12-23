@@ -20,6 +20,7 @@ only; features not present in the source are not documented as available.
 | Page | What it covers |
 |---|---|
 | [`GEODETIC.md`](GEODETIC.md) | `landnav-geo`: UTM/UPS, MGRS, DMS, convergence, G-M/mils, WMM declination + uncertainty, declination SVG/batch host commands, `geo audit`, measure helpers, geodetic parity/benchmarks, `landnav_geo.wasm` |
+| [`CRS_DATUM.md`](CRS_DATUM.md) | `landnav-geo`: pure NTv2 (`.gsb`) and GTX grid parsers/bilinear transforms, explicit horizontal/vertical CRS policy, typed `MissingGrid`/`Unsupported`/`OutOfBounds` errors, sub-metre claim rules, `geo datum`/`geo vertical` CLI, citations and scope/limitations (not yet wired into raster/prep) |
 | [`RASTER.md`](RASTER.md) | `landnav-raster`: raster model, classic GeoTIFF reader/writer, DEM prep (clamp/feet/translate/HGT), source planning, VRT/mosaic, warps |
 | [`TERRAIN.md`](TERRAIN.md) | `landnav-terrain`, `landnav-viewshed`, `landnav-analysis`, `landnav-hydro`: terrain metrics, science pack, viewshed, prep outputs, hydrology |
 | [`OSM_VECTOR.md`](OSM_VECTOR.md) | `landnav-vector` and `landnav-osm`: contours, polygonize, GeoJSON, GeoPackage writers, OSM XML/cache planning/vectorization, host live fetch |

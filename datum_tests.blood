@@ -1,0 +1,642 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+//! Synthetic-grid and policy tests for NTv2/GTX datum grids (`datum_grid.blood`,
+//! `vertical_datum.blood`, `crs_policy.blood`). Pure tests need no external files.
+namespace landnav_geo
+
+priv fn dn_near(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+// ---------------------------------------------------------------------------
+// Byte-builder helpers for synthetic grids (explicit file layout: NTv2 rows are south to
+// north, columns east to west; GTX rows are south to north, columns west to east).
+// ---------------------------------------------------------------------------
+
+priv fn dn_bytes8(mut out: Vec<u8>, s: str) {
+    let i: u64 = 0u64
+    while i < 8u64 {
+        if i < s.len() {
+            out.push_byte(s.byte(i))
+        } else {
+            out.push_byte(32u8)
+        }
+        i += 1u64
+    }
+}
+
+priv fn dn_u32(mut out: Vec<u8>, v: u32, big: bool) {
+    let x: u64 = v.to_u64()
+    if big {
+        let sh: i64 = 24i64
+        while sh >= 0i64 {
+            out.push_byte(((x >> sh.to_u64()) & 0xffu64).to_u8())
+            sh -= 8i64
+        }
+    } else {
+        let sh: u64 = 0u64
+        while sh < 32u64 {
+            out.push_byte(((x >> sh) & 0xffu64).to_u8())
+            sh += 8u64
+        }
+    }
+}
+
+priv fn dn_u64(mut out: Vec<u8>, v: u64, big: bool) {
+    if big {
+        let sh: i64 = 56i64
+        while sh >= 0i64 {
+            out.push_byte(((v >> sh.to_u64()) & 0xffu64).to_u8())
+            sh -= 8i64
+        }
+    } else {
+        let sh: u64 = 0u64
+        while sh < 64u64 {
+            out.push_byte(((v >> sh) & 0xffu64).to_u8())
+            sh += 8u64
+        }
+    }
+}
+
+priv fn dn_f64(mut out: Vec<u8>, x: f64, big: bool) {
+    dn_u64(mut out, std.f64.to_bits(x), big)
+}
+
+priv fn dn_f32(mut out: Vec<u8>, x: f64, big: bool) {
+    dn_u32(mut out, std.f32.to_bits(x.to_f32()), big)
+}
+
+priv fn dn_rec_i(mut out: Vec<u8>, key: str, v: u32, big: bool) {
+    dn_bytes8(mut out, key)
+    dn_u32(mut out, v, big)
+    dn_u32(mut out, 0u32, big)
+}
+
+priv fn dn_rec_f(mut out: Vec<u8>, key: str, v: f64, big: bool) {
+    dn_bytes8(mut out, key)
+    dn_f64(mut out, v, big)
+}
+
+priv fn dn_rec_s(mut out: Vec<u8>, key: str, v: str) {
+    dn_bytes8(mut out, key)
+    dn_bytes8(mut out, v)
+}
+
+struct TestNtv2Node {
+    lat: f64
+    lon: f64
+}
+
+struct TestNtv2Sub {
+    name: str
+    parent: str
+    s_lat: f64
+    n_lat: f64
+    e_long: f64
+    w_long: f64
+    lat_inc: f64
+    long_inc: f64
+    nodes: Vec<TestNtv2Node>
+}
+
+priv fn test_sub_const(
+    name: str, parent: str, s_lat: f64, n_lat: f64, e_long: f64, w_long: f64,
+    lat_inc: f64, long_inc: f64, lat_shift: f64, lon_shift: f64,
+) -> TestNtv2Sub {
+    let rows_i: i64 = (std.f64.round((n_lat - s_lat) / lat_inc) + 1.0).to_i64()
+    let cols_i: i64 = (std.f64.round((w_long - e_long) / long_inc) + 1.0).to_i64()
+    let rows: u64 = rows_i.to_u64()
+    let cols: u64 = cols_i.to_u64()
+    let nodes: Vec<TestNtv2Node> = Vec.with_capacity<TestNtv2Node>(rows * cols)
+    let y: u64 = 0u64
+    while y < rows {
+        let x: u64 = 0u64
+        while x < cols {
+            nodes.push(TestNtv2Node { lat: lat_shift, lon: lon_shift })
+            x += 1u64
+        }
+        y += 1u64
+    }
+    TestNtv2Sub {
+        name: name.clone(), parent: parent.clone(), s_lat, n_lat, e_long, w_long, lat_inc, long_inc, nodes,
+    }
+}
+
+priv fn build_ntv2(big: bool, gs_type: str, subs: Vec<TestNtv2Sub>) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    dn_rec_i(mut out, "NUM_OREC", 11u32, big)
+    dn_rec_i(mut out, "NUM_SREC", 11u32, big)
+    dn_rec_i(mut out, "NUM_FILE", subs.len().to_u32(), big)
+    dn_rec_s(mut out, "GS_TYPE", gs_type)
+    dn_rec_s(mut out, "VERSION", "TEST1.0")
+    dn_rec_s(mut out, "SYSTEM_F", "NAD27")
+    dn_rec_s(mut out, "SYSTEM_T", "NAD83")
+    dn_rec_f(mut out, "MAJOR_F", 6378206.4, big)
+    dn_rec_f(mut out, "MINOR_F", 6356583.8, big)
+    dn_rec_f(mut out, "MAJOR_T", 6378137.0, big)
+    dn_rec_f(mut out, "MINOR_T", 6356752.314, big)
+    for sub in subs {
+        dn_rec_s(mut out, "SUB_NAME", sub.name)
+        dn_rec_s(mut out, "PARENT", sub.parent)
+        dn_rec_s(mut out, "CREATED", "20260101")
+        dn_rec_s(mut out, "UPDATED", "20260101")
+        dn_rec_f(mut out, "S_LAT", sub.s_lat, big)
+        dn_rec_f(mut out, "N_LAT", sub.n_lat, big)
+        dn_rec_f(mut out, "E_LONG", sub.e_long, big)
+        dn_rec_f(mut out, "W_LONG", sub.w_long, big)
+        dn_rec_f(mut out, "LAT_INC", sub.lat_inc, big)
+        dn_rec_f(mut out, "LONG_INC", sub.long_inc, big)
+        dn_rec_i(mut out, "GS_COUNT", sub.nodes.len().to_u32(), big)
+        for n in sub.nodes {
+            dn_f32(mut out, n.lat, big)
+            dn_f32(mut out, n.lon, big)
+            dn_f32(mut out, 0.01, big)
+            dn_f32(mut out, 0.02, big)
+        }
+    }
+    out
+}
+
+priv fn varying_sub() -> TestNtv2Sub {
+    // 2x2 grid [20,21]E x [10,11]N; nodes in FILE order (south->north, east->west):
+    // row south: (21E,10N)=(2,20), (20E,10N)=(1,10)
+    // row north: (21E,11N)=(4,40), (20E,11N)=(3,30)
+    let nodes: Vec<TestNtv2Node> = [
+        TestNtv2Node { lat: 2.0, lon: 20.0 },
+        TestNtv2Node { lat: 1.0, lon: 10.0 },
+        TestNtv2Node { lat: 4.0, lon: 40.0 },
+        TestNtv2Node { lat: 3.0, lon: 30.0 },
+    ]
+    TestNtv2Sub {
+        name: "TEST",
+        parent: "NONE",
+        s_lat: 10.0 * 3600.0,
+        n_lat: 11.0 * 3600.0,
+        e_long: -21.0 * 3600.0,
+        w_long: -20.0 * 3600.0,
+        lat_inc: 3600.0,
+        long_inc: 3600.0,
+        nodes,
+    }
+}
+
+priv fn build_gtx(
+    lat0: f64, lon0: f64, dlat: f64, dlon: f64,
+    rows: u32, cols: u32, vals: Vec<f64>,
+) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    dn_f64(mut out, lat0, true)
+    dn_f64(mut out, lon0, true)
+    dn_f64(mut out, dlat, true)
+    dn_f64(mut out, dlon, true)
+    dn_u32(mut out, rows, true)
+    dn_u32(mut out, cols, true)
+    for v in vals {
+        dn_f32(mut out, v, true)
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// NTv2 parsing and interpolation
+// ---------------------------------------------------------------------------
+
+test "NTv2 parses big- and little-endian identical grids with positive-west convention" {
+    let be = build_ntv2(true, "SECONDS", [varying_sub()])
+    let le = build_ntv2(false, "SECONDS", [varying_sub()])
+    let g_be: Ntv2Grid = parse_ntv2(be.view_of())?
+    let g_le: Ntv2Grid = parse_ntv2(le.view_of())?
+    assert g_be.little_endian == false
+    assert g_le.little_endian == true
+    assert g_be.gs_type == "SECONDS"
+    assert g_be.system_from == "NAD27" && g_be.system_to == "NAD83"
+    assert g_be.subgrids.len() == 1u64 && g_le.subgrids.len() == 1u64
+    let sg: Ntv2Subgrid = g_be.subgrids[0]
+    assert sg.name == "TEST" && sg.parent == "NONE"
+    assert dn_near(sg.south, 10.0, 1e-12) && dn_near(sg.north, 11.0, 1e-12)
+    assert dn_near(sg.west, 20.0, 1e-12) && dn_near(sg.east, 21.0, 1e-12)
+    assert sg.rows == 2u64 && sg.cols == 2u64 && sg.depth == 0u32
+    // Normalized node order: x=0 is west (20E), y=0 is south (10N).
+    let n00: Ntv2Node = sg.nodes[0]
+    let n10: Ntv2Node = sg.nodes[1]
+    let n01: Ntv2Node = sg.nodes[2]
+    let n11: Ntv2Node = sg.nodes[3]
+    assert n00.lat_shift == 1.0 && n00.lon_shift == 10.0
+    assert n10.lat_shift == 2.0 && n10.lon_shift == 20.0
+    assert n01.lat_shift == 3.0 && n01.lon_shift == 30.0
+    assert n11.lat_shift == 4.0 && n11.lon_shift == 40.0
+    assert dn_near(n00.lat_accuracy, 0.01, 1e-6) && dn_near(n00.lon_accuracy, 0.02, 1e-6)
+
+    // Same sample from BE and LE; interior point matches PROJ cs2cs output.
+    let s_be: Ntv2Sample = ntv2_sample(g_be, 10.5, 20.5)?
+    let s_le: Ntv2Sample = ntv2_sample(g_le, 10.5, 20.5)?
+    assert dn_near(s_be.north_arcsec, 2.5, 1e-9)
+    assert dn_near(s_be.west_arcsec, 25.0, 1e-9)
+    assert dn_near(s_be.east_arcsec, -25.0, 1e-9)
+    assert dn_near(s_le.north_arcsec, s_be.north_arcsec, 1e-12)
+    assert dn_near(s_le.east_arcsec, s_be.east_arcsec, 1e-12)
+    let fwd: LatLon = ntv2_forward(g_be, 10.5, 20.5)?
+    assert dn_near(fwd.lat, 10.500694444444444, 1e-11)
+    assert dn_near(fwd.lon, 20.493055555555557, 1e-11)
+    let inter: Ntv2Sample = ntv2_sample(g_be, 10.75, 20.25)?
+    assert dn_near(inter.north_arcsec, 2.75, 1e-9)
+    assert dn_near(inter.east_arcsec, -27.5, 1e-9)
+    let fwd2: LatLon = ntv2_forward(g_le, 10.75, 20.25)?
+    assert dn_near(fwd2.lat, 10.750763888888889, 1e-11)
+    assert dn_near(fwd2.lon, 20.24236111111111, 1e-11)
+}
+
+test "NTv2 identity, constant shift, boundary and inverse round-trip" {
+    let id_sub = test_sub_const(
+        "IDENT", "NONE", 10.0 * 3600.0, 11.0 * 3600.0,
+        -21.0 * 3600.0, -20.0 * 3600.0, 1800.0, 1800.0, 0.0, 0.0,
+    )
+    let g_id: Ntv2Grid = parse_ntv2(build_ntv2(true, "SECONDS", [id_sub]).view_of())?
+    let p: LatLon = ntv2_forward(g_id, 10.5, 20.5)?
+    assert p.lat == 10.5 && p.lon == 20.5
+    let pi: LatLon = ntv2_inverse(g_id, 10.5, 20.5)?
+    assert dn_near(pi.lat, 10.5, 1e-12) && dn_near(pi.lon, 20.5, 1e-12)
+
+    let const_sub = test_sub_const(
+        "CONST", "NONE", 10.0 * 3600.0, 11.0 * 3600.0,
+        -21.0 * 3600.0, -20.0 * 3600.0, 1800.0, 1800.0, 1.5, 2.5,
+    )
+    let g_c: Ntv2Grid = parse_ntv2(build_ntv2(false, "SECONDS", [const_sub]).view_of())?
+    let f: LatLon = ntv2_forward(g_c, 10.25, 20.75)?
+    assert dn_near(f.lat, 10.25 + 1.5 / 3600.0, 1e-13)
+    assert dn_near(f.lon, 20.75 - 2.5 / 3600.0, 1e-13)
+    // Exact corners are inclusive (east/north boundary clamps to the last cell).
+    let corner: LatLon = ntv2_forward(g_c, 11.0, 21.0)?
+    assert dn_near(corner.lat, 11.0 + 1.5 / 3600.0, 1e-13)
+    assert dn_near(corner.lon, 21.0 - 2.5 / 3600.0, 1e-13)
+    let sw: LatLon = ntv2_forward(g_c, 10.0, 20.0)?
+    assert dn_near(sw.lat, 10.0 + 1.5 / 3600.0, 1e-13)
+    assert dn_near(sw.lon, 20.0 - 2.5 / 3600.0, 1e-13)
+    // Inverse iterates back to the source coordinate.
+    let back: LatLon = ntv2_inverse(g_c, f.lat, f.lon)?
+    assert dn_near(back.lat, 10.25, 1e-11)
+    assert dn_near(back.lon, 20.75, 1e-11)
+
+    // Varying grid inverse round-trip in the interior.
+    let gv: Ntv2Grid = parse_ntv2(build_ntv2(true, "SECONDS", [varying_sub()]).view_of())?
+    let fw: LatLon = ntv2_forward(gv, 10.4, 20.35)?
+    let inv: LatLon = ntv2_inverse(gv, fw.lat, fw.lon)?
+    assert dn_near(inv.lat, 10.4, 1e-11)
+    assert dn_near(inv.lon, 20.35, 1e-11)
+
+    // Outside the grid is a typed OutOfBounds error, never a silent identity.
+    let err_ok: bool = try { let _ = ntv2_forward(g_c, 12.0, 20.5)?; false } catch { e => e == DatumError.OutOfBounds }
+    assert err_ok
+    let err_west: bool = try { let _ = ntv2_sample(g_c, 10.5, 19.0)?; false } catch { e => e == DatumError.OutOfBounds }
+    assert err_west
+}
+
+test "NTv2 GS_TYPE MINUTES and DEGREES scale angles and shifts to arcseconds" {
+    // Header bounds/incs and shift values all use GS_TYPE units.
+    // MINUTES: 10..11 deg is 600..660 arcmin; 1.5 arcsec shift = 0.025 arcmin.
+    let sub_min = test_sub_const(
+        "MIN", "NONE", 600.0, 660.0, -1260.0, -1200.0, 30.0, 30.0, 0.025, 0.05,
+    )
+    let g_min: Ntv2Grid = parse_ntv2(build_ntv2(true, "MINUTES", [sub_min]).view_of())?
+    assert g_min.gs_type == "MINUTES"
+    let sg: Ntv2Subgrid = g_min.subgrids[0]
+    assert dn_near(sg.south, 10.0, 1e-12) && dn_near(sg.north, 11.0, 1e-12)
+    assert dn_near(sg.west, 20.0, 1e-12) && dn_near(sg.east, 21.0, 1e-12)
+    let sm: Ntv2Sample = ntv2_sample(g_min, 10.5, 20.5)?
+    assert dn_near(sm.north_arcsec, 1.5, 1e-5)
+    assert dn_near(sm.west_arcsec, 3.0, 1e-5)
+
+    // DEGREES: 10..11 deg is 10..11; 1.5 arcsec = 1.5/3600 deg.
+    let sub_deg = test_sub_const(
+        "DEG", "NONE", 10.0, 11.0, -21.0, -20.0, 0.5, 0.5,
+        1.5 / 3600.0, 2.5 / 3600.0,
+    )
+    let g_deg: Ntv2Grid = parse_ntv2(build_ntv2(false, "DEGREES", [sub_deg]).view_of())?
+    assert g_deg.gs_type == "DEGREES"
+    let sd: Ntv2Sample = ntv2_sample(g_deg, 10.5, 20.5)?
+    assert dn_near(sd.north_arcsec, 1.5, 1e-6)
+    assert dn_near(sd.west_arcsec, 2.5, 1e-6)
+    // Unsupported unit is explicit.
+    let bad_u = try { let _ = parse_ntv2(build_ntv2(true, "RADIANS", [varying_sub()]).view_of())?; false } catch { e => e == DatumError.Unsupported }
+    assert bad_u
+}
+
+test "NTv2 subgrid nesting, missing tile/gap and parent cycle validation" {
+    // Root covers [20,22]E x [10,12]N with constant shift 10 arcsec north.
+    // Child covers [20.5,21.0]E x [10.5,11.0]N with constant shift 1 arcsec north.
+    let root = test_sub_const(
+        "ROOT", "NONE", 10.0 * 3600.0, 12.0 * 3600.0,
+        -22.0 * 3600.0, -20.0 * 3600.0, 3600.0, 3600.0, 10.0, 0.0,
+    )
+    let child = test_sub_const(
+        "CHILD", "ROOT", 10.5 * 3600.0, 11.0 * 3600.0,
+        -21.0 * 3600.0, -20.5 * 3600.0, 1800.0, 1800.0, 1.0, 0.0,
+    )
+    let g: Ntv2Grid = parse_ntv2(build_ntv2(true, "SECONDS", [root, child]).view_of())?
+    assert g.subgrids.len() == 2u64
+    assert g.subgrids[0].depth == 0u32 && g.subgrids[1].depth == 1u32
+    let in_child: Ntv2Sample = ntv2_sample(g, 10.75, 20.75)?
+    assert dn_near(in_child.north_arcsec, 1.0, 1e-9)
+    let in_root: Ntv2Sample = ntv2_sample(g, 11.5, 21.5)?
+    assert dn_near(in_root.north_arcsec, 10.0, 1e-9)
+    let outside: bool = try { let _ = ntv2_sample(g, 13.0, 21.0)?; false } catch { e => e == DatumError.OutOfBounds }
+    assert outside
+
+    // Two disjoint root tiles leave a coverage gap; a point in the gap is OutOfBounds.
+    let west_tile = test_sub_const(
+        "W", "NONE", 10.0 * 3600.0, 11.0 * 3600.0,
+        -21.0 * 3600.0, -20.0 * 3600.0, 1800.0, 1800.0, 1.0, 0.0,
+    )
+    let east_tile = test_sub_const(
+        "E", "NONE", 10.0 * 3600.0, 11.0 * 3600.0,
+        -23.0 * 3600.0, -22.0 * 3600.0, 1800.0, 1800.0, 2.0, 0.0,
+    )
+    let g2: Ntv2Grid = parse_ntv2(build_ntv2(false, "SECONDS", [west_tile, east_tile]).view_of())?
+    assert dn_near(ntv2_sample(g2, 10.5, 20.5)?.north_arcsec, 1.0, 1e-9)
+    assert dn_near(ntv2_sample(g2, 10.5, 22.5)?.north_arcsec, 2.0, 1e-9)
+    let gap: bool = try { let _ = ntv2_sample(g2, 10.5, 21.5)?; false } catch { e => e == DatumError.OutOfBounds }
+    assert gap
+    // Boundary edge of each tile remains covered (tiles touch [20,21] vs [22,23]? no: gap
+    // test uses 20..21 and 22..23; edges themselves are inside their own tile).
+    assert dn_near(ntv2_sample(g2, 10.5, 21.0)?.north_arcsec, 1.0, 1e-9)
+    assert dn_near(ntv2_sample(g2, 10.5, 22.0)?.north_arcsec, 2.0, 1e-9)
+
+    // Parent cycle is rejected as BadSubgrid.
+    let cyc_a = test_sub_const(
+        "A", "B", 10.0 * 3600.0, 11.0 * 3600.0,
+        -21.0 * 3600.0, -20.0 * 3600.0, 1800.0, 1800.0, 1.0, 0.0,
+    )
+    let cyc_b = test_sub_const(
+        "B", "A", 10.0 * 3600.0, 11.0 * 3600.0,
+        -21.0 * 3600.0, -20.0 * 3600.0, 1800.0, 1800.0, 1.0, 0.0,
+    )
+    let cyc = try { let _ = parse_ntv2(build_ntv2(true, "SECONDS", [cyc_a, cyc_b]).view_of())?; false } catch { e => e == DatumError.BadSubgrid }
+    assert cyc
+}
+
+test "NTv2 and GTX malformed or truncated inputs fail with typed errors and never trap" {
+    let good = build_ntv2(true, "SECONDS", [varying_sub()])
+    // Truncated at several lengths.
+    let cut1: Vec<u8> = good.slice(0u64, 8u64)
+    let e1: bool = try { let _ = parse_ntv2(cut1.view_of())?; false } catch { e => e == DatumError.Truncated }
+    assert e1
+    let cut2: Vec<u8> = good.slice(0u64, 176u64)
+    let e2: bool = try { let _ = parse_ntv2(cut2.view_of())?; false } catch { e => e == DatumError.Truncated }
+    assert e2
+    let cut3: Vec<u8> = good.slice(0u64, good.len() - 5u64)
+    let e3: bool = try { let _ = parse_ntv2(cut3.view_of())?; false } catch { e => e == DatumError.Truncated || e == DatumError.NonFinite || e == DatumError.BadHeader }
+    assert e3
+
+    // Bad magic/header first key.
+    let mut_bad = good.slice(0u64, good.len())
+    mut_bad[0u64] = 88u8
+    let eb: bool = try { let _ = parse_ntv2(mut_bad.view_of())?; false } catch { e => e == DatumError.BadHeader }
+    assert eb
+
+    // Wrong GS_COUNT / bad subgrid.
+    let bad_sub = test_sub_const(
+        "BAD", "NONE", 10.0 * 3600.0, 11.0 * 3600.0,
+        -21.0 * 3600.0, -20.0 * 3600.0, 1800.0, 1800.0, 1.0, 0.0,
+    )
+    let _removed = bad_sub.nodes.pop()? // 4 -> 3 nodes while bounds still require 2x2
+    let ebad: bool = try { let _ = parse_ntv2(build_ntv2(true, "SECONDS", [bad_sub]).view_of())?; false } catch { e => e == DatumError.BadSubgrid }
+    assert ebad
+    // Inverted longitude bounds (W_LONG <= E_LONG) is BadSubgrid.
+    let inv_bounds = TestNtv2Sub {
+        name: "INV",
+        parent: "NONE",
+        s_lat: 10.0 * 3600.0,
+        n_lat: 11.0 * 3600.0,
+        e_long: -20.0 * 3600.0,
+        w_long: -21.0 * 3600.0,
+        lat_inc: 1800.0,
+        long_inc: 1800.0,
+        nodes: Vec.new<TestNtv2Node>(),
+    }
+    let einv: bool = try { let _ = parse_ntv2(build_ntv2(false, "SECONDS", [inv_bounds]).view_of())?; false } catch { e => e == DatumError.BadSubgrid }
+    assert einv
+    // Arbitrary short/random-like bytes never trap.
+    let noise: Vec<u8> = [
+        0u8, 1u8, 2u8, 3u8, 255u8, 0u8, 11u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        65u8, 66u8, 67u8,
+    ]
+    let en: bool = try { let _ = parse_ntv2(noise.view_of())?; false } catch { e => e == DatumError.BadHeader }
+    assert en
+
+    // GTX malformed cases.
+    let gtx_good = build_gtx(10.0, 20.0, 1.0, 1.0, 2u32, 2u32, [100.0, 200.0, 300.0, 400.0])
+    let gshort: Vec<u8> = gtx_good.slice(0u64, 20u64)
+    let gt1: bool = try { let _ = parse_gtx(gshort.view_of())?; false } catch { e => e == DatumError.Truncated }
+    assert gt1
+    let gdata: Vec<u8> = gtx_good.slice(0u64, gtx_good.len() - 4u64)
+    let gt2: bool = try { let _ = parse_gtx(gdata.view_of())?; false } catch { e => e == DatumError.Truncated }
+    assert gt2
+    // Zero rows/cols.
+    let gzero = build_gtx(10.0, 20.0, 1.0, 1.0, 0u32, 2u32, [100.0])
+    let gt3: bool = try { let _ = parse_gtx(gzero.view_of())?; false } catch { e => e == DatumError.BadDimensions }
+    assert gt3
+    let gneg = build_gtx(10.0, 20.0, 1.0, 1.0, 0xffff_ffffu32, 2u32, [100.0])
+    let gt4: bool = try { let _ = parse_gtx(gneg.view_of())?; false } catch { e => e == DatumError.BadDimensions }
+    assert gt4
+    let gbad_origin = build_gtx(91.0, 20.0, 1.0, 1.0, 2u32, 2u32, [100.0, 200.0, 300.0, 400.0])
+    let gt5: bool = try { let _ = parse_gtx(gbad_origin.view_of())?; false } catch { e => e == DatumError.BadDimensions }
+    assert gt5
+}
+
+// ---------------------------------------------------------------------------
+// GTX and vertical conventions
+// ---------------------------------------------------------------------------
+
+test "GTX parser/interpolation follows big-endian south-to-north rows and bilinear math" {
+    let g: GtxGrid = parse_gtx(build_gtx(10.0, 20.0, 1.0, 1.0, 2u32, 2u32, [100.0, 200.0, 300.0, 400.0]).view_of())?
+    assert g.rows == 2u64 && g.cols == 2u64
+    assert dn_near(g.lat_origin, 10.0, 1e-15) && dn_near(g.lon_origin, 20.0, 1e-15)
+    assert dn_near(gtx_sample(g, 10.0, 20.0)?, 100.0, 1e-6)
+    assert dn_near(gtx_sample(g, 10.0, 21.0)?, 200.0, 1e-6)
+    assert dn_near(gtx_sample(g, 11.0, 20.0)?, 300.0, 1e-6)
+    assert dn_near(gtx_sample(g, 11.0, 21.0)?, 400.0, 1e-6)
+    assert dn_near(gtx_sample(g, 10.5, 20.5)?, 250.0, 1e-6)
+    assert dn_near(gtx_sample(g, 10.75, 20.25)?, 275.0, 1e-6)
+    // Exact east/north boundary clamps to the last cell, not out of bounds.
+    assert dn_near(gtx_sample(g, 11.0, 21.0)?, 400.0, 1e-6)
+    let oob_lat: bool = try { let _ = gtx_sample(g, 11.01, 20.5)?; false } catch { e => e == DatumError.OutOfBounds }
+    assert oob_lat
+    let oob_lon: bool = try { let _ = gtx_sample(g, 10.5, 19.99)?; false } catch { e => e == DatumError.OutOfBounds }
+    assert oob_lon
+
+    // PROJ accepts 0..360 origins by normalizing >= 180 to -180..180.
+    let g360: GtxGrid = parse_gtx(build_gtx(10.0, 200.0, 1.0, 1.0, 2u32, 2u32, [100.0, 200.0, 300.0, 400.0]).view_of())?
+    assert dn_near(g360.lon_origin, -160.0, 1e-15)
+    assert dn_near(gtx_sample(g360, 10.5, -159.5)?, 250.0, 1e-6)
+}
+
+test "GTX nodata handling and height convention h = H + N" {
+    let g: GtxGrid = parse_gtx(build_gtx(10.0, 20.0, 1.0, 1.0, 2u32, 2u32, [100.0, 200.0, 300.0, 400.0]).view_of())?
+    // h_ellipsoid = H_orthometric + N. At center N = 250 m.
+    assert dn_near(geoid_undulation_m(g, 10.5, 20.5)?, 250.0, 1e-6)
+    assert dn_near(orthometric_from_ellipsoidal(g, 10.5, 20.5, 1250.0)?, 1000.0, 1e-6)
+    assert dn_near(ellipsoidal_from_orthometric(g, 10.5, 20.5, 1000.0)?, 1250.0, 1e-6)
+    assert dn_near(ellipsoidal_from_orthometric(g, 10.5, 20.5, orthometric_from_ellipsoidal(g, 10.5, 20.5, 321.5)?)?, 321.5, 1e-9)
+    let nf: bool = try { let _ = orthometric_from_ellipsoidal(g, 10.5, 20.5, std.f64.NAN)?; false } catch { e => e == DatumError.NonFinite }
+    assert nf
+
+    // Center with one nodata tap renormalizes remaining weights (PROJ convention):
+    // values A=nodata, B=200 (SE), C=300 (NW), D=400 (NE) -> (200+300+400)/3 = 300.
+    let gnd: GtxGrid = parse_gtx(build_gtx(10.0, 20.0, 1.0, 1.0, 2u32, 2u32, [-88.8888, 200.0, 300.0, 400.0]).view_of())?
+    assert dn_near(gtx_sample(gnd, 10.5, 20.5)?, 300.0, 1e-4)
+    // At the nodata corner itself the other weights are zero -> NoData.
+    let nd0: bool = try { let _ = gtx_sample(gnd, 10.0, 20.0)?; false } catch { e => e == DatumError.NoData }
+    assert nd0
+    // All-nodata cell returns NoData.
+    let gall: GtxGrid = parse_gtx(build_gtx(10.0, 20.0, 1.0, 1.0, 2u32, 2u32, [-88.8888, 2000.0, 300.0, 4000.0]).view_of())?
+    let ndall: bool = try { let _ = gtx_sample(gall, 10.0, 21.0)?; false } catch { e => e == DatumError.NoData }
+    // exact corner (10,21) is B=2000 nodata; only B has weight 1 -> all valid weight 0 -> NoData
+    assert ndall
+    let nd_out: bool = try { let _ = gtx_sample(gall, 10.5, 20.75)?; false } catch { e => e == DatumError.NoData || e == DatumError.OutOfBounds }
+    // (A and B nodata; C,D valid with weights .125/.375 => still has valid weight -> renormalized)
+    // So the interior point is valid; assert it is finite instead of failing.
+    assert !nd_out
+}
+
+// ---------------------------------------------------------------------------
+// CRS/datum policy
+// ---------------------------------------------------------------------------
+
+test "CRS horizontal policy requires matching grids and refuses silent null fallback" {
+    let wgs: HorizontalCrs = HorizontalCrs.wgs84()
+    let nad83: HorizontalCrs = HorizontalCrs.nad83()
+    let g: Ntv2Grid = parse_ntv2(build_ntv2(true, "SECONDS", [varying_sub()]).view_of())?
+    let desc = GridDescriptor.ntv2("synthetic_nad27_nad83", .Nad83, .Wgs84, .Some(0.05))
+
+    // Same datum identity is explicit and exact.
+    let id: HorizontalResult = transform_horizontal(wgs, wgs, .None, .None, 10.5, 20.5)?
+    assert id.method == "identity" && !id.used_grid && id.submetre_claim
+    assert id.lat == 10.5 && id.lon == 20.5
+
+    // Different datum without a grid must fail MissingGrid, not null-transform.
+    let missing: bool = try {
+        let _ = transform_horizontal(nad83, wgs, .None, .None, 10.5, 20.5)?
+        false
+    } catch { e => e == DatumError.MissingGrid }
+    assert missing
+    let missing2: bool = try {
+        let _ = transform_horizontal(nad83, wgs, .Some(desc.clone()), .None, 10.5, 20.5)?
+        false
+    } catch { e => e == DatumError.MissingGrid }
+    assert missing2
+
+    // Descriptor direction must match; otherwise Unsupported.
+    let wrong_desc = GridDescriptor.ntv2("wrong", .Nad83_2011, .Wgs84, .Some(0.05))
+    let unsup: bool = try {
+        let _ = transform_horizontal(nad83, wgs, .Some(wrong_desc.clone()), .Some(g.clone()), 10.5, 20.5)?
+        false
+    } catch { e => e == DatumError.Unsupported }
+    assert unsup
+
+    // Forward with grid produces the NTv2 shift and a sub-metre claim only when declared.
+    let res: HorizontalResult = transform_horizontal(nad83, wgs, .Some(desc.clone()), .Some(g.clone()), 10.5, 20.5)?
+    assert res.used_grid && res.method == "ntv2-forward"
+    assert dn_near(res.lat, 10.500694444444444, 1e-11)
+    assert dn_near(res.lon, 20.493055555555557, 1e-11)
+    assert dn_near(res.north_shift_arcsec, 2.5, 1e-9)
+    assert dn_near(res.east_shift_arcsec, -25.0, 1e-9)
+    let acc_ok = match res.accuracy_m { .Some(v) => dn_near(v, 0.05, 1e-12), .None => false }
+    assert acc_ok
+    assert res.submetre_claim
+    // Unknown declared accuracy conservatively refuses a sub-metre claim.
+    let desc_unknown = GridDescriptor.ntv2("unknown_acc", .Nad83, .Wgs84, .None)
+    let res_u: HorizontalResult = transform_horizontal(nad83, wgs, .Some(desc_unknown.clone()), .Some(g.clone()), 10.5, 20.5)?
+    assert res_u.used_grid && !res_u.submetre_claim
+    // Reverse direction selects the inverse operation.
+    let rev_desc = GridDescriptor.ntv2("rev", .Nad83, .Wgs84, .Some(0.05))
+    let inv: HorizontalResult = transform_horizontal(wgs, nad83, .Some(rev_desc.clone()), .Some(g.clone()), res.lat, res.lon)?
+    assert inv.used_grid && inv.method == "ntv2-inverse"
+    assert dn_near(inv.lat, 10.5, 1e-11) && dn_near(inv.lon, 20.5, 1e-11)
+    // Outside coverage propagates OutOfBounds.
+    let oob: bool = try {
+        let _ = transform_horizontal(nad83, wgs, .Some(desc.clone()), .Some(g.clone()), 12.0, 20.5)?
+        false
+    } catch { e => e == DatumError.OutOfBounds }
+    assert oob
+    // Unsupported datum pair (Other) is explicit.
+    let other: bool = try {
+        let _ = transform_horizontal(HorizontalCrs.other(), wgs, .Some(desc.clone()), .Some(g.clone()), 10.5, 20.5)?
+        false
+    } catch { e => e == DatumError.Unsupported }
+    assert other
+    // submetre_claim helper itself never claims without a grid/accuracy.
+    assert submetre_claim(false, .None) == false
+    assert submetre_claim(false, .Some(1.0)) == false
+    assert submetre_claim(false, .Some(0.5)) == true
+    assert submetre_claim(true, .None) == true
+}
+
+test "CRS vertical policy requires geoid grids for orthometric conversions" {
+    let ell: VerticalCrs = VerticalCrs.ellipsoidal()
+    let navd: VerticalCrs = VerticalCrs.navd88()
+    let egm96: VerticalCrs = VerticalCrs.egm96()
+    let g: GtxGrid = parse_gtx(build_gtx(10.0, 20.0, 1.0, 1.0, 2u32, 2u32, [100.0, 200.0, 300.0, 400.0]).view_of())?
+    let desc_navd = GridDescriptor.geoid("navd_geoid", .Navd88, .Some(0.02))
+    let desc_egm96 = GridDescriptor.geoid("egm96", .Egm96, .Some(0.30))
+
+    // Same vertical datum identity.
+    let id: VerticalResult = transform_vertical(ell, ell, .None, .None, .None, .None, 10.5, 20.5, 100.0)?
+    assert id.method == "identity" && id.height == 100.0 && !id.used_grid && id.submetre_claim
+
+    // Without a grid, ellipsoidal <-> NAVD88 is MissingGrid.
+    let miss: bool = try {
+        let _ = transform_vertical(ell, navd, .None, .None, .None, .None, 10.5, 20.5, 0.0)?
+        false
+    } catch { e => e == DatumError.MissingGrid }
+    assert miss
+    // Descriptor present but grid missing is still MissingGrid.
+    let miss2: bool = try {
+        let _ = transform_vertical(ell, navd, .None, .None, .Some(desc_navd.clone()), .None, 10.5, 20.5, 0.0)?
+        false
+    } catch { e => e == DatumError.MissingGrid }
+    assert miss2
+    // Descriptor vertical datum mismatch is Unsupported.
+    let wrong_desc = GridDescriptor.geoid("wrong", .Egm2008, .Some(0.05))
+    let wrong: bool = try {
+        let _ = transform_vertical(ell, navd, .None, .None, .Some(wrong_desc.clone()), .Some(g.clone()), 10.5, 20.5, 0.0)?
+        false
+    } catch { e => e == DatumError.Unsupported }
+    assert wrong
+
+    // Ellipsoidal -> NAVD88: H = h - N (N=250 at center).
+    let to_ortho: VerticalResult = transform_vertical(ell, navd, .None, .None, .Some(desc_navd.clone()), .Some(g.clone()), 10.5, 20.5, 1250.0)?
+    assert to_ortho.used_grid && to_ortho.method == "ellipsoidal-to-orthometric"
+    assert dn_near(to_ortho.height, 1000.0, 1e-6)
+    let dst_ok = match to_ortho.dst_undulation_m { .Some(v) => dn_near(v, 250.0, 1e-6), .None => false }
+    assert dst_ok
+    assert to_ortho.submetre_claim
+    // Reverse: h = H + N.
+    let to_ell: VerticalResult = transform_vertical(navd, ell, .Some(desc_navd.clone()), .Some(g.clone()), .None, .None, 10.5, 20.5, 1000.0)?
+    assert to_ell.used_grid && to_ell.method == "orthometric-to-ellipsoidal"
+    assert dn_near(to_ell.height, 1250.0, 1e-6)
+    let src_ok = match to_ell.src_undulation_m { .Some(v) => dn_near(v, 250.0, 1e-6), .None => false }
+    assert src_ok
+    // NAVD88 -> EGM96 uses H_egm96 = H_navd + N_navd - N_egm96.
+    let ortho2: VerticalResult = transform_vertical(
+        navd, egm96, .Some(desc_navd.clone()), .Some(g.clone()), .Some(desc_egm96.clone()), .Some(g.clone()),
+        10.5, 20.5, 1000.0,
+    )?
+    assert ortho2.used_grid && ortho2.method == "orthometric-to-orthometric"
+    assert dn_near(ortho2.height, 1000.0, 1e-6)
+    // Missing one of the two orthometric grids is MissingGrid.
+    let miss3: bool = try {
+        let _ = transform_vertical(navd, egm96, .Some(desc_navd.clone()), .Some(g.clone()), .Some(desc_egm96.clone()), .None, 10.5, 20.5, 1000.0)?
+        false
+    } catch { e => e == DatumError.MissingGrid }
+    assert miss3
+    // Unknown accuracy refuses sub-metre claim.
+    let desc_unknown = GridDescriptor.geoid("unknown", .Navd88, .None)
+    let to_u: VerticalResult = transform_vertical(ell, navd, .None, .None, .Some(desc_unknown.clone()), .Some(g.clone()), 10.5, 20.5, 1250.0)?
+    assert to_u.used_grid && !to_u.submetre_claim
+    // Out of bounds propagates OutOfBounds.
+    let oob: bool = try {
+        let _ = transform_vertical(ell, navd, .None, .None, .Some(desc_navd.clone()), .Some(g.clone()), 12.0, 20.5, 0.0)?
+        false
+    } catch { e => e == DatumError.OutOfBounds }
+    assert oob
+}

@@ -119,6 +119,6 @@ pre-warped at the processing resolution). `buffer_km` applies only to config-dri
   into `tools/verify_all.sh` when a `landnav-maps` checkout/official binary exists).
 
 ```sh
-blood test .               # workspace: 249 tests (this package: 8)
+blood test .               # workspace: 258 tests (this package: 8)
 blood lint landnav-hydro
 ```

@@ -76,6 +76,6 @@ have no nodata cells inside the frame (the command fails with an explicit error 
   checkout with `target/release/landnav` is available (skips cleanly otherwise).
 
 ```sh
-blood test .               # workspace: 249 tests (this package: 7)
+blood test .               # workspace: 258 tests (this package: 7)
 blood lint landnav-analysis
 ```

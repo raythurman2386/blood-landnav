@@ -1,0 +1,397 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Explicit horizontal/vertical CRS policy and datum-grid requirement layer.
+///
+/// Scope (deliberately not a 7,000-entry EPSG catalog): named datums used by this field kit
+/// (`WGS 84`, `NAD83` and its HARN/2011/CSRS realizations, `ETRS89`, plus an explicit
+/// `Other` escape hatch) and explicit vertical datums (ellipsoidal, NAVD88, EGM96, EGM2008).
+/// A datum change between two different horizontal datums **requires** a matching NTv2 grid
+/// descriptor and grid data; a vertical orthometric/ellipsoidal change **requires** a matching
+/// GTX geoid grid descriptor and grid data. Missing grids return [[DatumError.MissingGrid]]
+/// rather than silently applying an identity/null transform, and results only set
+/// `submetre_claim` when a grid is actually used with a declared accuracy < 1 m (or for an
+/// exact same-datum identity).
+///
+/// Grid descriptors carry provenance (`name`, source/target datum, optional declared
+/// `accuracy_m`) so callers can record the exact datum operation used. Verification against
+/// PROJ/GDAL is in `docs/CRS_DATUM.md`; grids themselves are never silently downloaded.
+namespace landnav_geo
+
+/// Horizontal datum identifier supported by the policy layer.
+@derive(Copy, Eq, Show)
+pub enum HorizontalDatum {
+    Wgs84
+    Nad83
+    Nad83Harn
+    Nad83_2011
+    Nad83Csrs
+    Etrs89
+    Other
+}
+
+/// Human label for a [[HorizontalDatum]].
+pub fn HorizontalDatum.label(d: HorizontalDatum) -> str {
+    match d {
+        .Wgs84 => "WGS84",
+        .Nad83 => "NAD83",
+        .Nad83Harn => "NAD83(HARN)",
+        .Nad83_2011 => "NAD83(2011)",
+        .Nad83Csrs => "NAD83(CSRS)",
+        .Etrs89 => "ETRS89",
+        .Other => "OTHER",
+    }
+}
+
+/// Vertical datum identifier supported by the policy layer.
+@derive(Copy, Eq, Show)
+pub enum VerticalDatum {
+    Ellipsoidal
+    Navd88
+    Egm96
+    Egm2008
+    Other
+}
+
+/// Human label for a [[VerticalDatum]].
+pub fn VerticalDatum.label(d: VerticalDatum) -> str {
+    match d {
+        .Ellipsoidal => "ELLIPSOIDAL",
+        .Navd88 => "NAVD88",
+        .Egm96 => "EGM96",
+        .Egm2008 => "EGM2008",
+        .Other => "OTHER",
+    }
+}
+
+/// Kind of datum/geoid grid described by a [[GridDescriptor]].
+@derive(Copy, Eq, Show)
+pub enum GridKind {
+    Ntv2
+    Gtx
+    GeoTiff
+}
+
+/// Explicit horizontal geographic CRS (datum + optional EPSG code).
+@derive(Copy, Eq, Show)
+pub struct HorizontalCrs {
+    pub datum: HorizontalDatum
+    pub epsg: Option<u32>
+}
+
+pub fn HorizontalCrs.wgs84() -> HorizontalCrs {
+    HorizontalCrs { datum: .Wgs84, epsg: .Some(4326u32) }
+}
+pub fn HorizontalCrs.nad83() -> HorizontalCrs {
+    HorizontalCrs { datum: .Nad83, epsg: .Some(4269u32) }
+}
+pub fn HorizontalCrs.nad83_harn() -> HorizontalCrs {
+    HorizontalCrs { datum: .Nad83Harn, epsg: .Some(4152u32) }
+}
+pub fn HorizontalCrs.nad83_2011() -> HorizontalCrs {
+    HorizontalCrs { datum: .Nad83_2011, epsg: .Some(6318u32) }
+}
+pub fn HorizontalCrs.nad83_csrs() -> HorizontalCrs {
+    HorizontalCrs { datum: .Nad83Csrs, epsg: .None }
+}
+pub fn HorizontalCrs.etrs89() -> HorizontalCrs {
+    HorizontalCrs { datum: .Etrs89, epsg: .Some(4258u32) }
+}
+pub fn HorizontalCrs.other() -> HorizontalCrs {
+    HorizontalCrs { datum: .Other, epsg: .None }
+}
+
+/// Explicit vertical CRS (datum + optional EPSG code).
+@derive(Copy, Eq, Show)
+pub struct VerticalCrs {
+    pub datum: VerticalDatum
+    pub epsg: Option<u32>
+}
+
+pub fn VerticalCrs.ellipsoidal() -> VerticalCrs {
+    VerticalCrs { datum: .Ellipsoidal, epsg: .None }
+}
+pub fn VerticalCrs.navd88() -> VerticalCrs {
+    VerticalCrs { datum: .Navd88, epsg: .Some(5703u32) }
+}
+pub fn VerticalCrs.egm96() -> VerticalCrs {
+    VerticalCrs { datum: .Egm96, epsg: .Some(5773u32) }
+}
+pub fn VerticalCrs.egm2008() -> VerticalCrs {
+    VerticalCrs { datum: .Egm2008, epsg: .Some(3855u32) }
+}
+pub fn VerticalCrs.other() -> VerticalCrs {
+    VerticalCrs { datum: .Other, epsg: .None }
+}
+
+/// Descriptor for a datum or geoid grid file/operation.
+///
+/// For horizontal NTv2 grids set `source_horizontal`/`target_horizontal` and `vertical` to
+/// `None`; for geoid GTX grids set `vertical` and leave horizontal fields `None`.
+pub struct GridDescriptor {
+    pub kind: GridKind
+    pub name: str
+    pub source_horizontal: Option<HorizontalDatum>
+    pub target_horizontal: Option<HorizontalDatum>
+    pub vertical: Option<VerticalDatum>
+    pub accuracy_m: Option<f64>
+}
+
+/// NTv2 horizontal grid descriptor for `source -> target`.
+pub fn GridDescriptor.ntv2(
+    name: str, source: HorizontalDatum, target: HorizontalDatum, accuracy_m: Option<f64>,
+) -> GridDescriptor {
+    GridDescriptor {
+        kind: .Ntv2,
+        name: name.clone(),
+        source_horizontal: .Some(source),
+        target_horizontal: .Some(target),
+        vertical: .None,
+        accuracy_m,
+    }
+}
+
+/// GTX geoid grid descriptor for one orthometric vertical datum.
+pub fn GridDescriptor.geoid(
+    name: str, vertical: VerticalDatum, accuracy_m: Option<f64>,
+) -> GridDescriptor {
+    GridDescriptor {
+        kind: .Gtx,
+        name: name.clone(),
+        source_horizontal: .None,
+        target_horizontal: .None,
+        vertical: .Some(vertical),
+        accuracy_m,
+    }
+}
+
+/// Result of a horizontal policy transform.
+pub struct HorizontalResult {
+    pub lat: f64
+    pub lon: f64
+    pub north_shift_arcsec: f64
+    pub east_shift_arcsec: f64
+    pub used_grid: bool
+    pub method: str
+    pub grid_name: str
+    pub accuracy_m: Option<f64>
+    /// True only for an exact same-datum identity or a grid-based result whose declared
+    /// accuracy is < 1 m; false when no grid/accuracy supports a sub-metre claim.
+    pub submetre_claim: bool
+}
+
+/// Result of a vertical policy transform.
+pub struct VerticalResult {
+    pub height: f64
+    pub src_undulation_m: Option<f64>
+    pub dst_undulation_m: Option<f64>
+    pub used_grid: bool
+    pub method: str
+    pub accuracy_m: Option<f64>
+    pub submetre_claim: bool
+}
+
+/// True when a transform may claim sub-metre accuracy. Same-datum identity is exact;
+/// otherwise the transform must be grid-backed (`accuracy_m` is only supplied from a used
+/// grid descriptor) and its declared accuracy must be < 1 m. No grid / undeclared accuracy
+/// (`None`) never permits a sub-metre claim.
+pub fn submetre_claim(identity: bool, accuracy_m: Option<f64>) -> bool {
+    if identity { return true }
+    match accuracy_m {
+        .Some(a) => std.f64.is_finite(a) && a >= 0.0 && a < 1.0,
+        .None => false,
+    }
+}
+
+/// Transform geographic coordinates between two explicit horizontal CRSs.
+///
+/// - Same datum: identity (`used_grid == false`, `submetre_claim == true`).
+/// - Different datums: requires a matching NTv2 grid + descriptor `source -> target` for
+///   forward or `target -> source` for inverse; otherwise returns
+///   [[DatumError.MissingGrid]] or [[DatumError.Unsupported]]. Grid coverage holes/outside
+///   points return [[DatumError.OutOfBounds]].
+pub fn transform_horizontal(
+    src: HorizontalCrs, dst: HorizontalCrs,
+    grid_desc: Option<GridDescriptor>, grid: Option<Ntv2Grid>,
+    lat: f64, lon: f64,
+) -> HorizontalResult fails { DatumError } {
+    if !std.f64.is_finite(lat) || !std.f64.is_finite(lon) { fail DatumError.NonFinite }
+    if lat < -90.0 || lat > 90.0 { fail DatumError.InvalidInput }
+    if src.datum == dst.datum {
+        return HorizontalResult {
+            lat,
+            lon,
+            north_shift_arcsec: 0.0,
+            east_shift_arcsec: 0.0,
+            used_grid: false,
+            method: "identity",
+            grid_name: "",
+            accuracy_m: .Some(0.0),
+            submetre_claim: true,
+        }
+    }
+    if src.datum == .Other || dst.datum == .Other { fail DatumError.Unsupported }
+    match grid {
+        .None => fail DatumError.MissingGrid,
+        .Some(g) => {
+            let desc: GridDescriptor = match grid_desc {
+                .None => fail DatumError.MissingGrid,
+                .Some(d) => d,
+            };
+            if desc.kind != .Ntv2 { fail DatumError.Unsupported }
+            let mut_forward: bool = false
+            let match_fwd: bool = match (desc.source_horizontal, desc.target_horizontal) {
+                (.Some(a), .Some(b)) => a == src.datum && b == dst.datum,
+                _ => false,
+            }
+            let match_inv: bool = match (desc.source_horizontal, desc.target_horizontal) {
+                (.Some(a), .Some(b)) => b == src.datum && a == dst.datum,
+                _ => false,
+            }
+            if match_fwd {
+                mut_forward = true
+            } else if match_inv {
+                mut_forward = false
+            } else {
+                fail DatumError.Unsupported
+            }
+            let mut_shift: Ntv2Sample = Ntv2Sample {
+                north_arcsec: 0.0,
+                west_arcsec: 0.0,
+                east_arcsec: 0.0,
+                lat_accuracy_raw: 0.0,
+                lon_accuracy_raw: 0.0,
+            }
+            let mut_out: LatLon = LatLon { lat, lon }
+            let mut_method: str = ""
+            if mut_forward {
+                mut_shift = ntv2_sample(g, lat, lon)?
+                mut_out = LatLon {
+                    lat: lat + mut_shift.north_arcsec / 3600.0,
+                    lon: lon + mut_shift.east_arcsec / 3600.0,
+                }
+                mut_method = "ntv2-forward"
+            } else {
+                mut_out = ntv2_inverse(g, lat, lon)?
+                mut_shift = ntv2_sample(g, mut_out.lat, mut_out.lon)?
+                mut_method = "ntv2-inverse"
+            }
+            let acc: Option<f64> = desc.accuracy_m
+            HorizontalResult {
+                lat: mut_out.lat,
+                lon: mut_out.lon,
+                north_shift_arcsec: mut_shift.north_arcsec,
+                east_shift_arcsec: mut_shift.east_arcsec,
+                used_grid: true,
+                method: mut_method,
+                grid_name: desc.name.clone(),
+                accuracy_m: acc,
+                submetre_claim: submetre_claim(false, acc),
+            }
+        },
+    }
+}
+
+priv fn geoid_for_vertical(
+    desc_opt: Option<GridDescriptor>, grid_opt: Option<GtxGrid>,
+    datum: VerticalDatum, lat: f64, lon: f64,
+) -> (f64, Option<f64>, str) fails { DatumError } {
+    let desc: GridDescriptor = match desc_opt {
+        .None => fail DatumError.MissingGrid,
+        .Some(d) => d,
+    };
+    if desc.kind != .Gtx { fail DatumError.Unsupported }
+    match desc.vertical {
+        .Some(v) => if v != datum { fail DatumError.Unsupported },
+        .None => fail DatumError.Unsupported,
+    }
+    match grid_opt {
+        .None => fail DatumError.MissingGrid,
+        .Some(g) => {
+            let n: f64 = gtx_sample(g, lat, lon)?
+            (n, desc.accuracy_m, desc.name.clone())
+        },
+    }
+}
+
+priv fn combine_accuracy(a: Option<f64>, b: Option<f64>) -> Option<f64> {
+    match (a, b) {
+        (.Some(x), .Some(y)) => .Some(std.f64.sqrt(x * x + y * y)),
+        _ => .None,
+    }
+}
+
+/// Transform a height between two explicit vertical CRSs.
+///
+/// Height convention: ellipsoidal `h = orthometric H + geoid undulation N`; ellipsoidal ->
+/// orthometric subtracts `N`, orthometric -> ellipsoidal adds `N`; orthometric datum A -> B
+/// uses `H_B = H_A + N_A - N_B` (both geoid grids required).
+///
+/// Same datum is identity. Any change requires matching GTX descriptors/grids; otherwise
+/// [[DatumError.MissingGrid]] or [[DatumError.Unsupported]]. Out-of-grid locations return
+/// [[DatumError.OutOfBounds]] and all-nodata taps return [[DatumError.NoData]].
+pub fn transform_vertical(
+    src: VerticalCrs, dst: VerticalCrs,
+    src_desc: Option<GridDescriptor>, src_grid: Option<GtxGrid>,
+    dst_desc: Option<GridDescriptor>, dst_grid: Option<GtxGrid>,
+    lat: f64, lon: f64, height: f64,
+) -> VerticalResult fails { DatumError } {
+    if !std.f64.is_finite(lat) || !std.f64.is_finite(lon) || !std.f64.is_finite(height) {
+        fail DatumError.NonFinite
+    }
+    if src.datum == dst.datum {
+        return VerticalResult {
+            height,
+            src_undulation_m: .None,
+            dst_undulation_m: .None,
+            used_grid: false,
+            method: "identity",
+            accuracy_m: .Some(0.0),
+            submetre_claim: true,
+        }
+    }
+    if src.datum == .Other || dst.datum == .Other { fail DatumError.Unsupported }
+    let src_ell: bool = src.datum == .Ellipsoidal
+    let dst_ell: bool = dst.datum == .Ellipsoidal
+    if src_ell && !dst_ell {
+        let dst_res = geoid_for_vertical(dst_desc, dst_grid, dst.datum, lat, lon)?
+        let n: f64 = dst_res.0
+        let acc: Option<f64> = dst_res.1
+        return VerticalResult {
+            height: height - n,
+            src_undulation_m: .None,
+            dst_undulation_m: .Some(n),
+            used_grid: true,
+            method: "ellipsoidal-to-orthometric",
+            accuracy_m: acc,
+            submetre_claim: submetre_claim(false, acc),
+        }
+    }
+    if !src_ell && dst_ell {
+        let src_res = geoid_for_vertical(src_desc, src_grid, src.datum, lat, lon)?
+        let n: f64 = src_res.0
+        let acc: Option<f64> = src_res.1
+        return VerticalResult {
+            height: height + n,
+            src_undulation_m: .Some(n),
+            dst_undulation_m: .None,
+            used_grid: true,
+            method: "orthometric-to-ellipsoidal",
+            accuracy_m: acc,
+            submetre_claim: submetre_claim(false, acc),
+        }
+    }
+    let src_res = geoid_for_vertical(src_desc, src_grid, src.datum, lat, lon)?
+    let dst_res = geoid_for_vertical(dst_desc, dst_grid, dst.datum, lat, lon)?
+    let n_src: f64 = src_res.0
+    let n_dst: f64 = dst_res.0
+    let acc: Option<f64> = combine_accuracy(src_res.1, dst_res.1)
+    VerticalResult {
+        height: height + n_src - n_dst,
+        src_undulation_m: .Some(n_src),
+        dst_undulation_m: .Some(n_dst),
+        used_grid: true,
+        method: "orthometric-to-orthometric",
+        accuracy_m: acc,
+        submetre_claim: submetre_claim(false, acc),
+    }
+}

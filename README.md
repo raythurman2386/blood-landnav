@@ -34,11 +34,11 @@ WASM.
 ## Packages
 
 Workspace members (`workspace.blood`) and their committed test counts (`blood test .`:
-**260 tests** total):
+**269 tests** total):
 
 | Package | Path | Tests | What it does |
 |---|---|---:|---|
-| `landnav-geo` | `.` (root) | 41 | WGS 84 ↔ UTM/UPS (Karney), MGRS squares/references/parse/cell centers, DMS, grid convergence, G-M/mils, WMM2020/WMM2025 declination + 1σ uncertainty + SVG, haversine/bearing/area/path length |
+| `landnav-geo` | `.` (root) | 50 | WGS 84 ↔ UTM/UPS (Karney), MGRS squares/references/parse/cell centers, DMS, grid convergence, G-M/mils, WMM2020/WMM2025 declination + 1σ uncertainty + SVG, haversine/bearing/area/path length, pure NTv2/GTX datum-grid engine + explicit horizontal/vertical CRS policy (`docs/CRS_DATUM.md`) |
 | `landnav-geo.wasm` | `wasm/` | 0 | Thin C-ABI WASM adapter for `landnav-geo`: 28 `lg_*` exports, 186,930 B, 0 imports |
 | `landnav-raster` | [`packages/landnav-raster`](packages/landnav-raster) | 30 | Raster model + classic single-band GeoTIFF reader/writer (Deflate/LZW, predictor 1/2/3, PixelIsPoint, official `BLOCKYSIZE` multi-strip DEFLATE), clamp-sea/feet/translate, SRTM HGT, offline DEM source planning, VRT/mosaic, GDAL-compatible NAD83/WGS84/UTM warp |
 | `landnav-terrain` | [`packages/landnav-terrain`](packages/landnav-terrain) | 25 | Hillshade, slope, aspect (+ `aspect_f32`), TRI, TPI, roughness matching terrio 0.15.0 / GDAL 3.12; official science pack (Float32 hillshade/curvature/TPI r5, SPI/CTI, fill depth, depressions/stats); DemGrid warp/resample |
@@ -98,7 +98,7 @@ export HOME=/tmp/opencode/blood-home
 cd /mnt/development/blood-landnav
 blood pkg fetch
 blood check
-blood test .               # 260 tests across all workspace members
+blood test .               # 269 tests across all workspace members
 sh tools/verify_all.sh     # full local validation chain (see below)
 ```
 
@@ -245,6 +245,7 @@ Every package README documents its public types/functions, CLI where applicable,
 boundary, tests, parity status and limitations:
 
 - **Core geodetic math**: [`landnav-geo` API and conventions](docs/GEODETIC.md),
+  [CRS/datum-grid engine and policy](docs/CRS_DATUM.md),
   [`wasm/` JS bridge](docs/GEODETIC.md#wasm-build-and-js-bridge)
 - **Raster/DEM prep**: [`docs/RASTER.md`](docs/RASTER.md),
   [`packages/landnav-raster/README.md`](packages/landnav-raster/README.md)
@@ -277,7 +278,7 @@ boundary, tests, parity status and limitations:
 ```sh
 # Workspace
 blood check
-blood test .                                  # 260/260 tests
+blood test .                                  # 269/269 tests
 blood lint landnav-geo                        # and the other package lint targets; see AGENTS.md
 sh tools/verify_all.sh                        # full local chain incl. optional maps gates
 
@@ -325,7 +326,7 @@ python3 tools/check_docs_links.py             # relative Markdown links
 
 ### Verified evidence (current tree)
 
-- **Tests**: `blood test .` passes **260/260** (breakdown in
+- **Tests**: `blood test .` passes **269/269** (breakdown in
   [`docs/PARITY.md`](docs/PARITY.md#test-suite)); all package lints report 0 findings (see
   [`docs/PARITY.md`](docs/PARITY.md) for the current lint-target/CI script state).
 - **Terrio terrain/viewshed parity**: **45/45** deterministic cases pass strict mode through
@@ -334,7 +335,7 @@ python3 tools/check_docs_links.py             # relative Markdown links
   viewshed cases including `--md 120` crop, Byte outputs exact, Float32 tolerance abs 1e-3 /
   rel 1e-5. See [`docs/PARITY.md`](docs/PARITY.md#tolerances-and-expected-differences).
 - **Geodetic parity**: **4,050/4,050** judged Rust/JS/`mgrs-convert` checks pass. The
-  geodetic package has **41 tests** (behavior, shrinking properties, WMM/declination, pinned
+  geodetic package has **50 tests** (behavior, shrinking properties, WMM/declination, pinned
   parity suites); PROJ 9.9.1 `cs2cs` on 33 sheet centers gives max grid-convergence error
   **5.155e-10°**, UTM forward **4.773e-9 m**, UTM inverse **5.400e-13°**. Declination SVG
   parity is **28/28** exact. `landnav_geo.wasm` is **186,930 bytes**, **28 `lg_*` exports**,
@@ -459,8 +460,9 @@ network/TLS/S3/cloud I/O beyond the host CLI's `curl`-based live DEM/OSM fetch f
 `fetch-arcgis` and `census-grid` downloads (Blood's `pkg/http` TLS stack is explicitly
 pre-alpha/unaudited, so `curl` remains the safe host transport); no Shapefile/FileGDB; no
 PNG/JPEG/WebP image codecs; no point clouds; no full EPSG catalog, arbitrary projections
-or geoid models (all pipeline paths are WGS 84/NAD83 geographic, WGS 84 UTM/UPS or the six
-Census regional Albers WKT1 grids); classic single-band GeoTIFF only (no BigTIFF,
+or time-dependent geoid/datum pipelines (the pure NTv2/GTX grid engine and CRS policy are
+available in `landnav-geo` but not yet wired into raster/prep; pipeline paths remain WGS
+84/NAD83 geographic, WGS 84 UTM/UPS or the six Census regional Albers WKT1 grids); classic single-band GeoTIFF only (no BigTIFF,
 multi-band, overviews or PackBits/JPEG/WebP compression; LZW/Deflate/predictor 1/2/3
 decode and official multi-strip DEFLATE blocking are supported, while per-strip compressed
 stream bytes may differ from zlib/terrio); GeoPackage output covers contour/materialized

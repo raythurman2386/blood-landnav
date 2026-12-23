@@ -1,0 +1,796 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// Pure-Blood horizontal (NTv2 `.gsb`) and vertical (GTX) datum-shift grids.
+///
+/// Implemented from the public format descriptions, not copied from GPL code:
+/// - Natural Resources Canada, *NTv2 Developer's Guide* / Esri `ntv2-file-routines`
+///   format description: 11 overview records and 11 subgrid records of 16 bytes (8-byte ASCII
+///   key, 8-byte value), `NUM_OREC`/`NUM_SREC`/`NUM_FILE`, `GS_TYPE` (`SECONDS`, `MINUTES` or
+///   `DEGREES`), axis names/`VERSION`, and subgrid `SUB_NAME`, `PARENT`, `S_LAT`, `N_LAT`,
+///   `E_LONG`, `W_LONG`, `LAT_INC`, `LONG_INC`, `GS_COUNT`. Each node is four IEEE-754 f32
+///   values: latitude shift, longitude shift, latitude error, longitude error.
+///   NTv2 follows the positive-west longitude convention (also for shifts) and stores nodes
+///   row-major from south to north and, inside each row, from east to west. The shifts are
+///   added to source coordinates in the positive-north / positive-west frame to obtain target
+///   coordinates. Both little-endian and big-endian files occur in practice; endianness is
+///   detected from the first count fields, as PROJ does, and only one interpretation is valid.
+///   PROJ 9.x `grids.cpp` and `hgridshift` were used as interoperability oracles for signs,
+///   node order, edge clamping and inverse iteration.
+/// - NOAA/NOS VDatum GTX format and PROJ's GTX grid reader: a 40-byte big-endian header
+///   (`lat_origin`, `lon_origin`, `lat_step`, `lon_step` as float64, then `rows`, `cols` as
+///   int32), followed by big-endian float32 values in south-to-north rows and west-to-east
+///   columns. The official nodata sentinel is `-88.8888f`; PROJ also treats values with
+///   `|v| > 1000` as nodata. Values are metres (geoid undulation or height offset).
+/// - Eric G. O'Donnell / PROJ `vgridshift` sign convention: the forward vertical grid shift
+///   subtracts the grid value (`H = h - N`), i.e. geoid undulation `N = h_ellipsoid -
+///   H_orthometric` with the ellipsoidal height positive outward.
+namespace landnav_geo
+
+/// Typed failure of datum-grid parsing, interpolation and CRS policy transforms.
+@derive(Copy, Eq, Show)
+pub enum DatumError {
+    /// A required horizontal or geoid grid was not supplied for a datum change.
+    MissingGrid
+    /// Unsupported grid type, datum pair, unit or operation.
+    Unsupported
+    /// Coordinate is outside every applicable grid tile/subgrid.
+    OutOfBounds
+    /// All contributing grid taps are nodata.
+    NoData
+    /// Input bytes ended before the declared header/grid data.
+    Truncated
+    /// Header keys or fields are malformed or inconsistent.
+    BadHeader
+    /// NTv2 endian detection failed (neither or both byte orders are plausible).
+    BadEndian
+    /// Subgrid metadata/geometry or parent nesting is invalid.
+    BadSubgrid
+    /// GTX dimensions or extent are invalid.
+    BadDimensions
+    /// Non-finite coordinate or grid value.
+    NonFinite
+    /// Non-finite coordinate argument or invalid transform input.
+    InvalidInput
+    /// Inverse grid-shift iteration did not converge.
+    NotConverged
+}
+
+/// Human-readable explanation for a [[DatumError]].
+pub fn DatumError.message(e: DatumError) -> str {
+    match e {
+        .MissingGrid => "required datum or geoid grid was not supplied",
+        .Unsupported => "unsupported datum grid, datum pair or grid unit",
+        .OutOfBounds => "coordinate is outside the datum/geoid grid coverage",
+        .NoData => "datum/geoid grid has no valid value at this location",
+        .Truncated => "truncated datum/geoid grid data",
+        .BadHeader => "malformed datum/geoid grid header",
+        .BadEndian => "cannot determine NTv2 grid byte order",
+        .BadSubgrid => "malformed NTv2 subgrid metadata or nesting",
+        .BadDimensions => "invalid GTX grid dimensions or extent",
+        .NonFinite => "non-finite coordinate or grid value",
+        .InvalidInput => "invalid datum transform input",
+        .NotConverged => "inverse datum grid shift did not converge",
+    }
+}
+
+priv fn read_u32(bytes: [u8], at: u64, little: bool) -> u32 fails { DatumError } {
+    if at > bytes.len() || bytes.len() - at < 4u64 { fail DatumError.Truncated }
+    if little { std.bytes.load_u32_le(bytes, at) } else { std.bytes.load_u32_be(bytes, at) }
+}
+
+priv fn read_f64(bytes: [u8], at: u64, little: bool) -> f64 fails { DatumError } {
+    if at > bytes.len() || bytes.len() - at < 8u64 { fail DatumError.Truncated }
+    let bits: u64 = if little { std.bytes.load_u64_le(bytes, at) } else { std.bytes.load_u64_be(bytes, at) }
+    std.f64.from_bits(bits)
+}
+
+priv fn read_f32(bytes: [u8], at: u64, little: bool) -> f32 fails { DatumError } {
+    if at > bytes.len() || bytes.len() - at < 4u64 { fail DatumError.Truncated }
+    let bits: u32 = if little { std.bytes.load_u32_le(bytes, at) } else { std.bytes.load_u32_be(bytes, at) }
+    std.f32.from_bits(bits)
+}
+
+/// Decode an 8-byte space-padded ASCII field, trimming trailing spaces and NULs.
+priv fn field8(bytes: [u8], at: u64) -> str fails { DatumError } {
+    if at > bytes.len() || bytes.len() - at < 8u64 { fail DatumError.Truncated }
+    let end: u64 = 8u64
+    while end > 0u64 {
+        let b: u8 = bytes[at + end - 1u64]
+        if b == 32u8 || b == 0u8 {
+            end -= 1u64
+        } else {
+            break
+        }
+    }
+    let out: str = ""
+    let i: u64 = 0u64
+    while i < end {
+        let b: u8 = bytes[at + i]
+        if b < 32u8 || b > 126u8 { fail DatumError.BadHeader }
+        out.push_scalar(b.to_u32())
+        i += 1u64
+    }
+    out
+}
+
+priv fn f64_finite(x: f64) -> bool {
+    std.f64.is_finite(x)
+}
+
+/// One NTv2 grid-node shift/error record in normalized node order.
+///
+/// `lat_shift` is positive north and `lon_shift` is positive west in **arcseconds** (scaled
+/// from `MINUTES`/`DEGREES` when `GS_TYPE` is not `SECONDS`). `lat_accuracy`/`lon_accuracy`
+/// are the raw interpolated node accuracy fields (often `-1` or `0`; not used for policy
+/// accuracy claims).
+@derive(Copy, Show)
+pub struct Ntv2Node {
+    pub lat_shift: f64
+    pub lon_shift: f64
+    pub lat_accuracy: f64
+    pub lon_accuracy: f64
+}
+
+/// One NTv2 subgrid. Bounds are geographic degrees, east-positive (`west < east`), and nodes
+/// are stored west-to-east, south-to-north (`index = y * cols + x`).
+pub struct Ntv2Subgrid {
+    pub name: str
+    pub parent: str
+    pub created: str
+    pub updated: str
+    pub south: f64
+    pub north: f64
+    pub west: f64
+    pub east: f64
+    pub lat_inc: f64
+    pub lon_inc: f64
+    pub rows: u64
+    pub cols: u64
+    /// Nesting depth in the parent chain (0 for a root grid).
+    pub depth: u32
+    pub nodes: Vec<Ntv2Node>
+}
+
+/// A parsed NTv2 distortion grid.
+pub struct Ntv2Grid {
+    pub little_endian: bool
+    pub gs_type: str
+    pub version: str
+    pub system_from: str
+    pub system_to: str
+    pub major_from: f64
+    pub minor_from: f64
+    pub major_to: f64
+    pub minor_to: f64
+    pub subgrids: Vec<Ntv2Subgrid>
+}
+
+/// Interpolated NTv2 shift at one geographic position.
+///
+/// `north_arcsec` and `west_arcsec` are the native NTv2 signs (north and west positive).
+/// `east_arcsec` is the east-positive convenience value (`-west_arcsec`), so a forward
+/// transformation adds `east_arcsec / 3600` degrees to an east-positive longitude.
+@derive(Copy, Show)
+pub struct Ntv2Sample {
+    pub north_arcsec: f64
+    pub west_arcsec: f64
+    pub east_arcsec: f64
+    pub lat_accuracy_raw: f64
+    pub lon_accuracy_raw: f64
+}
+
+priv fn ntv2_required_header_key(key: str) -> bool {
+    key == "NUM_OREC" || key == "NUM_SREC" || key == "NUM_FILE" || key == "GS_TYPE"
+        || key == "VERSION" || key == "SYSTEM_F" || key == "SYSTEM_T" || key == "DATUM_F"
+        || key == "DATUM_T" || key == "MAJOR_F" || key == "MINOR_F" || key == "MAJOR_T"
+        || key == "MINOR_T"
+}
+
+/// Parse an NTv2 `.gsb` byte image (little- or big-endian) into normalized subgrids.
+pub fn parse_ntv2(bytes: [u8]) -> Ntv2Grid fails { DatumError } {
+    if bytes.len() < 16u64 { fail DatumError.Truncated }
+    if field8(bytes, 0u64)? != "NUM_OREC" { fail DatumError.BadHeader }
+
+    let le_raw: u32 = std.bytes.load_u32_le(bytes, 8u64)
+    let be_raw: u32 = std.bytes.load_u32_be(bytes, 8u64)
+    let le_ok: bool = le_raw >= 11u32 && le_raw <= 4096u32
+    let be_ok: bool = be_raw >= 11u32 && be_raw <= 4096u32
+    if !le_ok && !be_ok { fail DatumError.BadHeader }
+    if le_ok && be_ok { fail DatumError.BadEndian }
+    let little: bool = le_ok
+    let num_orec: u64 = if little { le_raw.to_u64() } else { be_raw.to_u64() }
+    if num_orec > bytes.len() / 16u64 { fail DatumError.Truncated }
+    // The second record must be NUM_SREC with a plausible count.
+    if field8(bytes, 16u64)? != "NUM_SREC" { fail DatumError.BadHeader }
+    let num_srec_raw: u32 = read_u32(bytes, 24u64, little)?
+    if num_srec_raw < 11u32 || num_srec_raw > 4096u32 { fail DatumError.BadHeader }
+    let num_srec: u64 = num_srec_raw.to_u64()
+
+    let mut_have_num_file: bool = false
+    let mut_num_file: u32 = 0u32
+    let mut_have_gs_type: bool = false
+    let mut_gs_type: str = ""
+    let mut_version: str = ""
+    let mut_system_from: str = ""
+    let mut_system_to: str = ""
+    let mut_have_system_from: bool = false
+    let mut_have_system_to: bool = false
+    let mut_major_from: f64 = 0.0
+    let mut_minor_from: f64 = 0.0
+    let mut_major_to: f64 = 0.0
+    let mut_minor_to: f64 = 0.0
+    let mut_have_axes: bool = false
+
+    let i: u64 = 0u64
+    while i < num_orec {
+        let at: u64 = i * 16u64
+        let key: str = field8(bytes, at)?
+        if key == "NUM_OREC" || key == "NUM_SREC" {
+            let v: u32 = read_u32(bytes, at + 8u64, little)?
+            if key == "NUM_OREC" && v.to_u64() != num_orec { fail DatumError.BadHeader }
+            if key == "NUM_SREC" && v.to_u64() != num_srec { fail DatumError.BadHeader }
+        } else if key == "NUM_FILE" {
+            let v: u32 = read_u32(bytes, at + 8u64, little)?
+            if v == 0u32 { fail DatumError.BadHeader }
+            mut_num_file = v
+            mut_have_num_file = true
+        } else if key == "GS_TYPE" {
+            mut_gs_type = field8(bytes, at + 8u64)?
+            mut_have_gs_type = true
+        } else if key == "VERSION" {
+            mut_version = field8(bytes, at + 8u64)?
+        } else if key == "SYSTEM_F" || key == "DATUM_F" {
+            mut_system_from = field8(bytes, at + 8u64)?
+            mut_have_system_from = true
+        } else if key == "SYSTEM_T" || key == "DATUM_T" {
+            mut_system_to = field8(bytes, at + 8u64)?
+            mut_have_system_to = true
+        } else if key == "MAJOR_F" {
+            mut_major_from = read_f64(bytes, at + 8u64, little)?
+            mut_have_axes = true
+        } else if key == "MINOR_F" {
+            mut_minor_from = read_f64(bytes, at + 8u64, little)?
+            mut_have_axes = true
+        } else if key == "MAJOR_T" {
+            mut_major_to = read_f64(bytes, at + 8u64, little)?
+            mut_have_axes = true
+        } else if key == "MINOR_T" {
+            mut_minor_to = read_f64(bytes, at + 8u64, little)?
+            mut_have_axes = true
+        } else if ntv2_required_header_key(key) {
+            fail DatumError.BadHeader
+        }
+        i += 1u64
+    }
+    if !mut_have_num_file || !mut_have_gs_type || !mut_have_system_from || !mut_have_system_to || !mut_have_axes {
+        fail DatumError.BadHeader
+    }
+    let unit_scale: f64 = if mut_gs_type == "SECONDS" {
+        1.0
+    } else if mut_gs_type == "MINUTES" {
+        60.0
+    } else if mut_gs_type == "DEGREES" {
+        3600.0
+    } else {
+        fail DatumError.Unsupported
+    }
+    if !f64_finite(mut_major_from) || !f64_finite(mut_minor_from) || !f64_finite(mut_major_to) || !f64_finite(mut_minor_to) {
+        fail DatumError.NonFinite
+    }
+
+    let num_file: u64 = mut_num_file.to_u64()
+    if num_file > 1_000_000u64 { fail DatumError.BadHeader }
+    let subgrids: Vec<Ntv2Subgrid> = Vec.with_capacity<Ntv2Subgrid>(num_file)
+    let mut_offset: u64 = num_orec * 16u64
+    let s: u64 = 0u64
+    while s < num_file {
+        if mut_offset > bytes.len() || bytes.len() - mut_offset < num_srec * 16u64 { fail DatumError.Truncated }
+        let mut_have_name: bool = false
+        let mut_name: str = ""
+        let mut_parent: str = "NONE"
+        let mut_created: str = ""
+        let mut_updated: str = ""
+        let mut_south_raw: f64 = 0.0
+        let mut_north_raw: f64 = 0.0
+        let mut_e_long_raw: f64 = 0.0
+        let mut_w_long_raw: f64 = 0.0
+        let mut_lat_inc_raw: f64 = 0.0
+        let mut_lon_inc_raw: f64 = 0.0
+        let mut_have_bounds: bool = false
+        let mut_have_count: bool = false
+        let mut_gs_count: u32 = 0u32
+        let r: u64 = 0u64
+        while r < num_srec {
+            let at: u64 = mut_offset + r * 16u64
+            let key: str = field8(bytes, at)?
+            if key == "SUB_NAME" || key == "SUBNAME" {
+                mut_name = field8(bytes, at + 8u64)?
+                mut_have_name = true
+            } else if key == "PARENT" {
+                mut_parent = field8(bytes, at + 8u64)?
+                if mut_parent.len() == 0u64 { mut_parent = "NONE" }
+            } else if key == "CREATED" {
+                mut_created = field8(bytes, at + 8u64)?
+            } else if key == "UPDATED" {
+                mut_updated = field8(bytes, at + 8u64)?
+            } else if key == "S_LAT" {
+                mut_south_raw = read_f64(bytes, at + 8u64, little)?
+                mut_have_bounds = true
+            } else if key == "N_LAT" {
+                mut_north_raw = read_f64(bytes, at + 8u64, little)?
+                mut_have_bounds = true
+            } else if key == "E_LONG" {
+                mut_e_long_raw = read_f64(bytes, at + 8u64, little)?
+                mut_have_bounds = true
+            } else if key == "W_LONG" {
+                mut_w_long_raw = read_f64(bytes, at + 8u64, little)?
+                mut_have_bounds = true
+            } else if key == "LAT_INC" {
+                mut_lat_inc_raw = read_f64(bytes, at + 8u64, little)?
+                mut_have_bounds = true
+            } else if key == "LONG_INC" {
+                mut_lon_inc_raw = read_f64(bytes, at + 8u64, little)?
+                mut_have_bounds = true
+            } else if key == "GS_COUNT" {
+                mut_gs_count = read_u32(bytes, at + 8u64, little)?
+                mut_have_count = true
+            } else {
+                fail DatumError.BadSubgrid
+            }
+            r += 1u64
+        }
+        if !mut_have_name || !mut_have_bounds || !mut_have_count { fail DatumError.BadSubgrid }
+        if !f64_finite(mut_south_raw) || !f64_finite(mut_north_raw) || !f64_finite(mut_e_long_raw)
+            || !f64_finite(mut_w_long_raw) || !f64_finite(mut_lat_inc_raw) || !f64_finite(mut_lon_inc_raw) {
+            fail DatumError.NonFinite
+        }
+        if !(mut_north_raw > mut_south_raw) || !(mut_w_long_raw > mut_e_long_raw)
+            || !(mut_lat_inc_raw > 0.0) || !(mut_lon_inc_raw > 0.0) {
+            fail DatumError.BadSubgrid
+        }
+        let lat_span: f64 = (mut_north_raw - mut_south_raw) / mut_lat_inc_raw
+        let lon_span: f64 = (mut_w_long_raw - mut_e_long_raw) / mut_lon_inc_raw
+        if lat_span > 1.0e7 || lon_span > 1.0e7 { fail DatumError.BadSubgrid }
+        let rows_f: f64 = std.f64.round(lat_span) + 1.0
+        let cols_f: f64 = std.f64.round(lon_span) + 1.0
+        if std.f64.abs(lat_span - std.f64.round(lat_span)) > 1.0e-3
+            || std.f64.abs(lon_span - std.f64.round(lon_span)) > 1.0e-3 {
+            fail DatumError.BadSubgrid
+        }
+        let rows: u64 = rows_f.to_u64()
+        let cols: u64 = cols_f.to_u64()
+        if rows < 2u64 || cols < 2u64 { fail DatumError.BadSubgrid }
+        if rows > 1_000_000u64 || cols > 1_000_000u64 { fail DatumError.BadSubgrid }
+        let cells: u64 = rows * cols
+        if cells != mut_gs_count.to_u64() { fail DatumError.BadSubgrid }
+        let data_at: u64 = mut_offset + num_srec * 16u64
+        if cells > (bytes.len() - data_at) / 16u64 { fail DatumError.Truncated }
+
+        // Normalize angles: NTv2 stores header longitudes positive-west, so negate them.
+        let south: f64 = mut_south_raw * unit_scale / 3600.0
+        let north: f64 = mut_north_raw * unit_scale / 3600.0
+        let west: f64 = -mut_w_long_raw * unit_scale / 3600.0
+        let east: f64 = -mut_e_long_raw * unit_scale / 3600.0
+        let lat_inc: f64 = mut_lat_inc_raw * unit_scale / 3600.0
+        let lon_inc: f64 = mut_lon_inc_raw * unit_scale / 3600.0
+        if !(west < east) || south < -90.0 || north > 90.0
+            || std.f64.abs(west) > 720.0 || std.f64.abs(east) > 720.0 {
+            fail DatumError.BadSubgrid
+        }
+        let nodes: Vec<Ntv2Node> = Vec.with_capacity<Ntv2Node>(cells)
+        let y: u64 = 0u64
+        while y < rows {
+            // File columns run east -> west; reverse to normalized west -> east.
+            let x: u64 = 0u64
+            while x < cols {
+                let file_x: u64 = cols - 1u64 - x
+                let at: u64 = data_at + (y * cols + file_x) * 16u64
+                let lat_shift_f: f32 = read_f32(bytes, at, little)?
+                let lon_shift_f: f32 = read_f32(bytes, at + 4u64, little)?
+                let lat_acc_f: f32 = read_f32(bytes, at + 8u64, little)?
+                let lon_acc_f: f32 = read_f32(bytes, at + 12u64, little)?
+                let lat_shift: f64 = lat_shift_f.to_f64() * unit_scale
+                let lon_shift: f64 = lon_shift_f.to_f64() * unit_scale
+                let lat_acc: f64 = lat_acc_f.to_f64()
+                let lon_acc: f64 = lon_acc_f.to_f64()
+                if !f64_finite(lat_shift) || !f64_finite(lon_shift) || !f64_finite(lat_acc) || !f64_finite(lon_acc) {
+                    fail DatumError.NonFinite
+                }
+                nodes.push(Ntv2Node {
+                    lat_shift,
+                    lon_shift,
+                    lat_accuracy: lat_acc,
+                    lon_accuracy: lon_acc,
+                })
+                x += 1u64
+            }
+            y += 1u64
+        }
+        subgrids.push(Ntv2Subgrid {
+            name: mut_name.clone(),
+            parent: mut_parent.clone(),
+            created: mut_created,
+            updated: mut_updated,
+            south,
+            north,
+            west,
+            east,
+            lat_inc,
+            lon_inc,
+            rows,
+            cols,
+            depth: 0u32,
+            nodes,
+        })
+        mut_offset = data_at + cells * 16u64
+        s += 1u64
+    }
+
+    // Resolve parent nesting depths (parents may appear before or after their children).
+    let n: u64 = subgrids.len()
+    let idx: u64 = 0u64
+    while idx < n {
+        let mut_depth: u32 = 0u32
+        let mut_cur: str = subgrids[idx].parent.clone()
+        let mut_hops: u64 = 0u64
+        while mut_cur != "NONE" && mut_cur.len() > 0u64 {
+            let mut_found: bool = false
+            let j: u64 = 0u64
+            while j < n {
+                if subgrids[j].name == mut_cur {
+                    mut_found = true
+                    if j == idx { fail DatumError.BadSubgrid }
+                    mut_cur = subgrids[j].parent.clone()
+                    break
+                }
+                j += 1u64
+            }
+            if !mut_found { break }
+            mut_depth += 1u32
+            mut_hops += 1u64
+            if mut_hops > n { fail DatumError.BadSubgrid }
+        }
+        subgrids[idx].depth = mut_depth
+        idx += 1u64
+    }
+
+    Ntv2Grid {
+        little_endian: little,
+        gs_type: mut_gs_type,
+        version: mut_version,
+        system_from: mut_system_from,
+        system_to: mut_system_to,
+        major_from: mut_major_from,
+        minor_from: mut_minor_from,
+        major_to: mut_major_to,
+        minor_to: mut_minor_to,
+        subgrids,
+    }
+}
+
+priv fn adjust_lon_for_grid(west: f64, east: f64, lon: f64, eps: f64) -> f64 {
+    if lon < west - eps {
+        let l2: f64 = lon + 360.0
+        if l2 >= west - eps && l2 <= east + eps { return l2 }
+    } else if lon > east + eps {
+        let l2: f64 = lon - 360.0
+        if l2 >= west - eps && l2 <= east + eps { return l2 }
+    }
+    lon
+}
+
+pub fn Ntv2Grid.find_subgrid(g: Ntv2Grid, lat: f64, lon: f64) -> Option<u64> {
+    let best: i64 = 0i64 - 1i64
+    let best_depth: u32 = 0u32
+    let best_area: f64 = 0.0
+    let i: u64 = 0u64
+    while i < g.subgrids.len() {
+        let sg: Ntv2Subgrid = g.subgrids[i]
+        let eps: f64 = (sg.lat_inc + sg.lon_inc) * 1.0e-5
+        let lon_use: f64 = adjust_lon_for_grid(sg.west, sg.east, lon, eps)
+        let inside: bool = lat >= sg.south - eps && lat <= sg.north + eps
+            && lon_use >= sg.west - eps && lon_use <= sg.east + eps
+        if inside {
+            let cell_area: f64 = sg.lat_inc * sg.lon_inc
+            let better: bool = best < 0i64 || sg.depth > best_depth
+                || (sg.depth == best_depth && cell_area < best_area)
+            if better {
+                best = i.to_i64()
+                best_depth = sg.depth
+                best_area = cell_area
+            }
+        }
+        i += 1u64
+    }
+    if best < 0i64 { .None } else { .Some(best.to_u64()) }
+}
+
+priv fn interp_ntv2_subgrid(sg: Ntv2Subgrid, lat: f64, lon: f64) -> Ntv2Sample fails { DatumError } {
+    let eps: f64 = (sg.lat_inc + sg.lon_inc) * 1.0e-5
+    let lon_use: f64 = adjust_lon_for_grid(sg.west, sg.east, lon, eps)
+    let cell_tol: f64 = 1.0e-4
+    let gx_raw: f64 = (lon_use - sg.west) / sg.lon_inc
+    let gy_raw: f64 = (lat - sg.south) / sg.lat_inc
+    if gx_raw < 0.0 - cell_tol || gx_raw > (sg.cols - 1u64).to_f64() + cell_tol
+        || gy_raw < 0.0 - cell_tol || gy_raw > (sg.rows - 1u64).to_f64() + cell_tol {
+        fail DatumError.OutOfBounds
+    }
+    let gx: f64 = if gx_raw < 0.0 { 0.0 } else if gx_raw > (sg.cols - 1u64).to_f64() { (sg.cols - 1u64).to_f64() } else { gx_raw }
+    let gy: f64 = if gy_raw < 0.0 { 0.0 } else if gy_raw > (sg.rows - 1u64).to_f64() { (sg.rows - 1u64).to_f64() } else { gy_raw }
+    let mut_x0: u64 = 0u64
+    let mut_x1: u64 = 1u64
+    let mut_fx: f64 = 0.0
+    if gx >= (sg.cols - 1u64).to_f64() {
+        mut_x0 = sg.cols - 2u64
+        mut_x1 = sg.cols - 1u64
+        mut_fx = 1.0
+    } else {
+        mut_x0 = std.f64.floor(gx).to_u64()
+        mut_x1 = mut_x0 + 1u64
+        mut_fx = gx - mut_x0.to_f64()
+    }
+    let mut_y0: u64 = 0u64
+    let mut_y1: u64 = 1u64
+    let mut_fy: f64 = 0.0
+    if gy >= (sg.rows - 1u64).to_f64() {
+        mut_y0 = sg.rows - 2u64
+        mut_y1 = sg.rows - 1u64
+        mut_fy = 1.0
+    } else {
+        mut_y0 = std.f64.floor(gy).to_u64()
+        mut_y1 = mut_y0 + 1u64
+        mut_fy = gy - mut_y0.to_f64()
+    }
+    let w00: f64 = (1.0 - mut_fx) * (1.0 - mut_fy)
+    let w10: f64 = mut_fx * (1.0 - mut_fy)
+    let w01: f64 = (1.0 - mut_fx) * mut_fy
+    let w11: f64 = mut_fx * mut_fy
+    let n00: Ntv2Node = sg.nodes[mut_y0 * sg.cols + mut_x0]
+    let n10: Ntv2Node = sg.nodes[mut_y0 * sg.cols + mut_x1]
+    let n01: Ntv2Node = sg.nodes[mut_y1 * sg.cols + mut_x0]
+    let n11: Ntv2Node = sg.nodes[mut_y1 * sg.cols + mut_x1]
+    let lat_s: f64 = w00 * n00.lat_shift + w10 * n10.lat_shift + w01 * n01.lat_shift + w11 * n11.lat_shift
+    let lon_s: f64 = w00 * n00.lon_shift + w10 * n10.lon_shift + w01 * n01.lon_shift + w11 * n11.lon_shift
+    let lat_a: f64 = w00 * n00.lat_accuracy + w10 * n10.lat_accuracy + w01 * n01.lat_accuracy + w11 * n11.lat_accuracy
+    let lon_a: f64 = w00 * n00.lon_accuracy + w10 * n10.lon_accuracy + w01 * n01.lon_accuracy + w11 * n11.lon_accuracy
+    Ntv2Sample {
+        north_arcsec: lat_s,
+        west_arcsec: lon_s,
+        east_arcsec: 0.0 - lon_s,
+        lat_accuracy_raw: lat_a,
+        lon_accuracy_raw: lon_a,
+    }
+}
+
+/// Bilinearly interpolate the NTv2 shift at `(lat, lon)` in geographic degrees.
+/// Returns [[DatumError.OutOfBounds]] when no subgrid covers the point and
+/// [[DatumError.NonFinite]] for non-finite input.
+pub fn ntv2_sample(g: Ntv2Grid, lat: f64, lon: f64) -> Ntv2Sample fails { DatumError } {
+    if !f64_finite(lat) || !f64_finite(lon) { fail DatumError.NonFinite }
+    if lat < -90.0 || lat > 90.0 { fail DatumError.OutOfBounds }
+    let idx: u64 = match g.find_subgrid(lat, lon) {
+        .Some(i) => i,
+        .None => fail DatumError.OutOfBounds,
+    };
+    interp_ntv2_subgrid(g.subgrids[idx], lat, lon)?
+}
+
+/// East/north-positive NTv2 shift in arcseconds at `(lat, lon)`.
+pub fn ntv2_shift_east_north(grid: Ntv2Grid, lat: f64, lon: f64) -> (f64, f64) fails { DatumError } {
+    let s: Ntv2Sample = ntv2_sample(grid, lat, lon)?
+    (s.east_arcsec, s.north_arcsec)
+}
+
+/// Forward NTv2 transform: source geographic degrees -> target geographic degrees.
+/// One bilinear interpolation at the source point; `lat' = lat + north/3600`,
+/// `lon' = lon + east/3600` (`= lon - west/3600`).
+pub fn ntv2_forward(grid: Ntv2Grid, lat: f64, lon: f64) -> LatLon fails { DatumError } {
+    let s: Ntv2Sample = ntv2_sample(grid, lat, lon)?
+    LatLon {
+        lat: lat + s.north_arcsec / 3600.0,
+        lon: lon + s.east_arcsec / 3600.0,
+    }
+}
+
+/// Inverse NTv2 transform: target geographic degrees -> source geographic degrees.
+/// Solves `source + shift(source) = target` by fixed-point iteration to 1e-12 degree.
+pub fn ntv2_inverse(grid: Ntv2Grid, lat: f64, lon: f64) -> LatLon fails { DatumError } {
+    if !f64_finite(lat) || !f64_finite(lon) { fail DatumError.NonFinite }
+    let mut_slat: f64 = lat
+    let mut_slon: f64 = lon
+    // Seed with one backward step when the target is covered; otherwise fail OutOfBounds.
+    let seed: Ntv2Sample = ntv2_sample(grid, lat, lon)?
+    mut_slat = lat - seed.north_arcsec / 3600.0
+    mut_slon = lon - seed.east_arcsec / 3600.0
+    let iter: u64 = 0u64
+    while iter < 24u64 {
+        let s: Ntv2Sample = ntv2_sample(grid, mut_slat, mut_slon)?
+        let rlat: f64 = mut_slat + s.north_arcsec / 3600.0 - lat
+        let rlon: f64 = mut_slon + s.east_arcsec / 3600.0 - lon
+        mut_slat -= rlat
+        mut_slon -= rlon
+        if std.f64.abs(rlat) <= 1.0e-12 && std.f64.abs(rlon) <= 1.0e-13 {
+            return LatLon { lat: mut_slat, lon: mut_slon }
+        }
+        iter += 1u64
+    }
+    fail DatumError.NotConverged
+}
+
+/// A parsed GTX vertical-shift grid (big-endian header + big-endian float32 values).
+/// `values` are metres, row-major south-to-north and west-to-east.
+pub struct GtxGrid {
+    /// Latitude of the south-west node/corner in degrees.
+    pub lat_origin: f64
+    /// Longitude of the south-west node/corner in degrees (east-positive; 0..360 shifted to
+    /// -180..180 when the origin is >= 180, matching PROJ).
+    pub lon_origin: f64
+    /// Positive northward cell size in degrees.
+    pub lat_step: f64
+    /// Positive eastward cell size in degrees.
+    pub lon_step: f64
+    pub rows: u64
+    pub cols: u64
+    pub values: Vec<f32>
+}
+
+/// Parse a NOAA/PROJ GTX vertical grid (always big-endian, 40-byte header).
+pub fn parse_gtx(bytes: [u8]) -> GtxGrid fails { DatumError } {
+    if bytes.len() < 40u64 { fail DatumError.Truncated }
+    let lat_origin: f64 = read_f64(bytes, 0u64, false)?
+    let lon_origin_raw: f64 = read_f64(bytes, 8u64, false)?
+    let lat_step: f64 = read_f64(bytes, 16u64, false)?
+    let lon_step: f64 = read_f64(bytes, 24u64, false)?
+    let rows_raw: u32 = std.bytes.load_u32_be(bytes, 32u64)
+    let cols_raw: u32 = std.bytes.load_u32_be(bytes, 36u64)
+    if !f64_finite(lat_origin) || !f64_finite(lon_origin_raw) || !f64_finite(lat_step) || !f64_finite(lon_step) {
+        fail DatumError.NonFinite
+    }
+    if lat_origin < -90.0 || lat_origin > 90.0 || lon_origin_raw < -360.0 || lon_origin_raw > 360.0 {
+        fail DatumError.BadDimensions
+    }
+    if !(lat_step > 0.0) || !(lon_step > 0.0) { fail DatumError.BadDimensions }
+    if rows_raw == 0u32 || cols_raw == 0u32 || rows_raw > 0x7fff_ffffu32 || cols_raw > 0x7fff_ffffu32 {
+        fail DatumError.BadDimensions
+    }
+    let rows: u64 = rows_raw.to_u64()
+    let cols: u64 = cols_raw.to_u64()
+    let cells: u64 = rows * cols
+    if cells > 536_870_912u64 { fail DatumError.BadDimensions }
+    let avail: u64 = (bytes.len() - 40u64) / 4u64
+    if cells > avail { fail DatumError.Truncated }
+    let north: f64 = lat_origin + lat_step * (rows - 1u64).to_f64()
+    if north > 90.0 + 1.0e-9 { fail DatumError.BadDimensions }
+    let lon_origin: f64 = if lon_origin_raw >= 180.0 { lon_origin_raw - 360.0 } else { lon_origin_raw }
+    let values: Vec<f32> = Vec.with_capacity<f32>(cells)
+    let i: u64 = 0u64
+    while i < cells {
+        let bits: u32 = std.bytes.load_u32_be(bytes, 40u64 + i * 4u64)
+        values.push(std.f32.from_bits(bits))
+        i += 1u64
+    }
+    GtxGrid {
+        lat_origin,
+        lon_origin,
+        lat_step,
+        lon_step,
+        rows,
+        cols,
+        values,
+    }
+}
+
+/// GTX nodata test: non-finite, `|v| > 1000`, or the official `-88.8888f` sentinel.
+pub fn gtx_is_nodata(v: f32) -> bool {
+    let d: f64 = v.to_f64()
+    if !std.f64.is_finite(d) { return true }
+    if d > 1000.0 || d < -1000.0 { return true }
+    std.f64.abs(d + 88.8888) < 1.0e-4
+}
+
+/// Bilinearly interpolate a GTX grid value (metres) at `(lat, lon)` degrees.
+///
+/// Matching PROJ `vgridshift`/`read_vgrid_value`: nodata taps are excluded and remaining
+/// weights renormalized; all-nodata taps return [[DatumError.NoData]]. Coordinates outside
+/// `[west, east] x [south, north]` return [[DatumError.OutOfBounds]].
+pub fn gtx_sample(g: GtxGrid, lat: f64, lon: f64) -> f64 fails { DatumError } {
+    if !f64_finite(lat) || !f64_finite(lon) { fail DatumError.NonFinite }
+    let west: f64 = g.lon_origin
+    let east: f64 = g.lon_origin + g.lon_step * (g.cols - 1u64).to_f64()
+    let south: f64 = g.lat_origin
+    let north: f64 = g.lat_origin + g.lat_step * (g.rows - 1u64).to_f64()
+    let eps: f64 = 1.0e-12
+    let lon_use: f64 = adjust_lon_for_grid(west, east, lon, eps)
+    if lat < south - eps || lat > north + eps || lon_use < west - eps || lon_use > east + eps {
+        fail DatumError.OutOfBounds
+    }
+    let gx_raw: f64 = (lon_use - west) / g.lon_step
+    let gy_raw: f64 = (lat - south) / g.lat_step
+    let gx: f64 = if gx_raw < 0.0 { 0.0 } else if gx_raw > (g.cols - 1u64).to_f64() { (g.cols - 1u64).to_f64() } else { gx_raw }
+    let gy: f64 = if gy_raw < 0.0 { 0.0 } else if gy_raw > (g.rows - 1u64).to_f64() { (g.rows - 1u64).to_f64() } else { gy_raw }
+    let mut_x0: u64 = 0u64
+    let mut_x1: u64 = 0u64
+    let mut_fx: f64 = 0.0
+    if g.cols == 1u64 {
+        mut_x0 = 0u64
+        mut_x1 = 0u64
+        mut_fx = 0.0
+    } else if gx >= (g.cols - 1u64).to_f64() {
+        mut_x0 = g.cols - 2u64
+        mut_x1 = g.cols - 1u64
+        mut_fx = 1.0
+    } else {
+        mut_x0 = std.f64.floor(gx).to_u64()
+        mut_x1 = mut_x0 + 1u64
+        mut_fx = gx - mut_x0.to_f64()
+    }
+    let mut_y0: u64 = 0u64
+    let mut_y1: u64 = 0u64
+    let mut_fy: f64 = 0.0
+    if g.rows == 1u64 {
+        mut_y0 = 0u64
+        mut_y1 = 0u64
+        mut_fy = 0.0
+    } else if gy >= (g.rows - 1u64).to_f64() {
+        mut_y0 = g.rows - 2u64
+        mut_y1 = g.rows - 1u64
+        mut_fy = 1.0
+    } else {
+        mut_y0 = std.f64.floor(gy).to_u64()
+        mut_y1 = mut_y0 + 1u64
+        mut_fy = gy - mut_y0.to_f64()
+    }
+    let va: f32 = g.values[mut_y0 * g.cols + mut_x0]
+    let vb: f32 = g.values[mut_y0 * g.cols + mut_x1]
+    let vc: f32 = g.values[mut_y1 * g.cols + mut_x0]
+    let vd: f32 = g.values[mut_y1 * g.cols + mut_x1]
+    let w00: f64 = (1.0 - mut_fx) * (1.0 - mut_fy)
+    let w10: f64 = mut_fx * (1.0 - mut_fy)
+    let w01: f64 = (1.0 - mut_fx) * mut_fy
+    let w11: f64 = mut_fx * mut_fy
+    let a_ok: bool = !gtx_is_nodata(va)
+    let b_ok: bool = !gtx_is_nodata(vb)
+    let c_ok: bool = !gtx_is_nodata(vc)
+    let d_ok: bool = !gtx_is_nodata(vd)
+    if !a_ok && !b_ok && !c_ok && !d_ok { fail DatumError.NoData }
+    let mut_val: f64 = 0.0
+    let mut_w: f64 = 0.0
+    if a_ok {
+        mut_val += va.to_f64() * w00
+        mut_w += w00
+    }
+    if b_ok {
+        mut_val += vb.to_f64() * w10
+        mut_w += w10
+    }
+    if c_ok {
+        mut_val += vc.to_f64() * w01
+        mut_w += w01
+    }
+    if d_ok {
+        mut_val += vd.to_f64() * w11
+        mut_w += w11
+    }
+    if mut_w <= 1.0e-12 { fail DatumError.NoData }
+    mut_val / mut_w
+}
+
+/// Method form of [[ntv2_sample]] (`grid.sample(lat, lon)`).
+pub fn Ntv2Grid.sample(g: Ntv2Grid, lat: f64, lon: f64) -> Ntv2Sample fails { DatumError } {
+    ntv2_sample(g, lat, lon)?
+}
+
+/// Method form of [[ntv2_forward]] (`grid.forward(lat, lon)`).
+pub fn Ntv2Grid.forward(g: Ntv2Grid, lat: f64, lon: f64) -> LatLon fails { DatumError } {
+    ntv2_forward(g, lat, lon)?
+}
+
+/// Method form of [[ntv2_inverse]] (`grid.inverse(lat, lon)`).
+pub fn Ntv2Grid.inverse(g: Ntv2Grid, lat: f64, lon: f64) -> LatLon fails { DatumError } {
+    ntv2_inverse(g, lat, lon)?
+}
+
+/// Method form of [[gtx_sample]] (`grid.sample(lat, lon)`).
+pub fn GtxGrid.sample(g: GtxGrid, lat: f64, lon: f64) -> f64 fails { DatumError } {
+    gtx_sample(g, lat, lon)?
+}

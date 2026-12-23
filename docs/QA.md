@@ -73,6 +73,6 @@ repo DEMs); `--no-gdal` intentionally reproduces the GDAL-unavailable path. The 
 `landnav-ingest` and `blood-gis`; `LANDNAV_VERIFY_SKIP_SLOW=1` skips this gate in `verify_all.sh`.
 
 ```sh
-blood test .               # workspace: 260 tests (this package: 10)
+blood test .               # workspace: 269 tests (this package: 10)
 blood lint landnav-qa      # 0 findings
 ```

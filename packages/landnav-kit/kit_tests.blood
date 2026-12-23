@@ -156,6 +156,25 @@ test "parse viewshed, metadata and geo commands" {
         },
         _ => assert false,
     }
+    match parse_command(["geo", "datum", "test.gsb", "10.5", "20.5", "--inverse"])? {
+        .Geo(g) => match g {
+            .Datum { grid_path, lat, lon, inverse } => {
+                assert grid_path == "test.gsb" && lat == 10.5 && lon == 20.5 && inverse
+            },
+            _ => assert false,
+        },
+        _ => assert false,
+    }
+    match parse_command(["geo", "vertical", "test.gtx", "10.5", "20.5", "1250"])? {
+        .Geo(g) => match g {
+            .Vertical { grid_path, lat, lon, height, inverse } => {
+                assert grid_path == "test.gtx" && lat == 10.5 && lon == 20.5
+                assert height == 1250.0 && !inverse
+            },
+            _ => assert false,
+        },
+        _ => assert false,
+    }
 }
 
 test "parse error paths reject malformed command lines" {

@@ -360,3 +360,98 @@ pub fn geo_wmm_date_json(lat: f64, lon: f64, year: i32, month: u32, day: u32) ->
     }
     std.json.encode(GeoWmmDeclJson { declination_deg: d })
 }
+
+
+@derive(std.Json)
+pub struct GeoDatumJson {
+    pub kind: str
+    pub direction: str
+    pub in_lat: f64
+    pub in_lon: f64
+    pub lat: f64
+    pub lon: f64
+    pub north_shift_arcsec: f64
+    pub east_shift_arcsec: f64
+    pub gs_type: str
+    pub little_endian: bool
+    pub subgrids: u64
+}
+
+@derive(std.Json)
+pub struct GeoVerticalJson {
+    pub kind: str
+    pub direction: str
+    pub lat: f64
+    pub lon: f64
+    pub input_height_m: f64
+    pub height_m: f64
+    pub geoid_undulation_m: f64
+}
+
+priv fn datum_failure(e: landnav_geo.DatumError) -> KitError {
+    KitError { message: "datum error: ${landnav_geo.DatumError.message(e)}" }
+}
+
+/// `geo datum <grid.gsb> <lat> <lon> [--inverse]` JSON: NTv2 forward/inverse transform.
+pub fn geo_datum_json(
+    grid: landnav_geo.Ntv2Grid, lat: f64, lon: f64, inverse: bool,
+) -> str fails { KitError } {
+    let sample = try {
+        if inverse {
+            let src = landnav_geo.ntv2_inverse(grid, lat, lon)?
+            let s = landnav_geo.ntv2_sample(grid, src.lat, src.lon)?
+            (src, s)
+        } else {
+            let s = landnav_geo.ntv2_sample(grid, lat, lon)?
+            let dst = landnav_geo.LatLon {
+                lat: lat + s.north_arcsec / 3600.0,
+                lon: lon + s.east_arcsec / 3600.0,
+            }
+            (dst, s)
+        }
+    } catch {
+        e => fail datum_failure(e),
+    }
+    let out = sample.0
+    let sh = sample.1
+    std.json.encode(GeoDatumJson {
+        kind: "ntv2",
+        direction: if inverse { "inverse" } else { "forward" },
+        in_lat: lat,
+        in_lon: lon,
+        lat: out.lat,
+        lon: out.lon,
+        north_shift_arcsec: sh.north_arcsec,
+        east_shift_arcsec: sh.east_arcsec,
+        gs_type: grid.gs_type.clone(),
+        little_endian: grid.little_endian,
+        subgrids: grid.subgrids.len(),
+    })
+}
+
+/// `geo vertical <grid.gtx> <lat> <lon> <height_m> [--inverse]` JSON: GTX geoid transform.
+/// Forward is ellipsoidal -> orthometric (`H = h - N`); `--inverse` is `h = H + N`.
+pub fn geo_vertical_json(
+    grid: landnav_geo.GtxGrid, lat: f64, lon: f64, height: f64, inverse: bool,
+) -> str fails { KitError } {
+    let res = try {
+        let n = landnav_geo.geoid_undulation_m(grid, lat, lon)?
+        let out_h = if inverse {
+            landnav_geo.ellipsoidal_from_orthometric(grid, lat, lon, height)?
+        } else {
+            landnav_geo.orthometric_from_ellipsoidal(grid, lat, lon, height)?
+        }
+        (out_h, n)
+    } catch {
+        e => fail datum_failure(e),
+    }
+    std.json.encode(GeoVerticalJson {
+        kind: "gtx",
+        direction: if inverse { "orthometric-to-ellipsoidal" } else { "ellipsoidal-to-orthometric" },
+        lat,
+        lon,
+        input_height_m: height,
+        height_m: res.0,
+        geoid_undulation_m: res.1,
+    })
+}

@@ -294,6 +294,8 @@ pub enum GeoCommand {
     ParseLatLon { text: str }
     Wmm { lat: f64, lon: f64, year: i32 }
     WmmDate { lat: f64, lon: f64, year: i32, month: u32, day: u32 }
+    Datum { grid_path: str, lat: f64, lon: f64, inverse: bool }
+    Vertical { grid_path: str, lat: f64, lon: f64, height: f64, inverse: bool }
     Audit(GeoAuditSpec)
 }
 
@@ -1469,7 +1471,47 @@ priv fn parse_geo(args: [str]) -> GeoCommand fails { KitError } {
             day: day_u.to_u32(),
         }
     }
-    fail KitError { message: "unknown geo subcommand '$sub' (expected audit, utm, mgrs, dms, measure, convergence, gm, parse-latlon, wmm or wmm-date)" }
+    if sub == "datum" || sub == "vertical" {
+        let positionals: Vec<str> = Vec.new<str>()
+        let inverse = false
+        let i: u64 = 2u64
+        while i < args.len() {
+            let tok = args[i]
+            if tok == "--inverse" {
+                inverse = true
+                i += 1u64
+            } else if tok == "--help" || tok == "-h" {
+                fail KitError { message: "run 'landnav-kit --help' for usage" }
+            } else if tok.starts_with("-") {
+                fail KitError { message: "unknown geo $sub option '$tok'" }
+            } else {
+                positionals.push(tok.clone())
+                i += 1u64
+            }
+        }
+        if sub == "datum" {
+            if positionals.len() != 3u64 {
+                fail KitError { message: "usage: landnav-kit geo datum <grid.gsb> <lat> <lon> [--inverse]" }
+            }
+            return GeoCommand.Datum {
+                grid_path: positionals[0u64].clone(),
+                lat: parse_f64_arg("lat", positionals[1u64])?,
+                lon: parse_f64_arg("lon", positionals[2u64])?,
+                inverse,
+            }
+        }
+        if positionals.len() != 4u64 {
+            fail KitError { message: "usage: landnav-kit geo vertical <grid.gtx> <lat> <lon> <height_m> [--inverse]" }
+        }
+        return GeoCommand.Vertical {
+            grid_path: positionals[0u64].clone(),
+            lat: parse_f64_arg("lat", positionals[1u64])?,
+            lon: parse_f64_arg("lon", positionals[2u64])?,
+            height: parse_f64_arg("height", positionals[3u64])?,
+            inverse,
+        }
+    }
+    fail KitError { message: "unknown geo subcommand '$sub' (expected audit, utm, mgrs, dms, measure, convergence, gm, parse-latlon, wmm, wmm-date, datum or vertical)" }
 }
 
 
@@ -2183,6 +2225,8 @@ pub fn usage_text() -> str {
     s.push("  landnav-kit geo parse-latlon \"<lat DMS>  <lon DMS>\"\n")
     s.push("  landnav-kit geo wmm <lat> <lon> <year>\n")
     s.push("  landnav-kit geo wmm-date <lat> <lon> <year> <month> <day>\n")
+    s.push("  landnav-kit geo datum <grid.gsb> <lat> <lon> [--inverse]\n")
+    s.push("  landnav-kit geo vertical <grid.gtx> <lat> <lon> <height_m> [--inverse]\n")
     s.push("  landnav-kit provenance show <slug> [--root DIR]\n")
     s.push("  landnav-kit provenance check-all [--root DIR]\n")
     s.push("  landnav-kit provenance summary [--root DIR]\n")
