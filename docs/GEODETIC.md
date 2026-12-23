@@ -106,6 +106,7 @@ pub fn format_gm_text(gm_deg: f64, decl_deg: f64) -> str
 pub fn format_gm_mils(gm_deg: f64) -> str
 pub fn format_convergence_mils(conv_deg: f64) -> str
 pub fn format_convergence_dms(conv_deg: f64) -> str
+pub fn declination_svg(decl: f64, conv: f64, gm: f64, year: str) -> str
 
 // Measure helpers (measure.blood)
 pub fn haversine_m(a_lat: f64, a_lon: f64, b_lat: f64, b_lon: f64) -> f64
@@ -180,6 +181,9 @@ assert landnav_geo.convergence_mils(conv) == 28i64
     optional leading sign; `parse_latlon_dms` finds both labels in a corner string (N/S lat,
     E/W lon, last wins). Non-finite formatting returns `"NaN"`, `"inf"` or `"-inf"`; arbitrary
     UTF-8 parsing never traps.
+- **Declination diagram** (`declination_svg(decl, conv, gm, year)`) is a pure-Blood port of
+  `src/declination.rs` and matches all 28 existing `scripts/declination_*.svg` files byte-for-byte
+  (`node parity/declination_svg.js`). PNG rasterization remains a host/magick step.
 - **Measure helpers** take `(lat, lon)` degrees like the Blood types, while `map-core.js` takes
   `[lon, lat]` arrays. Formulas, operation order and `EARTH_RADIUS_M = 6371008.8` match
   `map-core.js`. Known conventions retained: the polygon area is the naive
@@ -231,6 +235,7 @@ blood build wasm --target wasm32-unknown-unknown --emit cdylib -o landnav_geo.wa
   geo.gridConvergence(zone, north, easting, northing);
   geo.gmAngle(decl, conv); geo.gmMils(deg); geo.convergenceMils(deg);
   geo.formatGmText(gm, decl); geo.formatGmAngle(deg);
+  geo.declinationSvg(decl, conv, gm, year); // exact declination_svg.blood output
   geo.haversineMeters(aLat, aLon, bLat, bLon);
   geo.initialBearingDeg(aLat, aLon, bLat, bLon);
   geo.polygonAreaM2([[lon, lat], ...]); // accepts [lon,lat] or {lon,lat}

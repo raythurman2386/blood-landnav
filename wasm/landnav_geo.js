@@ -61,7 +61,7 @@
     var e = instance.exports;
     if (e.__wasm_call_ctors) e.__wasm_call_ctors();
 
-    var STR_CAP = 1024;
+    var STR_CAP = 8192;
     var strPtr = e.blood_alloc(STR_CAP, 16) >>> 0;
     var inPtr = e.blood_alloc(STR_CAP, 16) >>> 0;
     var F64_CAP = 32;
@@ -254,6 +254,13 @@
       },
       formatGmAngle: function (deg) {
         return callStr('lg_format_gm_angle', [Number(deg)]);
+      },
+      declinationSvg: function (decl, conv, gm, year) {
+        var encoded = encodeUtf8(String(year === undefined ? 2026 : year));
+        if (encoded.length > STR_CAP) return null;
+        viewU8(inPtr, encoded.length).set(encoded);
+        var status = e.lg_declination_svg(Number(decl), Number(conv), Number(gm), inPtr, encoded.length, strPtr, STR_CAP) | 0;
+        return readStr(status);
       },
       haversineMeters: function (aLat, aLon, bLat, bLon) {
         return e.lg_haversine(Number(aLat), Number(aLon), Number(bLat), Number(bLon));

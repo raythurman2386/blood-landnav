@@ -322,3 +322,13 @@ pub fn lg_mgrs_to_latlon(text: [u8], mut out: [f64]) -> i32 {
     }
     write2(mut out, ll.lat, ll.lon)
 }
+
+@export("lg_declination_svg")
+pub fn lg_declination_svg(decl: f64, conv: f64, gm: f64, year: [u8], mut out: [u8]) -> i32 {
+    let y: str = try {
+        std.text.from_utf8_slice(year)?
+    } catch {
+        std.Malformed { .. } => return -1i32
+    }
+    write_str(landnav_geo.declination_svg(decl, conv, gm, y), mut out)
+}

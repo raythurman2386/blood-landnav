@@ -250,3 +250,14 @@ test "one-decimal degrees use ties-to-even like Rust and Python formatting" {
     assert format_gm_angle(9.258) == "9.3° E"
     assert format_gm_text(-5.85, 5.85) == "G-M ANGLE 5.8° W  •  MAGNETIC NORTH 5.8° E OF TRUE"
 }
+
+test "declination SVG generator produces the official prong diagram layout" {
+    let svg: str = declination_svg(-6.6, -1.6, -5.0, "2026")
+    assert svg.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"760\" height=\"600\" viewBox=\"0 0 760 600\">")
+    assert svg.contains("G-M 5.0° W")
+    assert svg.contains("90 MILS")
+    assert svg.contains("CONV 1°36′W")
+    assert svg.contains("28 MIL")
+    assert svg.contains("DECLINATION 6.6° W (2026)")
+    assert svg.ends_with("</svg>\n")
+}

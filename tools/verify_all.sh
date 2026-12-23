@@ -36,5 +36,6 @@ node demo/smoke.js --strict --out "$tmp/kit-wasm-out"
 echo "== geodetic parity =="
 node parity/run_parity.js | tail -n 4
 node parity/accuracy_proj.js
+node parity/declination_svg.js
 
 echo "== all verification passed =="

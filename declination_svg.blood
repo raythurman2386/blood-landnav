@@ -1,0 +1,241 @@
+/// Pure-Blood FM 3-25.26 prong declination diagram SVG matching `landnav-maps/src/declination.rs`.
+namespace landnav_geo
+
+priv fn svg_fixed1(x: f64) -> str {
+    std.text.fmt_f64_fixed_ties_even(x, 1u64)
+}
+
+priv fn svg_rust_num(x: f64) -> str {
+    let out: str = ""
+    if std.f64.is_finite(x) && x == std.f64.floor(x) && std.f64.abs(x) < 1.0e15 {
+        std.text.push_i64(mut out, x.to_i64())
+    } else {
+        out.push_f64_shortest(x)
+    }
+    out
+}
+
+priv fn svg_pt(angle_deg: f64, radius: f64) -> (f64, f64) {
+    let a: f64 = angle_deg * DEG_TO_RAD
+    (380.0 + radius * std.f64.sin(a), 500.0 - radius * std.f64.cos(a))
+}
+
+priv fn svg_arc(r: f64, a1: f64, a2: f64) -> str {
+    let p1: (f64, f64) = svg_pt(a1, r)
+    let p2: (f64, f64) = svg_pt(a2, r)
+    let sweep: str = if a2 > a1 { "1" } else { "0" }
+    let out: str = "M "
+    out.push(svg_fixed1(p1.0))
+    out.push(" ")
+    out.push(svg_fixed1(p1.1))
+    out.push(" A ")
+    out.push(svg_rust_num(r))
+    out.push(" ")
+    out.push(svg_rust_num(r))
+    out.push(" 0 0 ")
+    out.push(sweep)
+    out.push(" ")
+    out.push(svg_fixed1(p2.0))
+    out.push(" ")
+    out.push(svg_fixed1(p2.1))
+    out
+}
+
+priv fn svg_half_arrow(angle_deg: f64, length: f64) -> str {
+    let a: f64 = angle_deg * DEG_TO_RAD
+    let ux: f64 = std.f64.sin(a)
+    let uy: f64 = -std.f64.cos(a)
+    let px: f64 = std.f64.cos(a)
+    let py: f64 = std.f64.sin(a)
+    let tip: (f64, f64) = svg_pt(angle_deg, length)
+    let x1: f64 = tip.0
+    let y1: f64 = tip.1
+    let x2: f64 = x1 - 30.0 * ux + 15.0 * px
+    let y2: f64 = y1 - 30.0 * uy + 15.0 * py
+    let x3: f64 = x1 - 21.0 * ux
+    let y3: f64 = y1 - 21.0 * uy
+    let out: str = svg_fixed1(x1)
+    out.push(",")
+    out.push(svg_fixed1(y1))
+    out.push(" ")
+    out.push(svg_fixed1(x2))
+    out.push(",")
+    out.push(svg_fixed1(y2))
+    out.push(" ")
+    out.push(svg_fixed1(x3))
+    out.push(",")
+    out.push(svg_fixed1(y3))
+    out
+}
+
+priv fn svg_star(cx: f64, cy: f64) -> str {
+    let r: f64 = 17.0
+    let points: i64 = 8i64
+    let out: str = ""
+    let i: i64 = 0i64
+    while i < points * 2i64 {
+        let rad: f64 = if i % 2i64 == 0i64 { r } else { r * 0.34 }
+        let ang: f64 = -std.f64.PI / 2.0 + i.to_f64() * std.f64.PI / points.to_f64()
+        if i > 0i64 { out.push(" ") }
+        out.push(svg_fixed1(cx + rad * std.f64.cos(ang)))
+        out.push(",")
+        out.push(svg_fixed1(cy + rad * std.f64.sin(ang)))
+        i += 1i64
+    }
+    out
+}
+
+/// Generate the exact declination-diagram SVG used by `landnav-maps` (`src/declination.rs`).
+pub fn declination_svg(decl: f64, conv: f64, gm: f64, year: str) -> str {
+    let mils_gm: i64 = gm_mils(gm)
+    let mils_conv: i64 = convergence_mils(conv)
+    let gm_dir: str = gm_direction(gm)
+    let dec_dir: str = gm_direction(decl)
+
+    let true_pt: (f64, f64) = svg_pt(0.0, 350.0)
+    let tx: f64 = true_pt.0
+    let ty: f64 = true_pt.1
+    let mag_pt: (f64, f64) = svg_pt(decl, 330.0)
+    let mx: f64 = mag_pt.0
+    let my: f64 = mag_pt.1
+    let grid_pt: (f64, f64) = svg_pt(conv, 300.0)
+    let gx: f64 = grid_pt.0
+    let gy: f64 = grid_pt.1
+
+    let gm_left: bool = decl < 0.0
+    let gm_x: str = if gm_left { "30" } else { "730" }
+    let gm_anchor: str = if gm_left { "start" } else { "end" }
+    let cv_x: str = if gm_left { "730" } else { "30" }
+    let cv_anchor: str = if gm_left { "end" } else { "start" }
+    let gm_lx: str = if gm_left { "210" } else { "550" }
+    let gm_ly: str = "318"
+    let cv_lx: str = if !gm_left { "210" } else { "550" }
+    let cv_ly: str = "418"
+
+    let gma: f64 = std.f64.min(decl, conv)
+    let gmb: f64 = std.f64.max(decl, conv)
+    let arc_mid: f64 = (gma + gmb) / 2.0
+    let a_pt: (f64, f64) = svg_pt(arc_mid, 250.0)
+    let ax: f64 = a_pt.0
+    let ay: f64 = a_pt.1
+    let b_pt: (f64, f64) = svg_pt(conv / 2.0, 130.0)
+    let bx: f64 = b_pt.0
+    let by: f64 = b_pt.1
+
+    let mag_label_x: f64 = if decl < 0.0 { mx - 18.0 } else { mx + 18.0 }
+    let mag_anchor: str = if decl < 0.0 { "end" } else { "start" }
+    let grid_label_x: f64 = if decl < 0.0 { gx - 16.0 } else { gx + 16.0 }
+    let grid_anchor: str = if decl < 0.0 { "end" } else { "start" }
+
+    let s: str = ""
+    s.push("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"760\" height=\"600\" viewBox=\"0 0 760 600\">\n")
+    s.push("  <title>Declination diagram</title>\n")
+    s.push("  <!-- true north: star-tipped prong -->\n")
+    s.push("  <line x1=\"380.0\" y1=\"500.0\" x2=\"")
+    s.push(svg_fixed1(tx))
+    s.push("\" y2=\"")
+    s.push(svg_fixed1(ty))
+    s.push("\" stroke=\"#1B1B1B\" stroke-width=\"6\"/>\n")
+    s.push("  <polygon points=\"")
+    s.push(svg_star(380.0, ty - 8.0))
+    s.push("\" fill=\"#1B1B1B\"/>\n")
+    s.push("  <text x=\"380.0\" y=\"")
+    s.push(svg_fixed1(ty - 42.0))
+    s.push("\" font-family=\"sans-serif\" font-size=\"26\" font-weight=\"bold\" fill=\"#1B1B1B\" text-anchor=\"middle\">TRUE</text>\n")
+    s.push("  <!-- grid north: prong rotated by the grid convergence -->\n")
+    s.push("  <line x1=\"380.0\" y1=\"500.0\" x2=\"")
+    s.push(svg_fixed1(gx))
+    s.push("\" y2=\"")
+    s.push(svg_fixed1(gy))
+    s.push("\" stroke=\"#1B1B1B\" stroke-width=\"5\"/>\n")
+    s.push("  <text x=\"")
+    s.push(svg_fixed1(grid_label_x))
+    s.push("\" y=\"")
+    s.push(svg_fixed1(gy + 14.0))
+    s.push("\" font-family=\"sans-serif\" font-size=\"26\" font-weight=\"bold\" fill=\"#1B1B1B\" text-anchor=\"")
+    s.push(grid_anchor)
+    s.push("\">GN</text>\n")
+    s.push("  <!-- magnetic north: half-arrow prong rotated by the declination -->\n")
+    s.push("  <line x1=\"380.0\" y1=\"500.0\" x2=\"")
+    s.push(svg_fixed1(mx))
+    s.push("\" y2=\"")
+    s.push(svg_fixed1(my))
+    s.push("\" stroke=\"#1B1B1B\" stroke-width=\"5\"/>\n")
+    s.push("  <polygon points=\"")
+    s.push(svg_half_arrow(decl, 330.0))
+    s.push("\" fill=\"#1B1B1B\"/>\n")
+    s.push("  <text x=\"")
+    s.push(svg_fixed1(mag_label_x))
+    s.push("\" y=\"")
+    s.push(svg_fixed1(my + 12.0))
+    s.push("\" font-family=\"sans-serif\" font-size=\"26\" font-weight=\"bold\" fill=\"#1B1B1B\" text-anchor=\"")
+    s.push(mag_anchor)
+    s.push("\">MAG N</text>\n")
+    s.push("  <!-- G-M arc -->\n")
+    s.push("  <path d=\"")
+    s.push(svg_arc(250.0, gma, gmb))
+    s.push("\" fill=\"none\" stroke=\"#5A5A5A\" stroke-width=\"2.5\" stroke-dasharray=\"10 7\"/>\n")
+    s.push("  <line x1=\"")
+    s.push(gm_lx)
+    s.push("\" y1=\"")
+    s.push(gm_ly)
+    s.push("\" x2=\"")
+    s.push(svg_fixed1(ax))
+    s.push("\" y2=\"")
+    s.push(svg_fixed1(ay))
+    s.push("\" stroke=\"#5A5A5A\" stroke-width=\"1.6\" stroke-dasharray=\"6 5\"/>\n")
+    s.push("  <text x=\"")
+    s.push(gm_x)
+    s.push("\" y=\"306\" font-family=\"sans-serif\" font-size=\"25\" fill=\"#1B1B1B\" text-anchor=\"")
+    s.push(gm_anchor)
+    s.push("\">G-M ")
+    s.push(svg_fixed1(std.f64.abs(gm)))
+    s.push("° ")
+    s.push(gm_dir)
+    s.push("</text>\n")
+    s.push("  <text x=\"")
+    s.push(gm_x)
+    s.push("\" y=\"336\" font-family=\"sans-serif\" font-size=\"25\" font-weight=\"bold\" fill=\"#1B1B1B\" text-anchor=\"")
+    s.push(gm_anchor)
+    s.push("\">")
+    std.text.push_i64(mut s, mils_gm)
+    s.push(" MILS</text>\n")
+    s.push("  <!-- convergence arc (true to grid) -->\n")
+    s.push("  <path d=\"")
+    s.push(svg_arc(130.0, std.f64.min(0.0, conv), std.f64.max(0.0, conv)))
+    s.push("\" fill=\"none\" stroke=\"#5A5A5A\" stroke-width=\"2.5\" stroke-dasharray=\"10 7\"/>\n")
+    s.push("  <line x1=\"")
+    s.push(cv_lx)
+    s.push("\" y1=\"")
+    s.push(cv_ly)
+    s.push("\" x2=\"")
+    s.push(svg_fixed1(bx))
+    s.push("\" y2=\"")
+    s.push(svg_fixed1(by))
+    s.push("\" stroke=\"#5A5A5A\" stroke-width=\"1.6\" stroke-dasharray=\"6 5\"/>\n")
+    s.push("  <text x=\"")
+    s.push(cv_x)
+    s.push("\" y=\"406\" font-family=\"sans-serif\" font-size=\"25\" fill=\"#1B1B1B\" text-anchor=\"")
+    s.push(cv_anchor)
+    s.push("\">CONV ")
+    s.push(format_dms_short(conv, true))
+    s.push("</text>\n")
+    s.push("  <text x=\"")
+    s.push(cv_x)
+    s.push("\" y=\"436\" font-family=\"sans-serif\" font-size=\"25\" font-weight=\"bold\" fill=\"#1B1B1B\" text-anchor=\"")
+    s.push(cv_anchor)
+    s.push("\">")
+    std.text.push_i64(mut s, mils_conv)
+    s.push(" MIL</text>\n")
+    s.push("  <!-- printed value, never inferred by measuring the drawing -->\n")
+    s.push("  <text x=\"380.0\" y=\"570\" font-family=\"sans-serif\" font-size=\"26\" font-weight=\"bold\" fill=\"#1B1B1B\" text-anchor=\"middle\">DECLINATION ")
+    s.push(svg_fixed1(std.f64.abs(decl)))
+    s.push("° ")
+    s.push(dec_dir)
+    s.push(" (")
+    s.push(year)
+    s.push(")</text>\n")
+    s.push("  <text x=\"380.0\" y=\"594\" font-family=\"sans-serif\" font-size=\"17\" fill=\"#5A5A5A\" text-anchor=\"middle\">1° = 17.78 MILS · SCHEMATIC, NOT TO SCALE</text>\n")
+    s.push("</svg>\n")
+    s
+}
