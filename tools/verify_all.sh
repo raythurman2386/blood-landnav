@@ -33,6 +33,12 @@ python3 tools/terrio-parity/compare.py run \
 echo "== demo smoke (WASM strict) =="
 node demo/smoke.js --strict --out "$tmp/kit-wasm-out"
 
+maps_root=${LANDNAV_MAPS_ROOT:-/mnt/development/landnav-maps}
+if [ -d "$maps_root/areas" ]; then
+  echo "== build command parity =="
+  python3 parity/build_commands.py --kit "$tmp/bin/landnav-kit" --root "$maps_root" | tail -n 2
+fi
+
 echo "== geodetic parity =="
 node parity/run_parity.js | tail -n 4
 node parity/accuracy_proj.js
