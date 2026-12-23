@@ -11,6 +11,7 @@ only; features not present in the source are not documented as available.
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | Package graph, `caps: []` / FFI boundary, I/O ownership, data flow |
 | [`CLI.md`](CLI.md) | Complete `landnav-kit` command/option reference |
 | [`PARITY.md`](PARITY.md) | Tests, parity fixtures, tolerances, validation gates, CI vs `verify_all.sh` |
+| [`SCIENTIFIC_CONFORMANCE.md`](SCIENTIFIC_CONFORMANCE.md) | Independent analytic/differential scientific harness, measured errors/tolerances, fuzzing, known differences |
 | [`DEVELOPMENT.md`](DEVELOPMENT.md) | Toolchain setup, local `/tmp/opencode` environment, build/lint/test workflow, fixture regeneration |
 | [`ASSETS.md`](ASSETS.md) | Banner, logo variants and social-preview inventory/provenance |
 
@@ -56,6 +57,7 @@ only; features not present in the source are not documented as available.
 
 - [`demo/README.md`](../demo/README.md) — offline browser Field Kit and JS glue/API
 - [`tools/terrio-parity/README.md`](../tools/terrio-parity/README.md) — 45 terrio 0.15.0 reference cases, tolerances and harness
+- [`tools/scientific-conformance/README.md`](../tools/scientific-conformance/README.md) — independent analytic/differential conformance, property and fuzz harness
 - [`tools/verify/README.md`](../tools/verify/README.md) — `landnav-verify` parity gate
 - [`tools/map-run/README.md`](../tools/map-run/README.md) — repeatable map-level acceptance harness
 - [`tools/county-map/README.md`](../tools/county-map/README.md) — county sheet planner/validator for the Blood `county` profile

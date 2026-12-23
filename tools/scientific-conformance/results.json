@@ -1,0 +1,4246 @@
+{
+  "schema": "landnav-scientific-conformance/v1",
+  "generated_utc": "2026-12-23T18:56:45Z",
+  "environment": {
+    "python": "3.13.18",
+    "python_implementation": "CPython",
+    "platform": "Linux-7.3.9-300.fc45.x86_64-x86_64-with-glibc2.44",
+    "machine": "x86_64",
+    "kit_path": "/tmp/opencode/p0-conf-kit",
+    "kit_version": "landnav-kit 0.1.0",
+    "tools": {
+      "gdalinfo": {
+        "available": true,
+        "path": "/home/raymondthurman/.local/bin/gdalinfo",
+        "version": "GDAL 3.13.4 \"Iowa City\", released 2026/12/07"
+      },
+      "gdaldem": {
+        "available": true,
+        "path": "/home/raymondthurman/.local/bin/gdaldem",
+        "version": "GDAL 3.13.4 \"Iowa City\", released 2026/12/07"
+      },
+      "gdal_viewshed": {
+        "available": true,
+        "path": "/home/raymondthurman/.local/bin/gdal_viewshed",
+        "version": "GDAL 3.13.4 \"Iowa City\", released 2026/12/07"
+      },
+      "gdal_contour": {
+        "available": true,
+        "path": "/home/raymondthurman/.local/bin/gdal_contour",
+        "version": "GDAL 3.13.4 \"Iowa City\", released 2026/12/07"
+      },
+      "ogrinfo": {
+        "available": true,
+        "path": "/home/raymondthurman/.local/bin/ogrinfo",
+        "version": "GDAL 3.13.4 \"Iowa City\", released 2026/12/07"
+      },
+      "cs2cs": {
+        "available": true,
+        "path": "/home/raymondthurman/.local/bin/cs2cs",
+        "version": "PROJ 9.9.1"
+      },
+      "proj": {
+        "available": true,
+        "path": "/home/raymondthurman/.local/bin/proj",
+        "version": "PROJ 9.9.1"
+      },
+      "terrio": {
+        "available": true,
+        "path": "/home/raymondthurman/.local/bin/terrio",
+        "version": "terrio 0.15.0"
+      },
+      "richdem": {
+        "available": true,
+        "path": "/home/raymondthurman/.local/bin/richdem",
+        "version": "richdem 0.2.1"
+      },
+      "blood": {
+        "available": true,
+        "path": "/tmp/opencode/blood-toolchain/blood",
+        "version": "blood 0.0.19 (#5e13f0cd, store vintage #c0ae8ad1)"
+      },
+      "whitebox": {
+        "available": false
+      },
+      "whitebox_tools": {
+        "available": false
+      },
+      "wbt": {
+        "available": false
+      }
+    }
+  },
+  "summary": {
+    "total": 56,
+    "pass": 53,
+    "fail": 0,
+    "skip": 3,
+    "exit_code": 0
+  },
+  "checks": [
+    {
+      "id": "analytic.terrain.plane_slope",
+      "category": "analytic-terrain",
+      "title": "Slope of tilted plane z=100+2c+3r (10 m cells), Horn 3x3",
+      "status": "PASS",
+      "method": "analytic",
+      "oracle": "atan(hypot(0.2, 0.3)) degrees",
+      "tolerance": {
+        "abs": 0.0001,
+        "rel": 1e-05,
+        "units": "degrees",
+        "border": "nodata -9999"
+      },
+      "metrics": {
+        "max_abs": 3.788720341901808e-07,
+        "rms": 3.788720341901809e-07,
+        "n_checked": 100,
+        "n_diff": 100,
+        "n_out_of_tol": 0,
+        "worst": {
+          "index": 13,
+          "expected": 19.827028653408167,
+          "actual": 19.827028274536133,
+          "diff": 3.788720341901808e-07
+        },
+        "worst_out": null,
+        "border_all_nodata": true
+      },
+      "details": {
+        "expected_deg": 19.827028653408167,
+        "meta_errors": []
+      }
+    },
+    {
+      "id": "analytic.terrain.plane_aspect",
+      "category": "analytic-terrain",
+      "title": "Aspect azimuth of tilted plane (steepest descent clockwise from north)",
+      "status": "PASS",
+      "method": "analytic",
+      "oracle": "atan2(-dz/dx, dz/dnorth) mod 360 = 326.309932 deg",
+      "tolerance": {
+        "abs": 0.001,
+        "units": "degrees (circular)",
+        "border": "nodata -9999"
+      },
+      "metrics": {
+        "max_abs": 4.049417270834965e-06,
+        "rms": 4.049417270834969e-06,
+        "n_checked": 100,
+        "n_diff": 100,
+        "n_out_of_tol": 0,
+        "worst": {
+          "index": 13,
+          "expected": 326.30993247402023,
+          "actual": 326.3099365234375,
+          "diff": 4.049417270834965e-06
+        },
+        "worst_out": null,
+        "border_all_nodata": true
+      },
+      "details": {
+        "expected_deg": 326.30993247402023,
+        "meta_errors": []
+      }
+    },
+    {
+      "id": "analytic.terrain.plane_hillshade",
+      "category": "analytic-terrain",
+      "title": "Hillshade of tilted plane (az 315, alt 45, Horn)",
+      "status": "PASS",
+      "method": "analytic",
+      "oracle": "255*(sin(alt)*cos(slope)+cos(alt)*sin(slope)*cos(az-aspect))",
+      "tolerance": {
+        "abs": 1.0,
+        "units": "8-bit LSB",
+        "border": "Byte nodata 0"
+      },
+      "metrics": {
+        "max_abs": 0.40556780492215694,
+        "rms": 0.40556780492215727,
+        "n_checked": 100,
+        "n_diff": 100,
+        "n_out_of_tol": 0,
+        "worst": {
+          "index": 13,
+          "expected": 229.59443219507784,
+          "actual": 230,
+          "diff": 0.40556780492215694
+        },
+        "worst_out": null,
+        "border_all_zero": true
+      },
+      "details": {
+        "expected_continuous": 229.59443219507784,
+        "meta_errors": []
+      }
+    },
+    {
+      "id": "analytic.terrain.plane_tri",
+      "category": "analytic-terrain",
+      "title": "Plane TRI analytic value",
+      "status": "PASS",
+      "method": "analytic",
+      "oracle": "equation: sqrt(sum of 8 squared neighbor diffs)",
+      "tolerance": {
+        "abs": 0.001,
+        "rel": 1e-05,
+        "units": "metres",
+        "border": "nodata -9999"
+      },
+      "metrics": {
+        "max_abs": 4.598337071115566e-07,
+        "rms": 4.598337071115565e-07,
+        "n_checked": 100,
+        "n_diff": 100,
+        "n_out_of_tol": 0,
+        "worst": {
+          "index": 13,
+          "expected": 8.831760866327848,
+          "actual": 8.83176040649414,
+          "diff": 4.598337071115566e-07
+        },
+        "worst_out": null,
+        "border_all_nodata": true
+      },
+      "details": {
+        "expected": 8.831760866327848,
+        "meta_errors": []
+      }
+    },
+    {
+      "id": "analytic.terrain.plane_tpi",
+      "category": "analytic-terrain",
+      "title": "Plane TPI analytic value",
+      "status": "PASS",
+      "method": "analytic",
+      "oracle": "centre minus mean of 8 neighbors on a plane = 0",
+      "tolerance": {
+        "abs": 0.001,
+        "rel": 1e-05,
+        "units": "metres",
+        "border": "nodata -9999"
+      },
+      "metrics": {
+        "max_abs": 0.0,
+        "rms": 0.0,
+        "n_checked": 100,
+        "n_diff": 0,
+        "n_out_of_tol": 0,
+        "worst": {
+          "index": 13,
+          "expected": 0.0,
+          "actual": 0.0,
+          "diff": 0.0
+        },
+        "worst_out": null,
+        "border_all_nodata": true
+      },
+      "details": {
+        "expected": 0.0,
+        "meta_errors": []
+      }
+    },
+    {
+      "id": "analytic.terrain.plane_roughness",
+      "category": "analytic-terrain",
+      "title": "Plane roughness analytic value",
+      "status": "PASS",
+      "method": "analytic",
+      "oracle": "max-min in 3x3 on plane = 2*(|dz/dc|+|dz/dr|) = 10 m",
+      "tolerance": {
+        "abs": 0.001,
+        "rel": 1e-05,
+        "units": "metres",
+        "border": "nodata -9999"
+      },
+      "metrics": {
+        "max_abs": 0.0,
+        "rms": 0.0,
+        "n_checked": 100,
+        "n_diff": 0,
+        "n_out_of_tol": 0,
+        "worst": {
+          "index": 13,
+          "expected": 10.0,
+          "actual": 10.0,
+          "diff": 0.0
+        },
+        "worst_out": null,
+        "border_all_nodata": true
+      },
+      "details": {
+        "expected": 10.0,
+        "meta_errors": []
+      }
+    },
+    {
+      "id": "analytic.terrain.plane_variants",
+      "category": "analytic-terrain",
+      "title": "Percent slope, trigonometric aspect, Wilson TRI, radius-2 TPI on plane",
+      "status": "PASS",
+      "method": "analytic",
+      "oracle": "derived closed-form plane values",
+      "tolerance": {
+        "abs": 0.001,
+        "rel": 1e-05,
+        "aspect_abs_deg": 0.001
+      },
+      "metrics": {
+        "max_abs": 3.579977260415035e-06
+      },
+      "details": {
+        "slope_percent": {
+          "expected": 36.05551275463989,
+          "max_abs": 1.2800305171367654e-06,
+          "rms": 1.2800305171367646e-06,
+          "n_checked": 100,
+          "n_diff": 100,
+          "n_out_of_tol": 0,
+          "worst": {
+            "index": 13,
+            "expected": 36.05551275463989,
+            "actual": 36.055511474609375,
+            "diff": 1.2800305171367654e-06
+          },
+          "worst_out": null
+        },
+        "aspect_trigonometric": {
+          "expected": 123.69006752597977,
+          "max_abs": 3.579977260415035e-06,
+          "rms": 3.5799772604150374e-06,
+          "n_checked": 100,
+          "n_diff": 100,
+          "n_out_of_tol": 0,
+          "worst": {
+            "index": 13,
+            "expected": 123.69006752597977,
+            "actual": 123.69007110595703,
+            "diff": 3.579977260415035e-06
+          },
+          "worst_out": null
+        },
+        "tri_wilson": {
+          "expected": 2.75,
+          "max_abs": 0.0,
+          "rms": 0.0,
+          "n_checked": 100,
+          "n_diff": 0,
+          "n_out_of_tol": 0,
+          "worst": {
+            "index": 13,
+            "expected": 2.75,
+            "actual": 2.75,
+            "diff": 0.0
+          },
+          "worst_out": null
+        },
+        "tpi_radius2": {
+          "max_abs": 0.0,
+          "rms": 0.0,
+          "n_checked": 64,
+          "n_diff": 0,
+          "n_out_of_tol": 0,
+          "worst": {
+            "index": 26,
+            "expected": 0.0,
+            "actual": 0.0,
+            "diff": 0.0
+          },
+          "worst_out": null,
+          "outside_radius_all_nodata": true
+        }
+      }
+    },
+    {
+      "id": "analytic.terrain.flat_behavior",
+      "category": "analytic-terrain",
+      "title": "Flat DEM: aspect nodata / zero-for-flat, slope 0, hillshade sin(alt)*255",
+      "status": "PASS",
+      "method": "analytic",
+      "oracle": "slope=0; hillshade=255*sin(45deg)=180.312; flat aspect uncomputed unless zero-for-flat",
+      "tolerance": {
+        "abs_deg": 1e-06,
+        "hillshade_lsb": 1.0
+      },
+      "metrics": {
+        "max_abs": 0.687770797430403
+      },
+      "details": {
+        "aspect_default": {
+          "all_nodata": true,
+          "n_nodata": 256
+        },
+        "aspect_zero_for_flat": {
+          "all_zero": true,
+          "nodata": null
+        },
+        "slope": {
+          "interior_zero": true,
+          "border_nodata": true
+        },
+        "hillshade": {
+          "expected_continuous": 180.3122292025696,
+          "interior_within_1lsb": true,
+          "border_zero": true,
+          "interior_value": 181
+        }
+      }
+    },
+    {
+      "id": "analytic.terrain.nodata_propagation",
+      "category": "analytic-terrain",
+      "title": "Nodata hole/isolated-cell propagation and --compute-edges coverage",
+      "status": "PASS",
+      "method": "analytic",
+      "oracle": "default: 3x3 windows touching nodata or frame edge uncomputed; compute_edges: all valid cells computed, nodata preserved",
+      "tolerance": {
+        "abs": 0.01,
+        "hillshade_lsb": 1.0,
+        "mask": "exact classification"
+      },
+      "metrics": {
+        "max_abs": 4.049417270834965e-06
+      },
+      "details": {
+        "default_modes": {
+          "slope": {
+            "mask_classification_ok": true,
+            "max_abs": 3.788720341901808e-07,
+            "rms": 3.788720341901809e-07,
+            "n_checked": 171,
+            "n_diff": 171,
+            "n_out_of_tol": 0,
+            "worst": {
+              "index": 17,
+              "expected": 19.827028653408167,
+              "actual": 19.827028274536133,
+              "diff": 3.788720341901808e-07
+            },
+            "worst_out": null
+          },
+          "aspect": {
+            "mask_classification_ok": true,
+            "max_abs": 4.049417270834965e-06,
+            "rms": 4.049417270834972e-06,
+            "n_checked": 171,
+            "n_diff": 171,
+            "n_out_of_tol": 0,
+            "worst": {
+              "index": 17,
+              "expected": 326.30993247402023,
+              "actual": 326.3099365234375,
+              "diff": 4.049417270834965e-06
+            },
+            "worst_out": null
+          },
+          "hillshade": {
+            "mask_classification_ok": true,
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_checked": 171,
+            "n_diff": 0,
+            "n_out_of_tol": 0,
+            "worst": {
+              "index": 17,
+              "expected": 230.0,
+              "actual": 230,
+              "diff": 0.0
+            },
+            "worst_out": null
+          },
+          "TRI": {
+            "mask_classification_ok": true,
+            "max_abs": 4.598337071115566e-07,
+            "rms": 4.598337071115565e-07,
+            "n_checked": 171,
+            "n_diff": 171,
+            "n_out_of_tol": 0,
+            "worst": {
+              "index": 17,
+              "expected": 8.831760866327848,
+              "actual": 8.83176040649414,
+              "diff": 4.598337071115566e-07
+            },
+            "worst_out": null
+          }
+        },
+        "compute_edges": {
+          "slope": {
+            "valid_all_computed": true,
+            "nodata_cells_preserved": true
+          },
+          "hillshade": {
+            "valid_all_computed": true,
+            "nodata_cells_preserved": true
+          },
+          "aspect": {
+            "valid_all_computed": true,
+            "nodata_cells_preserved": true
+          },
+          "TRI": {
+            "valid_all_computed": true,
+            "nodata_cells_preserved": true
+          }
+        }
+      }
+    },
+    {
+      "id": "analytic.terrain.quadratic_surfaces",
+      "category": "analytic-terrain",
+      "title": "Analytic bowl/saddle/ridge/cone fields (Horn finite differences exact on quadratics)",
+      "status": "PASS",
+      "method": "analytic",
+      "oracle": "closed-form derivatives, TPI/Laplacian and symmetry invariants",
+      "tolerance": {
+        "abs": 0.001,
+        "rel": 1e-05,
+        "aspect_abs_deg": 0.001
+      },
+      "metrics": {
+        "max_abs": 0.0006569833224148169
+      },
+      "details": {
+        "bowl": {
+          "slope": {
+            "max_abs": 1.2316112203425433e-05,
+            "rms": 5.680932039660932e-06,
+            "n_checked": 529,
+            "n_diff": 528,
+            "n_out_of_tol": 0,
+            "worst": {
+              "index": 26,
+              "expected": 17.28232754551572,
+              "actual": 17.282333374023438,
+              "diff": 5.828507717353659e-06
+            },
+            "worst_out": null
+          },
+          "aspect": {
+            "max_abs": 0.0006569833224148169,
+            "rms": 0.0001021405237707886,
+            "n_checked": 528,
+            "n_diff": 450,
+            "n_out_of_tol": 0,
+            "worst": {
+              "index": 26,
+              "expected": 135.0,
+              "actual": 135.0,
+              "diff": 0.0
+            },
+            "worst_out": null
+          },
+          "tpi": {
+            "max_abs": 3.433227539068051e-06,
+            "rms": 2.0156159542449826e-06,
+            "n_checked": 529,
+            "n_diff": 529,
+            "n_out_of_tol": 0,
+            "worst": {
+              "index": 598,
+              "expected": -0.15,
+              "actual": -0.15000343322753906,
+              "diff": 3.433227539068051e-06
+            },
+            "worst_out": null
+          },
+          "center_aspect_nodata": true
+        },
+        "saddle": {
+          "slope": {
+            "max_abs": 6.61943263491338e-06,
+            "rms": 2.9451995991749285e-06,
+            "n_checked": 529,
+            "n_diff": 528,
+            "n_out_of_tol": 0,
+            "worst": {
+              "index": 26,
+              "expected": 8.842258533397425,
+              "actual": 8.84226131439209,
+              "diff": 2.780994664774994e-06
+            },
+            "worst_out": null
+          },
+          "tpi": {
+            "max_abs": 3.814697265625e-06,
+            "rms": 2.4600480078309642e-06,
+            "n_checked": 529,
+            "n_diff": 340,
+            "n_out_of_tol": 0,
+            "worst": {
+              "index": 51,
+              "expected": 0.0,
+              "actual": 3.814697265625e-06,
+              "diff": 3.814697265625e-06
+            },
+            "worst_out": null
+          }
+        },
+        "ridge": {
+          "row_invariance": true,
+          "max_row_diff": 0.0,
+          "crest_flat_or_zero": true,
+          "left_right_symmetric": true
+        },
+        "cone": {
+          "center_slope_zero": true,
+          "center_tpi": 6.0355377197265625,
+          "expected_center_tpi": 6.035533905932738,
+          "center_tri": 17.320520401000977,
+          "expected_center_tri": 17.320508075688775,
+          "center_tpi_ok": true,
+          "center_tri_ok": true,
+          "flip_symmetry": true,
+          "max_symmetry_diff": 0.0
+        }
+      }
+    },
+    {
+      "id": "analytic.terrain.single_cell_spike",
+      "category": "analytic-terrain",
+      "title": "Single-cell spike (20 m) analytic TPI/TRI/roughness response",
+      "status": "PASS",
+      "method": "analytic",
+      "oracle": "exact 3x3 discrete neighbor formulas on flat+one-cell impulse",
+      "tolerance": {
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "metrics": {
+        "tpi": {
+          "max_abs": 0.0,
+          "rms": 0.0,
+          "n_checked": 196,
+          "n_diff": 0,
+          "n_out_of_tol": 0,
+          "worst": {
+            "index": 17,
+            "expected": 0.0,
+            "actual": 0.0,
+            "diff": 0.0
+          },
+          "worst_out": null
+        },
+        "roughness": {
+          "max_abs": 0.0,
+          "rms": 0.0,
+          "n_checked": 196,
+          "n_diff": 0,
+          "n_out_of_tol": 0,
+          "worst": {
+            "index": 17,
+            "expected": 0.0,
+            "actual": 0.0,
+            "diff": 0.0
+          },
+          "worst_out": null
+        },
+        "tri": {
+          "max_abs": 1.4455054042628035e-08,
+          "rms": 1.0325038601877168e-09,
+          "n_checked": 196,
+          "n_diff": 1,
+          "n_out_of_tol": 0,
+          "worst": {
+            "index": 136,
+            "expected": 56.568542494923804,
+            "actual": 56.56854248046875,
+            "diff": 1.4455054042628035e-08
+          },
+          "worst_out": null
+        },
+        "center_slope": 0.0
+      },
+      "details": {
+        "center_tpi": 20.0,
+        "center_roughness": 20.0,
+        "center_tri": 56.56854248046875
+      }
+    },
+    {
+      "id": "differential.terrain.terrio.hillshade",
+      "category": "differential-terrain",
+      "title": "Terrain hillshade vs terrio (8 fixtures)",
+      "status": "PASS",
+      "method": "differential",
+      "oracle": "terrio",
+      "tolerance": {
+        "Byte_abs": 0.0,
+        "Float32_abs": 0.001,
+        "Float32_rel": 1e-05,
+        "metadata": "dims/dtype/epsg/nodata exact, geo_transform abs 1e-9"
+      },
+      "metrics": {
+        "max_abs": 0.0,
+        "rms": 0.0,
+        "failed_cases": 0
+      },
+      "details": {
+        "series": [
+          {
+            "fixture": "plane",
+            "mode": "hillshade",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 144,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 0,
+              "expected": 0,
+              "actual": 0,
+              "diff": 0
+            }
+          },
+          {
+            "fixture": "nodata",
+            "mode": "hillshade",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 256,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 0,
+              "expected": 0,
+              "actual": 0,
+              "diff": 0
+            }
+          },
+          {
+            "fixture": "flat",
+            "mode": "hillshade",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 256,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 0,
+              "expected": 0,
+              "actual": 0,
+              "diff": 0
+            }
+          },
+          {
+            "fixture": "geo",
+            "mode": "hillshade",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 144,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 0,
+              "expected": 0,
+              "actual": 0,
+              "diff": 0
+            }
+          },
+          {
+            "fixture": "bowl",
+            "mode": "hillshade",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 0,
+              "expected": 0,
+              "actual": 0,
+              "diff": 0
+            }
+          },
+          {
+            "fixture": "saddle",
+            "mode": "hillshade",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 0,
+              "expected": 0,
+              "actual": 0,
+              "diff": 0
+            }
+          },
+          {
+            "fixture": "ridge",
+            "mode": "hillshade",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 0,
+              "expected": 0,
+              "actual": 0,
+              "diff": 0
+            }
+          },
+          {
+            "fixture": "cone",
+            "mode": "hillshade",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 0,
+              "expected": 0,
+              "actual": 0,
+              "diff": 0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "differential.terrain.terrio.slope",
+      "category": "differential-terrain",
+      "title": "Terrain slope vs terrio (8 fixtures)",
+      "status": "PASS",
+      "method": "differential",
+      "oracle": "terrio",
+      "tolerance": {
+        "Byte_abs": 0.0,
+        "Float32_abs": 0.001,
+        "Float32_rel": 1e-05,
+        "metadata": "dims/dtype/epsg/nodata exact, geo_transform abs 1e-9"
+      },
+      "metrics": {
+        "max_abs": 6.103515625e-05,
+        "rms": 1.1193944640877805e-05,
+        "failed_cases": 0
+      },
+      "details": {
+        "series": [
+          {
+            "fixture": "plane",
+            "mode": "slope",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 144,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 13,
+              "expected": 19.827028274536133,
+              "actual": 19.827028274536133,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "nodata",
+            "mode": "slope",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 256,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 17,
+              "expected": 19.827028274536133,
+              "actual": 19.827028274536133,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "flat",
+            "mode": "slope",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 256,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 17,
+              "expected": 0.0,
+              "actual": 0.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "geo",
+            "mode": "slope",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 144,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 13,
+              "expected": 10.551556587219238,
+              "actual": 10.551556587219238,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "bowl",
+            "mode": "slope",
+            "status": "PASS",
+            "max_abs": 3.0994415283203125e-05,
+            "rms": 1.1411672608420172e-05,
+            "n_diff": 295,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 26,
+              "expected": 17.282333374023438,
+              "actual": 17.282304763793945,
+              "diff": 2.86102294921875e-05
+            }
+          },
+          {
+            "fixture": "saddle",
+            "mode": "slope",
+            "status": "PASS",
+            "max_abs": 3.2901763916015625e-05,
+            "rms": 1.5027109027239045e-05,
+            "n_diff": 486,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 26,
+              "expected": 8.84226131439209,
+              "actual": 8.842246055603027,
+              "diff": 1.52587890625e-05
+            }
+          },
+          {
+            "fixture": "ridge",
+            "mode": "slope",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 26,
+              "expected": 0.0,
+              "actual": 0.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "cone",
+            "mode": "slope",
+            "status": "PASS",
+            "max_abs": 6.103515625e-05,
+            "rms": 1.7480473012231064e-05,
+            "n_diff": 487,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 26,
+              "expected": 26.553205490112305,
+              "actual": 26.553205490112305,
+              "diff": 0.0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "differential.terrain.terrio.aspect",
+      "category": "differential-terrain",
+      "title": "Terrain aspect vs terrio (8 fixtures)",
+      "status": "PASS",
+      "method": "differential",
+      "oracle": "terrio",
+      "tolerance": {
+        "Byte_abs": 0.0,
+        "Float32_abs": 0.001,
+        "Float32_rel": 1e-05,
+        "metadata": "dims/dtype/epsg/nodata exact, geo_transform abs 1e-9"
+      },
+      "metrics": {
+        "max_abs": 0.0,
+        "rms": 0.0,
+        "failed_cases": 0
+      },
+      "details": {
+        "series": [
+          {
+            "fixture": "plane",
+            "mode": "aspect",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 144,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 13,
+              "expected": 326.3099365234375,
+              "actual": 326.3099365234375,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "nodata",
+            "mode": "aspect",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 256,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 17,
+              "expected": 326.3099365234375,
+              "actual": 326.3099365234375,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "flat",
+            "mode": "aspect",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 256,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 255,
+              "expected": -9999.0,
+              "actual": -9999.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "geo",
+            "mode": "aspect",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 144,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 13,
+              "expected": 326.3099365234375,
+              "actual": 326.3099365234375,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "bowl",
+            "mode": "aspect",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 26,
+              "expected": 135.0,
+              "actual": 135.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "saddle",
+            "mode": "aspect",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 26,
+              "expected": 45.0,
+              "actual": 45.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "ridge",
+            "mode": "aspect",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 29,
+              "expected": 270.0,
+              "actual": 270.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "cone",
+            "mode": "aspect",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 26,
+              "expected": 315.0,
+              "actual": 315.0,
+              "diff": 0.0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "differential.terrain.terrio.tri",
+      "category": "differential-terrain",
+      "title": "Terrain TRI vs terrio (8 fixtures)",
+      "status": "PASS",
+      "method": "differential",
+      "oracle": "terrio",
+      "tolerance": {
+        "Byte_abs": 0.0,
+        "Float32_abs": 0.001,
+        "Float32_rel": 1e-05,
+        "metadata": "dims/dtype/epsg/nodata exact, geo_transform abs 1e-9"
+      },
+      "metrics": {
+        "max_abs": 0.0,
+        "rms": 0.0,
+        "failed_cases": 0
+      },
+      "details": {
+        "series": [
+          {
+            "fixture": "plane",
+            "mode": "TRI",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 144,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 13,
+              "expected": 8.83176040649414,
+              "actual": 8.83176040649414,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "nodata",
+            "mode": "TRI",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 256,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 17,
+              "expected": 8.83176040649414,
+              "actual": 8.83176040649414,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "flat",
+            "mode": "TRI",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 256,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 17,
+              "expected": 0.0,
+              "actual": 0.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "geo",
+            "mode": "TRI",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 144,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 13,
+              "expected": 8.83176040649414,
+              "actual": 8.83176040649414,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "bowl",
+            "mode": "TRI",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 26,
+              "expected": 7.634137153625488,
+              "actual": 7.634137153625488,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "saddle",
+            "mode": "TRI",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 26,
+              "expected": 3.8118228912353516,
+              "actual": 3.8118228912353516,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "ridge",
+            "mode": "TRI",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 26,
+              "expected": 0.0,
+              "actual": 0.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "cone",
+            "mode": "TRI",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 26,
+              "expected": 12.252687454223633,
+              "actual": 12.252687454223633,
+              "diff": 0.0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "differential.terrain.terrio.tpi",
+      "category": "differential-terrain",
+      "title": "Terrain TPI vs terrio (8 fixtures)",
+      "status": "PASS",
+      "method": "differential",
+      "oracle": "terrio",
+      "tolerance": {
+        "Byte_abs": 0.0,
+        "Float32_abs": 0.001,
+        "Float32_rel": 1e-05,
+        "metadata": "dims/dtype/epsg/nodata exact, geo_transform abs 1e-9"
+      },
+      "metrics": {
+        "max_abs": 2.47955322265625e-05,
+        "rms": 4.000130429522482e-06,
+        "failed_cases": 0
+      },
+      "details": {
+        "series": [
+          {
+            "fixture": "plane",
+            "mode": "TPI",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 144,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 13,
+              "expected": 0.0,
+              "actual": 0.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "nodata",
+            "mode": "TPI",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 256,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 17,
+              "expected": 0.0,
+              "actual": 0.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "flat",
+            "mode": "TPI",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 256,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 17,
+              "expected": 0.0,
+              "actual": 0.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "geo",
+            "mode": "TPI",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 144,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 13,
+              "expected": 0.0,
+              "actual": 0.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "bowl",
+            "mode": "TPI",
+            "status": "PASS",
+            "max_abs": 8.58306884765625e-06,
+            "rms": 3.923764303779233e-06,
+            "n_diff": 529,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 624,
+              "expected": -9999.0,
+              "actual": -9999.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "saddle",
+            "mode": "TPI",
+            "status": "PASS",
+            "max_abs": 1.1444091796875e-05,
+            "rms": 4.162042754207109e-06,
+            "n_diff": 399,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 496,
+              "expected": -1.9073486328125e-06,
+              "actual": 7.62939453125e-06,
+              "diff": 9.5367431640625e-06
+            }
+          },
+          {
+            "fixture": "ridge",
+            "mode": "TPI",
+            "status": "PASS",
+            "max_abs": 7.62939453125e-06,
+            "rms": 3.4226147546627732e-06,
+            "n_diff": 368,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 36,
+              "expected": 2.134371757507324,
+              "actual": 2.1343765258789062,
+              "diff": 4.76837158203125e-06
+            }
+          },
+          {
+            "fixture": "cone",
+            "mode": "TPI",
+            "status": "PASS",
+            "max_abs": 2.47955322265625e-05,
+            "rms": 6.3287195762300075e-06,
+            "n_diff": 490,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 26,
+              "expected": 0.12042617797851562,
+              "actual": 0.12042236328125,
+              "diff": 3.814697265625e-06
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "differential.terrain.terrio.roughness",
+      "category": "differential-terrain",
+      "title": "Terrain roughness vs terrio (8 fixtures)",
+      "status": "PASS",
+      "method": "differential",
+      "oracle": "terrio",
+      "tolerance": {
+        "Byte_abs": 0.0,
+        "Float32_abs": 0.001,
+        "Float32_rel": 1e-05,
+        "metadata": "dims/dtype/epsg/nodata exact, geo_transform abs 1e-9"
+      },
+      "metrics": {
+        "max_abs": 0.0,
+        "rms": 0.0,
+        "failed_cases": 0
+      },
+      "details": {
+        "series": [
+          {
+            "fixture": "plane",
+            "mode": "roughness",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 144,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 13,
+              "expected": 10.0,
+              "actual": 10.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "nodata",
+            "mode": "roughness",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 256,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 17,
+              "expected": 10.0,
+              "actual": 10.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "flat",
+            "mode": "roughness",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 256,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 17,
+              "expected": 0.0,
+              "actual": 0.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "geo",
+            "mode": "roughness",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 144,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 13,
+              "expected": 10.0,
+              "actual": 10.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "bowl",
+            "mode": "roughness",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 26,
+              "expected": 8.800003051757812,
+              "actual": 8.800003051757812,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "saddle",
+            "mode": "roughness",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 26,
+              "expected": 4.399993896484375,
+              "actual": 4.399993896484375,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "ridge",
+            "mode": "roughness",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 26,
+              "expected": 0.0,
+              "actual": 0.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "cone",
+            "mode": "roughness",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 26,
+              "expected": 14.142135620117188,
+              "actual": 14.142135620117188,
+              "diff": 0.0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "differential.terrain.gdal.hillshade",
+      "category": "differential-terrain",
+      "title": "Terrain hillshade vs gdal (8 fixtures)",
+      "status": "PASS",
+      "method": "differential",
+      "oracle": "gdal",
+      "tolerance": {
+        "Byte_abs": 1.0,
+        "Float32_abs": 0.001,
+        "Float32_rel": 1e-05,
+        "metadata": "dims/dtype/epsg/nodata exact, geo_transform abs 1e-9"
+      },
+      "metrics": {
+        "max_abs": 0.0,
+        "rms": 0.0,
+        "failed_cases": 0
+      },
+      "details": {
+        "series": [
+          {
+            "fixture": "plane",
+            "mode": "hillshade",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 144,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 0,
+              "expected": 0,
+              "actual": 0,
+              "diff": 0
+            }
+          },
+          {
+            "fixture": "nodata",
+            "mode": "hillshade",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 256,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 0,
+              "expected": 0,
+              "actual": 0,
+              "diff": 0
+            }
+          },
+          {
+            "fixture": "flat",
+            "mode": "hillshade",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 256,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 0,
+              "expected": 0,
+              "actual": 0,
+              "diff": 0
+            }
+          },
+          {
+            "fixture": "geo",
+            "mode": "hillshade",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 144,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 0,
+              "expected": 0,
+              "actual": 0,
+              "diff": 0
+            }
+          },
+          {
+            "fixture": "bowl",
+            "mode": "hillshade",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 0,
+              "expected": 0,
+              "actual": 0,
+              "diff": 0
+            }
+          },
+          {
+            "fixture": "saddle",
+            "mode": "hillshade",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 0,
+              "expected": 0,
+              "actual": 0,
+              "diff": 0
+            }
+          },
+          {
+            "fixture": "ridge",
+            "mode": "hillshade",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 0,
+              "expected": 0,
+              "actual": 0,
+              "diff": 0
+            }
+          },
+          {
+            "fixture": "cone",
+            "mode": "hillshade",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 0,
+              "expected": 0,
+              "actual": 0,
+              "diff": 0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "differential.terrain.gdal.slope",
+      "category": "differential-terrain",
+      "title": "Terrain slope vs gdal (8 fixtures)",
+      "status": "PASS",
+      "method": "differential",
+      "oracle": "gdal",
+      "tolerance": {
+        "Byte_abs": 1.0,
+        "Float32_abs": 0.001,
+        "Float32_rel": 1e-05,
+        "metadata": "dims/dtype/epsg/nodata exact, geo_transform abs 1e-9"
+      },
+      "metrics": {
+        "max_abs": 6.29425048828125e-05,
+        "rms": 1.127510695576112e-05,
+        "failed_cases": 0
+      },
+      "details": {
+        "series": [
+          {
+            "fixture": "plane",
+            "mode": "slope",
+            "status": "PASS",
+            "max_abs": 1.9073486328125e-06,
+            "rms": 1.5894571940104167e-06,
+            "n_diff": 100,
+            "n_checked": 144,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 13,
+              "expected": 19.827028274536133,
+              "actual": 19.827030181884766,
+              "diff": 1.9073486328125e-06
+            }
+          },
+          {
+            "fixture": "nodata",
+            "mode": "slope",
+            "status": "PASS",
+            "max_abs": 1.9073486328125e-06,
+            "rms": 1.558863738849404e-06,
+            "n_diff": 171,
+            "n_checked": 256,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 17,
+              "expected": 19.827028274536133,
+              "actual": 19.827030181884766,
+              "diff": 1.9073486328125e-06
+            }
+          },
+          {
+            "fixture": "flat",
+            "mode": "slope",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 256,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 17,
+              "expected": 0.0,
+              "actual": 0.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "geo",
+            "mode": "slope",
+            "status": "PASS",
+            "max_abs": 9.5367431640625e-07,
+            "rms": 7.947285970052084e-07,
+            "n_diff": 100,
+            "n_checked": 144,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 13,
+              "expected": 10.551556587219238,
+              "actual": 10.551555633544922,
+              "diff": 9.5367431640625e-07
+            }
+          },
+          {
+            "fixture": "bowl",
+            "mode": "slope",
+            "status": "PASS",
+            "max_abs": 3.0875205993652344e-05,
+            "rms": 1.1398410022743964e-05,
+            "n_diff": 386,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 26,
+              "expected": 17.282333374023438,
+              "actual": 17.282304763793945,
+              "diff": 2.86102294921875e-05
+            }
+          },
+          {
+            "fixture": "saddle",
+            "mode": "slope",
+            "status": "PASS",
+            "max_abs": 3.2901763916015625e-05,
+            "rms": 1.5003887093569361e-05,
+            "n_diff": 515,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 26,
+              "expected": 8.84226131439209,
+              "actual": 8.842247009277344,
+              "diff": 1.430511474609375e-05
+            }
+          },
+          {
+            "fixture": "ridge",
+            "mode": "slope",
+            "status": "PASS",
+            "max_abs": 3.814697265625e-06,
+            "rms": 1.5523521590333087e-06,
+            "n_diff": 184,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 30,
+              "expected": 0.010600453242659569,
+              "actual": 0.010600454173982143,
+              "diff": 9.313225746154785e-10
+            }
+          },
+          {
+            "fixture": "cone",
+            "mode": "slope",
+            "status": "PASS",
+            "max_abs": 6.29425048828125e-05,
+            "rms": 1.7665302479416576e-05,
+            "n_diff": 493,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 26,
+              "expected": 26.553205490112305,
+              "actual": 26.553205490112305,
+              "diff": 0.0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "differential.terrain.gdal.aspect",
+      "category": "differential-terrain",
+      "title": "Terrain aspect vs gdal (8 fixtures)",
+      "status": "PASS",
+      "method": "differential",
+      "oracle": "gdal",
+      "tolerance": {
+        "Byte_abs": 1.0,
+        "Float32_abs": 0.001,
+        "Float32_rel": 1e-05,
+        "metadata": "dims/dtype/epsg/nodata exact, geo_transform abs 1e-9"
+      },
+      "metrics": {
+        "max_abs": 3.0517578125e-05,
+        "rms": 4.043644533233201e-06,
+        "failed_cases": 0
+      },
+      "details": {
+        "series": [
+          {
+            "fixture": "plane",
+            "mode": "aspect",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 144,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 13,
+              "expected": 326.3099365234375,
+              "actual": 326.3099365234375,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "nodata",
+            "mode": "aspect",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 256,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 17,
+              "expected": 326.3099365234375,
+              "actual": 326.3099365234375,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "flat",
+            "mode": "aspect",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 256,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 255,
+              "expected": -9999.0,
+              "actual": -9999.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "geo",
+            "mode": "aspect",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 144,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 13,
+              "expected": 326.3099365234375,
+              "actual": 326.3099365234375,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "bowl",
+            "mode": "aspect",
+            "status": "PASS",
+            "max_abs": 3.0517578125e-05,
+            "rms": 4.698121435040482e-06,
+            "n_diff": 63,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 26,
+              "expected": 135.0,
+              "actual": 135.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "saddle",
+            "mode": "aspect",
+            "status": "PASS",
+            "max_abs": 3.0517578125e-05,
+            "rms": 6.105422675702684e-06,
+            "n_diff": 71,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 26,
+              "expected": 45.0,
+              "actual": 45.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "ridge",
+            "mode": "aspect",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 29,
+              "expected": 270.0,
+              "actual": 270.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "cone",
+            "mode": "aspect",
+            "status": "PASS",
+            "max_abs": 3.0517578125e-05,
+            "rms": 5.194715738082642e-06,
+            "n_diff": 67,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 26,
+              "expected": 315.0,
+              "actual": 315.0,
+              "diff": 0.0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "differential.terrain.gdal.tri",
+      "category": "differential-terrain",
+      "title": "Terrain TRI vs gdal (8 fixtures)",
+      "status": "PASS",
+      "method": "differential",
+      "oracle": "gdal",
+      "tolerance": {
+        "Byte_abs": 1.0,
+        "Float32_abs": 0.001,
+        "Float32_rel": 1e-05,
+        "metadata": "dims/dtype/epsg/nodata exact, geo_transform abs 1e-9"
+      },
+      "metrics": {
+        "max_abs": 0.0,
+        "rms": 0.0,
+        "failed_cases": 0
+      },
+      "details": {
+        "series": [
+          {
+            "fixture": "plane",
+            "mode": "TRI",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 144,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 13,
+              "expected": 8.83176040649414,
+              "actual": 8.83176040649414,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "nodata",
+            "mode": "TRI",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 256,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 17,
+              "expected": 8.83176040649414,
+              "actual": 8.83176040649414,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "flat",
+            "mode": "TRI",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 256,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 17,
+              "expected": 0.0,
+              "actual": 0.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "geo",
+            "mode": "TRI",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 144,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 13,
+              "expected": 8.83176040649414,
+              "actual": 8.83176040649414,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "bowl",
+            "mode": "TRI",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 26,
+              "expected": 7.634137153625488,
+              "actual": 7.634137153625488,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "saddle",
+            "mode": "TRI",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 26,
+              "expected": 3.8118228912353516,
+              "actual": 3.8118228912353516,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "ridge",
+            "mode": "TRI",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 26,
+              "expected": 0.0,
+              "actual": 0.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "cone",
+            "mode": "TRI",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 26,
+              "expected": 12.252687454223633,
+              "actual": 12.252687454223633,
+              "diff": 0.0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "differential.terrain.gdal.tpi",
+      "category": "differential-terrain",
+      "title": "Terrain TPI vs gdal (8 fixtures)",
+      "status": "PASS",
+      "method": "differential",
+      "oracle": "gdal",
+      "tolerance": {
+        "Byte_abs": 1.0,
+        "Float32_abs": 0.001,
+        "Float32_rel": 1e-05,
+        "metadata": "dims/dtype/epsg/nodata exact, geo_transform abs 1e-9"
+      },
+      "metrics": {
+        "max_abs": 2.47955322265625e-05,
+        "rms": 4.000130429522482e-06,
+        "failed_cases": 0
+      },
+      "details": {
+        "series": [
+          {
+            "fixture": "plane",
+            "mode": "TPI",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 144,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 13,
+              "expected": 0.0,
+              "actual": 0.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "nodata",
+            "mode": "TPI",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 256,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 17,
+              "expected": 0.0,
+              "actual": 0.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "flat",
+            "mode": "TPI",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 256,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 17,
+              "expected": 0.0,
+              "actual": 0.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "geo",
+            "mode": "TPI",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 144,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 13,
+              "expected": 0.0,
+              "actual": 0.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "bowl",
+            "mode": "TPI",
+            "status": "PASS",
+            "max_abs": 8.58306884765625e-06,
+            "rms": 3.923764303779233e-06,
+            "n_diff": 529,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 624,
+              "expected": -9999.0,
+              "actual": -9999.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "saddle",
+            "mode": "TPI",
+            "status": "PASS",
+            "max_abs": 1.1444091796875e-05,
+            "rms": 4.162042754207109e-06,
+            "n_diff": 399,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 496,
+              "expected": -1.9073486328125e-06,
+              "actual": 7.62939453125e-06,
+              "diff": 9.5367431640625e-06
+            }
+          },
+          {
+            "fixture": "ridge",
+            "mode": "TPI",
+            "status": "PASS",
+            "max_abs": 7.62939453125e-06,
+            "rms": 3.4226147546627732e-06,
+            "n_diff": 368,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 36,
+              "expected": 2.134371757507324,
+              "actual": 2.1343765258789062,
+              "diff": 4.76837158203125e-06
+            }
+          },
+          {
+            "fixture": "cone",
+            "mode": "TPI",
+            "status": "PASS",
+            "max_abs": 2.47955322265625e-05,
+            "rms": 6.3287195762300075e-06,
+            "n_diff": 490,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 26,
+              "expected": 0.12042617797851562,
+              "actual": 0.12042236328125,
+              "diff": 3.814697265625e-06
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "differential.terrain.gdal.roughness",
+      "category": "differential-terrain",
+      "title": "Terrain roughness vs gdal (8 fixtures)",
+      "status": "PASS",
+      "method": "differential",
+      "oracle": "gdal",
+      "tolerance": {
+        "Byte_abs": 1.0,
+        "Float32_abs": 0.001,
+        "Float32_rel": 1e-05,
+        "metadata": "dims/dtype/epsg/nodata exact, geo_transform abs 1e-9"
+      },
+      "metrics": {
+        "max_abs": 0.0,
+        "rms": 0.0,
+        "failed_cases": 0
+      },
+      "details": {
+        "series": [
+          {
+            "fixture": "plane",
+            "mode": "roughness",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 144,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 13,
+              "expected": 10.0,
+              "actual": 10.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "nodata",
+            "mode": "roughness",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 256,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 17,
+              "expected": 10.0,
+              "actual": 10.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "flat",
+            "mode": "roughness",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 256,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 17,
+              "expected": 0.0,
+              "actual": 0.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "geo",
+            "mode": "roughness",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 144,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 13,
+              "expected": 10.0,
+              "actual": 10.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "bowl",
+            "mode": "roughness",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 26,
+              "expected": 8.800003051757812,
+              "actual": 8.800003051757812,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "saddle",
+            "mode": "roughness",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 26,
+              "expected": 4.399993896484375,
+              "actual": 4.399993896484375,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "ridge",
+            "mode": "roughness",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 26,
+              "expected": 0.0,
+              "actual": 0.0,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "cone",
+            "mode": "roughness",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 625,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 26,
+              "expected": 14.142135620117188,
+              "actual": 14.142135620117188,
+              "diff": 0.0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "differential.terrain.terrio.compute_edges",
+      "category": "differential-terrain",
+      "title": "Terrain --compute-edges (hillshade/slope/aspect/TRI, nodata fixture) vs terrio",
+      "status": "PASS",
+      "method": "differential",
+      "oracle": "terrio",
+      "tolerance": {
+        "Byte_abs": 0.0,
+        "Float32_abs": 0.001,
+        "Float32_rel": 1e-05
+      },
+      "metrics": {
+        "max_abs": 0.0,
+        "rms": 0.0,
+        "failed_cases": 0
+      },
+      "details": {
+        "series": [
+          {
+            "fixture": "nodata",
+            "mode": "hillshade",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 256,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 0,
+              "expected": 221,
+              "actual": 221,
+              "diff": 0
+            }
+          },
+          {
+            "fixture": "nodata",
+            "mode": "slope",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 256,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 0,
+              "expected": 17.54840087890625,
+              "actual": 17.54840087890625,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "nodata",
+            "mode": "aspect",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 256,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 0,
+              "expected": 341.5650634765625,
+              "actual": 341.5650634765625,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "nodata",
+            "mode": "TRI",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 256,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 0,
+              "expected": 8.124038696289062,
+              "actual": 8.124038696289062,
+              "diff": 0.0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "differential.terrain.gdal.compute_edges",
+      "category": "differential-terrain",
+      "title": "Terrain --compute-edges (hillshade/slope/aspect/TRI, nodata fixture) vs gdal",
+      "status": "PASS",
+      "method": "differential",
+      "oracle": "gdal",
+      "tolerance": {
+        "Byte_abs": 1.0,
+        "Float32_abs": 0.001,
+        "Float32_rel": 1e-05
+      },
+      "metrics": {
+        "max_abs": 1.9073486328125e-06,
+        "rms": 8.980345233273127e-07,
+        "failed_cases": 0
+      },
+      "details": {
+        "series": [
+          {
+            "fixture": "nodata",
+            "mode": "hillshade",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 256,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 0,
+              "expected": 221,
+              "actual": 221,
+              "diff": 0
+            }
+          },
+          {
+            "fixture": "nodata",
+            "mode": "slope",
+            "status": "PASS",
+            "max_abs": 1.9073486328125e-06,
+            "rms": 1.7960690466546254e-06,
+            "n_diff": 227,
+            "n_checked": 256,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 0,
+              "expected": 17.54840087890625,
+              "actual": 17.54840087890625,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "nodata",
+            "mode": "aspect",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 256,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 0,
+              "expected": 341.5650634765625,
+              "actual": 341.5650634765625,
+              "diff": 0.0
+            }
+          },
+          {
+            "fixture": "nodata",
+            "mode": "TRI",
+            "status": "PASS",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_diff": 0,
+            "n_checked": 256,
+            "n_out_of_tol": 0,
+            "meta_errors": [],
+            "worst": {
+              "index": 0,
+              "expected": 8.124038696289062,
+              "actual": 8.124038696289062,
+              "diff": 0.0
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "known-gap.terrain.tpi_roughness_compute_edges",
+      "category": "known-difference",
+      "title": "TPI/roughness --compute-edges are not implemented in the terrain core",
+      "status": "SKIP",
+      "method": "differential",
+      "oracle": "terrio 0.15.0",
+      "tolerance": {
+        "abs": 0.001,
+        "rel": 1e-05
+      },
+      "metrics": {
+        "max_abs": 10000.0,
+        "n_diff": 80,
+        "n_out_of_tol": 80
+      },
+      "details": {
+        "note": "Kit TPI/roughness output leaves border/nodata-adjacent cells uncomputed even with --compute-edges; CLI docs document this for roughness, and landnav_terrain.tpi has no edge option. Terrio computes extrapolated edges. Not counted as FAIL: documented API omission, no core change in this task.",
+        "sample": {
+          "index": 255,
+          "expected": 0.75,
+          "actual": -9999.0,
+          "diff": 9999.75
+        }
+      },
+      "notes": "KNOWN GAP: landnav TPI/roughness ignore --compute-edges (measured max diff 1e+04)"
+    },
+    {
+      "id": "analytic.viewshed.flat_plane",
+      "category": "analytic-viewshed",
+      "title": "Flat plane: observer 2 m above uniform terrain sees all cells",
+      "status": "PASS",
+      "method": "analytic",
+      "oracle": "all 1024 cells visible (255)",
+      "tolerance": {
+        "exact": 255,
+        "metadata": "Byte, no nodata, original grid"
+      },
+      "metrics": {
+        "visible": 1024,
+        "n_cells": 1024
+      },
+      "details": {
+        "meta_errors": []
+      }
+    },
+    {
+      "id": "analytic.viewshed.max_distance_crop",
+      "category": "analytic-viewshed",
+      "title": "Max-distance cutoff, observer-radius crop, out-of-range --ov byte",
+      "status": "PASS",
+      "method": "analytic",
+      "oracle": "crop 15x15 centered on observer pixel; value=255 iff cell center distance <= 70 m, else --ov 7",
+      "tolerance": {
+        "exact": 0,
+        "crop_size": 15,
+        "geo_transform_abs": 1e-09
+      },
+      "metrics": {
+        "n_diff": 0,
+        "visible": 149,
+        "out_of_range": 76,
+        "n_cells": 225
+      },
+      "details": {
+        "expected_gt": [
+          500090.0,
+          10.0,
+          0.0,
+          4000230.0,
+          0.0,
+          -10.0
+        ],
+        "meta_errors": []
+      }
+    },
+    {
+      "id": "analytic.viewshed.hill_shadow",
+      "category": "analytic-viewshed",
+      "title": "Wall shadow: all cells behind 30 m wall hidden; pass gap restores visibility",
+      "status": "PASS",
+      "method": "analytic",
+      "oracle": "observer west of wall sees west side; east of wall hidden outside gap rows 12..18; gap rows fully visible",
+      "tolerance": {
+        "binary_exact": true
+      },
+      "metrics": {
+        "visible": 557,
+        "hidden": 467,
+        "west_all_visible": true,
+        "north_east_all_hidden": true,
+        "pass_row_visible": true,
+        "pass_rows_visible": true,
+        "south_east_all_hidden": true
+      },
+      "details": {
+        "observer_world": [
+          500055.0,
+          4000165.0
+        ]
+      }
+    },
+    {
+      "id": "analytic.viewshed.hill_shadow_high_observer",
+      "category": "analytic-viewshed",
+      "title": "High observer above wall clears far shadow while near-wall shadow remains",
+      "status": "PASS",
+      "method": "analytic",
+      "oracle": "observer at 202 m: columns 14..16 behind wall remain blocked, columns >=17 clear the 130 m wall",
+      "tolerance": {
+        "binary_exact": true
+      },
+      "metrics": {
+        "high_visible": 928,
+        "low_visible": 416,
+        "far_east_columns_17_31_visible": true,
+        "near_shadow_columns_14_16_hidden": true,
+        "near_observer_shadow_hidden": true
+      },
+      "details": {}
+    },
+    {
+      "id": "analytic.viewshed.modes",
+      "category": "analytic-viewshed",
+      "title": "Flat plane DEM=100, GROUND=0, ACCUM=255 (spacing 16)",
+      "status": "PASS",
+      "method": "analytic",
+      "oracle": "flat DEM visible elevation 100 m; minimum height 0; cumulative visibility all 255",
+      "tolerance": {
+        "abs": 1e-09,
+        "byte_exact": true
+      },
+      "metrics": {
+        "dem_min": 100.0,
+        "dem_max": 100.0,
+        "ground_max": 0.0,
+        "accum_min": 255,
+        "accum_max": 255
+      },
+      "details": {}
+    },
+    {
+      "id": "analytic.viewshed.numeric_nodata_as_elevation",
+      "category": "analytic-viewshed",
+      "title": "Numeric nodata sentinel is treated as terrain elevation (500 m pillar casts shadow)",
+      "status": "PASS",
+      "method": "analytic",
+      "oracle": "identical output whether 500 is declared nodata or valid; pillar creates shadow",
+      "tolerance": {
+        "exact": true
+      },
+      "metrics": {
+        "n_diff_vs_valid": 0,
+        "visible": 695,
+        "hidden_behind_pillar": true
+      },
+      "details": {}
+    },
+    {
+      "id": "differential.viewshed.terrio",
+      "category": "differential-viewshed",
+      "title": "Viewshed NORMAL/DEM/GROUND/ACCUM/crop vs terrio 0.15.0",
+      "status": "PASS",
+      "method": "differential",
+      "oracle": "terrio 0.15.0",
+      "tolerance": {
+        "Byte_exact": 0,
+        "Float64_abs": 1e-06,
+        "Float64_rel": 1e-09
+      },
+      "metrics": {
+        "max_abs": 0.0,
+        "rms": 0.0,
+        "failed_cases": 0
+      },
+      "details": {
+        "series": [
+          {
+            "case": "flat",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_checked": 1024,
+            "n_diff": 0,
+            "n_out_of_tol": 0,
+            "worst": {
+              "index": 0,
+              "expected": 255,
+              "actual": 255,
+              "diff": 0
+            },
+            "worst_out": null,
+            "status": "PASS"
+          },
+          {
+            "case": "flat_md",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_checked": 225,
+            "n_diff": 0,
+            "n_out_of_tol": 0,
+            "worst": {
+              "index": 0,
+              "expected": 7,
+              "actual": 7,
+              "diff": 0
+            },
+            "worst_out": null,
+            "status": "PASS"
+          },
+          {
+            "case": "wallfull",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_checked": 1024,
+            "n_diff": 0,
+            "n_out_of_tol": 0,
+            "worst": {
+              "index": 0,
+              "expected": 255,
+              "actual": 255,
+              "diff": 0
+            },
+            "worst_out": null,
+            "status": "PASS"
+          },
+          {
+            "case": "wall_ground",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_checked": 1024,
+            "n_diff": 0,
+            "n_out_of_tol": 0,
+            "worst": {
+              "index": 0,
+              "expected": 0.0,
+              "actual": 0.0,
+              "diff": 0.0
+            },
+            "worst_out": null,
+            "status": "PASS"
+          },
+          {
+            "case": "wall_dem",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_checked": 1024,
+            "n_diff": 0,
+            "n_out_of_tol": 0,
+            "worst": {
+              "index": 0,
+              "expected": 100.0,
+              "actual": 100.0,
+              "diff": 0.0
+            },
+            "worst_out": null,
+            "status": "PASS"
+          },
+          {
+            "case": "wallgap",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_checked": 1024,
+            "n_diff": 0,
+            "n_out_of_tol": 0,
+            "worst": {
+              "index": 0,
+              "expected": 255,
+              "actual": 255,
+              "diff": 0
+            },
+            "worst_out": null,
+            "status": "PASS"
+          },
+          {
+            "case": "flat_accum",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_checked": 1024,
+            "n_diff": 0,
+            "n_out_of_tol": 0,
+            "worst": {
+              "index": 0,
+              "expected": 255,
+              "actual": 255,
+              "diff": 0
+            },
+            "worst_out": null,
+            "status": "PASS"
+          },
+          {
+            "case": "wall_accum",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_checked": 1024,
+            "n_diff": 0,
+            "n_out_of_tol": 0,
+            "worst": {
+              "index": 0,
+              "expected": 255,
+              "actual": 255,
+              "diff": 0
+            },
+            "worst_out": null,
+            "status": "PASS"
+          }
+        ]
+      }
+    },
+    {
+      "id": "differential.viewshed.gdal",
+      "category": "differential-viewshed",
+      "title": "Viewshed NORMAL/DEM/GROUND/ACCUM/crop vs GDAL gdal_viewshed 3.13.4",
+      "status": "PASS",
+      "method": "differential",
+      "oracle": "GDAL gdal_viewshed",
+      "tolerance": {
+        "Byte_exact": 0,
+        "Float64_abs": 1e-06,
+        "Float64_rel": 1e-09
+      },
+      "metrics": {
+        "max_abs": 0.0,
+        "rms": 0.0,
+        "failed_cases": 0
+      },
+      "details": {
+        "series": [
+          {
+            "case": "flat",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_checked": 1024,
+            "n_diff": 0,
+            "n_out_of_tol": 0,
+            "worst": {
+              "index": 0,
+              "expected": 255,
+              "actual": 255,
+              "diff": 0
+            },
+            "worst_out": null,
+            "status": "PASS"
+          },
+          {
+            "case": "flat_md",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_checked": 225,
+            "n_diff": 0,
+            "n_out_of_tol": 0,
+            "worst": {
+              "index": 0,
+              "expected": 7,
+              "actual": 7,
+              "diff": 0
+            },
+            "worst_out": null,
+            "status": "PASS"
+          },
+          {
+            "case": "wallfull",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_checked": 1024,
+            "n_diff": 0,
+            "n_out_of_tol": 0,
+            "worst": {
+              "index": 0,
+              "expected": 255,
+              "actual": 255,
+              "diff": 0
+            },
+            "worst_out": null,
+            "status": "PASS"
+          },
+          {
+            "case": "wall_ground",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_checked": 1024,
+            "n_diff": 0,
+            "n_out_of_tol": 0,
+            "worst": {
+              "index": 0,
+              "expected": 0.0,
+              "actual": 0.0,
+              "diff": 0.0
+            },
+            "worst_out": null,
+            "status": "PASS"
+          },
+          {
+            "case": "wall_dem",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_checked": 1024,
+            "n_diff": 0,
+            "n_out_of_tol": 0,
+            "worst": {
+              "index": 0,
+              "expected": 100.0,
+              "actual": 100.0,
+              "diff": 0.0
+            },
+            "worst_out": null,
+            "status": "PASS"
+          },
+          {
+            "case": "wallgap",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_checked": 1024,
+            "n_diff": 0,
+            "n_out_of_tol": 0,
+            "worst": {
+              "index": 0,
+              "expected": 255,
+              "actual": 255,
+              "diff": 0
+            },
+            "worst_out": null,
+            "status": "PASS"
+          },
+          {
+            "case": "flat_accum",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_checked": 1024,
+            "n_diff": 0,
+            "n_out_of_tol": 0,
+            "worst": {
+              "index": 0,
+              "expected": 255,
+              "actual": 255,
+              "diff": 0
+            },
+            "worst_out": null,
+            "status": "PASS"
+          },
+          {
+            "case": "wall_accum",
+            "max_abs": 0.0,
+            "rms": 0.0,
+            "n_checked": 1024,
+            "n_diff": 0,
+            "n_out_of_tol": 0,
+            "worst": {
+              "index": 0,
+              "expected": 255,
+              "actual": 255,
+              "diff": 0
+            },
+            "worst_out": null,
+            "status": "PASS"
+          }
+        ]
+      }
+    },
+    {
+      "id": "analytic.hydro.draining_plane_d8",
+      "category": "analytic-hydro",
+      "title": "Draining plane: ESRI D8 east codes, accum 1..12, threshold=5, TWI/HAND closed form",
+      "status": "PASS",
+      "method": "analytic",
+      "oracle": "uniform east-draining 12x12 plane; analytic D8 accumulation, TWI=ln(a/tan), HAND=height above stream",
+      "tolerance": {
+        "exact_accum": true,
+        "twi_abs": 0.0001,
+        "twi_rel": 1e-06,
+        "hand_abs": 0.0001
+      },
+      "metrics": {
+        "accum_max": 0.0,
+        "twi_max_abs": 1.279792991581985e-07,
+        "twi_rms": 7.533510066278409e-08,
+        "hand_max_abs": 0.0
+      },
+      "details": {
+        "fdir": true,
+        "accum": {
+          "max_abs": 0.0,
+          "rms": 0.0,
+          "n_checked": 144,
+          "n_diff": 0,
+          "n_out_of_tol": 0,
+          "worst": {
+            "index": 0,
+            "expected": 1.0,
+            "actual": 1.0,
+            "diff": 0.0
+          },
+          "worst_out": null
+        },
+        "stream_order": true,
+        "twi": {
+          "max_abs": 1.279792991581985e-07,
+          "rms": 7.533510066278409e-08,
+          "n_checked": 144,
+          "n_diff": 144,
+          "n_out_of_tol": 0,
+          "worst": {
+            "index": 0,
+            "expected": 3.506557897319982,
+            "actual": 3.5065579414367676,
+            "diff": 4.4116785780090595e-08
+          },
+          "worst_out": null
+        },
+        "hand": {
+          "max_abs": 0.0,
+          "rms": 0.0,
+          "n_checked": 144,
+          "n_diff": 0,
+          "n_out_of_tol": 0,
+          "worst": {
+            "index": 0,
+            "expected": 12.0,
+            "actual": 12.0,
+            "diff": 0.0
+          },
+          "worst_out": null
+        },
+        "basins": true,
+        "stats": true,
+        "geojson": true
+      }
+    },
+    {
+      "id": "analytic.hydro.single_cell_pit_fill",
+      "category": "analytic-hydro",
+      "title": "Single-cell 20 m pit in flat plateau: Priority-Flood spill + 1e-4 m routing epsilon",
+      "status": "PASS",
+      "method": "analytic",
+      "oracle": "pit depth 20 m filled to 100 m plateau + routing epsilon (max depth 20.0007 m)",
+      "tolerance": {
+        "max_fill_m": "(20, 20.001]",
+        "filled_cells": 196,
+        "eps_tol": 0.001
+      },
+      "metrics": {
+        "center_filled": 100.00070190429688,
+        "max_depth_m": 20.000701904296875,
+        "stats_max_fill_m": 20.000700000000023,
+        "stats_filled_cells": 196,
+        "computed_filled_cells": 196
+      },
+      "details": {
+        "nonneg": true,
+        "center_ok": true,
+        "max_fill_ok": true,
+        "stats_depth_ok": true,
+        "stats_cells_ok": true
+      }
+    },
+    {
+      "id": "analytic.hydro.bowl_priority_flood",
+      "category": "analytic-hydro",
+      "title": "Bowl paraboloid Priority-Flood: lake fills to 128.25 m spill, volume/max depth",
+      "status": "PASS",
+      "method": "analytic",
+      "oracle": "spill = min boundary elevation = 128.25 m; min original = 100.25 m; max depth = 28 m + routing epsilon",
+      "tolerance": {
+        "spill_m": 0.001,
+        "max_fill_epsilon": 0.002,
+        "filled_cells": 172
+      },
+      "metrics": {
+        "spill_m": 128.25,
+        "min_original": 100.25,
+        "max_fill_m": 28.000700000000023,
+        "max_depth_m": 28.000701904296875,
+        "filled_cells": 172
+      },
+      "details": {
+        "expected_filled_cells": 172,
+        "raised_ok": true,
+        "nonneg": true,
+        "depth_ok": true,
+        "stats_ok": true
+      }
+    },
+    {
+      "id": "analytic.hydro.two_valley_watershed",
+      "category": "analytic-hydro",
+      "title": "Two parallel valleys: two 240-cell watersheds separated by central ridge",
+      "status": "PASS",
+      "method": "analytic",
+      "oracle": "symmetric 24x20 two-valley grid drains to two outlets, 240 cells / 0.024 km2 each",
+      "tolerance": {
+        "exact_count": true
+      },
+      "metrics": {
+        "basins": 2,
+        "left_labels": [
+          2
+        ],
+        "right_labels": [
+          1
+        ],
+        "basin_sizes": [
+          240,
+          240
+        ],
+        "max_accumulation_cells": 240
+      },
+      "details": {
+        "basin_geojson_features": 2
+      }
+    },
+    {
+      "id": "analytic.hydro.independent_d8_strahler_basins",
+      "category": "analytic-hydro",
+      "title": "Independent topological derivation of D8 accumulation, Strahler order and basin partition",
+      "status": "PASS",
+      "method": "analytic",
+      "oracle": "receiver graph from fdir: acc=1+sum(upstream), Strahler recurrence, basin = outlet root",
+      "tolerance": {
+        "accum_diff": 1e-06,
+        "order_mismatch": 0,
+        "basins": "exact partition"
+      },
+      "metrics": {
+        "max_accum_diff": 0.0,
+        "stream_order_mismatches": 0
+      },
+      "details": {
+        "hplane_e": {
+          "bad_dirs": 0,
+          "cycle_error": null,
+          "root_error": null,
+          "accum_max_diff": 0.0,
+          "stream_order_mismatches": 0,
+          "basin_partition_ok": true,
+          "stream_mask_matches_threshold": true,
+          "outlets": 12,
+          "basins": 12
+        },
+        "hpit": {
+          "bad_dirs": 0,
+          "cycle_error": null,
+          "root_error": null,
+          "accum_max_diff": 0.0,
+          "stream_order_mismatches": 0,
+          "basin_partition_ok": true,
+          "stream_mask_matches_threshold": true,
+          "outlets": 60,
+          "basins": 60
+        },
+        "hbowl": {
+          "bad_dirs": 0,
+          "cycle_error": null,
+          "root_error": null,
+          "accum_max_diff": 0.0,
+          "stream_order_mismatches": 0,
+          "basin_partition_ok": true,
+          "stream_mask_matches_threshold": true,
+          "outlets": 8,
+          "basins": 8
+        },
+        "htwin": {
+          "bad_dirs": 0,
+          "cycle_error": null,
+          "root_error": null,
+          "accum_max_diff": 0.0,
+          "stream_order_mismatches": 0,
+          "basin_partition_ok": true,
+          "stream_mask_matches_threshold": true,
+          "outlets": 2,
+          "basins": 2
+        }
+      }
+    },
+    {
+      "id": "property.hydro.flow_mass_conservation",
+      "category": "property",
+      "title": "D8 flow-accumulation mass conservation and acyclic outlet termination",
+      "status": "PASS",
+      "method": "property",
+      "oracle": "acc(cell)=1+sum(acc(upstream)); sum(acc(outlets))=N; every cell reaches an outlet",
+      "tolerance": {
+        "acc_rel": 0.001,
+        "outlet_sum_abs": 1e-06
+      },
+      "metrics": {
+        "max_outlet_sum_error": 0.0,
+        "conservation_violations": 0
+      },
+      "details": {
+        "hplane_e": {
+          "cells": 144,
+          "outlets": 12,
+          "outlet_accum_sum": 144.0,
+          "conservation_violations": 0,
+          "all_roots_are_outlets": true
+        },
+        "hpit": {
+          "cells": 256,
+          "outlets": 60,
+          "outlet_accum_sum": 256.0,
+          "conservation_violations": 0,
+          "all_roots_are_outlets": true
+        },
+        "hbowl": {
+          "cells": 256,
+          "outlets": 8,
+          "outlet_accum_sum": 256.0,
+          "conservation_violations": 0,
+          "all_roots_are_outlets": true
+        },
+        "htwin": {
+          "cells": 480,
+          "outlets": 2,
+          "outlet_accum_sum": 480.0,
+          "conservation_violations": 0,
+          "all_roots_are_outlets": true
+        }
+      }
+    },
+    {
+      "id": "property.hydro.monotone_stream_threshold",
+      "category": "property",
+      "title": "Stream network grows monotonically as accumulation threshold decreases",
+      "status": "PASS",
+      "method": "property",
+      "oracle": "thresholds 0.002 -> 0.001 -> 0.0005 km2 on twin-valley grid; stream cells strictly nested and non-decreasing",
+      "tolerance": {
+        "strict_counts": true,
+        "set_inclusion": true
+      },
+      "metrics": {
+        "thresholds_km2": [
+          0.002,
+          0.001,
+          0.0005
+        ],
+        "stream_cells": [
+          34,
+          44,
+          140
+        ],
+        "nested": true,
+        "strict": true,
+        "fdir_identical": true,
+        "flow_accum_identical": true
+      },
+      "details": {
+        "threshold_cells": [
+          20,
+          10,
+          5
+        ]
+      }
+    },
+    {
+      "id": "analytic.hydro.basin_polygons",
+      "category": "analytic-hydro",
+      "title": "Watershed GeoJSON polygons closed with projected area == cell area (via PROJ cs2cs)",
+      "status": "PASS",
+      "method": "analytic",
+      "oracle": "gdal_polygonize/8-connected basin polygons of 12x20 cells = 24000 m2 each",
+      "tolerance": {
+        "area_abs_m2": 0.01
+      },
+      "metrics": {
+        "max_area_error_m2": 0.0
+      },
+      "details": {
+        "series": [
+          {
+            "basin": 1,
+            "closed": true,
+            "area_m2": 24000.0,
+            "expected_m2": 24000.0,
+            "abs_diff_m2": 0.0,
+            "status": "PASS"
+          },
+          {
+            "basin": 2,
+            "closed": true,
+            "area_m2": 24000.0,
+            "expected_m2": 24000.0,
+            "abs_diff_m2": 0.0,
+            "status": "PASS"
+          }
+        ]
+      }
+    },
+    {
+      "id": "differential.hydrology.richdem_fill",
+      "category": "differential-hydrology",
+      "title": "Priority-Flood filled surface vs richdem 0.2.1 depressions-flood (pit + bowl)",
+      "status": "PASS",
+      "method": "differential",
+      "oracle": "richdem 0.2.1",
+      "tolerance": {
+        "abs_m": 0.01
+      },
+      "metrics": {
+        "max_abs": 0.000701904296875,
+        "rms": 0.0003029743904367795
+      },
+      "details": {
+        "series": {
+          "hpit": {
+            "max_abs_vs_richdem": 0.000701904296875,
+            "rms": 0.0002880301689261408,
+            "n_diff": 196,
+            "n_out_of_tol": 0,
+            "richdem_has_depression_before": true,
+            "richdem_has_depression_after": true
+          },
+          "hbowl": {
+            "max_abs_vs_richdem": 0.000701904296875,
+            "rms": 0.0003029743904367795,
+            "n_diff": 172,
+            "n_out_of_tol": 0,
+            "richdem_has_depression_before": true,
+            "richdem_has_depression_after": true
+          }
+        }
+      },
+      "notes": "landnav adds a 1e-4 m epsilon routing gradient; richdem fill is epsilon-free"
+    },
+    {
+      "id": "differential.hydrology.richdem_flow_accumulation",
+      "category": "differential-hydrology",
+      "title": "RichDEM D8 flow accumulation vs landnav D8 accumulation",
+      "status": "SKIP",
+      "method": "differential",
+      "oracle": "richdem 0.2.1",
+      "tolerance": {
+        "abs_cells": 1e-06
+      },
+      "metrics": {
+        "max_abs": 11.0,
+        "rms": 3.9764934301467165,
+        "n_diff": 132
+      },
+      "details": {
+        "note": "richdem 0.2.1's D8 flow-direction/accumulation output uses a different boundary/accumulation convention on this plane (max diff above); it was not used as a numeric flow-accumulation oracle. Landnav accumulation is validated analytically and by topological mass conservation instead.",
+        "richdem_min": 1.0,
+        "richdem_max": 11.0,
+        "landnav_min": 1.0,
+        "landnav_max": 12.0
+      },
+      "notes": "SKIP: richdem flow accumulation convention incompatible; fill/depressions checks used"
+    },
+    {
+      "id": "analytic.contours.plane",
+      "category": "analytic-contours",
+      "title": "Plane contours 110/115/130: levels, plane equation residual, GPKG geometry, gdal_contour diff",
+      "status": "PASS",
+      "method": "analytic+differential",
+      "oracle": "contour vertices on analytic plane; gdal_contour 3.13.4 coordinates",
+      "tolerance": {
+        "plane_residual_m": 0.001,
+        "gdal_coord_m": 0.0001
+      },
+      "metrics": {
+        "max_plane_residual_m": 9.999959758033583e-07,
+        "n_vertices_checked": 41,
+        "max_gdal_coord_diff": 0.0,
+        "n_features": 3
+      },
+      "details": {
+        "gpkg_geometry": [
+          "contour",
+          "geom",
+          "LINESTRING",
+          32617
+        ],
+        "elevations": [
+          110.0,
+          115.0,
+          130.0
+        ],
+        "ids": [
+          0,
+          1,
+          2
+        ],
+        "feature_types": [
+          2
+        ]
+      }
+    },
+    {
+      "id": "differential.contours.cone",
+      "category": "differential-contours",
+      "title": "Cone contours (interval 20 m) vs gdal_contour 3.13.4",
+      "status": "PASS",
+      "method": "differential",
+      "oracle": "gdal_contour 3.13.4",
+      "tolerance": {
+        "coord_m": 0.0001,
+        "feature_count": "exact"
+      },
+      "metrics": {
+        "n_features_kit": 11,
+        "n_features_gdal": 11,
+        "mismatched_features": 0,
+        "max_coord_diff": 0.0
+      },
+      "details": {
+        "levels": [
+          120.0,
+          140.0,
+          160.0,
+          180.0,
+          200.0
+        ]
+      }
+    },
+    {
+      "id": "geodetic.utm_forward_vs_proj",
+      "category": "geodetic",
+      "title": "UTM forward projection vs PROJ cs2cs 9.9.1 (11 spots incl. Norway/Svalbard/S)",
+      "status": "PASS",
+      "method": "differential",
+      "oracle": "PROJ cs2cs 9.9.1",
+      "tolerance": {
+        "abs_m": 0.0001,
+        "zone_hemisphere": "exact"
+      },
+      "metrics": {
+        "max_abs_m": 3.725290298461914e-09,
+        "rms_m": 1.3114644108390663e-09,
+        "zone_hemisphere_ok": true
+      },
+      "details": {
+        "series": [
+          {
+            "lat": 37.860342945,
+            "lon": -83.597444784,
+            "zone": 17,
+            "north": true,
+            "kit_zone": 17,
+            "kit_north": true,
+            "easting": 271500.0000124085,
+            "northing": 4193499.999998765,
+            "proj_easting": 271500.00001240766,
+            "proj_northing": 4193499.999998765,
+            "abs_diff_e": 8.149072527885437e-10,
+            "abs_diff_n": 0.0,
+            "zone_hemisphere_ok": true
+          },
+          {
+            "lat": -33.8688,
+            "lon": 151.2093,
+            "zone": 56,
+            "north": false,
+            "kit_zone": 56,
+            "kit_north": false,
+            "easting": 334368.6336480981,
+            "northing": 6250948.345385008,
+            "proj_easting": 334368.63364809693,
+            "proj_northing": 6250948.345385009,
+            "abs_diff_e": 1.1641532182693481e-09,
+            "abs_diff_n": 1.862645149230957e-09,
+            "zone_hemisphere_ok": true
+          },
+          {
+            "lat": 60.0,
+            "lon": 5.0,
+            "zone": 32,
+            "north": true,
+            "kit_zone": 32,
+            "kit_north": true,
+            "easting": 276979.9264010075,
+            "northing": 6658157.202407251,
+            "proj_easting": 276979.92640100635,
+            "proj_northing": 6658157.202407252,
+            "abs_diff_e": 1.1641532182693481e-09,
+            "abs_diff_n": 9.313225746154785e-10,
+            "zone_hemisphere_ok": true
+          },
+          {
+            "lat": 78.0,
+            "lon": 15.0,
+            "zone": 33,
+            "north": true,
+            "kit_zone": 33,
+            "kit_north": true,
+            "easting": 500000.0,
+            "northing": 8658369.585827475,
+            "proj_easting": 500000.00000000035,
+            "proj_northing": 8658369.585827475,
+            "abs_diff_e": 3.4924596548080444e-10,
+            "abs_diff_n": 0.0,
+            "zone_hemisphere_ok": true
+          },
+          {
+            "lat": 0.0,
+            "lon": 0.0,
+            "zone": 31,
+            "north": true,
+            "kit_zone": 31,
+            "kit_north": true,
+            "easting": 166021.44308053795,
+            "northing": 0.0,
+            "proj_easting": 166021.44308054057,
+            "proj_northing": 0.0,
+            "abs_diff_e": 2.6193447411060333e-09,
+            "abs_diff_n": 0.0,
+            "zone_hemisphere_ok": true
+          },
+          {
+            "lat": -79.5,
+            "lon": -179.0,
+            "zone": 1,
+            "north": false,
+            "kit_zone": 1,
+            "kit_north": false,
+            "easting": 459319.3285603555,
+            "northing": 1173522.7689875122,
+            "proj_easting": 459319.3285603556,
+            "proj_northing": 1173522.7689875104,
+            "abs_diff_e": 5.820766091346741e-11,
+            "abs_diff_n": 1.862645149230957e-09,
+            "zone_hemisphere_ok": true
+          },
+          {
+            "lat": 83.9,
+            "lon": 179.9,
+            "zone": 60,
+            "north": true,
+            "kit_zone": 60,
+            "kit_north": true,
+            "easting": 534390.8312699536,
+            "northing": 9317795.753332417,
+            "proj_easting": 534390.8312699537,
+            "proj_northing": 9317795.753332414,
+            "abs_diff_e": 1.1641532182693481e-10,
+            "abs_diff_n": 3.725290298461914e-09,
+            "zone_hemisphere_ok": true
+          },
+          {
+            "lat": 35.0,
+            "lon": -120.0,
+            "zone": 11,
+            "north": true,
+            "kit_zone": 11,
+            "kit_north": true,
+            "easting": 226201.90366039728,
+            "northing": 3877156.691644675,
+            "proj_easting": 226201.90366039833,
+            "proj_northing": 3877156.6916446737,
+            "abs_diff_e": 1.0477378964424133e-09,
+            "abs_diff_n": 1.3969838619232178e-09,
+            "zone_hemisphere_ok": true
+          },
+          {
+            "lat": -40.0,
+            "lon": -70.0,
+            "zone": 19,
+            "north": false,
+            "kit_zone": 19,
+            "kit_north": false,
+            "easting": 414639.53815722885,
+            "northing": 5571763.93536691,
+            "proj_easting": 414639.5381572288,
+            "proj_northing": 5571763.935366911,
+            "abs_diff_e": 5.820766091346741e-11,
+            "abs_diff_n": 9.313225746154785e-10,
+            "zone_hemisphere_ok": true
+          },
+          {
+            "lat": 23.456,
+            "lon": -45.678,
+            "zone": 23,
+            "north": true,
+            "kit_zone": 23,
+            "kit_north": true,
+            "easting": 430752.00312530366,
+            "northing": 2594163.3828972387,
+            "proj_easting": 430752.0031253038,
+            "proj_northing": 2594163.3828972387,
+            "abs_diff_e": 1.1641532182693481e-10,
+            "abs_diff_n": 0.0,
+            "zone_hemisphere_ok": true
+          },
+          {
+            "lat": 56.0,
+            "lon": 3.0,
+            "zone": 32,
+            "north": true,
+            "kit_zone": 32,
+            "kit_north": true,
+            "easting": 126049.97071268118,
+            "northing": 6222336.335316708,
+            "proj_easting": 126049.97071268217,
+            "proj_northing": 6222336.335316707,
+            "abs_diff_e": 9.89530235528946e-10,
+            "abs_diff_n": 9.313225746154785e-10,
+            "zone_hemisphere_ok": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "geodetic.grid_convergence_vs_proj",
+      "category": "geodetic",
+      "title": "Grid convergence vs PROJ cs2cs inverse+step-north+forward recipe (N and S)",
+      "status": "PASS",
+      "method": "differential",
+      "oracle": "PROJ cs2cs 9.9.1",
+      "tolerance": {
+        "abs_deg": 1e-06
+      },
+      "metrics": {
+        "max_abs_deg": 2.6271362862928527e-10,
+        "rms_deg": 1.4426474021786658e-10
+      },
+      "details": {
+        "series": [
+          {
+            "zone": 17,
+            "north": true,
+            "e": 271500.0,
+            "n": 4193500.0,
+            "kit_deg": -1.5957369567658057,
+            "proj_recipe_deg": -1.5957369570285194,
+            "abs_diff_deg": 2.6271362862928527e-10
+          },
+          {
+            "zone": 56,
+            "north": false,
+            "e": 334369.0,
+            "n": 6250948.0,
+            "kit_deg": 0.9975208699812066,
+            "proj_recipe_deg": 0.9975208698290796,
+            "abs_diff_deg": 1.5212697768163252e-10
+          },
+          {
+            "zone": 32,
+            "north": true,
+            "e": 276980.0,
+            "n": 6658157.0,
+            "kit_deg": -3.466384380309947,
+            "proj_recipe_deg": -3.4663843803152243,
+            "abs_diff_deg": 5.277112080648294e-12
+          },
+          {
+            "zone": 31,
+            "north": true,
+            "e": 166021.0,
+            "n": 0.0,
+            "kit_deg": -0.0013102205018050035,
+            "proj_recipe_deg": -0.0013102206825948697,
+            "abs_diff_deg": 1.8078986615058246e-10
+          },
+          {
+            "zone": 11,
+            "north": true,
+            "e": 500000.0,
+            "n": 4000000.0,
+            "kit_deg": -0.0,
+            "proj_recipe_deg": -0.0,
+            "abs_diff_deg": 0.0
+          },
+          {
+            "zone": 19,
+            "north": false,
+            "e": 500000.0,
+            "n": 6000000.0,
+            "kit_deg": -0.0,
+            "proj_recipe_deg": -0.0,
+            "abs_diff_deg": 0.0
+          }
+        ]
+      }
+    },
+    {
+      "id": "geodetic.helpers_analytic",
+      "category": "geodetic",
+      "title": "DMS pair formatting and equatorial haversine/bearing analytic checks",
+      "status": "PASS",
+      "method": "analytic",
+      "oracle": "documented DMS pair string; R=6371008.8 m, 1 deg lon at equator = 111195.08 m, bearing 90 deg",
+      "tolerance": {
+        "dms_exact": true,
+        "distance_m": 0.001,
+        "bearing_deg": 1e-06
+      },
+      "metrics": {
+        "distance_m": 111195.0802335329,
+        "expected_distance_m": 111195.0802335329,
+        "bearing_deg": 90.0
+      },
+      "details": {
+        "dms_pair": "37\u00b051\u203237.2\u2033N  83\u00b035\u203250.8\u2033W",
+        "dms_expected": "37\u00b051\u203237.2\u2033N  83\u00b035\u203250.8\u2033W"
+      }
+    },
+    {
+      "id": "property.translation_invariance",
+      "category": "property",
+      "title": "Translation invariance: terrain/viewshed/hydro values unaffected by origin shift",
+      "status": "PASS",
+      "method": "property",
+      "oracle": "shift geotransform origin by (+1234.5, -876.5) m and observer/hydro grid accordingly",
+      "tolerance": {
+        "terrain_max_abs": 1e-06,
+        "viewshed_exact": true,
+        "hydro_rasters_exact": true,
+        "geo_transform_abs": 1e-09
+      },
+      "metrics": {
+        "max_terrain_diff": 0.0,
+        "viewshed_n_diff": 0,
+        "hydro_raster_max_diff": 0.0
+      },
+      "details": {
+        "terrain_slope": {
+          "max_abs": 0.0,
+          "n_diff": 0,
+          "geo_transform_shift_ok": true
+        },
+        "terrain_aspect": {
+          "max_abs": 0.0,
+          "n_diff": 0,
+          "geo_transform_shift_ok": true
+        },
+        "terrain_TRI": {
+          "max_abs": 0.0,
+          "n_diff": 0,
+          "geo_transform_shift_ok": true
+        },
+        "terrain_TPI": {
+          "max_abs": 0.0,
+          "n_diff": 0,
+          "geo_transform_shift_ok": true
+        },
+        "terrain_roughness": {
+          "max_abs": 0.0,
+          "n_diff": 0,
+          "geo_transform_shift_ok": true
+        },
+        "terrain_hillshade": {
+          "max_abs": 0.0,
+          "n_diff": 0,
+          "geo_transform_shift_ok": true
+        },
+        "viewshed": {
+          "n_diff": 0,
+          "geo_transform_shift_ok": true
+        },
+        "hydro": {
+          "raster_max_diff": 0.0,
+          "rasters_exact": true,
+          "stats_equal": true
+        }
+      }
+    },
+    {
+      "id": "property.rotation_consistency",
+      "category": "property",
+      "title": "90-degree clockwise rotation consistency for terrain, rotated light, and viewshed",
+      "status": "PASS",
+      "method": "property",
+      "oracle": "rotate DEM 90 deg CW (same square grid): scalar fields rotate; aspect +90 deg; hillshade with az+90; viewshed rotates with observer",
+      "tolerance": {
+        "Float32_abs": 0.001,
+        "Float32_rel": 1e-05,
+        "aspect_abs_deg": 0.001,
+        "hillshade_lsb": 1.0,
+        "viewshed_byte_lsb": 1.0
+      },
+      "metrics": {
+        "max_scalar_diff": 0.0,
+        "aspect_max_diff": 0.000640869140625,
+        "hillshade_max_diff": 0.0,
+        "viewshed_max_diff": 0.0
+      },
+      "details": {
+        "slope": {
+          "max_abs": 0.0,
+          "rms": 0.0,
+          "n_checked": 1089,
+          "n_diff": 0,
+          "n_out_of_tol": 0,
+          "worst": {
+            "index": 34,
+            "expected": 9.648050308227539,
+            "actual": 9.648050308227539,
+            "diff": 0.0
+          },
+          "worst_out": null
+        },
+        "aspect": {
+          "max_abs": 0.000640869140625,
+          "rms": 6.717527158952285e-05,
+          "n_checked": 961,
+          "n_diff": 898,
+          "n_out_of_tol": 0,
+          "worst": {
+            "index": 34,
+            "expected": 28.07244873046875,
+            "actual": 28.072463989257812,
+            "diff": 1.52587890625e-05
+          },
+          "worst_out": null,
+          "sentinel_classification_ok": true
+        },
+        "TRI": {
+          "max_abs": 0.0,
+          "rms": 0.0,
+          "n_checked": 1089,
+          "n_diff": 0,
+          "n_out_of_tol": 0,
+          "worst": {
+            "index": 34,
+            "expected": 4.164135932922363,
+            "actual": 4.164135932922363,
+            "diff": 0.0
+          },
+          "worst_out": null
+        },
+        "TPI": {
+          "max_abs": 0.0,
+          "rms": 0.0,
+          "n_checked": 1089,
+          "n_diff": 0,
+          "n_out_of_tol": 0,
+          "worst": {
+            "index": 34,
+            "expected": 1.9073486328125e-06,
+            "actual": 1.9073486328125e-06,
+            "diff": 0.0
+          },
+          "worst_out": null
+        },
+        "roughness": {
+          "max_abs": 0.0,
+          "rms": 0.0,
+          "n_checked": 1089,
+          "n_diff": 0,
+          "n_out_of_tol": 0,
+          "worst": {
+            "index": 34,
+            "expected": 4.600006103515625,
+            "actual": 4.600006103515625,
+            "diff": 0.0
+          },
+          "worst_out": null
+        },
+        "hillshade_rotated_light": {
+          "max_abs": 0.0,
+          "rms": 0.0,
+          "n_checked": 1089,
+          "n_diff": 0,
+          "n_out_of_tol": 0,
+          "worst": {
+            "index": 0,
+            "expected": 0,
+            "actual": 0,
+            "diff": 0
+          },
+          "worst_out": null
+        },
+        "viewshed": {
+          "observer_rotated": [
+            500225.0,
+            4000185.0
+          ],
+          "max_abs": 0.0,
+          "rms": 0.0,
+          "n_checked": 1089,
+          "n_diff": 0,
+          "n_out_of_tol": 0,
+          "worst": {
+            "index": 0,
+            "expected": 255,
+            "actual": 255,
+            "diff": 0
+          },
+          "worst_out": null
+        }
+      }
+    },
+    {
+      "id": "property.terrain.discretization_convergence",
+      "category": "property",
+      "title": "Cubic surface slope error decreases ~h^2 under grid refinement (3-point estimate)",
+      "status": "PASS",
+      "method": "property",
+      "oracle": "analytic z=100+1e-5*x^3; Horn central-difference truncation error ~ f'''h^2/6",
+      "tolerance": {
+        "error_ratio": [
+          3.0,
+          5.0
+        ],
+        "fine_error_deg": 0.002
+      },
+      "metrics": {
+        "fine_error_deg": 0.0005546977189381241,
+        "ratio_4_to_2": 3.9892122363500877,
+        "ratio_2_to_1": 4.15214448091129,
+        "true_slope_deg": 0.24751622775522875
+      },
+      "details": {
+        "series": [
+          {
+            "cell_m": 4.0,
+            "col": 28,
+            "slope_deg": 0.2567041218280792,
+            "analytic_deg": 0.24751622775522875,
+            "abs_error_deg": 0.009187894072850478
+          },
+          {
+            "cell_m": 2.0,
+            "col": 31,
+            "slope_deg": 0.24981941282749176,
+            "analytic_deg": 0.24751622775522875,
+            "abs_error_deg": 0.0023031850722630143
+          },
+          {
+            "cell_m": 1.0,
+            "col": 37,
+            "slope_deg": 0.24807092547416687,
+            "analytic_deg": 0.24751622775522875,
+            "abs_error_deg": 0.0005546977189381241
+          }
+        ]
+      }
+    },
+    {
+      "id": "property.determinism",
+      "category": "property",
+      "title": "Determinism: repeated slope invocation produces identical output",
+      "status": "PASS",
+      "method": "property",
+      "oracle": "two identical landnav-kit dem slope runs",
+      "tolerance": {
+        "exact": true
+      },
+      "metrics": {
+        "n_diff": 0
+      },
+      "details": {}
+    },
+    {
+      "id": "robustness.tiff_parser_fuzz",
+      "category": "robustness",
+      "title": "Truncated/mutated/junk GeoTIFF inputs never crash, hang, or accept truncation",
+      "status": "PASS",
+      "method": "robustness",
+      "oracle": "subprocess exit code in {0,1} (no signal/timeout); all truncations rejected rc=1",
+      "tolerance": {
+        "crashes": 0,
+        "timeouts": 0,
+        "truncation_not_rejected": 0
+      },
+      "metrics": {
+        "cases": 34,
+        "runs": 79,
+        "crashes": 0,
+        "timeouts": 0,
+        "truncation_not_rejected": 0,
+        "successful_parses": 20
+      },
+      "details": {
+        "crash_samples": [],
+        "timeout_samples": [],
+        "truncation_samples": []
+      }
+    },
+    {
+      "id": "robustness.cli_invalid_arguments",
+      "category": "robustness",
+      "title": "Invalid CLI invocations fail cleanly with exit 1 and an error message",
+      "status": "PASS",
+      "method": "robustness",
+      "oracle": "exit code 1, stderr/stdout contains 'error:', no crash/timeout",
+      "tolerance": {
+        "failures": 0
+      },
+      "metrics": {
+        "cases": 19,
+        "failures": 0
+      },
+      "details": {
+        "samples": []
+      }
+    },
+    {
+      "id": "external.whitebox",
+      "category": "external",
+      "title": "whitebox hydrology/terrain differential",
+      "status": "SKIP",
+      "method": "differential",
+      "oracle": "whitebox",
+      "tolerance": null,
+      "metrics": {},
+      "details": {},
+      "notes": "whitebox/whitebox_tools/wbt not installed on PATH (checked)"
+    }
+  ]
+}
