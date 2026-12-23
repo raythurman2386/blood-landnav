@@ -11,6 +11,9 @@ Pure-Blood (`caps: []`) port of the `landnav-maps` build command-stream:
   checks, `data_dir`/`asset_path` helpers and prep option validators
 - `defaults.rs`: style/label/grid/relief/brand tables, detail/full geometry, the
   Blood-only county geometry (`frame_size_km`, `scale`) and optional sidebar geometry
+- optional `relief.transparency` (0–100, default 100 = no hillshade; Blood extension so a
+  personal/custom sheet can render the existing `shadedRelief` hillshade; standard
+  `landnav-maps` configs omit it and parity fixtures stay at 100)
 - `cartography.rs`: `page_from_utm`, `py_round2`, UTM fixed-zone transform via
   `landnav-geo`, halo text, grid ladder, graticule ticks and corner labels
 - `build.rs`: `emit_project`, `emit_layout`, sidebar panel/sections,

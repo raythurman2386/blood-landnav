@@ -80,9 +80,9 @@ python3 tools/county-map/plan_county.py validate \
 Checks: zone/CRS consistency, `county` profile + `frame_size_km`, half-km frame
 edges, UTM inverse centre, county-inside-frame margin, corner DMS precision
 (≤ 0.06″), prep bbox covering the frame, layer files present/non-empty, Blood
-`geo audit`, Blood `verify`, MGRS centre square, convergence and G-M angle
-consistency, render dimensions vs page mm/DPI, and no blank columns/rows inside
-the rendered map frame.
+`geo audit`, Blood `verify` (accepting the single expected `hillshade off` failure when
+`relief.transparency < 100`), MGRS centre square, convergence and G-M angle consistency,
+render dimensions vs page mm/DPI, and no blank columns/rows inside the rendered map frame.
 
 The final render check requires **Pillow** (for example `/usr/bin/python3` on
 this host; the default `python3` may not have it). Passing `--png` without

@@ -78,6 +78,16 @@ Omit `Local Roads` from `labels` (while keeping the layer in `layers`) to draw t
 grid without 20k+ residential street-name labels. Existing area configs and all 29 golden
 fixtures are unaffected unless they opt into these keys.
 
+## Relief transparency (Blood extension)
+
+Canonical print sheets keep the relief layer at `transparency: 100` (no hillshade); `verify`
+and golden fixtures enforce that standard. A personal/custom config may set
+`relief.transparency` to `0..99` (for example `35` for a subtle hillshade) to emit the
+existing `shadedRelief` DEM symbology at that layer transparency. Absent
+`relief.transparency` defaults to 100 and leaves command streams unchanged. Blood config
+validation rejects values outside 0–100; `landnav-kit verify` still reports the expected
+`hillshade off` failure for sheets that enable it.
+
 ## County sheet profile (Blood extension)
 
 `sheet_profile: "county"` adds a Blood-only county overview layout. It requires

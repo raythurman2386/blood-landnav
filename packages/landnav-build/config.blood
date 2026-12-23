@@ -835,6 +835,31 @@ fn check_prep(cfg: JValue, slug: str, names: Vec<str>) -> () fails { BuildError 
     ()
 }
 
+fn check_relief(cfg: JValue, slug: str) -> () fails { BuildError } {
+    match obj_get(cfg, "relief") {
+        Option.Some(v) => {
+            if !is_obj(v) {
+                fail_msg("$slug: relief must be an object")?
+            }
+            match obj_get(v, "transparency") {
+                Option.Some(t) => {
+                    match as_f64_opt(t) {
+                        Option.Some(x) => {
+                            if !std.f64.is_finite(x) || x < 0.0 || x > 100.0 {
+                                fail_msg("$slug: relief.transparency must be between 0 and 100")?
+                            }
+                        },
+                        Option.None => fail_msg("$slug: relief.transparency must be a number")?,
+                    }
+                },
+                Option.None => {},
+            }
+        },
+        Option.None => {},
+    }
+    ()
+}
+
 fn check_brand(cfg: JValue, slug: str) -> () fails { BuildError } {
     let brand_opt: Option<Vec<(str, JValue)>> = match obj_get(cfg, "brand") {
         Option.Some(v) => as_obj_opt(v),
@@ -917,6 +942,7 @@ pub fn validate(cfg: JValue, slug: str) -> JValue fails { BuildError } {
     check_storefront(cfg_v, slug)?
     check_prep(cfg_v, slug, names)?
     check_brand(cfg_v, slug)?
+    check_relief(cfg_v, slug)?
     cfg_v
 }
 

@@ -8,6 +8,10 @@ current working tree by area.
 
 ### Buffered hydro prep and optional hydro intermediate rasters
 
+- `landnav-build` accepts optional `relief.transparency` (`0..100`, Blood extension;
+  default 100 preserves official no-hillshade streams) and validates its range, allowing
+  personal/custom sheets to show the existing `shadedRelief` DEM hillshade; county
+  validation accepts the resulting expected `hillshade off` verify failure when configured.
 - `landnav-analysis.warp_dem_for_analysis_buffered` expands the map-frame warp by a rounded
   whole-pixel buffer (`WarpedDem.buffer_px`); `landnav-prep.prepare_hydro` supports Blood
   `prep.hydro.buffer_km` (default 0; requires a prepared DEM covering the margin), warps and

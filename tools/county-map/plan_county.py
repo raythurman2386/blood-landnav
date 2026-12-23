@@ -550,7 +550,20 @@ def validate_config(config_path: str | Path, root: str | Path, boundary_path: st
             rc, out, err = _run([str(kit_path), 'geo', 'audit', cfg['slug'], '--root', str(root)])
             check('Blood geo audit', rc == 0, (out or err).strip().splitlines()[-1] if (out or err).strip() else '')
             rc, out, err = _run([str(kit_path), 'verify', cfg['slug'], '--root', str(root)])
-            check('Blood verify', rc == 0, (out or err).strip().splitlines()[-1] if (out or err).strip() else '')
+            verify_text = (out or err).strip()
+            verify_last = verify_text.splitlines()[-1] if verify_text else ''
+            if rc == 0:
+                check('Blood verify', True, verify_last)
+            else:
+                relief = cfg.get('relief') or {}
+                transparency = relief.get('transparency', 100)
+                fail_lines = [line.strip() for line in verify_text.splitlines() if line.strip().startswith('FAIL')]
+                hillshade_on = isinstance(transparency, (int, float)) and not isinstance(transparency, bool) and transparency < 100
+                if hillshade_on and fail_lines == ['FAIL  hillshade off']:
+                    check('Blood verify', True,
+                          f'{verify_last}; hillshade off expected with relief.transparency={transparency}')
+                else:
+                    check('Blood verify', False, verify_last)
             rc, out, err = _run([str(kit_path), 'geo', 'mgrs', f'{clat:.9f}', f'{clon:.9f}'])
             if rc == 0:
                 try:

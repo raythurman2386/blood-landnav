@@ -175,6 +175,10 @@ pub fn emit_project(mut c: CmdStream, cfg: JValue, data_dir: str) {
         Option.None => JValue.Float(0.5),
     }
     let relief: JValue = relief_defaults()
+    let transparency: JValue = match obj_get(relief_cfg, "transparency") {
+        Option.Some(v) => v,
+        Option.None => field(relief, "transparency"),
+    }
     {
         let m: Vec<(str, JValue)> = obj_new()
         obj_put(mut m, "layer", relief_name)
@@ -189,7 +193,7 @@ pub fn emit_project(mut c: CmdStream, cfg: JValue, data_dir: str) {
     {
         let m: Vec<(str, JValue)> = obj_new()
         obj_put(mut m, "layer", relief_name)
-        obj_put(mut m, "value", field(relief, "transparency"))
+        obj_put(mut m, "value", transparency)
         c.emit("layer.transparency", JValue.Obj(m))
     }
 
