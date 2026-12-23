@@ -1,0 +1,20 @@
+//! Command stream builder: emits `command={"compact":"json"}` lines.
+namespace landnav_build
+
+pub struct CmdStream {
+    pub cmds: Vec<str>
+}
+
+pub fn CmdStream.new() -> CmdStream {
+    CmdStream { cmds: Vec.new() }
+}
+
+pub fn CmdStream.emit(mut s: CmdStream, cmd: str, kw: JValue) {
+    let json: str = py_json_dumps(kw, false)
+    let line: str = "$cmd=$json"
+    s.cmds.push(line)
+}
+
+pub fn CmdStream.emit_obj(mut s: CmdStream, cmd: str, rows: Vec<(str, JValue)>) {
+    s.emit(cmd, JValue.Obj(rows.clone()))
+}

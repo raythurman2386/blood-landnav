@@ -1,0 +1,51 @@
+# landnav-build
+
+Pure-Blood (`caps: []`) port of the `landnav-maps` build command-stream:
+
+- ordered JSON value with Python-compatible `json.dumps` (`ensure_ascii=True`),
+  `repr`/`str`, truthiness, `int` vs `float` preservation and `py_float_str`
+- `config.rs`: `extends` resolution, `deep_merge`, slug validation, all validation
+  checks, `data_dir`/`asset_path` helpers and prep option validators
+- `defaults.rs`: style/label/grid/relief/brand tables, detail/full geometry and
+  optional sidebar geometry
+- `cartography.rs`: `page_from_utm`, `py_round2`, UTM fixed-zone transform via
+  `landnav-geo`, halo text, grid ladder, graticule ticks and corner labels
+- `build.rs`: `emit_project`, `emit_layout`, sidebar panel/sections,
+  `normalize_commands` (`<DATA>`, `<SCRIPTS>`, `<PROJECT>`)
+
+No filesystem, network or FFI capability: `landnav-kit` reads area configs,
+`dem_source.json` and directory names, then calls this package with `BuildContext`.
+
+## API
+
+```blood
+let cfg = landnav_build.load(slug, areas, areas_dir)?
+let ctx = landnav_build.BuildContext { root, slug, data_dir, scripts_dir,
+    scripts_names, data_names, dem_source_text, project_path }
+let cmds: Vec<str> = landnav_build.build_stream(slug, cfg, ctx)?
+```
+
+`build_stream` returns normalized fixture-style command lines; `build_commands`
+returns the raw stream with absolute paths; `normalize_commands` converts raw to
+normalized.
+
+## Limitations
+
+- `.rgis` project saving/portabilize is not in this package: it needs `rustgis-cli`
+  and is a host pipeline step (`landnav-kit build` requires `--dry-run`).
+- CRS handling in the graticule helpers is WGS 84 UTM (`EPSG:326zz`/`EPSG:327zz`),
+  matching all current `landnav-maps` sheets; no UPS/generic CRS in the pure port.
+- `--data-dir` overrides are passed through as supplied (no host path canonicalize).
+
+## Tests and parity
+
+`landnav_build_tests.blood` pins Python/JSON formatting, defaults/geometry,
+config validation, DEM family, cartography math and normalization.
+
+Fixture parity (29/29 byte-exact; all 33 configs match the official binary):
+
+```sh
+blood build landnav_kit.main -o /tmp/opencode/bin/landnav-kit
+python3 parity/build_commands.py --kit /tmp/opencode/bin/landnav-kit \
+  --root /mnt/development/landnav-maps --all-configs
+```

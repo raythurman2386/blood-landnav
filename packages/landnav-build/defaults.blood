@@ -1,0 +1,727 @@
+//! Cartographic standards ported from `landnav-maps/src/defaults.rs`.
+namespace landnav_build
+
+pub const SCALE: f64 = 50000.0
+pub const COPERNICUS_NOTICE: str = "produced using Copernicus WorldDEM-30 \u{a9} DLR e.V. 2010-2014 and \u{a9} Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved"
+pub const LEGEND_FIT: str = "adjustSize"
+
+/// Brand imprint text for a mode (`public` or `client`), or None for `none`.
+pub fn brand_text(mode: str) -> Option<str> {
+    if mode == "public" {
+        Option.Some("RAVENWOOD SOFTWARE  \u{2022}  SOPER, OK  \u{2022}  RAVENWOODSOFTWARE.DEV")
+    } else if mode == "client" {
+        Option.Some("Cartography by Ravenwood Software")
+    } else {
+        Option.None
+    }
+}
+
+const BRAND_STYLE_JSON: str = r##"{
+        "public": {
+            "size": 5.4,
+            "color": "#2B2B2B",
+            "letterSpacing": 0.35
+        },
+        "client": {
+            "size": 5.0,
+            "color": "#555555",
+            "italic": true
+        }
+    }"##
+
+pub fn brand_style(mode: str) -> Option<JValue> {
+    let v = jparse_trusted(BRAND_STYLE_JSON)
+    obj_get(v, mode)
+}
+
+const GRID_DEFAULTS_JSON: str = r##"{
+        "kind": "grid",
+        "frame": 1,
+        "type": "measured",
+        "crs": null,
+        "step": 1000,
+        "mgrs": false,
+        "short": true,
+        "labels": true,
+        "style": "linesAndTicks",
+        "color": "#1B1B1B",
+        "width": 0.35,
+        "edges": ["top", "bottom", "left", "right"],
+        "labelSize": 7
+    }"##
+
+pub fn grid_defaults() -> JValue {
+    jparse_trusted(GRID_DEFAULTS_JSON)
+}
+
+const RELIEF_DEFAULTS_JSON: str = r##"{
+        "type": "shadedRelief",
+        "ramp": "Terrain",
+        "balanced": true,
+        "grey": true,
+        "transparency": 100
+    }"##
+
+pub fn relief_defaults() -> JValue {
+    jparse_trusted(RELIEF_DEFAULTS_JSON)
+}
+
+const STYLE_DEFAULTS_JSON: str = r##"{
+        "Vegetation": {
+            "layer.color": {"color": "#A8C88A"},
+            "layer.outline": {"color": "#A8C88A", "width": 0},
+            "layer.transparency": {"value": 18}
+        },
+        "Water": {
+            "layer.color": {"color": "#BFD9F2"},
+            "layer.outline": {"color": "#6E9CC4", "width": 0.25}
+        },
+        "Intermediate Contours": {
+            "layer.lineStrokes": {"strokes": [{"color": "#B99770", "width": 0.32}]}
+        },
+        "Index Contours": {
+            "layer.lineStrokes": {"strokes": [{"color": "#7A4B22", "width": 0.85}]}
+        },
+        "Streams": {
+            "layer.lineStrokes": {"strokes": [{"color": "#2E6FA8", "width": 0.65}]}
+        },
+        "Trails": {
+            "layer.lineStrokes": {"strokes": [{"color": "#666666", "width": 0.45, "dash": [2, 2]}]}
+        },
+        "Local Roads": {
+            "layer.lineStrokes": {"strokes": [{"color": "#222222", "width": 0.6}]}
+        },
+        "Main Roads": {
+            "layer.lineStrokes": {"strokes": [{"color": "#B03A2E", "width": 1.15}]}
+        },
+        "Buildings": {
+            "layer.color": {"color": "#4A4A4A"},
+            "layer.outline": {"color": "#222222", "width": 0.2}
+        },
+        "Places": {
+            "layer.marker": {"shape": "square", "size": 1.9},
+            "layer.color": {"color": "#222222"}
+        },
+        "Peaks": {
+            "layer.marker": {"shape": "circle", "size": 1.2},
+            "layer.color": {"color": "#222222"}
+        },
+        "Ancient Sites": {
+            "layer.marker": {"shape": "triangle", "size": 3.2},
+            "layer.color": {"color": "#8B0000"}
+        },
+        "Zoning": {
+            "layer.symbology": {"type": "unique", "field": "ZONEDIST"},
+            "layer.transparency": {"value": 55},
+            "layer.outline": {"color": "#7A6B8C", "width": 0.1}
+        },
+        "Parcels": {
+            "layer.color": {"color": "#00000000"},
+            "layer.outline": {"color": "#444444", "width": 0.12}
+        },
+        "Walmart": {
+            "layer.marker": {"shape": "star", "size": 3.0},
+            "layer.color": {"color": "#B03A2E"}
+        },
+        "Census Housing": {
+            "layer.symbology": {
+                "type": "graduated",
+                "field": "TOTAL_HOUSING",
+                "method": "manual",
+                "breaks": [0, 10, 50, 150],
+                "ramp": "Ember"
+            },
+            "layer.transparency": {"value": 75},
+            "layer.outline": {"color": "#7A4B22", "width": 0.08}
+        },
+        "Derived Streams": {
+            "layer.lineStrokes": {"strokes": [{"color": "#2E6FA8", "width": 0.35}]},
+            "layer.sizeBy": {
+                "field": "STREAM_ORDER",
+                "min": 1,
+                "max": 5,
+                "minSize": 0.35,
+                "maxSize": 1.6,
+                "scaling": "radius"
+            }
+        },
+        "Watersheds": {
+            "layer.color": {"color": "#00000000"},
+            "layer.outline": {"color": "#6B4C99", "width": 0.5}
+        },
+        "Cliffs": {
+            "layer.color": {"color": "#B03A2E40"},
+            "layer.outline": {"color": "#7A2E22", "width": 0.25}
+        },
+        "Depression Basins": {
+            "layer.color": {"color": "#6F95C6"},
+            "layer.transparency": {"value": 78},
+            "layer.outline": {"color": "#31557F", "width": 0.5}
+        },
+        "Viewshed": {
+            "layer.color": {"color": "#FFE08A"},
+            "layer.transparency": {"value": 85},
+            "layer.outline": {"color": "#D4A017", "width": 0.1}
+        },
+        "Land Cover": {
+            "layer.transparency": {"value": 40}
+        },
+        "Historical Topo": {
+            "layer.transparency": {"value": 35}
+        },
+        "Bathymetry": {
+            "layer.transparency": {"value": 15}
+        },
+        "Wetlands": {
+            "layer.color": {"color": "#3D8B8B66"},
+            "layer.outline": {"color": "#2E6F6F", "width": 0.15}
+        },
+        "Flood Zones": {
+            "layer.symbology": {
+                "type": "unique",
+                "field": "FLD_ZONE",
+                "ramp": "Harbour",
+                "maxClasses": 8
+            },
+            "layer.transparency": {"value": 72},
+            "layer.outline": {"color": "#3C6E9C", "width": 0.1}
+        },
+        "Wildfire History": {
+            "layer.color": {"color": "#D95F0E66"},
+            "layer.outline": {"color": "#9C3D00", "width": 0.2}
+        },
+        "Faults": {
+            "layer.lineStrokes": {"strokes": [{"color": "#8B0000", "width": 0.7}]}
+        }
+    }"##
+
+pub fn style_defaults() -> JValue {
+    jparse_trusted(STYLE_DEFAULTS_JSON)
+}
+
+const LABEL_DEFAULTS_JSON: str = r##"{
+        "Index Contours": {
+            "field": "ELEV",
+            "size": 6.5,
+            "color": "#6B3A1E",
+            "placement": "parallel",
+            "repeat": 900
+        },
+        "Streams": {
+            "field": "name",
+            "size": 6,
+            "color": "#2E6FA8",
+            "placement": "parallel",
+            "repeat": 500
+        },
+        "Main Roads": {
+            "field": "name",
+            "size": 6.5,
+            "color": "#B03A2E"
+        },
+        "Local Roads": {
+            "field": "name",
+            "size": 6,
+            "color": "#222222"
+        },
+        "Places": {
+            "field": "name",
+            "size": 8,
+            "color": "#222222",
+            "bold": true
+        },
+        "Peaks": {
+            "field": "ele",
+            "size": 7,
+            "color": "#222222"
+        },
+        "Ancient Sites": {
+            "field": "name",
+            "size": 8,
+            "color": "#8B0000",
+            "bold": true
+        },
+        "Walmart": {
+            "field": "name",
+            "size": 7,
+            "color": "#B03A2E",
+            "bold": true
+        },
+        "Zoning": {
+            "field": "ZONEDIST",
+            "size": 5,
+            "color": "#4B3B5C"
+        },
+        "Parcels": {
+            "field": "PARCEL",
+            "size": 4.5,
+            "color": "#444444"
+        }
+    }"##
+
+/// Defaults for one label layer (empty object when the layer has no defaults).
+pub fn label_defaults(layer: str) -> JValue {
+    let table = jparse_trusted(LABEL_DEFAULTS_JSON)
+    match obj_get(table, layer) {
+        Option.Some(v) => v,
+        Option.None => jobj(obj_new()),
+    }
+}
+
+const LABEL_HALO_JSON: str = r##"{
+        "halo": true,
+        "haloColor": "#F7F3E8",
+        "haloWidth": 1
+    }"##
+
+/// Halo styling fields added to every label style command.
+pub fn label_halo() -> JValue {
+    jparse_trusted(LABEL_HALO_JSON)
+}
+
+const DETAIL_GEOMETRY_JSON: str = r##"{
+        "page": {
+            "orientation": "portrait",
+            "width": 240,
+            "height": 320,
+            "template": "blank"
+        },
+        "frame": {"x": 20, "y": 22, "w": 200, "h": 240},
+        "frame_geo": [20.0, 22.0, 200.0, 240.0],
+        "frame_center": [120.0, 142.0],
+        "neataline": {
+            "kind": "rectangle",
+            "x": 20,
+            "y": 22,
+            "w": 200,
+            "h": 240,
+            "fill": "#FFFFFF00",
+            "outline": "#222222",
+            "width": 1.0
+        },
+        "legend": {
+            "frame": 1,
+            "title": "LEGEND",
+            "x": 20,
+            "y": 268,
+            "w": 88,
+            "h": 40,
+            "columns": 2,
+            "textSize": 7,
+            "exclude": ["Relief", "Places"]
+        },
+        "scale_bar": {
+            "frame": 1,
+            "style": "alternating",
+            "units": "meters",
+            "divisions": 3,
+            "subdivisions": 2,
+            "x": 118,
+            "y": 270,
+            "w": 55,
+            "h": 12,
+            "textSize": 7
+        },
+        "grid_box": {"x": 20, "y": 296, "w": 48, "h": 17},
+        "decl_box": {"x": 176, "y": 266, "w": 38, "h": 30},
+        "credit": {
+            "x": 20,
+            "y": 315,
+            "w": 118,
+            "h": 4,
+            "size": 5.3,
+            "color": "#555555"
+        },
+        "dem_notice": {
+            "x": 72,
+            "y": 308.3,
+            "w": 148,
+            "h": 4,
+            "size": 4.2,
+            "align": "right",
+            "color": "#555555"
+        },
+        "brand_box": {
+            "x": 114,
+            "y": 303,
+            "w": 106,
+            "h": 4.5,
+            "align": "right"
+        },
+        "title_x": 16,
+        "title_w": 208,
+        "subtitle": {"x": 20, "y": 16, "w": 200, "h": 5, "size": 8},
+        "notes": {
+            "contour_note": {
+                "x": 118,
+                "y": 282,
+                "w": 56,
+                "h": 5,
+                "size": 8,
+                "bold": true,
+                "color": "#222222"
+            },
+            "utm_note": {
+                "x": 118,
+                "y": 288,
+                "w": 56,
+                "h": 4,
+                "size": 6,
+                "color": "#333333"
+            },
+            "vertical_note": {
+                "x": 118,
+                "y": 293,
+                "w": 56,
+                "h": 4,
+                "size": 5.5,
+                "color": "#333333"
+            },
+            "gm_text": {
+                "x": 120,
+                "y": 313,
+                "w": 90,
+                "h": 4,
+                "size": 5.5,
+                "align": "center",
+                "color": "#333333"
+            },
+            "sheet_label": {
+                "x": 94,
+                "y": 297,
+                "w": 70,
+                "h": 4,
+                "size": 6.5,
+                "align": "right",
+                "color": "#1B1B1B"
+            }
+        },
+        "corner_positions": [
+            [20, 17.0, 58, "left"],
+            [162, 17.0, 58, "right"],
+            [20, 263.1, 58, "left"],
+            [162, 262.2, 58, "right"]
+        ]
+    }"##
+
+const FULL_GEOMETRY_JSON: str = r##"{
+        "page": {
+            "orientation": "portrait",
+            "width": 480,
+            "height": 640,
+            "template": "blank"
+        },
+        "frame": {"x": 20, "y": 22, "w": 440, "h": 560},
+        "frame_geo": [20.0, 22.0, 440.0, 560.0],
+        "frame_center": [240.0, 302.0],
+        "neataline": {
+            "kind": "rectangle",
+            "x": 20,
+            "y": 22,
+            "w": 440,
+            "h": 560,
+            "fill": "#FFFFFF00",
+            "outline": "#222222",
+            "width": 1.0
+        },
+        "legend": {
+            "frame": 1,
+            "title": "LEGEND",
+            "x": 20,
+            "y": 588,
+            "w": 88,
+            "h": 40,
+            "columns": 2,
+            "textSize": 7,
+            "exclude": ["Relief", "Places"]
+        },
+        "scale_bar": {
+            "frame": 1,
+            "style": "alternating",
+            "units": "meters",
+            "divisions": 3,
+            "subdivisions": 2,
+            "x": 212.5,
+            "y": 590,
+            "w": 55,
+            "h": 12,
+            "textSize": 7
+        },
+        "grid_box": {"x": 20, "y": 616, "w": 48, "h": 17},
+        "decl_box": {"x": 416, "y": 586, "w": 38, "h": 30},
+        "credit": {
+            "x": 20,
+            "y": 635,
+            "w": 118,
+            "h": 4,
+            "size": 5.3,
+            "color": "#555555"
+        },
+        "dem_notice": {
+            "x": 312,
+            "y": 628.3,
+            "w": 148,
+            "h": 4,
+            "size": 4.2,
+            "align": "right",
+            "color": "#555555"
+        },
+        "brand_box": {
+            "x": 354,
+            "y": 623,
+            "w": 106,
+            "h": 4.5,
+            "align": "right"
+        },
+        "title_x": 16,
+        "title_w": 448,
+        "subtitle": {"x": 20, "y": 16, "w": 440, "h": 5, "size": 8},
+        "notes": {
+            "contour_note": {
+                "x": 200,
+                "y": 602,
+                "w": 80,
+                "h": 5,
+                "size": 8,
+                "bold": true,
+                "color": "#222222"
+            },
+            "utm_note": {
+                "x": 200,
+                "y": 608,
+                "w": 80,
+                "h": 4,
+                "size": 6,
+                "color": "#333333"
+            },
+            "vertical_note": {
+                "x": 200,
+                "y": 613,
+                "w": 80,
+                "h": 4,
+                "size": 5.5,
+                "color": "#333333"
+            },
+            "gm_text": {
+                "x": 240,
+                "y": 633,
+                "w": 90,
+                "h": 4,
+                "size": 5.5,
+                "align": "center",
+                "color": "#333333"
+            },
+            "sheet_label": {
+                "x": 205,
+                "y": 618,
+                "w": 70,
+                "h": 4,
+                "size": 6.5,
+                "align": "center",
+                "color": "#1B1B1B"
+            }
+        },
+        "corner_positions": [
+            [20, 17.0, 58, "left"],
+            [402, 17.0, 58, "right"],
+            [20, 583.1, 58, "left"],
+            [402, 582.2, 58, "right"]
+        ]
+    }"##
+
+/// Detailed 240 x 320 mm crop-sheet geometry.
+pub fn detail_geometry() -> JValue {
+    jparse_trusted(DETAIL_GEOMETRY_JSON)
+}
+
+/// Full 480 x 640 mm press-sheet geometry.
+pub fn full_geometry() -> JValue {
+    jparse_trusted(FULL_GEOMETRY_JSON)
+}
+
+const SIDEBAR_DEFAULTS_JSON: str = r##"{
+        "background": "#F4F0E4",
+        "outline": "#222222",
+        "outline_width": 0.6,
+        "title_size": 9.5,
+        "subtitle_size": 5.2,
+        "heading_size": 7.8,
+        "kicker_size": 5.2,
+        "stat_size": 6.2,
+        "value_size": 6.5,
+        "note_size": 5.4,
+        "padding": 5,
+        "header_rule_y": 17,
+        "legend_offset_y": 20,
+        "legend_height": 58,
+        "sections_gap": 4,
+        "section_gap": 6,
+        "row_height": 6,
+        "note_height": 11
+    }"##
+
+/// Shared style defaults for the optional thematic sidebar panel.
+pub fn sidebar_defaults(side: JValue) -> JValue {
+    let base = jparse_trusted(SIDEBAR_DEFAULTS_JSON)
+    match side {
+        JValue.Obj(rows) => {
+            match base {
+                JValue.Obj(b0) => {
+                    let b: Vec<(str, JValue)> = b0.clone()
+                    let i: u64 = 0
+                    while i < rows.len() {
+                        obj_put(mut b, rows[i].0.clone(), rows[i].1.clone())
+                        i += 1u64
+                    }
+                    JValue.Obj(b)
+                },
+                _ => JValue.Null,
+            }
+        },
+        _ => base,
+    }
+}
+
+priv fn get_i64_default(v: JValue, key: str, default: i64) -> i64 {
+    match obj_get(v, key) {
+        Option.Some(x) => match as_i64_opt(x) {
+            Option.Some(i) => i,
+            Option.None => default,
+        },
+        Option.None => default,
+    }
+}
+
+priv fn shift_x(v: JValue, delta: i64) -> JValue {
+    if !is_obj(v) {
+        return v.clone()
+    }
+    match obj_get(v, "x") {
+        Option.Some(x) => match as_i64_opt(x) {
+            Option.Some(xi) => obj_set(v, "x", JValue.Int(xi + delta)),
+            Option.None => v.clone(),
+        },
+        Option.None => v.clone(),
+    }
+}
+
+pub fn geometry_for(cfg: JValue) -> JValue {
+    let profile: str = match obj_get(cfg, "sheet_profile") {
+        Option.Some(v) => match as_str_opt(v) {
+            Option.Some(s) => s,
+            Option.None => "detail",
+        },
+        Option.None => "detail",
+    }
+    let base: JValue = if profile == "full" { full_geometry() } else { detail_geometry() }
+    match obj_get(cfg, "sidebar") {
+        Option.Some(side) => if truthy(side) {
+            apply_sidebar(base, side)
+        } else {
+            base
+        },
+        Option.None => base,
+    }
+}
+
+fn apply_sidebar(base: JValue, side: JValue) -> JValue {
+    let width: i64 = get_i64_default(side, "width", 88i64)
+    let gap: i64 = get_i64_default(side, "gap", 12i64)
+    let legend_h: i64 = get_i64_default(side, "legend_height", 58i64)
+    let page0: JValue = obj_get_or(base, "page", JValue.Null)
+    let old_w: i64 = get_i64_default(page0, "width", 0i64)
+    let new_w: i64 = old_w + gap + width
+    let frame: JValue = obj_get_or(base, "frame", JValue.Null)
+    let fx: i64 = get_i64_default(frame, "x", 20i64)
+    let fy: i64 = get_i64_default(frame, "y", 22i64)
+    let fw: i64 = get_i64_default(frame, "w", 200i64)
+    let fh: i64 = get_i64_default(frame, "h", 240i64)
+    let px: i64 = fx + fw + gap
+
+    let geom: JValue = base.clone()
+    let sb: Vec<(str, JValue)> = obj_new()
+    obj_put(mut sb, "x", JValue.Int(px))
+    obj_put(mut sb, "y", JValue.Int(fy))
+    obj_put(mut sb, "w", JValue.Int(width))
+    obj_put(mut sb, "h", JValue.Int(fh))
+    geom = obj_set(geom, "sidebar", JValue.Obj(sb))
+
+    let page: JValue = obj_get_or(geom, "page", JValue.Null)
+    page = obj_set(page, "width", JValue.Int(new_w))
+    let page_h: i64 = get_i64_default(page, "height", 320i64)
+    if new_w > page_h {
+        page = obj_set(page, "orientation", jstr("landscape"))
+    }
+    geom = obj_set(geom, "page", page)
+
+    match obj_get(geom, "legend") {
+        Option.Some(legend) => if is_obj(legend) {
+            legend = obj_set(legend, "x", JValue.Int(px + 3i64))
+            legend = obj_set(legend, "y", JValue.Int(fy + 20i64))
+            legend = obj_set(legend, "w", JValue.Int(width - 6i64))
+            legend = obj_set(legend, "h", JValue.Int(legend_h))
+            legend = obj_set(legend, "columns", JValue.Int(2i64))
+            legend = obj_set(legend, "textSize", JValue.Float(6.5))
+            geom = obj_set(geom, "legend", legend)
+        },
+        Option.None => {},
+    }
+
+    let delta: i64 = new_w - old_w
+    match obj_get(geom, "scale_bar") {
+        Option.Some(sb_val) => if is_obj(sb_val) {
+            geom = obj_set(geom, "scale_bar", obj_set(sb_val, "x", JValue.Int(fx)))
+        },
+        Option.None => {},
+    }
+
+    match obj_get(geom, "notes") {
+        Option.Some(notes_val) => if is_obj(notes_val) {
+            let notes: JValue = notes_val
+            let ki: u64 = 0u64
+            while ki < 3u64 {
+                let key: str = match ki {
+                    0u64 => "contour_note",
+                    1u64 => "utm_note",
+                    _ => "vertical_note",
+                }
+                match obj_get(notes, key) {
+                    Option.Some(n) => if is_obj(n) {
+                        let n2 = obj_set(obj_set(n, "x", JValue.Int(80i64)), "w", JValue.Int(64i64))
+                        notes = obj_set(notes, key, n2)
+                    },
+                    Option.None => {},
+                }
+                ki += 1u64
+            }
+            match obj_get(notes, "gm_text") {
+                Option.Some(gm) => notes = obj_set(notes, "gm_text", shift_x(gm, delta)),
+                Option.None => {},
+            }
+            geom = obj_set(geom, "notes", notes)
+        },
+        Option.None => {},
+    }
+
+    match obj_get(geom, "decl_box") {
+        Option.Some(v) => geom = obj_set(geom, "decl_box", shift_x(v, delta)),
+        Option.None => {},
+    }
+    match obj_get(geom, "brand_box") {
+        Option.Some(v) => geom = obj_set(geom, "brand_box", shift_x(v, delta)),
+        Option.None => {},
+    }
+    match obj_get(geom, "dem_notice") {
+        Option.Some(v) => geom = obj_set(geom, "dem_notice", shift_x(v, delta)),
+        Option.None => {},
+    }
+    match obj_get(geom, "credit") {
+        Option.Some(credit) => if is_obj(credit) {
+            let cw: i64 = get_i64_default(credit, "w", 118i64)
+            let c2 = obj_set(credit, "w", JValue.Int(cw + gap + width - 38i64))
+            geom = obj_set(geom, "credit", c2)
+        },
+        Option.None => {},
+    }
+    geom
+}

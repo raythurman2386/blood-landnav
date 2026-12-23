@@ -5,6 +5,7 @@ Workspace {
         "bench/native",
         "packages/landnav-raster",
         "packages/landnav-terrain",
+        "packages/landnav-build",
         "packages/landnav-viewshed",
         "packages/landnav-kit",
         "packages/landnav-kit-wasm",

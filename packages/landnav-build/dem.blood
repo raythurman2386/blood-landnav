@@ -1,0 +1,200 @@
+//! DEM family / credit logic used by the build command stream (`src/dem.rs` subset).
+namespace landnav_build
+
+const US_BOXES: [(f64, f64, f64, f64); 4] = [
+    (-125.0, 24.4, -66.9, 49.5),
+    (-170.0, 51.0, -129.0, 71.6),
+    (-160.5, 18.8, -154.7, 22.4),
+    (-67.4, 17.6, -64.5, 18.6)
+]
+
+pub fn terrain_credit(family: str) -> str {
+    if family == "usgs" {
+        "USGS 3DEP"
+    } else if family == "copernicus" {
+        "Copernicus GLO-30"
+    } else if family == "srtm" {
+        "SRTM 30 m"
+    } else {
+        ""
+    }
+}
+
+priv fn family_of(kind: str) -> str {
+    if kind.starts_with("usgs") {
+        "usgs"
+    } else if kind.starts_with("srtm") {
+        "srtm"
+    } else {
+        kind.clone()
+    }
+}
+
+pub fn is_legacy(dem: JValue) -> bool {
+    let kind: Option<str> = match obj_get(dem, "kind") {
+        Option.Some(v) => as_str_opt(v),
+        Option.None => Option.None,
+    }
+    match kind {
+        Option.Some(k) => {
+            if k == "usgs_single" || k == "usgs_tiles" {
+                return true
+            }
+            if k == "srtm" {
+                match obj_get(dem, "url") {
+                    Option.Some(u) => return truthy(u),
+                    Option.None => return false,
+                }
+            }
+            false
+        },
+        Option.None => false,
+    }
+}
+
+pub fn in_us(bbox: [f64; 4]) -> bool {
+    let lon: f64 = (bbox[0] + bbox[2]) / 2.0
+    let lat: f64 = (bbox[1] + bbox[3]) / 2.0
+    let i: u64 = 0
+    while i < 4u64 {
+        let b = US_BOXES[i]
+        if b.0 <= lon && lon <= b.2 && b.1 <= lat && lat <= b.3 {
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+pub fn candidates(dem: JValue, bbox: [f64; 4]) -> Vec<str> fails { BuildError } {
+    let kind: str = match obj_get(dem, "kind") {
+        Option.None => "auto",
+        Option.Some(v) => match v {
+            JValue.Str(s) => s.clone(),
+            other => fail BuildError { message: "unknown DEM kind: ${py_str(other)}" },
+        },
+    }
+    let fallback: bool = match obj_get(dem, "fallback") {
+        Option.Some(v) => truthy(v),
+        Option.None => true,
+    }
+    let chain: Vec<str> = Vec.new()
+    if kind == "auto" {
+        if in_us(bbox) {
+            chain.push("usgs_auto")
+        }
+        chain.push("copernicus")
+        if fallback {
+            chain.push("srtm_auto")
+        }
+        return chain
+    }
+    if kind == "copernicus" {
+        chain.push("copernicus")
+        if fallback {
+            chain.push("srtm_auto")
+        }
+        return chain
+    }
+    if kind == "srtm" {
+        chain.push("srtm_auto")
+        return chain
+    }
+    fail BuildError { message: "unknown DEM kind: $kind" }
+}
+
+pub fn planned_family(dem: JValue, bbox: [f64; 4]) -> str fails { BuildError } {
+    if is_legacy(dem) {
+        match obj_get(dem, "kind") {
+            Option.Some(v) => match as_str_opt(v) {
+                Option.Some(k) => return family_of(k),
+                Option.None => {},
+            },
+            Option.None => {},
+        }
+    }
+    let chain: Vec<str> = candidates(dem, bbox)?
+    if chain.len() == 0u64 {
+        return ""
+    }
+    family_of(chain[0u64].clone())
+}
+
+/// Family of the packaged DEM: `dem_source.json` when present, else the config plan.
+pub fn terrain_family(cfg: JValue, dem_source_text: Option<str>, data_dir_path: str) -> str fails { BuildError } {
+    match dem_source_text {
+        Option.Some(text) => {
+            let v: JValue = try { jparse(text)? } catch { BuildError { .. } => {
+                fail BuildError { message: "${std.path.join(data_dir_path, "dem_source.json")}: invalid JSON" }
+            } }
+            match obj_get(v, "family") {
+                Option.Some(f) => match as_str_opt(f) {
+                    Option.Some(s) => return s,
+                    Option.None => fail BuildError { message: "${std.path.join(data_dir_path, "dem_source.json")}: missing string 'family' field" },
+                },
+                Option.None => fail BuildError { message: "${std.path.join(data_dir_path, "dem_source.json")}: missing string 'family' field" },
+            }
+        },
+        Option.None => {},
+    }
+    let prep: JValue = obj_get_or(cfg, "prep", JValue.Null)
+    let bbox_val: JValue = obj_get_or(prep, "bbox", JValue.Null)
+    let bbox: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    match as_arr_opt(bbox_val) {
+        Option.Some(a) => {
+            if a.len() >= 4u64 {
+                let i: u64 = 0
+                while i < 4u64 {
+                    match as_f64_opt(a[i].clone()) {
+                        Option.Some(x) => bbox[i] = x,
+                        Option.None => bbox[i] = 0.0,
+                    }
+                    i += 1u64
+                }
+            }
+        },
+        Option.None => {},
+    }
+    let dem: JValue = obj_get_or(prep, "dem", JValue.Null)
+    planned_family(dem, bbox)?
+}
+
+/// Credit line with `{terrain}` filled from the packaged DEM, validating family names.
+pub fn terrain_credit_for_family(cfg: JValue, fam: str) -> str fails { BuildError } {
+    let template: str = match obj_get(cfg, "credit") {
+        Option.Some(v) => match as_str_opt(v) {
+            Option.Some(s) => s,
+            Option.None => "",
+        },
+        Option.None => "",
+    }
+    let credit: str = template.replace("{terrain}", terrain_credit(fam))
+    let wrong: Vec<str> = Vec.new()
+    if fam != "copernicus" && credit.contains("Copernicus") {
+        wrong.push("Copernicus")
+    }
+    if fam != "srtm" && credit.contains("SRTM") {
+        wrong.push("SRTM")
+    }
+    if fam != "usgs" && credit.contains("3DEP") {
+        wrong.push("3DEP")
+    }
+    if wrong.len() != 0u64 {
+        let slug: str = match obj_get(cfg, "slug") {
+            Option.Some(v) => match as_str_opt(v) {
+                Option.Some(s) => s,
+                Option.None => "",
+            },
+            Option.None => "",
+        }
+        fail BuildError {
+            message: "$slug: credit names ${py_repr_strings(wrong)} but the packaged DEM is ${terrain_credit(fam)}; use 'Terrain: {terrain}' or fix prep.dem"
+        }
+    }
+    credit
+}
+
+pub fn terrain_credit_for_cfg(cfg: JValue, dem_source_text: Option<str>, data_dir_path: str) -> str fails { BuildError } {
+    let fam: str = terrain_family(cfg, dem_source_text, data_dir_path)?
+    terrain_credit_for_family(cfg, fam)?
+}

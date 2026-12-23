@@ -1,0 +1,468 @@
+//! Ordered JSON value with Python-compatible serialization and helpers.
+namespace landnav_build
+
+/// A user-facing build/config failure.
+pub struct BuildError {
+    pub message: str
+}
+
+pub fn BuildError.message(e: BuildError) -> str {
+    e.message.clone()
+}
+
+/// An ordered JSON value. Integers and floats stay distinct, like serde_json/Python.
+pub enum JValue {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Str(str),
+    Arr(Vec<JValue>),
+    Obj(Vec<(str, JValue)>)
+}
+
+pub fn jnull() -> JValue { JValue.Null }
+pub fn jbool(b: bool) -> JValue { JValue.Bool(b) }
+pub fn jint(i: i64) -> JValue { JValue.Int(i) }
+pub fn jfloat(f: f64) -> JValue { JValue.Float(f) }
+pub fn jstr(s: str) -> JValue { JValue.Str(s.clone()) }
+pub fn jarr(v: Vec<JValue>) -> JValue { JValue.Arr(v.clone()) }
+pub fn jobj(o: Vec<(str, JValue)>) -> JValue { JValue.Obj(o.clone()) }
+
+/// Empty ordered object.
+pub fn obj_new() -> Vec<(str, JValue)> {
+    Vec.new()
+}
+
+/// Put `key` in an ordered object in place: existing keys keep their position,
+/// new keys append at the end (serde_json preserve_order / Python dict).
+pub fn obj_put(mut o: Vec<(str, JValue)>, key: str, val: JValue) {
+    let i: u64 = 0
+    while i < o.len() {
+        if o[i].0 == key {
+            o[i].1 = val.clone()
+            return ()
+        }
+        i += 1
+    }
+    o.push((key.clone(), val.clone()))
+}
+
+/// Return a copy of `v` with object key `key` set to `val`.
+pub fn obj_set(v: JValue, key: str, val: JValue) -> JValue {
+    match v {
+        JValue.Obj(rows) => {
+            let out: Vec<(str, JValue)> = rows.clone()
+            obj_put(mut out, key, val)
+            JValue.Obj(out)
+        },
+        _ => {
+            let out: Vec<(str, JValue)> = Vec.new()
+            obj_put(mut out, key, val)
+            JValue.Obj(out)
+        },
+    }
+}
+
+/// Lookup a copy of `key` in an object.
+pub fn obj_get(v: JValue, key: str) -> Option<JValue> {
+    match v {
+        JValue.Obj(rows) => {
+            let i: u64 = 0
+            while i < rows.len() {
+                if rows[i].0 == key {
+                    return Option.Some(rows[i].1.clone())
+                }
+                i += 1
+            }
+            Option.None
+        },
+        _ => Option.None,
+    }
+}
+
+/// Lookup `key` or return `default`.
+pub fn obj_get_or(v: JValue, key: str, default: JValue) -> JValue {
+    match obj_get(v, key) {
+        Option.Some(x) => x,
+        Option.None => default,
+    }
+}
+
+pub fn is_obj(v: JValue) -> bool {
+    v is JValue.Obj(_)
+}
+
+pub fn is_arr(v: JValue) -> bool {
+    v is JValue.Arr(_)
+}
+
+pub fn is_str(v: JValue) -> bool {
+    v is JValue.Str(_)
+}
+
+pub fn is_bool(v: JValue) -> bool {
+    v is JValue.Bool(_)
+}
+
+pub fn is_null(v: JValue) -> bool {
+    v is JValue.Null
+}
+
+pub fn is_number(v: JValue) -> bool {
+    v is JValue.Int(_) || v is JValue.Float(_)
+}
+
+pub fn as_str_opt(v: JValue) -> Option<str> {
+    match v {
+        JValue.Str(s) => Option.Some(s.clone()),
+        _ => Option.None,
+    }
+}
+
+pub fn as_bool_opt(v: JValue) -> Option<bool> {
+    match v {
+        JValue.Bool(b) => Option.Some(b),
+        _ => Option.None,
+    }
+}
+
+pub fn as_i64_opt(v: JValue) -> Option<i64> {
+    match v {
+        JValue.Int(i) => Option.Some(i),
+        _ => Option.None,
+    }
+}
+
+pub fn as_f64_opt(v: JValue) -> Option<f64> {
+    match v {
+        JValue.Int(i) => Option.Some(i.to_f64()),
+        JValue.Float(f) => Option.Some(f),
+        _ => Option.None,
+    }
+}
+
+pub fn as_arr_opt(v: JValue) -> Option<Vec<JValue>> {
+    match v {
+        JValue.Arr(items) => Option.Some(items.clone()),
+        _ => Option.None,
+    }
+}
+
+pub fn as_obj_opt(v: JValue) -> Option<Vec<(str, JValue)>> {
+    match v {
+        JValue.Obj(rows) => Option.Some(rows.clone()),
+        _ => Option.None,
+    }
+}
+
+/// Python truthiness for JSON values.
+pub fn truthy(v: JValue) -> bool {
+    match v {
+        JValue.Null => false,
+        JValue.Bool(b) => b,
+        JValue.Int(i) => i != 0i64,
+        JValue.Float(f) => f != 0.0,
+        JValue.Str(s) => s.len() != 0u64,
+        JValue.Arr(items) => items.len() != 0u64,
+        JValue.Obj(rows) => rows.len() != 0u64,
+    }
+}
+
+/// Python `repr()` for a string (single quotes unless only double is usable).
+pub fn py_repr_str(s: str) -> str {
+    let quote: str = if s.contains("'") && !s.contains("\"") { "\"" } else { "'" }
+    let out: str = ""
+    out.push(quote)
+    for c in s.chars() {
+        if c == 0x5cu32 {
+            out.push("\\\\")
+        } else if c == 0x0au32 {
+            out.push("\\n")
+        } else if c == 0x0du32 {
+            out.push("\\r")
+        } else if c == 0x09u32 {
+            out.push("\\t")
+        } else if (quote == "'" && c == 0x27u32) || (quote == "\"" && c == 0x22u32) {
+            out.push("\\")
+            out.push_scalar(c)
+        } else if c < 0x20u32 || c == 0x7fu32 {
+            out.push("\\x")
+            push_hex2(mut out, c)
+        } else {
+            out.push_scalar(c)
+        }
+    }
+    out.push(quote)
+    out
+}
+
+priv fn push_hex_digit(mut out: str, d: u32) {
+    let v: u32 = d & 15u32
+    if v < 10u32 {
+        out.push_scalar(48u32 + v)
+    } else {
+        out.push_scalar(97u32 + (v - 10u32))
+    }
+}
+
+priv fn push_hex2(mut out: str, v: u32) {
+    push_hex_digit(mut out, (v >> 4u32) & 15u32)
+    push_hex_digit(mut out, v & 15u32)
+}
+
+priv fn push_hex4(mut out: str, v: u32) {
+    push_hex_digit(mut out, (v >> 12u32) & 15u32)
+    push_hex_digit(mut out, (v >> 8u32) & 15u32)
+    push_hex_digit(mut out, (v >> 4u32) & 15u32)
+    push_hex_digit(mut out, v & 15u32)
+}
+
+/// Python `repr()` for a decoded JSON value.
+pub fn py_repr(v: JValue) -> str {
+    match v {
+        JValue.Null => "None",
+        JValue.Bool(b) => if b { "True" } else { "False" },
+        JValue.Int(i) => {
+            let out: str = ""
+            out.push_i64(i)
+            out
+        },
+        JValue.Float(f) => py_float_str(f),
+        JValue.Str(s) => py_repr_str(s),
+        JValue.Arr(items) => {
+            let out: str = ""
+            out.push("[")
+            let i: u64 = 0
+            while i < items.len() {
+                if i > 0u64 { out.push(", ") }
+                out.push(py_repr(items[i].clone()))
+                i += 1u64
+            }
+            out.push("]")
+            out
+        },
+        JValue.Obj(rows) => {
+            let out: str = ""
+            out.push("{")
+            let i: u64 = 0
+            while i < rows.len() {
+                if i > 0u64 { out.push(", ") }
+                out.push(py_repr_str(rows[i].0.clone()))
+                out.push(": ")
+                out.push(py_repr(rows[i].1.clone()))
+                i += 1u64
+            }
+            out.push("}")
+            out
+        },
+    }
+}
+
+/// Python `str()` for a decoded JSON value.
+pub fn py_str(v: JValue) -> str {
+    match v {
+        JValue.Str(s) => s.clone(),
+        _ => py_repr(v),
+    }
+}
+
+/// Python `repr()` of a list of strings.
+pub fn py_repr_strings(items: Vec<str>) -> str {
+    let out: str = ""
+    out.push("[")
+    let i: u64 = 0
+    while i < items.len() {
+        if i > 0u64 { out.push(", ") }
+        out.push(py_repr_str(items[i].clone()))
+        i += 1u64
+    }
+    out.push("]")
+    out
+}
+
+/// Format a float like Python `repr`/`str` for the values this pipeline emits.
+pub fn py_float_str(x: f64) -> str {
+    if std.f64.is_nan(x) {
+        return "nan"
+    }
+    if std.f64.is_infinite(x) {
+        if x > 0.0 { return "inf" } else { return "-inf" }
+    }
+    let raw: str = ""
+    std.text.push_f64_shortest(mut raw, x)
+    normalize_py_float(mut raw)
+}
+
+priv fn normalize_py_float(mut s: str) -> str {
+    let epos: u64 = std.text.find(s, "e") ?? std.text.find(s, "E") ?? s.len()
+    if epos < s.len() {
+        let exp_part: str = s[epos + 1u64..s.len()].clone()
+        let mant: str = s[0u64..epos].clone()
+        let exp_raw: i32 = std.num.parse_i32(exp_part) ?? 0i32
+        if mant.ends_with(".0") {
+            let cut: u64 = mant.len() - 2u64
+            mant = mant[0u64..cut].clone()
+        }
+        let sign: str = if exp_raw < 0i32 { "-" } else { "+" }
+        let abs: u32 = if exp_raw < 0i32 { (0i32 - exp_raw).to_u32() } else { exp_raw.to_u32() }
+        let out: str = mant
+        out.push("e")
+        out.push(sign)
+        if abs < 10u32 { out.push("0") }
+        out.push_u64(abs.to_u64())
+        out
+    } else {
+        if !s.contains(".") {
+            s.push(".0")
+        }
+        s
+    }
+}
+
+/// Python `round(x, 2)` for finite floats.
+pub fn py_round2(x: f64) -> f64 {
+    if !std.f64.is_finite(x) {
+        return x
+    }
+    let s: str = std.text.fmt_f64_fixed_ties_even(x, 2u64)
+    let out: f64 = try { std.num.parse_f64(s)? } catch { std.Malformed { .. } => x }
+    out
+}
+
+fn write_json_string(mut out: str, text: str) {
+    for c in text.chars() {
+        if c == 0x22u32 {
+            out.push("\\\"")
+        } else if c == 0x5cu32 {
+            out.push("\\\\")
+        } else if c == 0x08u32 {
+            out.push("\\b")
+        } else if c == 0x0cu32 {
+            out.push("\\f")
+        } else if c == 0x0au32 {
+            out.push("\\n")
+        } else if c == 0x0du32 {
+            out.push("\\r")
+        } else if c == 0x09u32 {
+            out.push("\\t")
+        } else if c >= 0x20u32 && c <= 0x7eu32 {
+            out.push_scalar(c)
+        } else if c <= 0xffffu32 {
+            out.push("\\u")
+            push_hex4(mut out, c)
+        } else {
+            let cp2: u32 = c - 0x10000u32
+            let hi: u32 = 0xd800u32 + (cp2 >> 10u32)
+            let lo: u32 = 0xdc00u32 + (cp2 & 0x3ffu32)
+            out.push("\\u")
+            push_hex4(mut out, hi)
+            out.push("\\u")
+            push_hex4(mut out, lo)
+        }
+    }
+}
+
+priv fn write_json_value(mut out: str, v: JValue, spaced: bool) {
+    match v {
+        JValue.Null => out.push("null"),
+        JValue.Bool(b) => out.push(if b { "true" } else { "false" }),
+        JValue.Int(i) => out.push_i64(i),
+        JValue.Float(f) => out.push(py_float_str(f)),
+        JValue.Str(s) => {
+            out.push("\"")
+            write_json_string(mut out, s)
+            out.push("\"")
+        },
+        JValue.Arr(items) => {
+            out.push("[")
+            let i: u64 = 0
+            while i < items.len() {
+                if i > 0u64 { out.push(if spaced { ", " } else { "," }) }
+                write_json_value(mut out, items[i].clone(), spaced)
+                i += 1u64
+            }
+            out.push("]")
+        },
+        JValue.Obj(rows) => {
+            out.push("{")
+            let i: u64 = 0
+            while i < rows.len() {
+                if i > 0u64 { out.push(if spaced { ", " } else { "," }) }
+                out.push("\"")
+                write_json_string(mut out, rows[i].0.clone())
+                if spaced { out.push("\": ") } else { out.push("\":") }
+                write_json_value(mut out, rows[i].1.clone(), spaced)
+                i += 1u64
+            }
+            out.push("}")
+        },
+    }
+}
+
+/// Python `json.dumps(value)` (`spaced=true`, default separators) or
+/// `json.dumps(value, separators=(',', ':'))` (`spaced=false`), ensure_ascii=True.
+pub fn py_json_dumps(v: JValue, spaced: bool) -> str {
+    let out: str = ""
+    write_json_value(mut out, v, spaced)
+    out
+}
+
+priv fn parse_f64_or_zero(text: str) -> f64 {
+    try { std.num.parse_f64(text)? } catch { std.Malformed { .. } => 0.0 }
+}
+
+priv fn parse_i64_opt(text: str) -> Option<i64> {
+    try { Option.Some(std.num.parse_i64(text)?) } catch { std.Malformed { .. } | std.Overflow { .. } => Option.None }
+}
+
+priv fn jnum_from_text(text: str) -> JValue {
+    let is_float: bool = text.contains(".") || text.contains("e") || text.contains("E")
+    if is_float {
+        return JValue.Float(parse_f64_or_zero(text))
+    }
+    match parse_i64_opt(text) {
+        Option.Some(i) => JValue.Int(i),
+        Option.None => JValue.Float(parse_f64_or_zero(text)),
+    }
+}
+
+priv fn from_std_json(v: std.json.Value) -> JValue {
+    match v {
+        .Null => JValue.Null,
+        .Bool { value } => JValue.Bool(value),
+        .Number { value } => jnum_from_text(value.text),
+        .Str { value } => JValue.Str(value.clone()),
+        .List { items } => {
+            let out: Vec<JValue> = Vec.with_capacity(items.len())
+            let i: u64 = 0
+            while i < items.len() {
+                out.push(from_std_json(items.get(i)))
+                i += 1u64
+            }
+            JValue.Arr(out)
+        },
+        .Object { keys, values } => {
+            let out: Vec<(str, JValue)> = Vec.with_capacity(keys.len())
+            let i: u64 = 0
+            while i < keys.len() {
+                out.push((keys.get(i).clone(), from_std_json(values.get(i))))
+                i += 1u64
+            }
+            JValue.Obj(out)
+        },
+    }
+}
+
+/// Parse JSON text into an ordered [[JValue]] preserving source member order.
+pub fn jparse(text: str) -> JValue fails { BuildError } {
+    let v = try { std.json.Value.parse(text)? } catch {
+        std.json.Bad { .. } => fail BuildError { message: "invalid JSON" },
+    }
+    from_std_json(v)
+}
+
+/// Parse trusted embedded JSON (defaults tables); returns Null on malformed input.
+pub fn jparse_trusted(text: str) -> JValue {
+    try { jparse(text)? } catch { BuildError { .. } => JValue.Null }
+}

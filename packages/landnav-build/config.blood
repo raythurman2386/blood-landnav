@@ -1,0 +1,1036 @@
+//! Area config loading, extends merging and validation ported from
+//! `landnav-maps/src/config.rs` (plus the prep option validators used by `check_prep`).
+namespace landnav_build
+
+/// One `areas/<slug>.json` source passed in by the host.
+pub struct AreaSource {
+    pub slug: str,
+    pub text: str
+}
+
+pub const REQUIRED_KEYS: [str; 15] = [
+    "name", "layout", "project", "crs", "zone", "center", "corner_labels",
+    "mgrs_square", "title", "subtitle", "layers", "relief", "declination",
+    "credit", "prep"
+]
+
+const CONFIG_DEFAULTS_JSON: str = r##"{
+        "page_color": "#FAF7EF",
+        "title_size": 17,
+        "title_color": "#1B1B1B",
+        "title_x": null,
+        "title_w": null,
+        "style_order": null,
+        "style": {},
+        "labels": {},
+        "legend": {},
+        "contour_note": null,
+        "vertical_note": null,
+        "adventure": null,
+        "sidebar": null,
+        "variant": "landnav",
+        "basemap": null,
+        "brand": {"mode": "public"},
+        "storefront": {"public": false},
+        "prototype": false,
+        "sheet_profile": "detail"
+    }"##
+
+pub fn config_defaults() -> JValue {
+    jparse_trusted(CONFIG_DEFAULTS_JSON)
+}
+
+pub fn deep_merge(base: JValue, over: JValue) -> JValue {
+    match base {
+        JValue.Obj(base_rows) => {
+            match over {
+                JValue.Obj(over_rows) => {
+                    let out: Vec<(str, JValue)> = base_rows.clone()
+                    let i: u64 = 0
+                    while i < over_rows.len() {
+                        let k: str = over_rows[i].0.clone()
+                        let v: JValue = over_rows[i].1.clone()
+                        let existing: Option<i64> = find_key(out, k)
+                        match existing {
+                            Option.Some(idx) => {
+                                let old: JValue = out[idx.to_u64()].1.clone()
+                                if is_obj(old) && is_obj(v) {
+                                    out[idx.to_u64()].1 = deep_merge(old, v)
+                                } else {
+                                    out[idx.to_u64()].1 = v
+                                }
+                            },
+                            Option.None => out.push((k, v)),
+                        }
+                        i += 1u64
+                    }
+                    JValue.Obj(out)
+                },
+                _ => over.clone(),
+            }
+        },
+        _ => over.clone(),
+    }
+}
+
+priv fn find_key(rows: Vec<(str, JValue)>, key: str) -> Option<i64> {
+    let i: u64 = 0
+    while i < rows.len() {
+        if rows[i].0 == key {
+            return Option.Some(i.to_i64())
+        }
+        i += 1u64
+    }
+    Option.None
+}
+
+pub fn is_valid_slug(s: str) -> bool {
+    if s.len() == 0u64 {
+        return false
+    }
+    let first: u8 = s.byte(0u64)
+    let first_ok: bool = (first >= 97u8 && first <= 122u8) || (first >= 48u8 && first <= 57u8)
+    if !first_ok {
+        return false
+    }
+    let i: u64 = 1u64
+    while i < s.len() {
+        let b: u8 = s.byte(i)
+        let ok: bool = (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 95u8 || b == 45u8
+        if !ok {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+fn check_slug_str(value: str, field: str) -> () fails { BuildError } {
+    if !is_valid_slug(value) {
+        fail BuildError {
+            message: "invalid $field ${py_repr_str(value)}: must match ^[a-z0-9][a-z0-9_-]*$"
+        }
+    }
+}
+
+fn fail_msg(msg: str) -> () fails { BuildError } {
+    fail BuildError { message: msg.clone() }
+}
+
+fn contains_name(names: Vec<str>, wanted: str) -> bool {
+    let i: u64 = 0
+    while i < names.len() {
+        if names[i] == wanted {
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+fn check_center(cfg: JValue, slug: str) -> JValue fails { BuildError } {
+    let center: JValue = obj_get_or(cfg, "center", JValue.Null)
+    if !is_obj(center) {
+        fail_msg("$slug: center needs e, n, lon, lat")?
+    }
+    let keys: [str; 4] = ["e", "n", "lon", "lat"]
+    let ki: u64 = 0
+    while ki < 4u64 {
+        match obj_get(center, keys[ki]) {
+            Option.Some(_) => {},
+            Option.None => fail_msg("$slug: center needs e, n, lon, lat")?,
+        }
+        ki += 1u64
+    }
+    let kj: u64 = 0
+    while kj < 4u64 {
+        match obj_get(center, keys[kj]) {
+            Option.Some(v) => if !is_number(v) {
+                fail_msg("$slug: center e, n, lon and lat must be numbers")?
+            },
+            Option.None => fail_msg("$slug: center needs e, n, lon, lat")?,
+        }
+        kj += 1u64
+    }
+    center
+}
+
+priv fn two_digits(n: i64) -> str {
+    let s: str = ""
+    if n < 10i64 { s.push("0") }
+    s.push_i64(n)
+    s
+}
+
+fn check_crs(cfg: JValue, slug: str, center: JValue) -> () fails { BuildError } {
+    let zone_val: JValue = obj_get_or(cfg, "zone", JValue.Null)
+    let zone_opt: Option<i64> = as_i64_opt(zone_val)
+    let zone: i64 = 0i64
+    match zone_opt {
+        Option.Some(z) => if z >= 1i64 && z <= 60i64 {
+            zone = z
+        } else {
+            fail_msg("$slug: zone ${py_repr(zone_val)} must be an integer 1-60")?
+        },
+        Option.None => fail_msg("$slug: zone ${py_repr(zone_val)} must be an integer 1-60")?,
+    }
+    let lat: f64 = match obj_get(center, "lat") {
+        Option.Some(v) => match as_f64_opt(v) { Option.Some(f) => f, Option.None => 0.0 },
+        Option.None => 0.0,
+    }
+    let hemi: str = if lat < 0.0 { "327" } else { "326" }
+    let expected: str = "EPSG:$hemi${two_digits(zone)}"
+    let crs_val: JValue = obj_get_or(cfg, "crs", JValue.Null)
+    let crs_str: Option<str> = as_str_opt(crs_val)
+    let matches: bool = match crs_str {
+        Option.Some(s) => s == expected,
+        Option.None => false,
+    }
+    if !matches {
+        fail_msg("$slug: crs ${py_str(crs_val)} != $expected for zone $zone")?
+    }
+    ()
+}
+
+fn check_layers(cfg: JValue, slug: str) -> Vec<str> fails { BuildError } {
+    let layers_opt: Option<Vec<JValue>> = match obj_get(cfg, "layers") {
+        Option.Some(v) => as_arr_opt(v),
+        Option.None => Option.None,
+    }
+    let layers: Vec<JValue> = match layers_opt {
+        Option.Some(a) => a,
+        Option.None => { fail_msg("$slug: layers must be [display name, filename] pairs")?; Vec.new<JValue>() },
+    }
+    if layers.len() == 0u64 {
+        fail_msg("$slug: layers must be [display name, filename] pairs")?
+    }
+    let names: Vec<str> = Vec.with_capacity(layers.len())
+    let i: u64 = 0
+    while i < layers.len() {
+        let pair_opt: Option<Vec<JValue>> = as_arr_opt(layers[i].clone())
+        let pair: Vec<JValue> = match pair_opt {
+            Option.Some(a) => a,
+            Option.None => { fail_msg("$slug: layers must be [display name, filename] pairs")?; Vec.new<JValue>() },
+        }
+        if pair.len() != 2u64 {
+            fail_msg("$slug: layers must be [display name, filename] pairs")?
+        }
+        let j: u64 = 0
+        while j < 2u64 {
+            let ok_text: bool = match as_str_opt(pair[j].clone()) {
+                Option.Some(s) => s.trim().len() != 0u64,
+                Option.None => false,
+            }
+            if !ok_text {
+                fail_msg("$slug: layers must be [display name, filename] pairs")?
+            }
+            j += 1u64
+        }
+        match as_str_opt(pair[0].clone()) {
+            Option.Some(s) => names.push(s),
+            Option.None => {
+                fail_msg("$slug: layers must be [display name, filename] pairs")?
+            },
+        }
+        i += 1u64
+    }
+    // uniqueness check
+    let a: u64 = 0
+    while a < names.len() {
+        let b: u64 = a + 1u64
+        while b < names.len() {
+            if names[a] == names[b] {
+                fail_msg("$slug: layer names must be unique")?
+            }
+            b += 1u64
+        }
+        a += 1u64
+    }
+    if names[0u64] != "Relief" {
+        fail_msg("$slug: first layer must be Relief")?
+    }
+    names
+}
+
+fn check_look(cfg: JValue, slug: str, names: Vec<str>) -> () fails { BuildError } {
+    let labels_opt: Option<Vec<(str, JValue)>> = match obj_get(cfg, "labels") {
+        Option.Some(v) => as_obj_opt(v),
+        Option.None => Option.None,
+    }
+    let labels: Vec<(str, JValue)> = match labels_opt {
+        Option.Some(rows) => rows,
+        Option.None => { fail_msg("$slug: labels must be an object")?; Vec.new() },
+    }
+    let unknown: Vec<str> = Vec.new()
+    let i: u64 = 0
+    while i < labels.len() {
+        if !contains_name(names, labels[i].0.clone()) {
+            unknown.push(labels[i].0.clone())
+        }
+        i += 1u64
+    }
+    if unknown.len() != 0u64 {
+        fail_msg("$slug: labels for layers not in the stack: ${py_repr_strings(unknown)}")?
+    }
+
+    let corners_opt: Option<Vec<JValue>> = match obj_get(cfg, "corner_labels") {
+        Option.Some(v) => as_arr_opt(v),
+        Option.None => Option.None,
+    }
+    let corners: Vec<JValue> = match corners_opt {
+        Option.Some(a) => a,
+        Option.None => { fail_msg("$slug: needs 4 corner labels (NW, NE, SW, SE)")?; Vec.new<JValue>() },
+    }
+    if corners.len() != 4u64 {
+        fail_msg("$slug: needs 4 corner labels (NW, NE, SW, SE)")?
+    }
+    let ci: u64 = 0
+    while ci < 4u64 {
+        let ok: bool = match as_str_opt(corners[ci].clone()) {
+            Option.Some(s) => s.trim().len() != 0u64,
+            Option.None => false,
+        }
+        if !ok {
+            fail_msg("$slug: corner labels must be non-empty strings")?
+        }
+        ci += 1u64
+    }
+
+    let scale: JValue = match obj_get(cfg, "scale") {
+        Option.Some(v) => v,
+        Option.None => JValue.Int(50000i64),
+    }
+    let scale_ok: bool = false
+    if is_number(scale) {
+        match as_f64_opt(scale) {
+            Option.Some(x) => if x > 0.0 { scale_ok = true },
+            Option.None => {},
+        }
+    }
+    if !scale_ok {
+        fail_msg("$slug: scale ${py_repr(scale)} must be a positive number")?
+    }
+    ()
+}
+
+fn check_declination(cfg: JValue, slug: str) -> () fails { BuildError } {
+    let decl_opt: Option<Vec<(str, JValue)>> = match obj_get(cfg, "declination") {
+        Option.Some(v) => as_obj_opt(v),
+        Option.None => Option.None,
+    }
+    let decl: Vec<(str, JValue)> = match decl_opt {
+        Option.Some(rows) => rows,
+        Option.None => { fail_msg("$slug: declination.asset is required")?; Vec.new() },
+    };
+    let decl_v = JValue.Obj(decl)
+    let asset_ok: bool = match obj_get(decl_v, "asset") {
+        Option.Some(v) => truthy(v),
+        Option.None => false,
+    }
+    if !asset_ok {
+        fail_msg("$slug: declination.asset is required")?
+    }
+    let text_ok: bool = match obj_get(decl_v, "gm_text") {
+        Option.Some(v) => match as_str_opt(v) {
+            Option.Some(s) => s.trim().len() != 0u64,
+            Option.None => false,
+        },
+        Option.None => false,
+    }
+    if !text_ok {
+        fail_msg("$slug: declination.gm_text is required (the collar prints it verbatim)")?
+    }
+    ()
+}
+
+fn check_sidebar(cfg: JValue, slug: str) -> () fails { BuildError } {
+    let side_val: JValue = match obj_get(cfg, "sidebar") {
+        Option.Some(v) => v,
+        Option.None => JValue.Null,
+    }
+    if side_val is JValue.Null {
+        return ()
+    }
+    let side_opt: Option<Vec<(str, JValue)>> = as_obj_opt(side_val)
+    let side: Vec<(str, JValue)> = match side_opt {
+        Option.Some(rows) => rows,
+        Option.None => { fail_msg("$slug: sidebar must be an object when set")?; Vec.new() },
+    };
+    let side_v: JValue = JValue.Obj(side.clone())
+    let profile_ok: bool = match obj_get(cfg, "sheet_profile") {
+        Option.Some(v) => match as_str_opt(v) {
+            Option.Some(s) => s == "detail",
+            Option.None => false,
+        },
+        Option.None => false,
+    }
+    if !profile_ok {
+        fail_msg("$slug: sidebar is only supported on the detail sheet_profile")?
+    }
+    let pos_keys: [str; 3] = ["width", "gap", "legend_height"]
+    let pi: u64 = 0
+    while pi < 3u64 {
+        let ok: bool = match obj_get(side_v, pos_keys[pi]) {
+            Option.Some(v) => match as_i64_opt(v) {
+                Option.Some(n) => n > 0i64,
+                Option.None => false,
+            },
+            Option.None => false,
+        }
+        if !ok {
+            fail_msg("$slug: sidebar.${pos_keys[pi]} must be a positive integer")?
+        }
+        pi += 1u64
+    }
+    match obj_get(side_v, "title") {
+        Option.None => fail_msg("$slug: sidebar.title is required")?,
+        Option.Some(v) => if v is JValue.Null {
+            fail_msg("$slug: sidebar.title is required")?
+        } else {
+            let ok: bool = match as_str_opt(v) {
+                Option.Some(s) => s.trim().len() != 0u64,
+                Option.None => false,
+            }
+            if !ok {
+                fail_msg("$slug: sidebar.title must be a non-empty string")?
+            }
+        },
+    }
+    match obj_get(side_v, "subtitle") {
+        Option.Some(v) => {
+            let ok: bool = match as_str_opt(v) {
+                Option.Some(s) => s.trim().len() != 0u64,
+                Option.None => false,
+            }
+            if !ok {
+                fail_msg("$slug: sidebar.subtitle must be a non-empty string")?
+            }
+        },
+        Option.None => {},
+    }
+    match obj_get(side_v, "section_gap") {
+        Option.Some(v) => {
+            let ok: bool = match as_i64_opt(v) {
+                Option.Some(n) => n > 0i64,
+                Option.None => false,
+            }
+            if !ok {
+                fail_msg("$slug: sidebar.section_gap must be a positive integer")?
+            }
+        },
+        Option.None => {},
+    }
+    let sections_opt: Option<Vec<JValue>> = match obj_get(side_v, "sections") {
+        Option.Some(v) => as_arr_opt(v),
+        Option.None => Option.None,
+    }
+    let sections: Vec<JValue> = match sections_opt {
+        Option.Some(a) => a,
+        Option.None => { fail_msg("$slug: sidebar.sections must be a non-empty list")?; Vec.new<JValue>() },
+    }
+    if sections.len() == 0u64 {
+        fail_msg("$slug: sidebar.sections must be a non-empty list")?
+    }
+    let si: u64 = 0
+    while si < sections.len() {
+        let sec_opt: Option<Vec<(str, JValue)>> = as_obj_opt(sections[si].clone())
+        let sec: Vec<(str, JValue)> = match sec_opt {
+            Option.Some(rows) => rows,
+            Option.None => { fail_msg("$slug: sidebar.sections[$si] must be an object")?; Vec.new<(str, JValue)>() },
+        }
+        let sec_v = JValue.Obj(sec)
+        let heading_ok: bool = match obj_get(sec_v, "heading") {
+            Option.Some(v) => match as_str_opt(v) {
+                Option.Some(s) => s.trim().len() != 0u64,
+                Option.None => false,
+            },
+            Option.None => false,
+        }
+        if !heading_ok {
+            fail_msg("$slug: sidebar.sections[$si].heading is required")?
+        }
+        match obj_get(sec_v, "kicker") {
+            Option.Some(v) => if !is_str(v) {
+                fail_msg("$slug: sidebar.sections[$si].kicker must be a string")?
+            },
+            Option.None => {},
+        }
+        match obj_get(sec_v, "stats") {
+            Option.Some(v) => {
+                let ok: bool = false
+                match as_arr_opt(v) {
+                    Option.Some(rows) => {
+                        ok = true
+                        let ri: u64 = 0
+                        while ri < rows.len() {
+                            match as_arr_opt(rows[ri].clone()) {
+                                Option.Some(r) => {
+                                    if r.len() != 2u64 || !is_str(r[0].clone()) || !is_str(r[1].clone()) {
+                                        ok = false
+                                    }
+                                },
+                                Option.None => ok = false,
+                            }
+                            ri += 1u64
+                        }
+                    },
+                    Option.None => {},
+                }
+                if !ok {
+                    fail_msg("$slug: sidebar.sections[$si].stats must be label/value string pairs")?
+                }
+            },
+            Option.None => {},
+        }
+        match obj_get(sec_v, "note") {
+            Option.Some(v) => if !is_str(v) {
+                fail_msg("$slug: sidebar.sections[$si].note must be a string")?
+            },
+            Option.None => {},
+        }
+        match obj_get(sec_v, "note_height") {
+            Option.Some(v) => {
+                let ok: bool = match as_i64_opt(v) {
+                    Option.Some(n) => n > 0i64,
+                    Option.None => false,
+                }
+                if !ok {
+                    fail_msg("$slug: sidebar.sections[$si].note_height must be a positive integer")?
+                }
+            },
+            Option.None => {},
+        }
+        si += 1u64
+    }
+    ()
+}
+
+fn check_prototype(cfg: JValue, slug: str) -> () fails { BuildError } {
+    let ok: bool = match obj_get(cfg, "prototype") {
+        Option.Some(v) => is_bool(v),
+        Option.None => false,
+    }
+    if !ok {
+        fail_msg("$slug: prototype must be true or false")?
+    }
+    ()
+}
+
+fn check_sheet_profile(cfg: JValue, slug: str) -> () fails { BuildError } {
+    let profile: JValue = obj_get_or(cfg, "sheet_profile", JValue.Null)
+    let ok: bool = match as_str_opt(profile) {
+        Option.Some(p) => p == "detail" || p == "full",
+        Option.None => false,
+    }
+    if !ok {
+        fail_msg("$slug: sheet_profile ${py_repr(profile)} not one of ('detail', 'full')")?
+    }
+    ()
+}
+
+fn check_storefront(cfg: JValue, slug: str) -> () fails { BuildError } {
+    let sk_opt: Option<Vec<(str, JValue)>> = match obj_get(cfg, "storefront") {
+        Option.Some(v) => as_obj_opt(v),
+        Option.None => Option.None,
+    }
+    let storefront: Vec<(str, JValue)> = match sk_opt {
+        Option.Some(rows) => rows,
+        Option.None => { fail_msg("$slug: storefront must be an object with a public flag")?; Vec.new() },
+    };
+    let public_ok: bool = match obj_get(JValue.Obj(storefront), "public") {
+        Option.Some(v) => is_bool(v),
+        Option.None => false,
+    }
+    if !public_ok {
+        fail_msg("$slug: storefront.public must be true or false")?
+    }
+    ()
+}
+
+fn prep_object(cfg: JValue, slug: str) -> JValue fails { BuildError } {
+    match obj_get(cfg, "prep") {
+        Option.Some(v) => if is_obj(v) { v } else { fail_msg("$slug: prep must be an object")?; JValue.Null },
+        Option.None => { fail_msg("$slug: prep must be an object")?; JValue.Null },
+    }
+}
+
+fn hydro_options(prep: JValue) -> bool fails { BuildError } {
+    let v: JValue = match obj_get(prep, "hydro") {
+        Option.Some(x) => x,
+        Option.None => return false,
+    };
+    if v is JValue.Null || (v is JValue.Bool(_) && as_bool_opt(v) == Option.Some(false)) {
+        return false
+    }
+    if v is JValue.Bool(_) && as_bool_opt(v) == Option.Some(true) {
+        return true
+    }
+    let map_opt: Option<Vec<(str, JValue)>> = as_obj_opt(v)
+    let map: Vec<(str, JValue)> = match map_opt {
+        Option.Some(rows) => rows,
+        Option.None => { fail_msg("prep.hydro must be true, false, or an object")?; Vec.new() },
+    }
+    let i: u64 = 0
+    while i < map.len() {
+        let key: str = map[i].0.clone()
+        let val: JValue = map[i].1.clone()
+        if key == "stream_threshold_km2" || key == "min_basin_km2" || key == "resolution_m" {
+            let x_opt: Option<f64> = as_f64_opt(val)
+            let x: f64 = match x_opt {
+                Option.Some(f) => f,
+                Option.None => { fail_msg("prep.hydro.$key must be a number")?; 0.0 },
+            }
+            if !std.f64.is_finite(x) || x <= 0.0 {
+                fail_msg("prep.hydro.$key must be positive")?
+            }
+        } else {
+            fail_msg("unknown prep.hydro option: $key")?
+        }
+        i += 1u64
+    }
+    true
+}
+
+fn terrain_present(prep: JValue) -> bool fails { BuildError } {
+    let v: JValue = match obj_get(prep, "terrain") {
+        Option.Some(x) => x,
+        Option.None => return false,
+    };
+    if v is JValue.Null || (v is JValue.Bool(_) && as_bool_opt(v) == Option.Some(false)) {
+        return false
+    }
+    if v is JValue.Bool(_) && as_bool_opt(v) == Option.Some(true) {
+        return true
+    }
+    let map_opt: Option<Vec<(str, JValue)>> = as_obj_opt(v)
+    let map: Vec<(str, JValue)> = match map_opt {
+        Option.Some(rows) => rows,
+        Option.None => { fail_msg("prep.terrain must be true, false, or an object")?; Vec.new() },
+    }
+    let i: u64 = 0
+    while i < map.len() {
+        let key: str = map[i].0.clone()
+        let val: JValue = map[i].1.clone()
+        if key == "cliff_deg" {
+            match as_f64_opt(val) {
+                Option.Some(x) => if !std.f64.is_finite(x) || x <= 0.0 || x >= 90.0 {
+                    fail_msg("prep.terrain.cliff_deg must be between 0 and 90")?
+                },
+                Option.None => fail_msg("prep.terrain.cliff_deg must be a number")?,
+            }
+        } else if key == "resolution_m" {
+            match as_f64_opt(val) {
+                Option.Some(x) => if !std.f64.is_finite(x) || x <= 0.0 {
+                    fail_msg("prep.terrain.resolution_m must be positive")?
+                },
+                Option.None => fail_msg("prep.terrain.resolution_m must be a number")?,
+            }
+        } else if key == "gradient" {
+            match as_str_opt(val) {
+                Option.Some(s) => {
+                    let ok: bool = std.text.eq_ignore_ascii_case(s, "horn")
+                        || std.text.eq_ignore_ascii_case(s, "zevenbergen_thorne")
+                        || std.text.eq_ignore_ascii_case(s, "zevenbergenthorne")
+                    if !ok {
+                        fail_msg("prep.terrain.gradient must be 'horn' or 'zevenbergen_thorne', got ${py_repr_str(s)}")?
+                    }
+                },
+                Option.None => fail_msg("prep.terrain.gradient must be 'horn' or 'zevenbergen_thorne'")?,
+            }
+        } else {
+            fail_msg("unknown prep.terrain option: $key")?
+        }
+        i += 1u64
+    }
+    true
+}
+
+fn parse_viewshed_mode_ok(s: str) -> bool {
+    let low: str = std.text.ascii_lower_str(s)
+    low == "normal" || low == "single" || low == "cumulative" || low == "accum" || low == "ground" || low == "dem"
+}
+
+fn viewshed_present(prep: JValue) -> bool fails { BuildError } {
+    let v: JValue = match obj_get(prep, "viewshed") {
+        Option.Some(x) => x,
+        Option.None => return false,
+    };
+    if v is JValue.Null || (v is JValue.Bool(_) && as_bool_opt(v) == Option.Some(false)) {
+        return false
+    }
+    if v is JValue.Bool(_) && as_bool_opt(v) == Option.Some(true) {
+        return true
+    }
+    let map_opt: Option<Vec<(str, JValue)>> = as_obj_opt(v)
+    let map: Vec<(str, JValue)> = match map_opt {
+        Option.Some(rows) => rows,
+        Option.None => { fail_msg("prep.viewshed must be true, false, or an object")?; Vec.new() },
+    }
+    let has_e: bool = false
+    let has_n: bool = false
+    let max_d: f64 = 0.0
+    let mode_cum: bool = false
+    let i: u64 = 0
+    while i < map.len() {
+        let key: str = map[i].0.clone()
+        let val: JValue = map[i].1.clone()
+        if key == "observer_e" {
+            match as_f64_opt(val) {
+                Option.Some(_) => has_e = true,
+                Option.None => fail_msg("prep.viewshed.observer_e must be a number")?,
+            }
+        } else if key == "observer_n" {
+            match as_f64_opt(val) {
+                Option.Some(_) => has_n = true,
+                Option.None => fail_msg("prep.viewshed.observer_n must be a number")?,
+            }
+        } else if key == "observer_height" {
+            match as_f64_opt(val) {
+                Option.Some(x) => if !std.f64.is_finite(x) || x < 0.0 {
+                    fail_msg("prep.viewshed.observer_height must be nonnegative")?
+                },
+                Option.None => fail_msg("prep.viewshed.observer_height must be a number")?,
+            }
+        } else if key == "max_distance_m" {
+            match as_f64_opt(val) {
+                Option.Some(x) => {
+                    if !std.f64.is_finite(x) || x < 0.0 {
+                        fail_msg("prep.viewshed.max_distance_m must be nonnegative")?
+                    }
+                    max_d = x
+                },
+                Option.None => fail_msg("prep.viewshed.max_distance_m must be a number")?,
+            }
+        } else if key == "resolution_m" {
+            match as_f64_opt(val) {
+                Option.Some(x) => if !std.f64.is_finite(x) || x <= 0.0 {
+                    fail_msg("prep.viewshed.resolution_m must be positive")?
+                },
+                Option.None => fail_msg("prep.viewshed.resolution_m must be a number")?,
+            }
+        } else if key == "mode" {
+            match as_str_opt(val) {
+                Option.Some(s) => {
+                    if !parse_viewshed_mode_ok(s) {
+                        fail_msg("prep.viewshed.mode must be normal, cumulative, ground or dem, got ${py_repr_str(s)}")?
+                    }
+                    let low: str = std.text.ascii_lower_str(s)
+                    if low == "cumulative" || low == "accum" {
+                        mode_cum = true
+                    }
+                },
+                Option.None => fail_msg("prep.viewshed.mode must be a string")?,
+            }
+        } else if key == "observer_spacing" {
+            match as_i64_opt(val) {
+                Option.Some(n) => {
+                    if n < 0i64 {
+                        fail_msg("prep.viewshed.observer_spacing must be a positive integer")?
+                    }
+                    if n == 0i64 {
+                        fail_msg("prep.viewshed.observer_spacing must be positive")?
+                    }
+                },
+                Option.None => fail_msg("prep.viewshed.observer_spacing must be a positive integer")?,
+            }
+        } else if key == "curvature_coefficient" {
+            if val is JValue.Null {
+                // None
+            } else {
+                match as_f64_opt(val) {
+                    Option.Some(x) => if !std.f64.is_finite(x) || x < 0.0 {
+                        fail_msg("prep.viewshed.curvature_coefficient must be finite and nonnegative")?
+                    },
+                    Option.None => fail_msg("prep.viewshed.curvature_coefficient must be a number or null")?,
+                }
+            }
+        } else {
+            fail_msg("unknown prep.viewshed option: $key")?
+        }
+        i += 1u64
+    }
+    if mode_cum {
+        if max_d != 0.0 {
+            fail_msg("prep.viewshed.max_distance_m must be 0 in cumulative mode (ignored by GDAL/terrio)")?
+        }
+        if has_e || has_n {
+            fail_msg("prep.viewshed.observer_e/observer_n are not used in cumulative mode; omit them")?
+        }
+    }
+    if has_e != has_n {
+        fail_msg("prep.viewshed requires both observer_e and observer_n, or neither (highest peak / center)")?
+    }
+    true
+}
+
+fn check_prep(cfg: JValue, slug: str, names: Vec<str>) -> () fails { BuildError } {
+    let prep: JValue = prep_object(cfg, slug)?
+    // census_grid
+    match obj_get(prep, "census_grid") {
+        Option.Some(v) => {
+            let flag: bool = match as_bool_opt(v) {
+                Option.Some(b) => b,
+                Option.None => { fail_msg("$slug: prep.census_grid must be true or false")?; false },
+            }
+            if flag && !contains_name(names, "Census Housing") {
+                fail_msg("$slug: prep.census_grid requires a [\"Census Housing\", \"census_housing.geojson\"] layer")?
+            }
+        },
+        Option.None => {},
+    }
+    // hydro
+    let hydro = try { hydro_options(prep)? } catch { BuildError { message } => { fail_msg("$slug: $message")?; false } }
+    if hydro {
+        if !contains_name(names, "Derived Streams") {
+            fail_msg("$slug: prep.hydro requires a [\"Derived Streams\", \"hydro_streams.geojson\"] layer")?
+        }
+        if !contains_name(names, "Watersheds") {
+            fail_msg("$slug: prep.hydro requires a [\"Watersheds\", \"hydro_basins.geojson\"] layer")?
+        }
+    }
+    // terrain
+    let terrain = try { terrain_present(prep)? } catch { BuildError { message } => { fail_msg("$slug: $message")?; false } }
+    if terrain && !contains_name(names, "Cliffs") {
+        fail_msg("$slug: prep.terrain requires a [\"Cliffs\", \"terrain_cliffs.geojson\"] layer")?
+    }
+    // viewshed
+    let viewshed = try { viewshed_present(prep)? } catch { BuildError { message } => { fail_msg("$slug: $message")?; false } }
+    if viewshed && !contains_name(names, "Viewshed") {
+        fail_msg("$slug: prep.viewshed requires a [\"Viewshed\", \"viewshed_visible.geojson\"] layer")?
+    }
+    ()
+}
+
+fn check_brand(cfg: JValue, slug: str) -> () fails { BuildError } {
+    let brand_opt: Option<Vec<(str, JValue)>> = match obj_get(cfg, "brand") {
+        Option.Some(v) => as_obj_opt(v),
+        Option.None => Option.None,
+    }
+    let brand: Vec<(str, JValue)> = match brand_opt {
+        Option.Some(rows) => rows,
+        Option.None => { fail_msg("$slug: brand must be an object with a mode")?; Vec.new() },
+    };
+    let brand_v = JValue.Obj(brand)
+    let mode: JValue = obj_get_or(brand_v, "mode", jstr("public"))
+    let mode_ok: bool = false
+    match as_str_opt(mode) {
+        Option.Some(m) => {
+            mode_ok = m == "public" || m == "client" || m == "none"
+        },
+        Option.None => {},
+    }
+    if !mode_ok {
+        fail_msg("$slug: brand.mode ${py_repr(mode)} not one of ('public', 'client', 'none')")?
+    }
+    let text: JValue = obj_get_or(brand_v, "text", JValue.Null)
+    if !(text is JValue.Null) {
+        match as_str_opt(text) {
+            Option.Some(s) => {
+                if s.trim().len() == 0u64 {
+                    fail_msg("$slug: brand.text must be a non-empty string when set")?
+                }
+                let len: u64 = std.text.char_count(s)
+                if len > 120u64 {
+                    fail_msg("$slug: brand.text is $len chars; keep it under 120 so it fits the lower-right collar (about 106 mm)")?
+                }
+            },
+            Option.None => fail_msg("$slug: brand.text must be a non-empty string when set")?,
+        }
+    }
+    ()
+}
+
+pub fn validate(cfg: JValue, slug: str) -> JValue fails { BuildError } {
+    check_slug_str(slug, "slug")?
+    let map_opt: Option<Vec<(str, JValue)>> = as_obj_opt(cfg)
+    let map: Vec<(str, JValue)> = match map_opt {
+        Option.Some(rows) => rows,
+        Option.None => {
+            let req: Vec<str> = Vec.with_capacity(15u64)
+            for k in REQUIRED_KEYS { req.push(k.clone()) }
+            fail_msg("areas/$slug.json missing keys: ${py_repr_strings(req)}")?
+            Vec.new()
+        },
+    };
+    let cfg_v = JValue.Obj(map.clone())
+    match obj_get(cfg_v, "data_area") {
+        Option.Some(v) => if !(v is JValue.Null) {
+            match as_str_opt(v) {
+                Option.Some(s) => check_slug_str(s, "$slug: data_area")?,
+                Option.None => fail_msg("$slug: data_area must be a string")?,
+            }
+        },
+        Option.None => {},
+    }
+    let missing: Vec<str> = Vec.new()
+    for k in REQUIRED_KEYS {
+        match obj_get(cfg_v, k) {
+            Option.Some(_) => {},
+            Option.None => missing.push(k.clone()),
+        }
+    }
+    if missing.len() != 0u64 {
+        fail_msg("areas/$slug.json missing keys: ${py_repr_strings(missing)}")?
+    }
+    let center: JValue = check_center(cfg_v, slug)?
+    check_crs(cfg_v, slug, center)?
+    let names: Vec<str> = check_layers(cfg_v, slug)?
+    check_look(cfg_v, slug, names)?
+    check_declination(cfg_v, slug)?
+    check_sidebar(cfg_v, slug)?
+    check_prototype(cfg_v, slug)?
+    check_sheet_profile(cfg_v, slug)?
+    check_storefront(cfg_v, slug)?
+    check_prep(cfg_v, slug, names)?
+    check_brand(cfg_v, slug)?
+    cfg_v
+}
+
+fn find_area(areas: Vec<AreaSource>, slug: str) -> Option<str> {
+    let i: u64 = 0
+    while i < areas.len() {
+        if areas[i].slug == slug {
+            return Option.Some(areas[i].text.clone())
+        }
+        i += 1u64
+    }
+    Option.None
+}
+
+pub fn area_raw(slug: str, chain: Vec<str>, areas: Vec<AreaSource>, areas_dir: str) -> JValue fails { BuildError } {
+    check_slug_str(slug, "slug")?
+    let ci: u64 = 0
+    while ci < chain.len() {
+        if chain[ci] == slug {
+            let parts: str = ""
+            let pi: u64 = 0
+            while pi < chain.len() {
+                if pi > 0u64 { parts.push(" -> ") }
+                parts.push(chain[pi].clone())
+                pi += 1u64
+            }
+            if chain.len() > 0u64 { parts.push(" -> ") }
+            parts.push(slug)
+            fail_msg("extends cycle: $parts")?
+        }
+        ci += 1u64
+    }
+    let text: str = match find_area(areas, slug) {
+        Option.Some(t) => t,
+        Option.None => { fail_msg("No such file or directory: '${std.path.join(areas_dir, "${slug}.json")}'")?; "" },
+    }
+    let parsed: JValue = jparse(text)?
+    let rows_opt: Option<Vec<(str, JValue)>> = as_obj_opt(parsed)
+    let rows: Vec<(str, JValue)> = match rows_opt {
+        Option.Some(rs) => rs,
+        Option.None => { fail_msg("$slug: area config must be a JSON object")?; Vec.new<(str, JValue)>() },
+    }
+    let nrows: u64 = rows.len()
+    let rows_v = JValue.Obj(rows)
+    let extends: Option<JValue> = obj_get(rows_v, "extends")
+    let filtered: Vec<(str, JValue)> = Vec.with_capacity(nrows)
+    let ri: u64 = 0
+    match rows_v {
+        JValue.Obj(rs) => {
+            while ri < rs.len() {
+                if rs[ri].0 != "extends" {
+                    filtered.push((rs[ri].0.clone(), rs[ri].1.clone()))
+                }
+                ri += 1u64
+            }
+        },
+        _ => {},
+    }
+    let result: JValue = JValue.Obj(filtered)
+    match extends {
+        Option.Some(ext) => {
+            if truthy(ext) {
+                let ext_slug: str = match as_str_opt(ext) {
+                    Option.Some(s) => s,
+                    Option.None => { fail_msg("$slug: extends must be a string")?; "" },
+                }
+                check_slug_str(ext_slug, "$slug: extends")?
+                let next_chain: Vec<str> = chain.clone()
+                next_chain.push(slug.clone())
+                let parent: JValue = area_raw(ext_slug, next_chain, areas, areas_dir)?
+                result = deep_merge(parent, result)
+            }
+        },
+        Option.None => {},
+    }
+    result
+}
+
+/// Load + validate `areas/<slug>.json` from the supplied area sources.
+pub fn load(slug: str, areas: Vec<AreaSource>, areas_dir: str) -> JValue fails { BuildError } {
+    let raw: JValue = area_raw(slug, Vec.new(), areas, areas_dir)?
+    let cfg: JValue = deep_merge(config_defaults(), raw)
+    cfg = obj_set(cfg, "slug", jstr(slug))
+    validate(cfg, slug)?
+}
+
+pub fn scripts_dir_for(root: str) -> str {
+    std.path.join(root, "scripts")
+}
+
+pub fn areas_dir_for(root: str) -> str {
+    std.path.join(root, "areas")
+}
+
+pub fn data_dir(cfg: JValue, root: str, override_dir: Option<str>) -> str {
+    match override_dir {
+        Option.Some(p) => p.clone(),
+        Option.None => {
+            let area: str = match obj_get(cfg, "data_area") {
+                Option.Some(v) => match as_str_opt(v) {
+                    Option.Some(s) => s,
+                    Option.None => match obj_get(cfg, "slug") {
+                        Option.Some(slug_v) => match as_str_opt(slug_v) {
+                            Option.Some(s) => s,
+                            Option.None => "",
+                        },
+                        Option.None => "",
+                    },
+                },
+                Option.None => match obj_get(cfg, "slug") {
+                    Option.Some(slug_v) => match as_str_opt(slug_v) {
+                        Option.Some(s) => s,
+                        Option.None => "",
+                    },
+                    Option.None => "",
+                },
+            }
+            std.path.join(std.path.join(root, "data"), area)
+        },
+    }
+}
+
+pub fn choose_asset(
+    scripts_dir: str,
+    data_dir_path: str,
+    name: str,
+    scripts_names: Vec<str>,
+    data_names: Vec<str>,
+) -> str {
+    let si: u64 = 0
+    while si < scripts_names.len() {
+        if scripts_names[si] == name {
+            return std.path.join(scripts_dir, name)
+        }
+        si += 1u64
+    }
+    let di: u64 = 0
+    while di < data_names.len() {
+        if data_names[di] == name {
+            return std.path.join(data_dir_path, name)
+        }
+        di += 1u64
+    }
+    std.path.join(scripts_dir, name)
+}
+
+pub fn asset_path(cfg: JValue, root: str, name: str, scripts_names: Vec<str>, data_names: Vec<str>) -> str {
+    let scripts: str = scripts_dir_for(root)
+    let d: str = data_dir(cfg, root, Option.None)
+    choose_asset(scripts, d, name, scripts_names, data_names)
+}

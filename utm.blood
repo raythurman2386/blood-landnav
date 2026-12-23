@@ -275,6 +275,25 @@ priv fn clamp_lat(lat: f64) -> f64 {
     if lat < -90.0 { -90.0 } else if lat > 90.0 { 90.0 } else { lat }
 }
 
+/// Forward-project into a specific UTM zone/frame (no automatic zone selection).
+///
+/// Additive helper for cartographic graticule ticks in a known sheet CRS.
+pub fn utm_forward_zone(lat: f64, lon: f64, zone: u8, north: bool) -> (f64, f64) fails { GeoError } {
+    if !valid_lat(lat) { fail GeoError.BadLatitude }
+    if !valid_lon(lon) { fail GeoError.BadLongitude }
+    if zone < 1u8 || zone > 60u8 { fail GeoError.BadZone }
+    utm_project_zone(lat, normalize_lon(lon), zone, north)
+}
+
+/// Inverse-project a point from a specific UTM zone/frame.
+pub fn utm_inverse_fixed_zone(zone: u8, north: bool, easting: f64, northing: f64) -> LatLon fails { GeoError } {
+    if !std.f64.is_finite(easting) { fail GeoError.BadEasting }
+    if !std.f64.is_finite(northing) { fail GeoError.BadNorthing }
+    if zone < 1u8 || zone > 60u8 { fail GeoError.BadZone }
+    let p: (f64, f64) = utm_inverse_zone(zone, north, easting, northing)
+    LatLon { lat: clamp_lat(p.0), lon: normalize_lon(p.1) }
+}
+
 /// Legacy UTM forward matching `landnav-maps/web/js/map-core.js latLonToUtm` exactly:
 /// standard Snyder series, latitude clamped to +/-89.999999, base zone rule (no
 /// Norway/Svalbard exceptions, no UPS), longitude normalized to [-180, 180).

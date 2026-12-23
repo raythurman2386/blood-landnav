@@ -19,7 +19,8 @@ exports. All geospatial math is pure Blood and compiles both natively and to WAS
 | `landnav-raster` | `packages/landnav-raster` | Raster model + classic GeoTIFF reader/writer: strips/tiles, DEFLATE, Int16/UInt16/Float32/Float64, predictors, nodata, geotransform, EPSG |
 | `landnav-terrain` | `packages/landnav-terrain` | Hillshade, slope, aspect, TRI, TPI, roughness matching terrio 0.15.0 / GDAL semantics; official science pack (Float32 hillshade, curvature, TPI r5, SPI/CTI via priority-flood/D8, fill depth, depression components/stats) |
 | `landnav-viewshed` | `packages/landnav-viewshed` | Single-observer viewshed (NORMAL, DEM, GROUND, cumulative) using GDAL's Wang edge recurrence |
-| `landnav-kit` | `packages/landnav-kit` | Native CLI host: `dem`, `viewshed`, `info`, `dump`, `geo`, file I/O with `caps` |
+| `landnav-build` | `packages/landnav-build` | Pure port of `landnav-maps` build stream: ordered JSON/Python formatting, config/extends validation, defaults, cartography surround, `emit_project`/`emit_layout` |
+| `landnav-kit` | `packages/landnav-kit` | Native CLI host: `dem`, `viewshed`, `info`, `dump`, `geo`, `build`, file I/O with `caps` |
 | `landnav-kit-wasm` | `packages/landnav-kit-wasm` | Thin C-ABI/WASM adapter over the pure kernel |
 | `landnav-geo.wasm` | `wasm/` | Thin C-ABI/WASM adapter for `landnav-geo`: 27 `lg_*` exports, 114,620 B, 0 imports |
 
@@ -27,9 +28,9 @@ Supporting tree:
 
 - `tools/terrio-parity/` — offline terrio 0.15.0 reference fixtures + comparison harness
 - `demo/` — no-build offline browser Field Kit (drag/drop GeoTIFF, terrain/viewshed rendering)
-- `parity/`, `bench/` — `landnav-geo` parity harness and benchmark
-- `docs/` — [geodetic details](docs/GEODETIC.md), [viewer integration plan](docs/INTEGRATION_PLAN.md),
-  [WASM spike](docs/WASM_SPIKE.md)
+- `parity/`, `bench/` — `landnav-geo` parity harness, `parity/build_commands.py` build-stream fixture checks, and benchmark
+- `docs/` — [geodetic details](docs/GEODETIC.md), [build command stream](docs/BUILD_COMMANDS.md),
+  [viewer integration plan](docs/INTEGRATION_PLAN.md), [WASM spike](docs/WASM_SPIKE.md)
 
 ## Quick start
 
@@ -44,7 +45,7 @@ export HOME=/tmp/opencode/blood-home
 cd /mnt/development/blood-landnav
 blood pkg fetch
 blood check
-blood test .          # 104 tests across all workspace members
+blood test .          # 106 tests across all workspace members
 sh tools/verify_all.sh  # check + test + lints + both WASM builds + 45/45 CLI/WASM parity
 ```
 
@@ -101,6 +102,10 @@ landnav-kit dem roughness in.tif roughness.tif
 landnav-kit viewshed --ox 500045 --oy 4000155 --oz 2 --tz 0 --md 120 --om NORMAL --ov 0 \
   in.tif viewshed.tif
 
+# Build command stream for a landnav-maps area (29/29 fixture parity)
+landnav-kit build slade --root /mnt/development/landnav-maps --dry-run \
+  --cmds-out /tmp/slade_commands.txt
+
 # Geodetic helpers
 landnav-kit geo utm 37.860342945 -83.597444784
 landnav-kit geo mgrs 37.860342945 -83.597444784 5
@@ -141,8 +146,8 @@ including all viewshed crop cases and bit-identical aspect fixtures. Details are
 [`packages/landnav-kit/README.md`](packages/landnav-kit/README.md) and
 [`demo/README.md`](demo/README.md).
 
-Workspace tests: **104/104 pass** (including WMM/declination, kit geo helpers and the official
-terrain science pack: `landnav-terrain` now has 23 tests). The geodetic package has its
+Workspace tests: **106/106 pass** (including WMM/declination, kit geo/build helpers and the
+terrain science pack; `landnav-terrain` now has 23 tests). The geodetic package has its
 own **33 tests** and **4,050 judged parity checks** against `landnav-maps` Rust/JS oracles and
 `mgrs-convert 0.1.0`, plus a stress harness, PROJ accuracy check, four-backend benchmark, and
 the 114,620-byte/0-import `landnav-geo.wasm` build; see

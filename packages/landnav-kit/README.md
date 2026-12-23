@@ -1,8 +1,9 @@
 # landnav-kit
 
 Native command-line host for the pure-Blood LandNav field kernel (`landnav-geo`,
-`landnav-raster`, `landnav-terrain`, `landnav-viewshed`). This package is the only layer with
-filesystem/stdio/env capabilities; the core packages stay `caps: []` and FFI-free.
+`landnav-raster`, `landnav-terrain`, `landnav-viewshed`, `landnav-build`). This package is the
+only layer with filesystem/stdio/env capabilities; the core packages stay `caps: []` and
+FFI-free.
 
 ## Layout
 
@@ -10,7 +11,7 @@ filesystem/stdio/env capabilities; the core packages stay `caps: []` and FFI-fre
 - `transform.blood` — CRS scale derivation, raster ↔ terrain grid conversion, terrio-compatible
   terrain/viewshed output conversion, observer pixel snapping and `--md` crop math
 - `report.blood` — `dump`/`info` JSON and `geo` helper JSON renderers
-- `main.blood` — CLI dispatch, filesystem I/O and error reporting
+- `main.blood` — CLI dispatch, filesystem I/O (`build` config/asset loading), error reporting
 - `kit_tests.blood` — pure unit tests for parsing, scale derivation, conversion, crop math,
   dump shape, geo helpers and error paths
 
@@ -42,6 +43,8 @@ landnav-kit geo gm <decl_deg> <conv_deg>
 landnav-kit geo parse-latlon "<lat DMS>  <lon DMS>"
 landnav-kit geo wmm <lat> <lon> <year>
 landnav-kit geo wmm-date <lat> <lon> <year> <month> <day>
+landnav-kit build <slug> [--root DIR] [--data-dir DIR] [--project PATH] \
+  [--cmds-out PATH] --dry-run
 landnav-kit declination-svg <decl> <conv> <gm> <year> <out.svg>
 landnav-kit version | --help
 ```
@@ -125,18 +128,44 @@ landnav-kit geo wmm-date 0 0 2026 1 1
 landnav-kit declination-svg -6.6 -1.6 -5.0 2026 out.svg
 ```
 
+### `build`
+
+Emits the official `landnav-maps` build command stream for one area config
+(`areas/<slug>.json`, resolving `extends`, applying defaults and validating like
+`config.rs`) through the pure `landnav-build` package:
+
+```sh
+landnav-kit build slade --root /mnt/development/landnav-maps --dry-run \
+  --cmds-out /tmp/slade_commands.txt
+# equivalently: LANDNAV_REPO_ROOT=/mnt/development/landnav-maps landnav-kit build slade --dry-run
+```
+
+- `--root DIR` points at the `landnav-maps` repo root (default `LANDNAV_REPO_ROOT`, else search
+  upward from the current directory for `areas/`, `scripts/`, `tests/fixtures/`); configs/assets/data
+  are read in place, never copied.
+- `--cmds-out PATH` writes the normalized command stream (`<DATA>`, `<SCRIPTS>`,
+  `<PROJECT>` placeholders); without it the stream prints to stdout.
+- `--data-dir` and `--project` override the prepared data directory / output path.
+- `--dry-run` is required. Saving/portabilizing the `.rgis` project needs `rustgis-cli`
+  and is intentionally left as a separate host step; without `--dry-run` the command
+  fails with that explanation.
+- Parity: 29/29 `tests/fixtures/*_commands.txt` are byte-exact and all 33 area configs
+  (including 4 prototypes) match the official Rust binary via
+  `python3 parity/build_commands.py --kit <landnav-kit> --root /mnt/development/landnav-maps --all-configs`.
+  See [`docs/BUILD_COMMANDS.md`](../../docs/BUILD_COMMANDS.md).
+
 ## Validation
 
 With the workspace including this package:
 
 ```sh
 blood check
-blood test .          # workspace: 86 tests (this package: 11)
+blood test .          # workspace: 106 tests (this package: 14)
 blood lint landnav_kit
 ```
 
-Results in this environment: `blood check` ok; workspace `blood test .` 86/86 passed (this
-package 11/11); `blood lint landnav_kit` 0 findings.
+Results in this environment: `blood check` ok; workspace `blood test .` 106/106 passed (this
+package 14/14); `blood lint landnav_kit` 0 findings.
 
 ## Terrio parity
 

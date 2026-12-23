@@ -79,6 +79,35 @@ test "parse dem flags and defaults" {
     }
 }
 
+test "parse build flags and defaults" {
+    match parse_command([
+        "build", "slade", "--root", "/repo", "--data-dir", "/tmp/data",
+        "--project", "/tmp/out.rgis", "--cmds-out", "/tmp/cmds.txt", "--dry-run",
+    ])? {
+        .Build(spec) => {
+            assert spec.slug == "slade"
+            assert spec.root is .Some("/repo")
+            assert spec.data_dir is .Some("/tmp/data")
+            assert spec.project is .Some("/tmp/out.rgis")
+            assert spec.cmds_out is .Some("/tmp/cmds.txt")
+            assert spec.dry_run
+        },
+        _ => assert false,
+    }
+    match parse_command(["build", "fort_sill"])? {
+        .Build(spec) => {
+            assert spec.slug == "fort_sill"
+            assert spec.root is .None
+            assert spec.dry_run == false
+        },
+        _ => assert false,
+    }
+    assert parse_failure(["build"])
+    assert parse_failure(["build", "slade", "--bogus"])
+    assert parse_failure(["build", "slade", "extra"])
+    assert parse_failure(["build", "slade", "--root"])
+}
+
 test "parse viewshed, metadata and geo commands" {
     match parse_command([
         "viewshed", "--ox", "500045", "--oy", "4000155", "--oz", "3",

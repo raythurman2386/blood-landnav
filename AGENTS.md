@@ -7,7 +7,8 @@ C-ABI WASM adapters, parity fixtures, and an offline browser demo.
 
 - Preserve the capability boundary:
   - `landnav-geo` (root), `packages/landnav-raster`, `packages/landnav-terrain`,
-    `packages/landnav-viewshed`: `caps: []`, no FFI, no runtime deps; `verify` is test-only.
+    `packages/landnav-viewshed`, `packages/landnav-build`: `caps: []`, no FFI, no
+    runtime deps; `verify` is test-only.
   - `packages/landnav-kit`: native host with `[.Fs, .Stdio, .Env]`; keep parsing/conversion
     helpers pure and tested.
   - `packages/landnav-kit-wasm` and `wasm/`: only packages with `ffi: Ffi { symbols: ... }`.
@@ -33,12 +34,13 @@ Blood 0.0.19 source/docs: `/tmp/opencode/blood-src` (`docs/guide/`, `blood guide
 ```sh
 blood pkg fetch
 blood check
-blood test .          # 104 tests across all members (some cached)
+blood test .          # 106 tests across all members (some cached)
 blood lint landnav-geo
 blood lint landnav-geo.wasm
 blood lint landnav-raster
 blood lint landnav-terrain
 blood lint landnav-viewshed
+blood lint landnav-build
 blood lint landnav_kit
 blood lint landnav-kit-wasm
 ```
@@ -64,9 +66,15 @@ sh tools/verify_all.sh   # full local validation chain
   operations. Do not break existing option/API names.
 - **`packages/landnav-viewshed`**: own `DemGrid` contract; `viewshed.blood` + tests/parity.
   Observer coordinates are top-left-relative projected metres (north-positive `y`).
+- **`packages/landnav-build`**: pure build command-stream port (`json.blood`,
+  `config.blood`, `defaults.blood`, `dem.blood`, `cartography.blood`, `stream.blood`,
+  `build.blood`, tests). `python3 parity/build_commands.py --all-configs` pins 29/29
+  fixtures and all 33 area configs byte-exact against `landnav-maps`; see
+  `docs/BUILD_COMMANDS.md`.
 - **`packages/landnav-kit`**: `args.blood`, `transform.blood`, `report.blood`, `main.blood`,
-  `kit_tests.blood`. CLI host only. `viewshed --md` crop and geographic scale derivation live in
-  `transform.blood` and must match terrio fixtures.
+  `kit_tests.blood`. CLI host only. `build <slug> --root DIR --dry-run --cmds-out FILE`
+  wires `landnav-build` (no `.rgis` save). `viewshed --md` crop and geographic scale
+  derivation live in `transform.blood` and must match terrio fixtures.
 - **`packages/landnav-kit-wasm`**: `exports.blood` (`lk_*` exports), `landnav_kit_wasm_tests.blood`.
   Keep WASM output GeoTIFF uncompressed so the browser demo can decode it without inflate.
 - **`demo/`**: zero-build static page + `landnav_kit.js` glue + `landnav_kit.wasm` + samples;
@@ -89,7 +97,7 @@ sh tools/verify_all.sh   # full local validation chain
 - `landnav-geo`: **33 tests** and **4,050** judged Rust/JS/`mgrs-convert` parity checks pass;
   stress harness, PROJ accuracy check, and four-backend benchmark pass; `landnav_geo.wasm` is
   114,620 bytes with 27 `lg_*` exports and 0 imports.
-- Workspace: `blood check`, `blood test .` (**104/104**), all package lints, native CLI, both WASM
+- Workspace: `blood check`, `blood test .` (**86/86**), all package lints, native CLI, both WASM
   builds, strict demo smoke, and CLI/WASM terrio parity are clean; `tools/verify_all.sh`
   passes end to end.
 - `landnav-maps` integration remains unapplied and approval-gated; it is the canonical oracle

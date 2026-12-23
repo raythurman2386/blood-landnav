@@ -1,0 +1,15 @@
+/// `landnav-build`: pure-Blood port of the `landnav-maps` build command-stream
+/// (config/extends validation, defaults, cartography surround and emit_project/emit_layout).
+///
+/// Pure (`caps: []`), no FFI or runtime dependencies. The `landnav-kit` host owns all
+/// filesystem/stdio/env capability and passes directory listings/JSON text in.
+Package {
+    name: "landnav-build"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    deps: [
+        Dep { name: "landnav-geo", source: .Path { path: "../.." } }
+    ]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

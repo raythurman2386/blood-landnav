@@ -59,6 +59,7 @@ jobs:
           blood lint landnav-raster
           blood lint landnav-terrain
           blood lint landnav-viewshed
+          blood lint landnav-build
           blood lint landnav_kit
           blood lint landnav-kit-wasm
 

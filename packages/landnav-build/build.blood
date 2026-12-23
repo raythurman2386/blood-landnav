@@ -1,0 +1,1213 @@
+//! Build command-stream emitter ported from `landnav-maps/src/build.rs`.
+namespace landnav_build
+
+/// Host-supplied context for one sheet build (no filesystem access in this package).
+pub struct BuildContext {
+    pub root: str,
+    pub slug: str,
+    pub data_dir: str,
+    pub scripts_dir: str,
+    pub scripts_names: Vec<str>,
+    pub data_names: Vec<str>,
+    pub dem_source_text: Option<str>,
+    pub project_path: str
+}
+
+fn field(v: JValue, key: str) -> JValue {
+    obj_get_or(v, key, JValue.Null)
+}
+
+fn value_obj(v: JValue) -> Vec<(str, JValue)> {
+    match as_obj_opt(v) {
+        Option.Some(rows) => rows,
+        Option.None => Vec.new(),
+    }
+}
+
+fn field_obj(v: JValue, key: str) -> Vec<(str, JValue)> {
+    match obj_get(v, key) {
+        Option.Some(x) => value_obj(x),
+        Option.None => Vec.new(),
+    }
+}
+
+fn arr_get(v: JValue, i: u64) -> Option<JValue> {
+    match as_arr_opt(v) {
+        Option.Some(a) => if i < a.len() { Option.Some(a[i].clone()) } else { Option.None },
+        Option.None => Option.None,
+    }
+}
+
+priv fn merge_into(mut dst: Vec<(str, JValue)>, src: Vec<(str, JValue)>) {
+    let i: u64 = 0
+    while i < src.len() {
+        obj_put(mut dst, src[i].0.clone(), src[i].1.clone())
+        i += 1u64
+    }
+}
+
+/// Python int + int / float + int semantics, preserving the JSON number type.
+fn py_add_int(v: JValue, n: i64) -> JValue {
+    match v {
+        JValue.Int(i) => JValue.Int(i + n),
+        JValue.Float(f) => JValue.Float(f + n.to_f64()),
+        _ => JValue.Int(n),
+    }
+}
+
+/// Python int/float + float semantics (result is always a float).
+fn py_add_float(v: JValue, f: f64) -> JValue {
+    let x: f64 = match as_f64_opt(v) {
+        Option.Some(fv) => fv,
+        Option.None => 0.0,
+    }
+    JValue.Float(x + f)
+}
+
+fn scale_value(cfg: JValue) -> JValue {
+    match obj_get(cfg, "scale") {
+        Option.Some(v) => v,
+        Option.None => JValue.Int(50000i64),
+    }
+}
+
+fn has_key(rows: Vec<(str, JValue)>, key: str) -> bool {
+    let i: u64 = 0
+    while i < rows.len() {
+        if rows[i].0 == key {
+            return true
+        }
+        i += 1u64
+    }
+    false
+}
+
+fn obj_remove_key(rows: Vec<(str, JValue)>, key: str) -> Vec<(str, JValue)> {
+    let out: Vec<(str, JValue)> = Vec.with_capacity(rows.len())
+    let i: u64 = 0
+    while i < rows.len() {
+        if rows[i].0 != key {
+            out.push((rows[i].0.clone(), rows[i].1.clone()))
+        }
+        i += 1u64
+    }
+    out
+}
+
+fn row_get(rows: Vec<(str, JValue)>, key: str) -> Option<JValue> {
+    let i: u64 = 0
+    while i < rows.len() {
+        if rows[i].0 == key {
+            return Option.Some(rows[i].1.clone())
+        }
+        i += 1u64
+    }
+    Option.None
+}
+
+// ---------------------------------------------------------------- project
+
+pub fn emit_project(mut c: CmdStream, cfg: JValue, data_dir: str) {
+    {
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "name", field(cfg, "name"))
+        c.emit("project.new", JValue.Obj(m))
+    }
+    {
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "crs", field(cfg, "crs"))
+        obj_put(mut m, "fromFirstLayer", JValue.Bool(false))
+        c.emit("project.coordinateSystem", JValue.Obj(m))
+    }
+
+    match obj_get(cfg, "basemap") {
+        Option.Some(basemap) => if truthy(basemap) && is_obj(basemap) {
+            c.emit("map.basemap", basemap)
+        },
+        Option.None => {},
+    }
+
+    let layers: Vec<JValue> = match obj_get(cfg, "layers") {
+        Option.Some(v) => match as_arr_opt(v) {
+            Option.Some(a) => a,
+            Option.None => Vec.new(),
+        },
+        Option.None => Vec.new(),
+    };
+    let li: u64 = 0
+    while li < layers.len() {
+        match as_arr_opt(layers[li].clone()) {
+            Option.Some(arr) => if arr.len() >= 2u64 {
+                let filename: str = match as_str_opt(arr[1].clone()) {
+                    Option.Some(s) => s,
+                    Option.None => "",
+                }
+                let path: str = std.path.join(data_dir, filename)
+                let m: Vec<(str, JValue)> = obj_new()
+                obj_put(mut m, "path", jstr(path))
+                obj_put(mut m, "name", arr[0].clone())
+                c.emit("layer.addData", JValue.Obj(m))
+            },
+            Option.None => {},
+        }
+        li += 1u64
+    }
+
+    let scale: JValue = scale_value(cfg)
+    let relief_name: JValue = match layers.len() {
+        0u64 => jstr("Relief"),
+        _ => match arr_get(layers[0u64].clone(), 0u64) {
+            Option.Some(v) => v,
+            Option.None => jstr("Relief"),
+        },
+    }
+    let relief_cfg: JValue = field(cfg, "relief")
+    let shadow: JValue = match obj_get(relief_cfg, "shadow") {
+        Option.Some(v) => v,
+        Option.None => JValue.Float(0.18),
+    }
+    let ambient: JValue = match obj_get(relief_cfg, "ambient") {
+        Option.Some(v) => v,
+        Option.None => JValue.Float(0.5),
+    }
+    let relief: JValue = relief_defaults()
+    {
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "layer", relief_name)
+        obj_put(mut m, "type", field(relief, "type"))
+        obj_put(mut m, "ramp", field(relief, "ramp"))
+        obj_put(mut m, "shadow", shadow)
+        obj_put(mut m, "ambient", ambient)
+        obj_put(mut m, "balanced", field(relief, "balanced"))
+        obj_put(mut m, "grey", field(relief, "grey"))
+        c.emit("raster.symbology", JValue.Obj(m))
+    }
+    {
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "layer", relief_name)
+        obj_put(mut m, "value", field(relief, "transparency"))
+        c.emit("layer.transparency", JValue.Obj(m))
+    }
+
+    let style_order: Vec<JValue> = match obj_get(cfg, "style_order") {
+        Option.Some(v) => if truthy(v) {
+            match as_arr_opt(v) {
+                Option.Some(a) => a,
+                Option.None => Vec.new(),
+            }
+        } else {
+            style_order_from_layers(layers)
+        },
+        Option.None => style_order_from_layers(layers),
+    };
+    let style_defaults_v: JValue = style_defaults()
+    let style_cfg_v: JValue = JValue.Obj(field_obj(cfg, "style"))
+    let so_i: u64 = 0
+    while so_i < style_order.len() {
+        let name_val: JValue = style_order[so_i].clone()
+        let name: str = match as_str_opt(name_val) {
+            Option.Some(s) => s,
+            Option.None => "",
+        }
+        let overrides: Vec<(str, JValue)> = match obj_get(style_cfg_v, name) {
+            Option.Some(v) => value_obj(v),
+            Option.None => Vec.new(),
+        }
+        let base_rows: Vec<(str, JValue)> = match obj_get(style_defaults_v, name) {
+            Option.Some(v) => value_obj(v),
+            Option.None => Vec.new(),
+        }
+        let commands: Vec<(str, Vec<(str, JValue)>)> = Vec.new()
+        let bi: u64 = 0
+        while bi < base_rows.len() {
+            commands.push((base_rows[bi].0.clone(), value_obj(base_rows[bi].1.clone())))
+            bi += 1u64
+        }
+        let oi: u64 = 0
+        while oi < overrides.len() {
+            if !has_key(base_rows, overrides[oi].0.clone()) {
+                commands.push((overrides[oi].0.clone(), value_obj(overrides[oi].1.clone())))
+            }
+            oi += 1u64
+        }
+        let ci: u64 = 0
+        while ci < commands.len() {
+            let cmd: str = commands[ci].0.clone()
+            let merged: Vec<(str, JValue)> = commands[ci].1.clone()
+            match row_get(overrides, cmd) {
+                Option.Some(ov_v) => if is_obj(ov_v) {
+                    let ov: Vec<(str, JValue)> = value_obj(ov_v)
+                    let k: u64 = 0
+                    while k < ov.len() {
+                        if ov[k].0 != "layer" {
+                            obj_put(mut merged, ov[k].0.clone(), ov[k].1.clone())
+                        }
+                        k += 1u64
+                    }
+                },
+                Option.None => {},
+            }
+            merged = obj_remove_key(merged, "layer")
+            let m: Vec<(str, JValue)> = obj_new()
+            obj_put(mut m, "layer", name_val)
+            merge_into(mut m, merged)
+            c.emit(cmd, JValue.Obj(m))
+            ci += 1u64
+        }
+        so_i += 1u64
+    }
+
+    let ri: u64 = 2u64
+    while ri < layers.len() {
+        match arr_get(layers[ri].clone(), 0u64) {
+            Option.Some(name) => {
+                let m: Vec<(str, JValue)> = obj_new()
+                obj_put(mut m, "layer", name)
+                obj_put(mut m, "scale", scale)
+                c.emit("layer.referenceScale", JValue.Obj(m))
+            },
+            Option.None => {},
+        }
+        ri += 1u64
+    }
+
+    let labels: Vec<(str, JValue)> = field_obj(cfg, "labels")
+    let halo: JValue = label_halo()
+    let lbi: u64 = 0
+    while lbi < labels.len() {
+        let layer: str = labels[lbi].0.clone()
+        let spec: JValue = labels[lbi].1.clone()
+        let st: Vec<(str, JValue)> = value_obj(label_defaults(layer))
+        match as_obj_opt(spec) {
+            Option.Some(over) => {
+                let oi: u64 = 0
+                while oi < over.len() {
+                    obj_put(mut st, over[oi].0.clone(), over[oi].1.clone())
+                    oi += 1u64
+                }
+            },
+            Option.None => {},
+        }
+        let st_v: JValue = JValue.Obj(st.clone())
+        {
+            let m: Vec<(str, JValue)> = obj_new()
+            obj_put(mut m, "layer", jstr(layer))
+            obj_put(mut m, "on", JValue.Bool(true))
+            c.emit("labels.enable", JValue.Obj(m))
+        }
+        {
+            let m: Vec<(str, JValue)> = obj_new()
+            obj_put(mut m, "layer", jstr(layer))
+            obj_put(mut m, "field", field(st_v, "field"))
+            c.emit("labels.field", JValue.Obj(m))
+        }
+        {
+            let style: Vec<(str, JValue)> = obj_new()
+            obj_put(mut style, "layer", jstr(layer))
+            obj_put(mut style, "size", field(st_v, "size"))
+            obj_put(mut style, "color", field(st_v, "color"))
+            merge_into(mut style, value_obj(halo))
+            let bold_ok: bool = match obj_get(st_v, "bold") {
+                Option.Some(v) => truthy(v),
+                Option.None => false,
+            }
+            if bold_ok {
+                obj_put(mut style, "bold", JValue.Bool(true))
+            }
+            c.emit("labels.style", JValue.Obj(style))
+        }
+        let placement_ok: bool = match obj_get(st_v, "placement") {
+            Option.Some(v) => truthy(v),
+            Option.None => false,
+        }
+        if placement_ok {
+            let m: Vec<(str, JValue)> = obj_new()
+            obj_put(mut m, "layer", jstr(layer))
+            obj_put(mut m, "position", field(st_v, "placement"))
+            let repeat_ok: bool = match obj_get(st_v, "repeat") {
+                Option.Some(v) => truthy(v),
+                Option.None => false,
+            }
+            if repeat_ok {
+                obj_put(mut m, "repeat", field(st_v, "repeat"))
+                obj_put(mut m, "lineOffset", JValue.Int(1i64))
+            }
+            c.emit("labels.placement", JValue.Obj(m))
+        }
+        {
+            let m: Vec<(str, JValue)> = obj_new()
+            obj_put(mut m, "layer", jstr(layer))
+            obj_put(mut m, "min", JValue.Int(70000i64))
+            obj_put(mut m, "max", JValue.Null)
+            c.emit("labels.scaleRange", JValue.Obj(m))
+        }
+        lbi += 1u64
+    }
+}
+
+fn style_order_from_layers(layers: Vec<JValue>) -> Vec<JValue> {
+    let out: Vec<JValue> = Vec.new()
+    let i: u64 = 1u64
+    while i < layers.len() {
+        match arr_get(layers[i].clone(), 0u64) {
+            Option.Some(v) => out.push(v),
+            Option.None => {},
+        }
+        i += 1u64
+    }
+    out
+}
+
+// ---------------------------------------------------------------- sidebar
+
+fn sidebar_num(st: JValue, key: str) -> i64 {
+    match obj_get(st, key) {
+        Option.Some(v) => match as_i64_opt(v) {
+            Option.Some(i) => i,
+            Option.None => 0i64,
+        },
+        Option.None => 0i64,
+    }
+}
+
+fn sidebar_val(st: JValue, key: str) -> JValue {
+    field(st, key)
+}
+
+fn get_i64(v: JValue, key: str, default: i64) -> i64 {
+    match obj_get(v, key) {
+        Option.Some(x) => match as_i64_opt(x) {
+            Option.Some(i) => i,
+            Option.None => default,
+        },
+        Option.None => default,
+    }
+}
+
+fn emit_sidebar_panel(mut c: CmdStream, lay: str, geom: JValue, side: JValue) {
+    let panel: JValue = match obj_get(geom, "sidebar") {
+        Option.Some(v) => if truthy(v) { v } else { return () },
+        Option.None => return (),
+    }
+    let st: JValue = sidebar_defaults(side)
+    let px: JValue = field(panel, "x")
+    let py: JValue = field(panel, "y")
+    let pw: JValue = field(panel, "w")
+    let ph: JValue = field(panel, "h")
+    let px_i: i64 = match as_i64_opt(px) { Option.Some(v) => v, Option.None => 0i64 }
+    let py_i: i64 = match as_i64_opt(py) { Option.Some(v) => v, Option.None => 0i64 }
+    let pw_i: i64 = match as_i64_opt(pw) { Option.Some(v) => v, Option.None => 0i64 }
+    let pad: i64 = sidebar_num(st, "padding")
+    let inner: i64 = pw_i - 2i64 * pad
+    {
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "layout", jstr(lay))
+        obj_put(mut m, "kind", jstr("rectangle"))
+        obj_put(mut m, "x", px)
+        obj_put(mut m, "y", py)
+        obj_put(mut m, "w", pw)
+        obj_put(mut m, "h", ph)
+        obj_put(mut m, "fill", sidebar_val(st, "background"))
+        obj_put(mut m, "outline", sidebar_val(st, "outline"))
+        obj_put(mut m, "width", sidebar_val(st, "outline_width"))
+        c.emit("layout.addElement", JValue.Obj(m))
+    }
+    {
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "layout", jstr(lay))
+        obj_put(mut m, "kind", jstr("text"))
+        obj_put(mut m, "text", field(side, "title"))
+        obj_put(mut m, "x", JValue.Int(px_i + pad))
+        obj_put(mut m, "y", JValue.Int(py_i + pad))
+        obj_put(mut m, "w", JValue.Int(inner))
+        obj_put(mut m, "h", JValue.Int(6i64))
+        obj_put(mut m, "size", sidebar_val(st, "title_size"))
+        obj_put(mut m, "bold", JValue.Bool(true))
+        obj_put(mut m, "font", jstr("serif"))
+        obj_put(mut m, "color", jstr("#1B1B1B"))
+        c.emit("layout.addElement", JValue.Obj(m))
+    }
+    let sub_ok: bool = match obj_get(side, "subtitle") {
+        Option.Some(v) => truthy(v),
+        Option.None => false,
+    }
+    if sub_ok {
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "layout", jstr(lay))
+        obj_put(mut m, "kind", jstr("text"))
+        obj_put(mut m, "text", field(side, "subtitle"))
+        obj_put(mut m, "x", JValue.Int(px_i + pad))
+        obj_put(mut m, "y", JValue.Int(py_i + pad + 6i64))
+        obj_put(mut m, "w", JValue.Int(inner))
+        obj_put(mut m, "h", JValue.Int(4i64))
+        obj_put(mut m, "size", sidebar_val(st, "subtitle_size"))
+        obj_put(mut m, "color", jstr("#555555"))
+        obj_put(mut m, "letterSpacing", JValue.Float(0.5))
+        c.emit("layout.addElement", JValue.Obj(m))
+    }
+    {
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "layout", jstr(lay))
+        obj_put(mut m, "kind", jstr("line"))
+        obj_put(mut m, "x", JValue.Int(px_i + pad))
+        obj_put(mut m, "y", JValue.Int(py_i + sidebar_num(st, "header_rule_y")))
+        obj_put(mut m, "w", JValue.Int(inner))
+        obj_put(mut m, "h", JValue.Float(0.01))
+        obj_put(mut m, "dir", jstr("horizontal"))
+        obj_put(mut m, "color", jstr("#222222"))
+        obj_put(mut m, "width", JValue.Float(0.5))
+        c.emit("layout.addElement", JValue.Obj(m))
+    }
+}
+
+fn emit_sidebar_sections(mut c: CmdStream, lay: str, geom: JValue, side: JValue) {
+    let panel: JValue = match obj_get(geom, "sidebar") {
+        Option.Some(v) => if truthy(v) { v } else { return () },
+        Option.None => return (),
+    }
+    let st: JValue = sidebar_defaults(side)
+    let px_i: i64 = get_i64(panel, "x", 0i64)
+    let py_i: i64 = get_i64(panel, "y", 0i64)
+    let pw_i: i64 = get_i64(panel, "w", 0i64)
+    let pad: i64 = sidebar_num(st, "padding")
+    let inner: i64 = pw_i - 2i64 * pad
+    let legend_h: i64 = match obj_get(side, "legend_height") {
+        Option.Some(v) => match as_i64_opt(v) {
+            Option.Some(i) => i,
+            Option.None => sidebar_num(st, "legend_height"),
+        },
+        Option.None => sidebar_num(st, "legend_height"),
+    }
+    let y: i64 = py_i + sidebar_num(st, "legend_offset_y") + legend_h + sidebar_num(st, "sections_gap")
+    let sections: Vec<JValue> = match obj_get(side, "sections") {
+        Option.Some(v) => match as_arr_opt(v) {
+            Option.Some(a) => a,
+            Option.None => Vec.new(),
+        },
+        Option.None => Vec.new(),
+    }
+    let si: u64 = 0
+    while si < sections.len() {
+        let sec: JValue = sections[si].clone()
+        {
+            let m: Vec<(str, JValue)> = obj_new()
+            obj_put(mut m, "layout", jstr(lay))
+            obj_put(mut m, "kind", jstr("line"))
+            obj_put(mut m, "x", JValue.Int(px_i + pad))
+            obj_put(mut m, "y", JValue.Int(y))
+            obj_put(mut m, "w", JValue.Int(inner))
+            obj_put(mut m, "h", JValue.Float(0.01))
+            obj_put(mut m, "dir", jstr("horizontal"))
+            obj_put(mut m, "color", jstr("#8C8576"))
+            obj_put(mut m, "width", JValue.Float(0.35))
+            c.emit("layout.addElement", JValue.Obj(m))
+        }
+        let cursor: i64 = y + 2i64
+        {
+            let m: Vec<(str, JValue)> = obj_new()
+            obj_put(mut m, "layout", jstr(lay))
+            obj_put(mut m, "kind", jstr("text"))
+            obj_put(mut m, "text", field(sec, "heading"))
+            obj_put(mut m, "x", JValue.Int(px_i + pad))
+            obj_put(mut m, "y", JValue.Int(cursor))
+            obj_put(mut m, "w", JValue.Int(inner))
+            obj_put(mut m, "h", JValue.Int(4i64))
+            obj_put(mut m, "size", sidebar_val(st, "heading_size"))
+            obj_put(mut m, "bold", JValue.Bool(true))
+            obj_put(mut m, "color", jstr("#1B1B1B"))
+            c.emit("layout.addElement", JValue.Obj(m))
+        }
+        cursor += 5i64
+        let kicker_ok: bool = match obj_get(sec, "kicker") {
+            Option.Some(v) => truthy(v),
+            Option.None => false,
+        }
+        if kicker_ok {
+            let m: Vec<(str, JValue)> = obj_new()
+            obj_put(mut m, "layout", jstr(lay))
+            obj_put(mut m, "kind", jstr("text"))
+            obj_put(mut m, "text", field(sec, "kicker"))
+            obj_put(mut m, "x", JValue.Int(px_i + pad))
+            obj_put(mut m, "y", JValue.Int(cursor))
+            obj_put(mut m, "w", JValue.Int(inner))
+            obj_put(mut m, "h", JValue.Int(4i64))
+            obj_put(mut m, "size", sidebar_val(st, "kicker_size"))
+            obj_put(mut m, "italic", JValue.Bool(true))
+            obj_put(mut m, "color", jstr("#555555"))
+            c.emit("layout.addElement", JValue.Obj(m))
+            cursor += 5i64
+        }
+        let stats: Vec<JValue> = match obj_get(sec, "stats") {
+            Option.Some(v) => match as_arr_opt(v) {
+                Option.Some(a) => a,
+                Option.None => Vec.new(),
+            },
+            Option.None => Vec.new(),
+        }
+        let sti: u64 = 0
+        while sti < stats.len() {
+            let row: Vec<JValue> = match as_arr_opt(stats[sti].clone()) {
+                Option.Some(a) => a,
+                Option.None => Vec.new(),
+            }
+            let label: JValue = if row.len() > 0u64 { row[0u64].clone() } else { JValue.Null }
+            let value: JValue = if row.len() > 1u64 { row[1u64].clone() } else { JValue.Null }
+            {
+                let m: Vec<(str, JValue)> = obj_new()
+                obj_put(mut m, "layout", jstr(lay))
+                obj_put(mut m, "kind", jstr("text"))
+                obj_put(mut m, "text", label)
+                obj_put(mut m, "x", JValue.Int(px_i + pad))
+                obj_put(mut m, "y", JValue.Int(cursor))
+                obj_put(mut m, "w", JValue.Int(inner))
+                obj_put(mut m, "h", JValue.Int(4i64))
+                obj_put(mut m, "size", sidebar_val(st, "stat_size"))
+                obj_put(mut m, "color", jstr("#333333"))
+                c.emit("layout.addElement", JValue.Obj(m))
+            }
+            {
+                let m: Vec<(str, JValue)> = obj_new()
+                obj_put(mut m, "layout", jstr(lay))
+                obj_put(mut m, "kind", jstr("text"))
+                obj_put(mut m, "text", value)
+                obj_put(mut m, "x", JValue.Int(px_i + pad))
+                obj_put(mut m, "y", JValue.Int(cursor))
+                obj_put(mut m, "w", JValue.Int(inner))
+                obj_put(mut m, "h", JValue.Int(4i64))
+                obj_put(mut m, "size", sidebar_val(st, "value_size"))
+                obj_put(mut m, "bold", JValue.Bool(true))
+                obj_put(mut m, "align", jstr("right"))
+                obj_put(mut m, "color", jstr("#1B1B1B"))
+                c.emit("layout.addElement", JValue.Obj(m))
+            }
+            cursor += sidebar_num(st, "row_height")
+            sti += 1u64
+        }
+        let note_ok: bool = match obj_get(sec, "note") {
+            Option.Some(v) => truthy(v),
+            Option.None => false,
+        }
+        if note_ok {
+            let nh: i64 = match obj_get(sec, "note_height") {
+                Option.Some(v) => match as_i64_opt(v) {
+                    Option.Some(i) => i,
+                    Option.None => sidebar_num(st, "note_height"),
+                },
+                Option.None => sidebar_num(st, "note_height"),
+            }
+            let m: Vec<(str, JValue)> = obj_new()
+            obj_put(mut m, "layout", jstr(lay))
+            obj_put(mut m, "kind", jstr("text"))
+            obj_put(mut m, "text", field(sec, "note"))
+            obj_put(mut m, "x", JValue.Int(px_i + pad))
+            obj_put(mut m, "y", JValue.Int(cursor))
+            obj_put(mut m, "w", JValue.Int(inner))
+            obj_put(mut m, "h", JValue.Int(nh))
+            obj_put(mut m, "size", sidebar_val(st, "note_size"))
+            obj_put(mut m, "color", jstr("#555555"))
+            obj_put(mut m, "wrap", JValue.Bool(true))
+            c.emit("layout.addElement", JValue.Obj(m))
+            cursor += nh
+        }
+        y = cursor + sidebar_num(st, "section_gap")
+        si += 1u64
+    }
+}
+
+// ---------------------------------------------------------------- layout
+
+fn parse_f64_array4(v: JValue) -> Option<[f64; 4]> {
+    let a: Vec<JValue> = match as_arr_opt(v) {
+        Option.Some(a) => a,
+        Option.None => return Option.None,
+    }
+    if a.len() < 4u64 {
+        return Option.None
+    }
+    let out: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    let i: u64 = 0
+    while i < 4u64 {
+        match as_f64_opt(a[i].clone()) {
+            Option.Some(x) => out[i] = x,
+            Option.None => return Option.None,
+        }
+        i += 1u64
+    }
+    Option.Some(out)
+}
+
+fn parse_f64_array2(v: JValue) -> Option<[f64; 2]> {
+    let a: Vec<JValue> = match as_arr_opt(v) {
+        Option.Some(a) => a,
+        Option.None => return Option.None,
+    }
+    if a.len() < 2u64 {
+        return Option.None
+    }
+    let x0: f64 = match as_f64_opt(a[0u64].clone()) { Option.Some(x) => x, Option.None => return Option.None }
+    let x1: f64 = match as_f64_opt(a[1u64].clone()) { Option.Some(x) => x, Option.None => return Option.None }
+    Option.Some([x0, x1])
+}
+
+fn notes_obj(notes: Vec<(str, JValue)>, key: str) -> Vec<(str, JValue)> {
+    match row_get(notes, key) {
+        Option.Some(v) => value_obj(v),
+        Option.None => Vec.new(),
+    }
+}
+
+pub fn emit_layout(mut c: CmdStream, cfg: JValue, ctx: BuildContext) -> () fails { BuildError } {
+    let lay_val: JValue = field(cfg, "layout")
+    let lay: str = match as_str_opt(lay_val) { Option.Some(s) => s, Option.None => "" }
+    let geom: JValue = geometry_for(cfg)
+    let center: JValue = field(cfg, "center")
+    let ce_val: JValue = field(center, "e")
+    let cn_val: JValue = field(center, "n")
+    let lon_val: JValue = field(center, "lon")
+    let lat_val: JValue = field(center, "lat")
+    let ce_num: PyNum = PyNum.from_value(ce_val)
+    let cn_num: PyNum = PyNum.from_value(cn_val)
+    let crs: JValue = field(cfg, "crs")
+    let crs_str: str = match as_str_opt(crs) { Option.Some(s) => s, Option.None => "" }
+    let scale: JValue = scale_value(cfg)
+    let scale_f64: f64 = match as_f64_opt(scale) { Option.Some(x) => x, Option.None => 50000.0 }
+
+    // layout.new: name then page geometry keys
+    {
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "name", lay_val)
+        merge_into(mut m, field_obj(geom, "page"))
+        c.emit("layout.new", JValue.Obj(m))
+    }
+    {
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "layout", lay_val)
+        obj_put(mut m, "color", field(cfg, "page_color"))
+        c.emit("layout.page", JValue.Obj(m))
+    }
+    {
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "layout", lay_val)
+        merge_into(mut m, field_obj(geom, "frame"))
+        c.emit("layout.addFrame", JValue.Obj(m))
+    }
+    {
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "layout", lay_val)
+        obj_put(mut m, "element", JValue.Int(1i64))
+        obj_put(mut m, "scale", scale)
+        let cn: Vec<JValue> = Vec.new()
+        cn.push(lon_val.clone())
+        cn.push(lat_val.clone())
+        obj_put(mut m, "center", JValue.Arr(cn))
+        c.emit("layout.update", JValue.Obj(m))
+    }
+
+    let inset: JValue = obj_get_or(cfg, "inset", JValue.Null)
+    let has_inset: bool = truthy(inset)
+    let ins_rows: Vec<(str, JValue)> = if has_inset { value_obj(inset) } else { Vec.new() }
+    let ins_v: JValue = JValue.Obj(ins_rows.clone())
+    if has_inset {
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "layout", lay_val)
+        obj_put(mut m, "x", field(ins_v, "x"))
+        obj_put(mut m, "y", field(ins_v, "y"))
+        obj_put(mut m, "w", field(ins_v, "w"))
+        obj_put(mut m, "h", field(ins_v, "h"))
+        c.emit("layout.addFrame", JValue.Obj(m))
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "layout", lay_val)
+        obj_put(mut m, "element", JValue.Int(2i64))
+        obj_put(mut m, "scale", field(ins_v, "scale"))
+        let cn: Vec<JValue> = Vec.new()
+        cn.push(field(ins_v, "lon"))
+        cn.push(field(ins_v, "lat"))
+        obj_put(mut m, "center", JValue.Arr(cn))
+        c.emit("layout.update", JValue.Obj(m))
+    }
+
+    // grid element: std.GRID with crs replaced
+    {
+        let grid: JValue = grid_defaults()
+        grid = obj_set(grid, "crs", crs)
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "layout", lay_val)
+        merge_into(mut m, value_obj(grid))
+        c.emit("layout.addElement", JValue.Obj(m))
+    }
+    {
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "layout", lay_val)
+        merge_into(mut m, field_obj(geom, "neataline"))
+        c.emit("layout.addElement", JValue.Obj(m))
+    }
+    let sidebar_v: JValue = obj_get_or(cfg, "sidebar", JValue.Null)
+    let has_sidebar: bool = truthy(sidebar_v)
+    if has_sidebar {
+        emit_sidebar_panel(mut c, lay, geom, sidebar_v)
+    }
+
+    if has_inset {
+        {
+            let m: Vec<(str, JValue)> = obj_new()
+            obj_put(mut m, "layout", lay_val)
+            obj_put(mut m, "kind", jstr("rectangle"))
+            obj_put(mut m, "x", field(ins_v, "x"))
+            obj_put(mut m, "y", field(ins_v, "y"))
+            obj_put(mut m, "w", field(ins_v, "w"))
+            obj_put(mut m, "h", field(ins_v, "h"))
+            obj_put(mut m, "fill", jstr("#FFFFFF00"))
+            obj_put(mut m, "outline", jstr("#222222"))
+            obj_put(mut m, "width", JValue.Float(0.8))
+            c.emit("layout.addElement", JValue.Obj(m))
+        }
+        {
+            let m: Vec<(str, JValue)> = obj_new()
+            obj_put(mut m, "layout", lay_val)
+            obj_put(mut m, "kind", jstr("text"))
+            obj_put(mut m, "text", field(ins_v, "title"))
+            obj_put(mut m, "x", field(ins_v, "x"))
+            obj_put(mut m, "y", py_add_int(field(ins_v, "y"), -6i64))
+            obj_put(mut m, "w", field(ins_v, "w"))
+            obj_put(mut m, "h", JValue.Int(5i64))
+            obj_put(mut m, "size", JValue.Int(6i64))
+            obj_put(mut m, "bold", JValue.Bool(true))
+            obj_put(mut m, "align", jstr("center"))
+            obj_put(mut m, "color", jstr("#1B1B1B"))
+            let bg: Vec<(str, JValue)> = obj_new()
+            obj_put(mut bg, "fill", jstr("#FFFFFF"))
+            obj_put(mut m, "background", JValue.Obj(bg))
+            c.emit("layout.addElement", JValue.Obj(m))
+        }
+    }
+
+    let frame_geo: Option<[f64; 4]> = match obj_get(geom, "frame_geo") {
+        Option.Some(v) => parse_f64_array4(v),
+        Option.None => Option.None,
+    }
+    let frame_center: Option<[f64; 2]> = match obj_get(geom, "frame_center") {
+        Option.Some(v) => parse_f64_array2(v),
+        Option.None => Option.None,
+    }
+    add_graticule_ticks(mut c, lay, ce_num, cn_num, crs_str, scale_f64 / 1000.0, frame_geo, frame_center)?
+    let corners: Vec<JValue> = match obj_get(cfg, "corner_labels") {
+        Option.Some(v) => match as_arr_opt(v) {
+            Option.Some(a) => a,
+            Option.None => Vec.new(),
+        },
+        Option.None => Vec.new(),
+    }
+    add_corner_labels(mut c, lay, corners, obj_get(geom, "corner_positions"))
+    let sheet_profile: str = match obj_get(cfg, "sheet_profile") {
+        Option.Some(v) => match as_str_opt(v) { Option.Some(s) => s, Option.None => "detail" },
+        Option.None => "detail",
+    }
+    if sheet_profile == "full" {
+        add_grid_ladder(mut c, lay, ce_num, cn_num, scale_f64 / 1000.0, frame_geo, frame_center)
+    }
+
+    let title_x: JValue = match obj_get(cfg, "title_x") {
+        Option.Some(v) => if !(v is JValue.Null) { v } else { field(geom, "title_x") },
+        Option.None => field(geom, "title_x"),
+    }
+    let title_w: JValue = match obj_get(cfg, "title_w") {
+        Option.Some(v) => if !(v is JValue.Null) { v } else { field(geom, "title_w") },
+        Option.None => field(geom, "title_w"),
+    }
+    {
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "layout", lay_val)
+        obj_put(mut m, "kind", jstr("text"))
+        obj_put(mut m, "text", field(cfg, "title"))
+        obj_put(mut m, "x", title_x)
+        obj_put(mut m, "y", JValue.Int(5i64))
+        obj_put(mut m, "w", title_w)
+        obj_put(mut m, "h", JValue.Int(11i64))
+        obj_put(mut m, "size", field(cfg, "title_size"))
+        obj_put(mut m, "bold", JValue.Bool(true))
+        obj_put(mut m, "align", jstr("center"))
+        obj_put(mut m, "font", jstr("serif"))
+        obj_put(mut m, "color", field(cfg, "title_color"))
+        c.emit("layout.addElement", JValue.Obj(m))
+    }
+    {
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "layout", lay_val)
+        obj_put(mut m, "kind", jstr("text"))
+        obj_put(mut m, "text", field(cfg, "subtitle"))
+        merge_into(mut m, field_obj(geom, "subtitle"))
+        obj_put(mut m, "align", jstr("center"))
+        obj_put(mut m, "color", jstr("#333333"))
+        c.emit("layout.addElement", JValue.Obj(m))
+    }
+
+    let adventure: JValue = field(cfg, "adventure")
+    if truthy(adventure) {
+        let tunnels: Vec<JValue> = match obj_get(adventure, "tunnels") {
+            Option.Some(v) => match as_arr_opt(v) { Option.Some(a) => a, Option.None => Vec.new() },
+            Option.None => Vec.new(),
+        }
+        let ti: u64 = 0
+        while ti < tunnels.len() {
+            match as_arr_opt(tunnels[ti].clone()) {
+                Option.Some(a) => if a.len() >= 5u64 {
+                    let m: Vec<(str, JValue)> = obj_new()
+                    obj_put(mut m, "layout", lay_val)
+                    obj_put(mut m, "kind", jstr("line"))
+                    obj_put(mut m, "x", a[0u64].clone())
+                    obj_put(mut m, "y", a[1u64].clone())
+                    obj_put(mut m, "w", a[2u64].clone())
+                    obj_put(mut m, "h", a[3u64].clone())
+                    obj_put(mut m, "dir", a[4u64].clone())
+                    obj_put(mut m, "color", jstr("#8B0000"))
+                    obj_put(mut m, "width", JValue.Float(0.9))
+                    let dash: Vec<JValue> = Vec.new()
+                    dash.push(JValue.Int(2i64))
+                    dash.push(JValue.Int(1i64))
+                    obj_put(mut m, "dash", JValue.Arr(dash))
+                    c.emit("layout.addElement", JValue.Obj(m))
+                },
+                Option.None => {},
+            }
+            ti += 1u64
+        }
+        let marks: Vec<JValue> = match obj_get(adventure, "marks") {
+            Option.Some(v) => match as_arr_opt(v) { Option.Some(a) => a, Option.None => Vec.new() },
+            Option.None => Vec.new(),
+        }
+        let mi: u64 = 0
+        while mi < marks.len() {
+            match as_arr_opt(marks[mi].clone()) {
+                Option.Some(a) => if a.len() >= 4u64 {
+                    let x: JValue = a[0u64].clone()
+                    let y: JValue = a[1u64].clone()
+                    {
+                        let m: Vec<(str, JValue)> = obj_new()
+                        obj_put(mut m, "layout", lay_val)
+                        obj_put(mut m, "kind", jstr("text"))
+                        obj_put(mut m, "text", a[2u64].clone())
+                        obj_put(mut m, "x", x)
+                        obj_put(mut m, "y", y)
+                        obj_put(mut m, "w", JValue.Int(8i64))
+                        obj_put(mut m, "h", JValue.Int(8i64))
+                        obj_put(mut m, "size", JValue.Int(12i64))
+                        obj_put(mut m, "bold", JValue.Bool(true))
+                        obj_put(mut m, "color", jstr("#8B0000"))
+                        c.emit("layout.addElement", JValue.Obj(m))
+                    }
+                    {
+                        let m: Vec<(str, JValue)> = obj_new()
+                        obj_put(mut m, "layout", lay_val)
+                        obj_put(mut m, "kind", jstr("text"))
+                        obj_put(mut m, "text", a[3u64].clone())
+                        obj_put(mut m, "x", py_add_int(x, 8i64))
+                        obj_put(mut m, "y", py_add_int(y, 1i64))
+                        obj_put(mut m, "w", JValue.Int(56i64))
+                        obj_put(mut m, "h", JValue.Int(4i64))
+                        obj_put(mut m, "size", JValue.Float(6.5))
+                        obj_put(mut m, "bold", JValue.Bool(true))
+                        obj_put(mut m, "color", jstr("#6B0000"))
+                        c.emit("layout.addElement", JValue.Obj(m))
+                    }
+                },
+                Option.None => {},
+            }
+            mi += 1u64
+        }
+        {
+            let m: Vec<(str, JValue)> = obj_new()
+            obj_put(mut m, "layout", lay_val)
+            obj_put(mut m, "kind", jstr("text"))
+            obj_put(mut m, "text", field(adventure, "warning"))
+            obj_put(mut m, "x", JValue.Int(20i64))
+            obj_put(mut m, "y", JValue.Int(25i64))
+            obj_put(mut m, "w", JValue.Int(200i64))
+            obj_put(mut m, "h", JValue.Int(4i64))
+            obj_put(mut m, "size", JValue.Int(6i64))
+            obj_put(mut m, "bold", JValue.Bool(true))
+            obj_put(mut m, "align", jstr("center"))
+            obj_put(mut m, "color", jstr("#8B0000"))
+            c.emit("layout.addElement", JValue.Obj(m))
+        }
+    }
+
+    let notes: Vec<(str, JValue)> = field_obj(geom, "notes")
+    {
+        let legend: Vec<(str, JValue)> = field_obj(geom, "legend")
+        match obj_get(cfg, "legend") {
+            Option.Some(v) => if is_obj(v) {
+                merge_into(mut legend, value_obj(v))
+            },
+            Option.None => {},
+        }
+        obj_put(mut legend, "fit", jstr(LEGEND_FIT))
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "layout", lay_val)
+        obj_put(mut m, "kind", jstr("legend"))
+        merge_into(mut m, legend)
+        c.emit("layout.addElement", JValue.Obj(m))
+    }
+    if has_sidebar {
+        emit_sidebar_sections(mut c, lay, geom, sidebar_v)
+    }
+    {
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "layout", lay_val)
+        obj_put(mut m, "kind", jstr("scaleBar"))
+        merge_into(mut m, field_obj(geom, "scale_bar"))
+        c.emit("layout.addElement", JValue.Obj(m))
+    }
+
+    let contour_note: JValue = field(cfg, "contour_note")
+    if truthy(contour_note) {
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "layout", lay_val)
+        obj_put(mut m, "kind", jstr("text"))
+        obj_put(mut m, "text", contour_note)
+        merge_into(mut m, notes_obj(notes, "contour_note"))
+        c.emit("layout.addElement", JValue.Obj(m))
+    }
+    {
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "layout", lay_val)
+        obj_put(mut m, "kind", jstr("text"))
+        obj_put(mut m, "text", field(cfg, "utm_note"))
+        merge_into(mut m, notes_obj(notes, "utm_note"))
+        c.emit("layout.addElement", JValue.Obj(m))
+    }
+    let vertical_note: JValue = field(cfg, "vertical_note")
+    if truthy(vertical_note) {
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "layout", lay_val)
+        obj_put(mut m, "kind", jstr("text"))
+        obj_put(mut m, "text", vertical_note)
+        merge_into(mut m, notes_obj(notes, "vertical_note"))
+        c.emit("layout.addElement", JValue.Obj(m))
+    }
+
+    let box_map: Vec<(str, JValue)> = {
+        let b: Vec<(str, JValue)> = field_obj(geom, "grid_box")
+        match obj_get(cfg, "grid_box") {
+            Option.Some(v) => if is_obj(v) {
+                merge_into(mut b, value_obj(v))
+            },
+            Option.None => {},
+        }
+        b
+    }
+    let box_v: JValue = JValue.Obj(box_map.clone())
+    let bx: JValue = field(box_v, "x")
+    let by: JValue = field(box_v, "y")
+    let bw: JValue = field(box_v, "w")
+    let bh: JValue = field(box_v, "h")
+    {
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "layout", lay_val)
+        obj_put(mut m, "kind", jstr("rectangle"))
+        merge_into(mut m, box_map)
+        obj_put(mut m, "fill", jstr("#FFFFFF00"))
+        obj_put(mut m, "outline", jstr("#222222"))
+        obj_put(mut m, "width", JValue.Float(0.6))
+        c.emit("layout.addElement", JValue.Obj(m))
+    }
+    {
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "layout", lay_val)
+        obj_put(mut m, "kind", jstr("line"))
+        obj_put(mut m, "x", py_add_int(bx, 24i64))
+        obj_put(mut m, "y", by)
+        obj_put(mut m, "w", JValue.Float(0.01))
+        obj_put(mut m, "h", bh)
+        obj_put(mut m, "dir", jstr("vertical"))
+        obj_put(mut m, "color", jstr("#222222"))
+        obj_put(mut m, "width", JValue.Float(0.4))
+        c.emit("layout.addElement", JValue.Obj(m))
+    }
+    {
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "layout", lay_val)
+        obj_put(mut m, "kind", jstr("line"))
+        obj_put(mut m, "x", bx)
+        obj_put(mut m, "y", py_add_float(by, 8.5))
+        obj_put(mut m, "w", bw)
+        obj_put(mut m, "h", JValue.Float(0.01))
+        obj_put(mut m, "dir", jstr("horizontal"))
+        obj_put(mut m, "color", jstr("#222222"))
+        obj_put(mut m, "width", JValue.Float(0.4))
+        c.emit("layout.addElement", JValue.Obj(m))
+    }
+    {
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "layout", lay_val)
+        obj_put(mut m, "kind", jstr("text"))
+        obj_put(mut m, "text", field(cfg, "mgrs_square"))
+        obj_put(mut m, "x", bx)
+        obj_put(mut m, "y", py_add_int(by, 1i64))
+        obj_put(mut m, "w", bw)
+        obj_put(mut m, "h", JValue.Int(5i64))
+        obj_put(mut m, "size", JValue.Int(8i64))
+        obj_put(mut m, "bold", JValue.Bool(true))
+        obj_put(mut m, "align", jstr("center"))
+        obj_put(mut m, "color", jstr("#1B1B1B"))
+        c.emit("layout.addElement", JValue.Obj(m))
+    }
+    {
+        let mgrs_text: JValue = field(cfg, "mgrs_square")
+        let mgrs_str: str = match as_str_opt(mgrs_text) { Option.Some(s) => s, Option.None => "" }
+        let gzd_text: str = ""
+        gzd_text.push("100 000 m SQUARE ID / GZD\nEXAMPLE: READ RIGHT, THEN UP\n")
+        gzd_text.push(mgrs_str)
+        gzd_text.push(" 123 456")
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "layout", lay_val)
+        obj_put(mut m, "kind", jstr("text"))
+        obj_put(mut m, "text", jstr(gzd_text))
+        obj_put(mut m, "x", bx)
+        obj_put(mut m, "y", py_add_int(by, 7i64))
+        obj_put(mut m, "w", bw)
+        obj_put(mut m, "h", JValue.Int(7i64))
+        obj_put(mut m, "size", JValue.Int(5i64))
+        obj_put(mut m, "align", jstr("center"))
+        obj_put(mut m, "color", jstr("#444444"))
+        c.emit("layout.addElement", JValue.Obj(m))
+    }
+
+    let decl: JValue = field(cfg, "declination")
+    let asset: str = match obj_get(decl, "asset") {
+        Option.Some(v) => match as_str_opt(v) { Option.Some(s) => s, Option.None => "" },
+        Option.None => "",
+    }
+    let asset_path_str: str = choose_asset(ctx.scripts_dir, ctx.data_dir, asset, ctx.scripts_names, ctx.data_names)
+    {
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "layout", lay_val)
+        obj_put(mut m, "kind", jstr("picture"))
+        obj_put(mut m, "path", jstr(asset_path_str))
+        merge_into(mut m, field_obj(geom, "decl_box"))
+        c.emit("layout.addElement", JValue.Obj(m))
+    }
+    {
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "layout", lay_val)
+        obj_put(mut m, "kind", jstr("text"))
+        obj_put(mut m, "text", field(decl, "gm_text"))
+        merge_into(mut m, notes_obj(notes, "gm_text"))
+        c.emit("layout.addElement", JValue.Obj(m))
+    }
+    {
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "layout", lay_val)
+        obj_put(mut m, "kind", jstr("text"))
+        obj_put(mut m, "text", jstr("SHEET 1 OF 1  \u{2022}  EDITION 1"))
+        merge_into(mut m, notes_obj(notes, "sheet_label"))
+        c.emit("layout.addElement", JValue.Obj(m))
+    }
+
+    let fam: str = terrain_family(cfg, ctx.dem_source_text, ctx.data_dir)?
+    let credit_text: str = terrain_credit_for_family(cfg, fam)?
+    {
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "layout", lay_val)
+        obj_put(mut m, "kind", jstr("text"))
+        obj_put(mut m, "text", jstr(credit_text))
+        merge_into(mut m, field_obj(geom, "credit"))
+        c.emit("layout.addElement", JValue.Obj(m))
+    }
+    if fam == "copernicus" {
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "layout", lay_val)
+        obj_put(mut m, "kind", jstr("text"))
+        obj_put(mut m, "text", jstr(COPERNICUS_NOTICE))
+        merge_into(mut m, field_obj(geom, "dem_notice"))
+        c.emit("layout.addElement", JValue.Obj(m))
+    }
+
+    let brand_rows: Vec<(str, JValue)> = field_obj(cfg, "brand")
+    let brand_v: JValue = JValue.Obj(brand_rows)
+    let mode: str = match obj_get(brand_v, "mode") {
+        Option.Some(v) => match as_str_opt(v) { Option.Some(s) => s, Option.None => "public" },
+        Option.None => "public",
+    }
+    if mode != "none" {
+        let brand_text_val: JValue = obj_get_or(brand_v, "text", JValue.Null)
+        let text: JValue = if truthy(brand_text_val) {
+            brand_text_val
+        } else {
+            match brand_text(mode) {
+                Option.Some(t) => jstr(t),
+                Option.None => fail BuildError { message: "unknown brand mode: $mode" },
+            }
+        }
+        let style: JValue = match brand_style(mode) {
+            Option.Some(st) => st,
+            Option.None => fail BuildError { message: "unknown brand mode: $mode" },
+        }
+        let merged: Vec<(str, JValue)> = field_obj(geom, "brand_box")
+        merge_into(mut merged, value_obj(style))
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "layout", lay_val)
+        obj_put(mut m, "kind", jstr("text"))
+        obj_put(mut m, "text", text)
+        merge_into(mut m, merged)
+        c.emit("layout.addElement", JValue.Obj(m))
+    }
+    ()
+}
+
+// ---------------------------------------------------------------- normalize
+
+fn basename(path: str) -> str {
+    let i: u64 = path.len()
+    while i > 0u64 {
+        if path.byte(i - 1u64) == 47u8 {
+            return path[i..path.len()].clone()
+        }
+        i -= 1u64
+    }
+    path.clone()
+}
+
+pub fn normalize_commands(cmds: Vec<str>, data_dir: str, scripts_dir: str) -> Vec<str> {
+    let out: Vec<str> = Vec.with_capacity(cmds.len())
+    let i: u64 = 0
+    while i < cmds.len() {
+        let s1: str = cmds[i].replace(data_dir, "<DATA>")
+        let s: str = s1.replace(scripts_dir, "<SCRIPTS>")
+        if s.starts_with("project.save=") {
+            let payload: str = s[13u64..s.len()].clone()
+            let parsed: Option<JValue> = try { Option.Some(jparse(payload)?) } catch { BuildError { .. } => Option.None }
+            let saved: str = match parsed {
+                Option.Some(v) => match obj_get(v, "path") {
+                    Option.Some(p) => match as_str_opt(p) { Option.Some(ps) => ps, Option.None => "" },
+                    Option.None => "",
+                },
+                Option.None => "",
+            }
+            let name: str = basename(saved)
+            let line: str = "project.save={\"path\":\"<PROJECT>/$name\"}"
+            out.push(line)
+        } else {
+            out.push(s)
+        }
+        i += 1u64
+    }
+    out
+}
+
+/// Raw (unnormalized) command stream for one validated config.
+pub fn build_commands(slug: str, cfg: JValue, ctx: BuildContext) -> Vec<str> fails { BuildError } {
+    let c: CmdStream = CmdStream.new()
+    emit_project(mut c, cfg, ctx.data_dir)
+    emit_layout(mut c, cfg, ctx)?
+    let m: Vec<(str, JValue)> = obj_new()
+    obj_put(mut m, "path", jstr(ctx.project_path))
+    c.emit("project.save", JValue.Obj(m))
+    let _slug: str = slug
+    c.cmds.clone()
+}
+
+/// Normalized command stream (fixture placeholders `<DATA>`, `<SCRIPTS>`, `<PROJECT>`).
+pub fn build_stream(slug: str, cfg: JValue, ctx: BuildContext) -> Vec<str> fails { BuildError } {
+    let raw: Vec<str> = build_commands(slug, cfg, ctx)?
+    normalize_commands(raw, ctx.data_dir, ctx.scripts_dir)
+}

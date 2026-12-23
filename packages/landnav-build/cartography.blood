@@ -1,0 +1,389 @@
+//! Cartographic surround helpers ported from `landnav-maps/src/cartography.rs`.
+namespace landnav_build
+
+pub const FRAME_X: f64 = 20.0
+pub const FRAME_Y: f64 = 22.0
+pub const FRAME_W: f64 = 200.0
+pub const FRAME_H: f64 = 240.0
+pub const CENTRE_X: f64 = 120.0
+pub const CENTRE_Y: f64 = 142.0
+pub const INK: str = "#1B1B1B"
+pub const HALO: str = "#FFFFFF"
+
+/// A Python-style JSON number: integers stay integers, floats stay floats.
+@derive(Copy)
+pub enum PyNum {
+    Int(i64),
+    Float(f64)
+}
+
+pub fn PyNum.from_value(v: JValue) -> PyNum {
+    match v {
+        JValue.Int(i) => PyNum.Int(i),
+        JValue.Float(f) => PyNum.Float(f),
+        _ => PyNum.Float(0.0),
+    }
+}
+
+pub fn PyNum.as_f64(n: PyNum) -> f64 {
+    match n {
+        PyNum.Int(i) => i.to_f64(),
+        PyNum.Float(f) => f,
+    }
+}
+
+pub fn PyNum.py_str(n: PyNum) -> str {
+    match n {
+        PyNum.Int(i) => {
+            let out: str = ""
+            out.push_i64(i)
+            out
+        },
+        PyNum.Float(f) => py_float_str(f),
+    }
+}
+
+fn trunc3(x: f64) -> f64 {
+    if !std.f64.is_finite(x) {
+        return x
+    }
+    (x * 1000.0).trunc() / 1000.0
+}
+
+pub fn page_from_utm(
+    center_e: f64,
+    center_n: f64,
+    east: f64,
+    north: f64,
+    m_per_mm: f64,
+    centre: (f64, f64),
+) -> (f64, f64) {
+    let cx: f64 = centre.0
+    let cy: f64 = centre.1
+    (cx + (east - center_e) / m_per_mm, cy - (north - center_n) / m_per_mm)
+}
+
+fn parse_crs(crs: str) -> (u8, bool) fails { BuildError } {
+    if !crs.starts_with("EPSG:") {
+        fail BuildError { message: "unsupported CRS $crs (expected EPSG:326zz or EPSG:327zz)" }
+    }
+    let digits: str = crs[5u64..crs.len()].clone()
+    let code: i32 = try { std.num.parse_i32(digits)? } catch {
+        _ => fail BuildError { message: "unsupported CRS $crs (expected EPSG:326zz or EPSG:327zz)" },
+    }
+    if code >= 32601i32 && code <= 32660i32 {
+        return ((code - 32600i32).to_u8(), true)
+    }
+    if code >= 32701i32 && code <= 32760i32 {
+        return ((code - 32700i32).to_u8(), false)
+    }
+    fail BuildError { message: "unsupported CRS $crs (expected EPSG:326zz or EPSG:327zz)" }
+}
+
+fn forward_xy(crs: str, lat: f64, lon: f64) -> (f64, f64) fails { BuildError } {
+    let zn = parse_crs(crs)?
+    let p: (f64, f64) = try {
+        landnav_geo.utm_forward_zone(lat, lon, zn.0, zn.1)?
+    } catch {
+        _ => fail BuildError { message: "forward projection $crs failed" },
+    }
+    p
+}
+
+fn inverse_lonlat(crs: str, east: f64, north: f64) -> (f64, f64) fails { BuildError } {
+    let zn = parse_crs(crs)?
+    let ll = try {
+        landnav_geo.utm_inverse_fixed_zone(zn.0, zn.1, east, north)?
+    } catch {
+        _ => fail BuildError { message: "inverse projection $crs failed" },
+    }
+    (ll.lon, ll.lat)
+}
+
+/// Inverse projection of a project-CRS point to longitude/latitude.
+pub fn lonlat_at(east: PyNum, north: PyNum, crs: str) -> (PyNum, PyNum) fails { BuildError } {
+    let p: (f64, f64) = inverse_lonlat(crs, east.as_f64(), north.as_f64())?
+    (PyNum.Float(p.0), PyNum.Float(p.1))
+}
+
+pub fn east_at(lon: PyNum, lat: PyNum, crs: str) -> PyNum fails { BuildError } {
+    let p: (f64, f64) = forward_xy(crs, lat.as_f64(), lon.as_f64())?
+    PyNum.Float(p.0)
+}
+
+pub fn north_at(lon: PyNum, lat: PyNum, crs: str) -> PyNum fails { BuildError } {
+    let p: (f64, f64) = forward_xy(crs, lat.as_f64(), lon.as_f64())?
+    PyNum.Float(p.1)
+}
+
+/// White under-print then black print: a crude but effective white halo.
+pub fn halo_text(
+    mut c: CmdStream,
+    layout: str,
+    text: str,
+    x: f64,
+    y: f64,
+    w: JValue,
+    h: JValue,
+    size: f64,
+) {
+    let rx: f64 = py_round2(x)
+    let ry: f64 = py_round2(y)
+    let sizes: [f64; 2] = [size + 0.9, size]
+    let colors: [str; 2] = ["#FFFFFF", "#1B1B1B"]
+    let i: u64 = 0
+    while i < 2u64 {
+        let m: Vec<(str, JValue)> = obj_new()
+        obj_put(mut m, "layout", jstr(layout))
+        obj_put(mut m, "kind", jstr("text"))
+        obj_put(mut m, "text", jstr(text))
+        obj_put(mut m, "x", JValue.Float(rx))
+        obj_put(mut m, "y", JValue.Float(ry))
+        obj_put(mut m, "w", w)
+        obj_put(mut m, "h", h)
+        obj_put(mut m, "size", JValue.Float(sizes[i]))
+        obj_put(mut m, "bold", JValue.Bool(true))
+        obj_put(mut m, "align", jstr("center"))
+        obj_put(mut m, "color", jstr(colors[i]))
+        c.emit("layout.addElement", JValue.Obj(m))
+        i += 1u64
+    }
+}
+
+/// Nearest 1 km grid line to a desired page-mm position.
+pub fn nearest_grid_line(
+    center_value: f64,
+    m_per_mm: f64,
+    target_page_mm: f64,
+    centre_mm: f64,
+    invert_axis: bool,
+) -> i64 {
+    let delta_mm: f64 = if invert_axis {
+        centre_mm - target_page_mm
+    } else {
+        target_page_mm - centre_mm
+    }
+    let target: f64 = center_value + delta_mm * m_per_mm
+    let low_km: i64 = std.f64.floor(target / 1000.0).to_i64() * 1000i64
+    let high_km: i64 = low_km + 1000i64
+    let d_low: f64 = std.f64.abs(low_km.to_f64() - target)
+    let d_high: f64 = std.f64.abs(high_km.to_f64() - target)
+    if d_high < d_low { high_km } else { low_km }
+}
+
+fn two_digit_mod(n: i64) -> str {
+    let v: i64 = {
+        let r: i64 = n % 100i64
+        if r < 0i64 { r + 100i64 } else { r }
+    }
+    let out: str = ""
+    if v < 10i64 { out.push("0") }
+    out.push_i64(v)
+    out
+}
+
+/// Repeat the two principal grid digits on one vertical and one horizontal 1 km grid line.
+pub fn add_grid_ladder(
+    mut c: CmdStream,
+    layout: str,
+    center_e: PyNum,
+    center_n: PyNum,
+    m_per_mm: f64,
+    frame: Option<[f64; 4]>,
+    centre: Option<[f64; 2]>,
+) {
+    let fr: [f64; 4] = match frame {
+        Option.Some(a) => a,
+        Option.None => [FRAME_X, FRAME_Y, FRAME_W, FRAME_H],
+    }
+    let ce_t: [f64; 2] = match centre {
+        Option.Some(a) => a,
+        Option.None => [CENTRE_X, CENTRE_Y],
+    }
+    let fx: f64 = fr[0]
+    let fy: f64 = fr[1]
+    let fw: f64 = fr[2]
+    let fh: f64 = fr[3]
+    let cx: f64 = ce_t[0]
+    let cy: f64 = ce_t[1]
+    let ce: f64 = center_e.as_f64()
+    let cn: f64 = center_n.as_f64()
+    let east: i64 = nearest_grid_line(ce, m_per_mm, cx, cx, false)
+    let north: i64 = nearest_grid_line(cn, m_per_mm, cy, cy, true)
+    let vx: f64 = page_from_utm(ce, cn, east.to_f64(), 0.0, m_per_mm, (cx, cy)).0
+    let hy: f64 = page_from_utm(ce, cn, 0.0, north.to_f64(), m_per_mm, (cx, cy)).1
+    let digit_e: str = two_digit_mod(east / 1000i64)
+    let digit_n: str = two_digit_mod(north / 1000i64)
+
+    let y: f64 = fy + 60.0
+    while y <= fy + fh - 60.0 + 1e-6 {
+        halo_text(mut c, layout, digit_e, py_round2(vx - 4.0), py_round2(y - 1.2), JValue.Int(8i64), JValue.Float(4.4), 5.4)
+        y += 20.0
+    }
+    let x: f64 = fx + 20.0
+    while x <= fx + fw - 20.0 + 1e-6 {
+        if std.f64.abs(x - vx) >= 6.0 {
+            halo_text(mut c, layout, digit_n, py_round2(x - 4.0), py_round2(hy - 1.2), JValue.Int(8i64), JValue.Float(4.4), 5.4)
+        }
+        x += 20.0
+    }
+}
+
+/// Minute ticks on the neatline at the true graticule crossings.
+pub fn add_graticule_ticks(
+    mut c: CmdStream,
+    layout: str,
+    center_e: PyNum,
+    center_n: PyNum,
+    crs: str,
+    m_per_mm: f64,
+    frame: Option<[f64; 4]>,
+    centre: Option<[f64; 2]>,
+) -> () fails { BuildError } {
+    let fr: [f64; 4] = match frame {
+        Option.Some(a) => a,
+        Option.None => [FRAME_X, FRAME_Y, FRAME_W, FRAME_H],
+    }
+    let ce_t: [f64; 2] = match centre {
+        Option.Some(a) => a,
+        Option.None => [CENTRE_X, CENTRE_Y],
+    }
+    let fx: f64 = fr[0]
+    let fy: f64 = fr[1]
+    let fw: f64 = fr[2]
+    let fh: f64 = fr[3]
+    let cx: f64 = ce_t[0]
+    let cy: f64 = ce_t[1]
+    let ce: f64 = center_e.as_f64()
+    let cn: f64 = center_n.as_f64()
+    let half_e: f64 = fw / 2.0 * m_per_mm
+    let half_n: f64 = fh / 2.0 * m_per_mm
+    let lon_left: f64 = inverse_lonlat(crs, ce - half_e, cn)?.0
+    let lon_right: f64 = inverse_lonlat(crs, ce + half_e, cn)?.0
+    let lat_bottom: f64 = inverse_lonlat(crs, ce, cn - half_n)?.1
+    let lat_top: f64 = inverse_lonlat(crs, ce, cn + half_n)?.1
+
+    let k: i64 = std.f64.floor(lon_left * 60.0).to_i64()
+    let k_end: i64 = std.f64.ceil(lon_right * 60.0).to_i64()
+    while k <= k_end {
+        let lon_min: f64 = k.to_f64() / 60.0
+        let top_e: f64 = forward_xy(crs, lat_top, lon_min)?.0
+        let bottom_e: f64 = forward_xy(crs, lat_bottom, lon_min)?.0
+        let top_x: f64 = page_from_utm(ce, cn, trunc3(top_e), 0.0, m_per_mm, (cx, cy)).0
+        let bottom_x: f64 = page_from_utm(ce, cn, trunc3(bottom_e), 0.0, m_per_mm, (cx, cy)).0
+        let xs: [f64; 2] = [top_x, bottom_x]
+        let ys: [f64; 2] = [fy, fy + fh - 1.8]
+        let ti: u64 = 0
+        while ti < 2u64 {
+            let x: f64 = xs[ti]
+            let y: f64 = ys[ti]
+            if fx + 2.0 < x && x < fx + fw - 2.0 {
+                let m: Vec<(str, JValue)> = obj_new()
+                obj_put(mut m, "layout", jstr(layout))
+                obj_put(mut m, "kind", jstr("line"))
+                obj_put(mut m, "x", JValue.Float(py_round2(x)))
+                obj_put(mut m, "y", JValue.Float(y))
+                obj_put(mut m, "w", JValue.Float(0.01))
+                obj_put(mut m, "h", JValue.Float(1.8))
+                obj_put(mut m, "dir", jstr("vertical"))
+                obj_put(mut m, "color", jstr(INK))
+                obj_put(mut m, "width", JValue.Float(0.4))
+                c.emit("layout.addElement", JValue.Obj(m))
+            }
+            ti += 1u64
+        }
+        k += 1i64
+    }
+
+    let k2: i64 = std.f64.floor(lat_bottom * 60.0).to_i64()
+    let k2_end: i64 = std.f64.ceil(lat_top * 60.0).to_i64()
+    let kk: i64 = k2
+    while kk <= k2_end {
+        let lat_min: f64 = kk.to_f64() / 60.0
+        let left_n: f64 = forward_xy(crs, lat_min, lon_left)?.1
+        let right_n: f64 = forward_xy(crs, lat_min, lon_right)?.1
+        let left_y: f64 = page_from_utm(ce, cn, 0.0, trunc3(left_n), m_per_mm, (cx, cy)).1
+        let right_y: f64 = page_from_utm(ce, cn, 0.0, trunc3(right_n), m_per_mm, (cx, cy)).1
+        let xs: [f64; 2] = [fx, fx + fw - 1.8]
+        let ys: [f64; 2] = [left_y, right_y]
+        let ti: u64 = 0
+        while ti < 2u64 {
+            let x: f64 = xs[ti]
+            let y: f64 = ys[ti]
+            if fy + 2.0 < y && y < fy + fh - 2.0 {
+                let m: Vec<(str, JValue)> = obj_new()
+                obj_put(mut m, "layout", jstr(layout))
+                obj_put(mut m, "kind", jstr("line"))
+                obj_put(mut m, "x", JValue.Float(x))
+                obj_put(mut m, "y", JValue.Float(py_round2(y)))
+                obj_put(mut m, "w", JValue.Float(1.8))
+                obj_put(mut m, "h", JValue.Float(0.01))
+                obj_put(mut m, "dir", jstr("horizontal"))
+                obj_put(mut m, "color", jstr(INK))
+                obj_put(mut m, "width", JValue.Float(0.4))
+                c.emit("layout.addElement", JValue.Obj(m))
+            }
+            ti += 1u64
+        }
+        kk += 1i64
+    }
+    ()
+}
+
+fn corner_row(x: i64, y: f64, w: i64, align: str) -> JValue {
+    let a: Vec<JValue> = Vec.new()
+    a.push(JValue.Int(x))
+    a.push(JValue.Float(y))
+    a.push(JValue.Int(w))
+    a.push(jstr(align))
+    JValue.Arr(a)
+}
+
+fn default_corner_positions() -> Vec<JValue> {
+    let out: Vec<JValue> = Vec.new()
+    out.push(corner_row(20i64, 17.0, 58i64, "left"))
+    out.push(corner_row(162i64, 17.0, 58i64, "right"))
+    out.push(corner_row(20i64, 263.1, 58i64, "left"))
+    out.push(corner_row(162i64, 262.2, 58i64, "right"))
+    out
+}
+
+/// DMS graticule values at the four corners of the collar.
+pub fn add_corner_labels(
+    mut c: CmdStream,
+    layout: str,
+    corners: Vec<JValue>,
+    positions: Option<JValue>,
+) -> () {
+    let pos_vec: Vec<JValue> = match positions {
+        Option.Some(v) => match v {
+            JValue.Arr(a) => if a.len() > 0u64 { a } else { default_corner_positions() },
+            JValue.Null => default_corner_positions(),
+            _ => Vec.new(),
+        },
+        Option.None => default_corner_positions(),
+    }
+    let i: u64 = 0
+    while i < corners.len() && i < pos_vec.len() {
+        match as_arr_opt(pos_vec[i].clone()) {
+            Option.Some(p) => {
+                if p.len() >= 4u64 {
+                    let m: Vec<(str, JValue)> = obj_new()
+                    obj_put(mut m, "layout", jstr(layout))
+                    obj_put(mut m, "kind", jstr("text"))
+                    obj_put(mut m, "text", corners[i].clone())
+                    obj_put(mut m, "x", p[0].clone())
+                    obj_put(mut m, "y", p[1].clone())
+                    obj_put(mut m, "w", p[2].clone())
+                    obj_put(mut m, "h", JValue.Float(3.8))
+                    obj_put(mut m, "size", JValue.Float(4.5))
+                    obj_put(mut m, "align", p[3].clone())
+                    obj_put(mut m, "color", jstr("#333333"))
+                    c.emit("layout.addElement", JValue.Obj(m))
+                }
+            },
+            Option.None => {},
+        }
+        i += 1u64
+    }
+}

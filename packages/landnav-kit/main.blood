@@ -21,7 +21,158 @@ priv fn write_line(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } 
     std.sys.Stdio.write_out(line)?
 }
 
-priv fn execute(cmd: Command) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { KitError, std.sys.IoError } {
+priv fn read_areas(root: str) -> Vec<landnav_build.AreaSource> needs { std.sys.Fs } fails { KitError } {
+    let dir: str = landnav_build.areas_dir_for(root)
+    let entries: Vec<std.sys.DirEntry> = try {
+        std.sys.Fs.list(dir)?
+    } catch {
+        std.sys.IoError { kind, path: _ } => fail KitError { message: "cannot list areas directory '$dir': $kind" },
+    }
+    let out: Vec<landnav_build.AreaSource> = Vec.new()
+    for e in entries {
+        if e.name.ends_with(".json") {
+            let path: str = std.path.join(dir, e.name)
+            let text: str = try {
+                std.sys.Fs.read_text(path)?
+            } catch {
+                std.sys.IoError { kind, path: _ } => fail KitError { message: "cannot read area config '$path': $kind" },
+                std.Malformed { .. } => fail KitError { message: "area config '$path' is not valid UTF-8" },
+            }
+            let cut: u64 = e.name.len() - 5u64
+            let slug: str = e.name[0u64..cut].clone()
+            out.push(landnav_build.AreaSource { slug, text })
+        }
+    }
+    out
+}
+
+priv fn list_names(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = Vec.new()
+    let entries: Option<Vec<std.sys.DirEntry>> = try { Option.Some(std.sys.Fs.list(dir)?) } catch { std.sys.IoError { .. } => Option.None }
+    match entries {
+        Option.Some(list) => for e in list { out.push(e.name.clone()) },
+        Option.None => {},
+    }
+    out
+}
+
+priv fn read_optional_text(path: str) -> Option<str> needs { std.sys.Fs } {
+    let exists: bool = try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+    if !exists {
+        return Option.None
+    }
+    try { Option.Some(std.sys.Fs.read_text(path)?) } catch { std.sys.IoError { .. } | std.Malformed { .. } => Option.None }
+}
+
+priv fn looks_like_repo_root(path: str) -> bool needs { std.sys.Fs } {
+    let a: bool = try { std.sys.Fs.exists(std.path.join(path, "areas"))? } catch { std.sys.IoError { .. } => false }
+    let b: bool = try { std.sys.Fs.exists(std.path.join(path, "scripts"))? } catch { std.sys.IoError { .. } => false }
+    let c: bool = try { std.sys.Fs.exists(std.path.join(std.path.join(path, "tests"), "fixtures"))? } catch { std.sys.IoError { .. } => false }
+    a && b && c
+}
+
+priv fn find_root_upwards(start: str) -> Option<str> needs { std.sys.Fs } {
+    let cur: str = start.clone()
+    let i: u64 = 0
+    while i < 64u64 {
+        if looks_like_repo_root(cur) {
+            return Option.Some(cur)
+        }
+        let parent: Option<str> = try { Option.Some(std.path.parent(cur)?) } catch { NotFound { .. } => Option.None }
+        match parent {
+            Option.Some(p) => if p == cur { return Option.None } else { cur = p },
+            Option.None => return Option.None,
+        }
+        i += 1u64
+    }
+    Option.None
+}
+
+priv fn resolve_root(spec: BuildSpec) -> str needs { std.sys.Env, std.sys.Fs } {
+    match spec.root {
+        Option.Some(r) => r.clone(),
+        Option.None => match std.sys.Env.var_non_empty("LANDNAV_REPO_ROOT") {
+            Option.Some(r) => r.clone(),
+            Option.None => {
+                let cwd_opt: Option<str> = try { Option.Some(std.sys.Fs.resolve(".")?) } catch { std.sys.IoError { .. } => Option.None }
+                match cwd_opt {
+                    Option.Some(cwd) => match find_root_upwards(cwd) {
+                        Option.Some(found) => found,
+                        Option.None => ".",
+                    },
+                    Option.None => ".",
+                }
+            },
+        },
+    }
+}
+
+priv fn build_exec(spec: BuildSpec) -> () needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { KitError, std.sys.IoError } {
+    if !spec.dry_run {
+        fail KitError {
+            message: "build without --dry-run would run rustgis-cli to save the .rgis project; this host emits/dry-runs the command stream (use --dry-run [--cmds-out FILE])"
+        }
+    }
+    let root: str = resolve_root(spec)
+    let areas: Vec<landnav_build.AreaSource> = read_areas(root)?
+    let areas_dir: str = landnav_build.areas_dir_for(root)
+    let cfg = try {
+        landnav_build.load(spec.slug, areas, areas_dir)?
+    } catch {
+        landnav_build.BuildError { message } => fail KitError { message },
+    }
+    let data_override: Option<str> = match spec.data_dir {
+        Option.Some(p) => Option.Some(p.clone()),
+        Option.None => Option.None,
+    }
+    let d: str = landnav_build.data_dir(cfg, root, data_override)
+    let project_path: str = match spec.project {
+        Option.Some(p) => p.clone(),
+        Option.None => {
+            let proj_field = landnav_build.obj_get_or(cfg, "project", landnav_build.jnull())
+            let name: str = match landnav_build.as_str_opt(proj_field) {
+                Option.Some(s) => s,
+                Option.None => "",
+            }
+            std.path.join(std.path.join(root, "projects"), name)
+        },
+    }
+    let scripts_dir: str = landnav_build.scripts_dir_for(root)
+    let scripts_names: Vec<str> = list_names(scripts_dir)
+    let data_names: Vec<str> = list_names(d)
+    let dem_source: Option<str> = read_optional_text(std.path.join(d, "dem_source.json"))
+    let ctx = landnav_build.BuildContext {
+        root: root.clone(),
+        slug: spec.slug.clone(),
+        data_dir: d.clone(),
+        scripts_dir,
+        scripts_names,
+        data_names,
+        dem_source_text: dem_source,
+        project_path,
+    }
+    let cmds: Vec<str> = try {
+        landnav_build.build_stream(spec.slug, cfg, ctx)?
+    } catch {
+        landnav_build.BuildError { message } => fail KitError { message },
+    }
+    let text: str = ""
+    for line in cmds {
+        text.push(line)
+        text.push("\n")
+    }
+    match spec.cmds_out {
+        Option.Some(path) => {
+            std.sys.Fs.write(path, std.bytes.of_str(text))?
+        },
+        Option.None => {
+            std.sys.Stdio.write_out(text)?
+        },
+    }
+    ()
+}
+
+priv fn execute(cmd: Command) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { KitError, std.sys.IoError } {
     match cmd {
         .Help => {
             write_line(usage_text())?
@@ -66,6 +217,10 @@ priv fn execute(cmd: Command) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { 
                 .WmmDate { lat, lon, year, month, day } => geo_wmm_date_json(lat, lon, year, month, day)?,
             }
             write_line(text)?
+            0u8
+        },
+        .Build(spec) => {
+            build_exec(spec)?
             0u8
         },
         .DeclinationSvg { decl, conv, gm, year, output_path } => {

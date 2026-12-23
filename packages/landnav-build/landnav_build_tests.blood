@@ -1,0 +1,420 @@
+//! Pinned unit tests for the pure `landnav-build` port.
+namespace landnav_build
+
+test "python float, repr, json and truthiness match util.rs" {
+    let xs: [f64; 12] = [0.0, -0.0, 1.0, -1.0, 0.0001, 0.00001, 1e-7, 1e15, 1e16, 1e20, 6.300000000000001, 1.2345678901234567]
+    let want: [str; 12] = ["0.0", "-0.0", "1.0", "-1.0", "0.0001", "1e-05", "1e-07", "1000000000000000.0", "1e+16", "1e+20", "6.300000000000001", "1.2345678901234567"]
+    let i: u64 = 0
+    while i < 12u64 {
+        assert py_float_str(xs[i]) == want[i]
+        i += 1u64
+    }
+    assert py_repr_str("it's") == "\"it's\""
+    assert py_repr_str("a'b\"c") == "'a\\'b\"c'"
+    assert py_repr_str("a\nb") == "'a\\nb'"
+    let v: JValue = jparse_trusted(r##"{"a": [1, true, null, "é"]}"##)
+    assert py_repr(v) == "{'a': [1, True, None, 'é']}"
+    assert py_str(jstr("plain")) == "plain"
+    assert py_str(JValue.Bool(true)) == "True"
+    assert py_json_dumps(v, true) == r##"{"a": [1, true, null, "\u00e9"]}"##
+    assert py_json_dumps(v, false) == r##"{"a":[1,true,null,"\u00e9"]}"##
+    let ctrl: JValue = jstr("\u{0}\u{1f}\u{7f}😀\n\t\"\\")
+    assert py_json_dumps(ctrl, false) == r##""\u0000\u001f\u007f\ud83d\ude00\n\t\"\\""##
+    assert py_json_dumps(JValue.Float(0.00001), false) == "1e-05"
+    assert py_json_dumps(JValue.Float(1.0), false) == "1.0"
+    assert !truthy(JValue.Null) && !truthy(JValue.Int(0i64)) && !truthy(JValue.Float(0.0))
+    assert !truthy(jstr("")) && !truthy(JValue.Arr(Vec.new())) && !truthy(JValue.Obj(Vec.new()))
+    assert truthy(JValue.Int(-2i64)) && truthy(jstr("x")) && truthy(JValue.Bool(true))
+    ()
+}
+
+test "ordered json keeps insertion order and int/float types" {
+    let v: JValue = jparse_trusted(r##"{"b": 1, "a": [true, null, "x", 1.0, 2]}"##)
+    assert py_json_dumps(v, false) == r##"{"b":1,"a":[true,null,"x",1.0,2]}"##
+    match obj_get(v, "b") {
+        Option.Some(x) => assert x is JValue.Int(_),
+        Option.None => assert false,
+    }
+    let o: Vec<(str, JValue)> = obj_new()
+    obj_put(mut o, "x", JValue.Int(1i64))
+    obj_put(mut o, "y", JValue.Int(2i64))
+    obj_put(mut o, "x", JValue.Int(9i64))
+    assert py_json_dumps(JValue.Obj(o), false) == r##"{"x":9,"y":2}"##
+}
+
+test "defaults tables and geometry match defaults.rs" {
+    let geom: JValue = geometry_for(jparse_trusted("{}"))
+    assert py_repr(obj_get_or(geom, "title_w", jnull())) == "208"
+    match obj_get(geom, "page") {
+        Option.Some(p) => {
+            assert py_repr(obj_get_or(p, "width", jnull())) == "240"
+            assert py_str(obj_get_or(p, "orientation", jnull())) == "portrait"
+        },
+        Option.None => assert false,
+    }
+    assert obj_get(geom, "sidebar") is Option.None
+
+    let cfg: JValue = jparse_trusted(r##"{"sidebar": {"width": 88, "gap": 12, "legend_height": 46}}"##)
+    let sg: JValue = geometry_for(cfg)
+    assert py_repr(obj_get_or(sg, "title_w", jnull())) == "208"
+    match obj_get(sg, "page") {
+        Option.Some(p) => {
+            assert py_repr(obj_get_or(p, "width", jnull())) == "340"
+            assert py_repr(obj_get_or(p, "height", jnull())) == "320"
+            assert py_str(obj_get_or(p, "orientation", jnull())) == "landscape"
+        },
+        Option.None => assert false,
+    }
+    match obj_get(sg, "sidebar") {
+        Option.Some(s) => assert py_json_dumps(s, false) == r##"{"x":232,"y":22,"w":88,"h":240}"##,
+        Option.None => assert false,
+    }
+    let legend: JValue = obj_get_or(sg, "legend", jnull())
+    assert py_repr(obj_get_or(legend, "x", jnull())) == "235"
+    assert py_repr(obj_get_or(legend, "y", jnull())) == "42"
+    assert py_repr(obj_get_or(legend, "h", jnull())) == "46"
+    let decl: JValue = obj_get_or(sg, "decl_box", jnull())
+    assert py_repr(obj_get_or(decl, "x", jnull())) == "276"
+    let credit: JValue = obj_get_or(sg, "credit", jnull())
+    assert py_repr(obj_get_or(credit, "w", jnull())) == "180"
+
+    let st: JValue = sidebar_defaults(jparse_trusted(r##"{"padding": 7}"##))
+    assert py_repr(obj_get_or(st, "padding", jnull())) == "7"
+    assert py_str(obj_get_or(st, "background", jnull())) == "#F4F0E4"
+
+    let styles: JValue = style_defaults()
+    let first: str = match styles {
+        JValue.Obj(rows) => rows[0].0.clone(),
+        _ => "",
+    }
+    assert first == "Vegetation"
+    let ld: JValue = label_defaults("Index Contours")
+    assert py_str(obj_get_or(ld, "field", jnull())) == "ELEV"
+    assert py_repr(obj_get_or(ld, "repeat", jnull())) == "900"
+    assert py_json_dumps(label_defaults("Unknown"), false) == "{}"
+    let halo: JValue = label_halo()
+    assert py_json_dumps(halo, false) == r##"{"halo":true,"haloColor":"#F7F3E8","haloWidth":1}"##
+    assert py_json_dumps(grid_defaults(), false).contains(r##""crs":null"##)
+    assert brand_text("public") is Option.Some(_)
+    assert brand_text("none") is Option.None
+    let bs: JValue = match brand_style("public") {
+        Option.Some(v) => v,
+        Option.None => assert false,
+    }
+    assert py_repr(obj_get_or(bs, "size", jnull())) == "5.4"
+    assert COPERNICUS_NOTICE.contains("Copernicus WorldDEM-30")
+}
+
+test "deep merge order and slug validation match config.rs" {
+    let base: JValue = jparse_trusted(r##"{"a": 1, "b": {"x": 1, "y": 2}, "c": [1]}"##)
+    let over: JValue = jparse_trusted(r##"{"b": {"y": 3, "z": 4}, "d": true}"##)
+    assert py_json_dumps(deep_merge(base, over), false) == r##"{"a":1,"b":{"x":1,"y":3,"z":4},"c":[1],"d":true}"##
+    for bad in ["", "../etc/passwd", "foo/bar", "foo\\bar", "-leading", "_leading", "UpperCase", "has.dot", "has space"] {
+        assert !is_valid_slug(bad)
+    }
+    for good in ["slade", "devils_tower", "area-1", "0test"] {
+        assert is_valid_slug(good)
+    }
+}
+
+const BASE_AREA_JSON: str = r##"{
+    "name": "Demo",
+    "layout": "Demo",
+    "project": "demo.rgis",
+    "crs": "EPSG:32617",
+    "zone": 17,
+    "center": {"e": 500000, "n": 4000000, "lon": -81.0, "lat": 36.0},
+    "corner_labels": ["a", "b", "c", "d"],
+    "mgrs_square": "17S AB",
+    "title": "DEMO",
+    "subtitle": "SUB",
+    "layers": [["Relief", "dem_wgs84.tif"], ["Vegetation", "forest.geojson"]],
+    "relief": {"shadow": 0.2, "ambient": 0.48},
+    "declination": {"asset": "declination_slade.png", "gm_text": "G-M ANGLE"},
+    "credit": "Terrain: {terrain}",
+    "prep": {"bbox": [-84.0, 37.0, -83.5, 38.0], "dem": {"kind": "usgs_single"}}
+}"##
+
+priv fn area_sources(slug: str, text: str) -> Vec<AreaSource> {
+    let out: Vec<AreaSource> = Vec.new()
+    out.push(AreaSource { slug: slug.clone(), text: text.clone() })
+    out
+}
+
+priv fn valid_cfg() -> JValue fails { BuildError } {
+    load("demo", area_sources("demo", BASE_AREA_JSON.clone()), "/r/areas")?
+}
+
+priv fn err_of(cfg: JValue) -> str {
+    let got: Option<str> = try {
+        let _ = validate(cfg, "demo")?
+        Option.None
+    } catch {
+        BuildError { message } => Option.Some(message),
+    }
+    match got {
+        Option.Some(m) => m,
+        Option.None => "",
+    }
+}
+
+test "config load applies defaults, slug and extends order" {
+    let cfg: JValue = valid_cfg()?
+    assert py_str(obj_get_or(cfg, "slug", jnull())) == "demo"
+    assert py_str(obj_get_or(cfg, "page_color", jnull())) == "#FAF7EF"
+    assert py_str(obj_get_or(cfg, "sheet_profile", jnull())) == "detail"
+    assert py_str(obj_get_or(cfg, "variant", jnull())) == "landnav"
+    assert py_str(obj_get_or(cfg, "brand", jnull())) == "{'mode': 'public'}"
+
+    let parent_json: str = r##"{
+        "name": "Parent", "layout": "P", "project": "p.rgis",
+        "crs": "EPSG:32617", "zone": 17,
+        "center": {"e": 500000, "n": 4000000, "lon": -81.0, "lat": 36.0},
+        "corner_labels": ["a","b","c","d"], "mgrs_square": "17S AB",
+        "title": "P", "subtitle": "S",
+        "layers": [["Relief", "dem_wgs84.tif"]],
+        "relief": {"shadow": 0.15}, "declination": {"asset": "d.png", "gm_text": "GM"},
+        "credit": "c", "prep": {"bbox": [-84.0,37.0,-83.5,38.0], "dem": {"kind": "usgs_single"}}
+    }"##
+    let child_json: str = "{\"extends\": \"parent\", \"name\": \"Child\", \"relief\": {\"ambient\": 0.7}}"
+    let sources: Vec<AreaSource> = Vec.new()
+    sources.push(AreaSource { slug: "parent", text: parent_json })
+    sources.push(AreaSource { slug: "child", text: child_json })
+    let child: JValue = load("child", sources, "/r/areas")?
+    assert py_str(obj_get_or(child, "name", jnull())) == "Child"
+    assert py_str(obj_get_or(child, "slug", jnull())) == "child"
+    assert py_str(obj_get_or(child, "project", jnull())) == "p.rgis"
+    assert obj_get(child, "extends") is Option.None
+    let rel: JValue = obj_get_or(child, "relief", jnull())
+    assert py_repr(obj_get_or(rel, "shadow", jnull())) == "0.15"
+    assert py_repr(obj_get_or(rel, "ambient", jnull())) == "0.7"
+
+    // cycle detection
+    let cyc: Vec<AreaSource> = Vec.new()
+    cyc.push(AreaSource { slug: "a", text: "{\"extends\":\"b\"}" })
+    cyc.push(AreaSource { slug: "b", text: "{\"extends\":\"a\"}" })
+    let cyc_loaded: Option<str> = try {
+        let _ = load("a", cyc, "/r/areas")?
+        Option.None
+    } catch {
+        BuildError { message } => Option.Some(message),
+    }
+    let cyc_err: str = match cyc_loaded {
+        Option.Some(m) => m,
+        Option.None => "",
+    }
+    assert cyc_err.contains("extends cycle: a -> b -> a")
+}
+
+test "config validation checks match config.rs" {
+    let base: JValue = valid_cfg()?
+
+    let c: JValue = obj_set(base, "data_area", jstr("../secrets"))
+    assert err_of(c).contains("data_area")
+
+    let c: JValue = obj_set(base, "zone", JValue.Int(0i64))
+    assert err_of(c).contains("zone 0 must be an integer 1-60")
+
+    let c: JValue = obj_set(base, "crs", jstr("EPSG:32616"))
+    assert err_of(c).contains("!= EPSG:32617 for zone 17")
+
+    let c: JValue = obj_set(base, "layers", jparse_trusted(r##"[["Relief","a"],["Vegetation","a"],["Vegetation","b"]]"##))
+    assert err_of(c).contains("layer names must be unique")
+
+    let c: JValue = obj_set(base, "layers", jparse_trusted(r##"[["Places","a"]]"##))
+    assert err_of(c).contains("first layer must be Relief")
+
+    let c: JValue = obj_set(base, "labels", jparse_trusted(r##"{"Nope": {}}"##))
+    assert err_of(c).contains("labels for layers not in the stack")
+
+    let c: JValue = obj_set(base, "corner_labels", jparse_trusted(r##"["a","b"]"##))
+    assert err_of(c).contains("needs 4 corner labels")
+
+    let c: JValue = obj_set(base, "scale", JValue.Int(0i64))
+    assert err_of(c).contains("scale 0 must be a positive number")
+
+    let c: JValue = obj_set(base, "declination", jparse_trusted(r##"{"asset":"","gm_text":"x"}"##))
+    assert err_of(c).contains("declination.asset is required")
+    let c: JValue = obj_set(base, "declination", jparse_trusted(r##"{"asset":"a.png","gm_text":" "}"##))
+    assert err_of(c).contains("declination.gm_text is required")
+
+    let c: JValue = obj_set(base, "prototype", jstr("yes"))
+    assert err_of(c).contains("prototype must be true or false")
+
+    let c: JValue = obj_set(base, "storefront", jparse_trusted(r##"{"public":"yes"}"##))
+    assert err_of(c).contains("storefront.public must be true or false")
+
+    let c: JValue = obj_set(base, "sheet_profile", jstr("poster"))
+    assert err_of(c).contains("sheet_profile 'poster' not one of ('detail', 'full')")
+
+    let side: str = "{\"width\":88,\"gap\":12,\"legend_height\":46,\"title\":\"NOTES\",\"sections\":[{\"heading\":\"H\"}]}"
+    let c: JValue = obj_set(obj_set(base, "sheet_profile", jstr("full")), "sidebar", jparse_trusted(side))
+    assert err_of(c).contains("sidebar is only supported on the detail sheet_profile")
+    let c: JValue = obj_set(obj_set(base, "sidebar", jparse_trusted(side)), "brand", jparse_trusted(r##"{"mode":"fancy"}"##))
+    assert err_of(c).contains("brand.mode 'fancy' not one of ('public', 'client', 'none')")
+
+    let long: str = ""
+    let li: u64 = 0
+    while li < 121u64 {
+        long.push("a")
+        li += 1u64
+    }
+    let brand: Vec<(str, JValue)> = obj_new()
+    obj_put(mut brand, "mode", jstr("public"))
+    obj_put(mut brand, "text", jstr(long))
+    let c: JValue = obj_set(base, "brand", JValue.Obj(brand))
+    assert err_of(c).contains("brand.text is 121 chars")
+
+    // prep validators require matching layers
+    let c: JValue = obj_set(base, "prep", jparse_trusted(r##"{"bbox":[-84.0,37.0,-83.5,38.0],"census_grid":true}"##))
+    assert err_of(c).contains("Census Housing")
+    let c: JValue = obj_set(base, "prep", jparse_trusted(r##"{"bbox":[-84.0,37.0,-83.5,38.0],"hydro":true}"##))
+    assert err_of(c).contains("Derived Streams")
+    let c: JValue = obj_set(base, "prep", jparse_trusted(r##"{"bbox":[-84.0,37.0,-83.5,38.0],"terrain":true}"##))
+    assert err_of(c).contains("Cliffs")
+    let c: JValue = obj_set(base, "prep", jparse_trusted(r##"{"bbox":[-84.0,37.0,-83.5,38.0],"viewshed":true}"##))
+    assert err_of(c).contains("Viewshed")
+    let c: JValue = obj_set(base, "prep", jparse_trusted(r##"{"hydro":{"stream_threshold_km2":-1}}"##))
+    assert err_of(c).contains("stream_threshold_km2 must be positive")
+    let c: JValue = obj_set(base, "prep", jparse_trusted(r##"{"terrain":{"cliff_deg":95}}"##))
+    assert err_of(c).contains("cliff_deg must be between 0 and 90")
+    let c: JValue = obj_set(base, "prep", jparse_trusted(r##"{"viewshed":{"mode":"bogus"}}"##))
+    assert err_of(c).contains("prep.viewshed.mode must be normal")
+
+    // detail sidebar validates
+    let c: JValue = obj_set(obj_set(base, "sheets", jstr("x")), "sidebar", jparse_trusted(side))
+    let _ = validate(c, "demo")?
+    let c: JValue = obj_set(base, "sidebar", jparse_trusted(r##"{"width":88,"gap":12,"legend_height":46,"sections":[{"heading":"H"}]}"##))
+    assert err_of(c).contains("sidebar.title is required")
+    let c: JValue = obj_set(base, "sidebar", jparse_trusted(r##"{"width":0,"gap":12,"legend_height":46,"title":"T","sections":[{"heading":"H"}]}"##))
+    assert err_of(c).contains("sidebar.width must be a positive integer")
+    let c: JValue = obj_set(base, "sidebar", jparse_trusted(r##"{"width":88,"gap":12,"legend_height":46,"title":"T","sections":[{"heading":"H","stats":[["a","b","c"]]}]}"##))
+    assert err_of(c).contains("stats must be label/value string pairs")
+}
+
+test "data dir, asset lookup and terrain family" {
+    let cfg: JValue = jparse_trusted(r##"{"slug": "slade"}"##)
+    assert data_dir(cfg, "/repo", Option.None) == "/repo/data/slade"
+    assert data_dir(cfg, "/repo", Option.Some("/override")) == "/override"
+    let cfg2: JValue = jparse_trusted(r##"{"slug": "gobekli_adventure", "data_area": "gobekli"}"##)
+    assert data_dir(cfg2, "/repo", Option.None) == "/repo/data/gobekli"
+    let sn: Vec<str> = Vec.new()
+    sn.push("declination_slade.png")
+    let dn: Vec<str> = Vec.new()
+    dn.push("declination_slade.png")
+    dn.push("extra.png")
+    assert choose_asset("/r/scripts", "/r/data/x", "declination_slade.png", sn, dn) == "/r/scripts/declination_slade.png"
+    assert choose_asset("/r/scripts", "/r/data/x", "extra.png", sn, dn) == "/r/data/x/extra.png"
+    assert choose_asset("/r/scripts", "/r/data/x", "missing.png", sn, dn) == "/r/scripts/missing.png"
+
+    let us_bbox: [f64; 4] = [-84.0, 37.0, -83.5, 38.0]
+    assert planned_family(jparse_trusted(r##"{"kind":"auto"}"##), us_bbox)? == "usgs"
+    let eu_bbox: [f64; 4] = [10.0, 42.0, 10.5, 43.0]
+    assert planned_family(jparse_trusted(r##"{"kind":"auto"}"##), eu_bbox)? == "copernicus"
+    assert planned_family(jparse_trusted(r##"{"kind":"copernicus"}"##), eu_bbox)? == "copernicus"
+    assert planned_family(jparse_trusted(r##"{"kind":"srtm","url":"x"}"##), eu_bbox)? == "srtm"
+    assert planned_family(jparse_trusted(r##"{"kind":"usgs_single"}"##), eu_bbox)? == "usgs"
+    assert planned_family(jparse_trusted(r##"{"kind":"auto","fallback":false}"##), eu_bbox)? == "copernicus"
+
+    let fc: JValue = jparse_trusted(r##"{"slug":"demo","credit":"Terrain: {terrain}","prep":{"bbox":[-84.0,37.0,-83.5,38.0],"dem":{"kind":"usgs_single"}}}"##)
+    assert terrain_family(fc, Option.None, "/r/data/demo")? == "usgs"
+    assert terrain_family(fc, Option.Some("{\"family\":\"srtm\"}"), "/r/data/demo")? == "srtm"
+    assert terrain_credit_for_family(fc, "usgs")? == "Terrain: USGS 3DEP"
+    let bad: JValue = obj_set(fc, "credit", jstr("Terrain: Copernicus GLO-30"))
+    let bad_loaded: Option<str> = try {
+        let _ = terrain_credit_for_family(bad, "usgs")?
+        Option.None
+    } catch {
+        BuildError { message } => Option.Some(message),
+    }
+    let bad_err: str = match bad_loaded {
+        Option.Some(m) => m,
+        Option.None => "",
+    }
+    assert bad_err.contains("Copernicus")
+}
+
+test "cartography helpers and projection math" {
+    assert py_round2(110.425) == 110.42
+    assert py_round2(2.675) == 2.67
+    assert py_round2(1.005) == 1.0
+    assert py_round2(2.5) == 2.5
+    assert py_round2(-1.235) == -1.24
+    let p: (f64, f64) = page_from_utm(500000.0, 4000000.0, 501000.0, 4000000.0, 50.0, (120.0, 142.0))
+    assert p.0 == 140.0 && p.1 == 142.0
+    assert nearest_grid_line(500000.0, 50.0, 140.0, 120.0, false) == 501000i64
+    assert nearest_grid_line(500000.0, 50.0, 120.0, 120.0, false) == 500000i64
+    assert nearest_grid_line(4000000.0, 50.0, 162.0, 142.0, true) == 3999000i64
+
+    // fixed-zone projection wrappers in landnav-geo
+    let utm: (f64, f64) = try { landnav_geo.utm_forward_zone(37.860342945, -83.597444784, 17u8, true)? } catch {
+        landnav_geo.GeoError.BadLatitude
+        | landnav_geo.GeoError.BadLongitude
+        | landnav_geo.GeoError.BadZone
+        | landnav_geo.GeoError.BadPrecision
+        | landnav_geo.GeoError.BadEasting
+        | landnav_geo.GeoError.BadNorthing
+        | landnav_geo.GeoError.OutsideMgrsExtent
+        | landnav_geo.GeoError.BadMgrs
+        | landnav_geo.GeoError.BadDate
+        | landnav_geo.GeoError.NonFinite => (0.0, 0.0),
+    }
+    assert std.f64.abs(utm.0 - 271500.0) < 0.01 && std.f64.abs(utm.1 - 4193500.0) < 0.01
+
+    let c: CmdStream = CmdStream.new()
+    add_grid_ladder(mut c, "L", PyNum.Int(500000i64), PyNum.Int(4000000i64), 50.0, Option.Some([20.0, 22.0, 200.0, 240.0]), Option.Some([120.0, 142.0]))
+    assert c.cmds.len() == 30u64
+    assert c.cmds[0] == r##"layout.addElement={"layout":"L","kind":"text","text":"00","x":116.0,"y":80.8,"w":8,"h":4.4,"size":6.300000000000001,"bold":true,"align":"center","color":"#FFFFFF"}"##
+    let grid_res: Option<str> = try {
+        add_graticule_ticks(mut c, "L", PyNum.Int(271500i64), PyNum.Int(4193500i64), "EPSG:3857", 50.0, Option.None, Option.None)?
+        Option.None
+    } catch {
+        BuildError { message } => Option.Some(message),
+    }
+    let e: str = match grid_res {
+        Option.Some(m) => m,
+        Option.None => "",
+    }
+    assert e.contains("unsupported CRS EPSG:3857")
+}
+
+test "normalize commands matches build.rs placeholders" {
+    let cmds: Vec<str> = Vec.new()
+    cmds.push(r##"layer.addData={"path":"/work/data/demo/dem_wgs84.tif","name":"Relief"}"##)
+    cmds.push(r##"layout.addElement={"path":"/work/scripts/decl.svg"}"##)
+    cmds.push(r##"project.save={"path":"/tmp/other/demo_landnav.rgis"}"##)
+    let norm: Vec<str> = normalize_commands(cmds, "/work/data/demo", "/work/scripts")
+    assert norm[0] == r##"layer.addData={"path":"<DATA>/dem_wgs84.tif","name":"Relief"}"##
+    assert norm[1] == r##"layout.addElement={"path":"<SCRIPTS>/decl.svg"}"##
+    assert norm[2] == r##"project.save={"path":"<PROJECT>/demo_landnav.rgis"}"##
+}
+
+test "minimal build stream emits project, layout, and normalized save" {
+    let cfg: JValue = valid_cfg()?
+    let ctx: BuildContext = BuildContext {
+        root: "/repo",
+        slug: "demo",
+        data_dir: "/repo/data/demo",
+        scripts_dir: "/repo/scripts",
+        scripts_names: Vec.new(),
+        data_names: Vec.new(),
+        dem_source_text: Option.None,
+        project_path: "/repo/projects/demo.rgis",
+    }
+    let cmds: Vec<str> = build_stream("demo", cfg, ctx)?
+    assert cmds[0] == r##"project.new={"name":"Demo"}"##
+    assert cmds[1] == r##"project.coordinateSystem={"crs":"EPSG:32617","fromFirstLayer":false}"##
+    assert cmds[2] == r##"layer.addData={"path":"<DATA>/dem_wgs84.tif","name":"Relief"}"##
+    assert cmds[cmds.len() - 1u64] == r##"project.save={"path":"<PROJECT>/demo.rgis"}"##
+    let joined: str = ""
+    let i: u64 = 0
+    while i < cmds.len() {
+        joined.push(cmds[i].clone())
+        joined.push("\n")
+        i += 1u64
+    }
+    assert joined.contains(r##""type":"shadedRelief","ramp":"Terrain","shadow":0.2,"ambient":0.48"##)
+    assert joined.contains(r##""text":"Terrain: USGS 3DEP""##)
+    assert joined.contains(r##""text":"SHEET 1 OF 1  \u2022  EDITION 1""##)
+    ()
+}
