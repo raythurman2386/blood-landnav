@@ -5,7 +5,7 @@ fn osm_kit_error(e: landnav_osm.OsmError) -> KitError {
     KitError { message: landnav_osm.OsmError.message(e) }
 }
 
-priv fn read_text_file(path: str) -> str needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+priv fn osm_read_text_file(path: str) -> str needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
     let bytes = std.sys.Fs.read(path)?
     try {
         std.bytes.to_str(bytes.view_of())?
@@ -76,7 +76,7 @@ priv fn deep_merge_json(base: landnav_osm.JVal, child: landnav_osm.JVal) -> land
 
 priv fn load_config_json(path: str, depth: u64) -> landnav_osm.JVal needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
     if depth > 32u64 { fail KitError { message: "config extends cycle at '$path'" } }
-    let text = read_text_file(path)?
+    let text = osm_read_text_file(path)?
     let cfg = parse_json_text(text, path)?
     match landnav_osm.jget_str(cfg, "extends") {
         .Some(ext) => {
@@ -122,7 +122,7 @@ priv fn resolve_osm_paths(spec: OsmSpec) -> (landnav_osm.JVal, str, str) needs {
 }
 
 priv fn load_cache_elements(path: str) -> Vec<landnav_osm.JVal> needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
-    let text = read_text_file(path)?
+    let text = osm_read_text_file(path)?
     try {
         landnav_osm.parse_cache_elements(text)?
     } catch {
@@ -206,7 +206,7 @@ priv fn collect_xml_tile(
 ) needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
     let path = join_path(data_dir, landnav_osm.tile_filename(t))
     if std.sys.Fs.exists(path)? {
-        let text = read_text_file(path)?
+        let text = osm_read_text_file(path)?
         if text.len() > 100u64 {
             let parsed = parse_xml_cache_text(text)?
             acc.merge(move parsed)
@@ -270,7 +270,7 @@ pub fn run_osm_import_cache(spec: OsmSpec) needs { std.sys.Fs } fails { KitError
         let target = join_path(out_dir, fname)
         let skip: bool = false
         if std.sys.Fs.exists(target)? {
-            let existing = read_text_file(target)?
+            let existing = osm_read_text_file(target)?
             if landnav_osm.cache_ok_text(existing) { skip = true }
         }
         if !skip {

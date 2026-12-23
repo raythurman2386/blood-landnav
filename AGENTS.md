@@ -34,7 +34,7 @@ Blood 0.0.19 source/docs: `/tmp/opencode/blood-src` (`docs/guide/`, `blood guide
 ```sh
 blood pkg fetch
 blood check
-blood test .          # 151 tests across all members (some cached)
+blood test .          # 165 tests across all members (some cached)
 blood lint landnav-geo
 blood lint landnav-geo.wasm
 blood lint landnav-raster
@@ -63,9 +63,12 @@ sh tools/verify_all.sh   # full local validation chain
   `landnav_geo_tests.blood`, `property_tests.blood`, `parity_tests.blood`; parity harness in
   `parity/`, benchmark in `bench/`. `wasm/` is the geo C-ABI adapter.
 - **`packages/landnav-raster`**: `landnav_raster.blood` (types), `tiff_parse.blood`,
-  `tiff_write.blood`, tests/property tests. Classic single-band TIFF only.
+  `tiff_write.blood`, `ops.blood` (clamp/feet/translate), `hgt.blood`, `dem_plan.blood`,
+  `mosaic.blood`, `warp.blood` (GDAL-compatible NAD83/WGS84/UTM), tests. Classic single-band
+  TIFF; `Raster.pixel_is_point` tracks GTRasterType point grids.
 - **`packages/landnav-terrain`**: `types.blood` shared `DemGrid`/`TerrainError`; `dem.blood`
-  operations. Do not break existing option/API names.
+  operations; `science.blood` official science pack; `warp.blood` DemGrid UTM warp. Do not
+  break existing option/API names.
 - **`packages/landnav-viewshed`**: own `DemGrid` contract; `viewshed.blood` + tests/parity.
   Observer coordinates are top-left-relative projected metres (north-positive `y`).
 - **`packages/landnav-build`**: pure build command-stream port (`json.blood`,
@@ -100,7 +103,7 @@ sh tools/verify_all.sh   # full local validation chain
   are bit-identical.
 - `landnav-geo`: **33 tests** and **4,050** judged Rust/JS/`mgrs-convert` parity checks pass;
   stress harness, PROJ accuracy check, and four-backend benchmark pass; `landnav_geo.wasm` is
-  114,620 bytes with 27 `lg_*` exports and 0 imports.
+  186,930 bytes with 28 `lg_*` exports and 0 imports.
 - Workspace: `blood check`, `blood test .` (**86/86**), all package lints, native CLI, both WASM
   builds, strict demo smoke, and CLI/WASM terrio parity are clean; `tools/verify_all.sh`
   passes end to end.

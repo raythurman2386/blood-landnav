@@ -1,0 +1,357 @@
+//! Pure raster operations for DEM preparation: sea clamp, linear scaling (feet),
+//! `gdal_translate -projwin` windowing and typed output construction.
+namespace landnav_raster
+
+/// Resampling kernel used by translate / warp operations.
+@derive(Copy, Eq, Show)
+pub enum Resampling {
+    Nearest
+    Bilinear
+}
+
+/// Why a raster operation was refused.
+@derive(Copy, Eq, Show)
+pub enum OpError {
+    EmptyWindow
+    UnsupportedTransform
+    UnsupportedCrs
+    BadOptions
+    TooManyCells
+}
+
+/// Human-readable explanation for an [[OpError]].
+pub fn OpError.message(e: OpError) -> str {
+    match e {
+        .EmptyWindow => "the source window is empty",
+        .UnsupportedTransform => "operation requires a north-up geotransform",
+        .UnsupportedCrs => "unsupported CRS (expected WGS 84 / NAD83 geographic to UTM)",
+        .BadOptions => "invalid raster operation options",
+        .TooManyCells => "requested output raster has too many cells",
+    }
+}
+
+priv fn nodata_matches(v: f64, nd: Option<f64>) -> bool {
+    match nd {
+        .Some(n) => {
+            if std.f64.is_nan(n) { std.f64.is_nan(v) } else { v == n }
+        },
+        .None => false,
+    }
+}
+
+priv fn clamp_to_0_i16(x: i16) -> i16 {
+    if x < 0i16 { 0i16 } else { x }
+}
+
+priv fn clamp_to_0_i32(x: i32) -> i32 {
+    if x < 0i32 { 0i32 } else { x }
+}
+
+/// Values below 0 m, nodata and NaN become 0 m; nodata is cleared and the raster is
+/// treated as a fresh Area raster, matching `dem.rs::clamp_sea` / `gdal raster calc`.
+pub fn clamp_sea(r: Raster) -> Raster {
+    let nd = r.nodata
+    let data: RasterData = match r.data {
+        RasterData.U8(v) => {
+            let out: Vec<u8> = Vec.with_capacity<u8>(v.len())
+            for x in v {
+                if nodata_matches(x.to_f64(), nd) { out.push(0u8) } else { out.push(x) }
+            }
+            RasterData.U8(out)
+        },
+        RasterData.U16(v) => {
+            let out: Vec<u16> = Vec.with_capacity<u16>(v.len())
+            for x in v {
+                if nodata_matches(x.to_f64(), nd) { out.push(0u16) } else { out.push(x) }
+            }
+            RasterData.U16(out)
+        },
+        RasterData.I16(v) => {
+            let out: Vec<i16> = Vec.with_capacity<i16>(v.len())
+            for x in v {
+                if x < 0i16 || nodata_matches(x.to_f64(), nd) { out.push(0i16) } else { out.push(x) }
+            }
+            RasterData.I16(out)
+        },
+        RasterData.U32(v) => {
+            let out: Vec<u32> = Vec.with_capacity<u32>(v.len())
+            for x in v {
+                if nodata_matches(x.to_f64(), nd) { out.push(0u32) } else { out.push(x) }
+            }
+            RasterData.U32(out)
+        },
+        RasterData.I32(v) => {
+            let out: Vec<i32> = Vec.with_capacity<i32>(v.len())
+            for x in v {
+                if x < 0i32 || nodata_matches(x.to_f64(), nd) { out.push(0i32) } else { out.push(x) }
+            }
+            RasterData.I32(out)
+        },
+        RasterData.F32(v) => {
+            let out: Vec<f32> = Vec.with_capacity<f32>(v.len())
+            for x in v {
+                let xf = x.to_f64()
+                if std.f64.is_nan(xf) || xf < 0.0 || nodata_matches(xf, nd) { out.push(0.0f32) } else { out.push(x) }
+            }
+            RasterData.F32(out)
+        },
+        RasterData.F64(v) => {
+            let out: Vec<f64> = Vec.with_capacity<f64>(v.len())
+            for x in v {
+                if std.f64.is_nan(x) || x < 0.0 || nodata_matches(x, nd) { out.push(0.0f64) } else { out.push(x) }
+            }
+            RasterData.F64(out)
+        },
+    }
+    Raster {
+        cols: r.cols,
+        rows: r.rows,
+        data,
+        nodata: .None,
+        epsg: r.epsg,
+        transform: r.transform,
+        pixel_is_point: false,
+    }
+}
+
+/// One stats value converted like GDAL's output type conversion (round half up for
+/// integer warp outputs, cast to f32 for Float32).
+pub fn round_half_up(v: f64) -> f64 {
+    if std.f64.is_nan(v) { return 0.0 }
+    std.f64.floor(v + 0.5)
+}
+
+/// Build a raster of the same storage type as `template` from f64 samples. Integer
+/// types round half up and clamp to their range; Float32 casts to single precision.
+pub fn raster_from_values(
+    template: Raster,
+    cols: u64,
+    rows: u64,
+    move values: Vec<f64>,
+    transform: GeoTransform,
+    nodata: Option<f64>,
+    epsg: Option<u32>,
+    pixel_is_point: bool,
+) -> Raster {
+    let dt = template.data_type()
+    let data: RasterData = match dt {
+        .U8 => {
+            let out: Vec<u8> = Vec.with_capacity<u8>(values.len())
+            for v in values {
+                let r = std.f64.clamp(round_half_up(v), 0.0, 255.0)
+                out.push(r.to_u8())
+            }
+            RasterData.U8(out)
+        },
+        .U16 => {
+            let out: Vec<u16> = Vec.with_capacity<u16>(values.len())
+            for v in values {
+                let r = std.f64.clamp(round_half_up(v), 0.0, 65535.0)
+                out.push(r.to_u16())
+            }
+            RasterData.U16(out)
+        },
+        .I16 => {
+            let out: Vec<i16> = Vec.with_capacity<i16>(values.len())
+            for v in values {
+                let r = std.f64.clamp(round_half_up(v), -32768.0, 32767.0)
+                out.push(r.to_i16())
+            }
+            RasterData.I16(out)
+        },
+        .U32 => {
+            let out: Vec<u32> = Vec.with_capacity<u32>(values.len())
+            for v in values {
+                let r = std.f64.clamp(round_half_up(v), 0.0, 4294967295.0)
+                out.push(r.to_u32())
+            }
+            RasterData.U32(out)
+        },
+        .I32 => {
+            let out: Vec<i32> = Vec.with_capacity<i32>(values.len())
+            for v in values {
+                let r = std.f64.clamp(round_half_up(v), -2147483648.0, 2147483647.0)
+                out.push(r.to_i32())
+            }
+            RasterData.I32(out)
+        },
+        .F32 => {
+            let out: Vec<f32> = Vec.with_capacity<f32>(values.len())
+            for v in values { out.push(v.to_f32()) }
+            RasterData.F32(out)
+        },
+        .F64 => RasterData.F64(values),
+    }
+    Raster { cols, rows, data, nodata, epsg, transform, pixel_is_point }
+}
+
+/// Linear rescaling of every sample exactly as `gdal_translate -scale s1 s2 d1 d2`
+/// (`terrio::ops::translate::Scale`): `v * ratio + (dmin - smin * ratio)`, written in
+/// the input storage type (Float32 rounds each result to single precision). The nodata
+/// tag and georeferencing are unchanged, matching `write_feet` in `prep.rs`.
+pub fn scale_linear(r: Raster, src_min: f64, src_max: f64, dst_min: f64, dst_max: f64) -> Raster {
+    let smax = if src_max == src_min { src_max + 0.1 } else { src_max }
+    let ratio = (dst_max - dst_min) / (smax - src_min)
+    let offset = dst_min - src_min * ratio
+    let data: RasterData = match r.data {
+        RasterData.U8(v) => {
+            let out: Vec<u8> = Vec.with_capacity<u8>(v.len())
+            for x in v {
+                let s = x.to_f64() * ratio + offset
+                out.push(std.f64.clamp(std.f64.round(s), 0.0, 255.0).to_u8())
+            }
+            RasterData.U8(out)
+        },
+        RasterData.U16(v) => {
+            let out: Vec<u16> = Vec.with_capacity<u16>(v.len())
+            for x in v {
+                let s = x.to_f64() * ratio + offset
+                out.push(std.f64.clamp(std.f64.round(s), 0.0, 65535.0).to_u16())
+            }
+            RasterData.U16(out)
+        },
+        RasterData.I16(v) => {
+            let out: Vec<i16> = Vec.with_capacity<i16>(v.len())
+            for x in v {
+                let s = x.to_f64() * ratio + offset
+                out.push(std.f64.clamp(std.f64.round(s), -32768.0, 32767.0).to_i16())
+            }
+            RasterData.I16(out)
+        },
+        RasterData.U32(v) => {
+            let out: Vec<u32> = Vec.with_capacity<u32>(v.len())
+            for x in v {
+                let s = x.to_f64() * ratio + offset
+                out.push(std.f64.clamp(std.f64.round(s), 0.0, 4294967295.0).to_u32())
+            }
+            RasterData.U32(out)
+        },
+        RasterData.I32(v) => {
+            let out: Vec<i32> = Vec.with_capacity<i32>(v.len())
+            for x in v {
+                let s = x.to_f64() * ratio + offset
+                out.push(std.f64.clamp(std.f64.round(s), -2147483648.0, 2147483647.0).to_i32())
+            }
+            RasterData.I32(out)
+        },
+        RasterData.F32(v) => {
+            let out: Vec<f32> = Vec.with_capacity<f32>(v.len())
+            for x in v {
+                let s = x.to_f64() * ratio + offset
+                out.push(s.to_f32())
+            }
+            RasterData.F32(out)
+        },
+        RasterData.F64(v) => {
+            let out: Vec<f64> = Vec.with_capacity<f64>(v.len())
+            for x in v {
+                out.push(x * ratio + offset)
+            }
+            RasterData.F64(out)
+        },
+    }
+    Raster { cols: r.cols, rows: r.rows, data, nodata: r.nodata, epsg: r.epsg, transform: r.transform, pixel_is_point: r.pixel_is_point }
+}
+
+/// Convert a metre DEM to feet using the exact official scale
+/// `0..1000 m -> 0..3280.839895013 ft` (`prep.rs::write_feet`).
+pub fn write_feet(r: Raster) -> Raster {
+    scale_linear(r, 0.0, 1000.0, 0.0, 3280.839895013)
+}
+
+/// Affine scale and translate: `out = v * scale + offset` (Float32 rounds to f32).
+pub fn affine_values(r: Raster, scale: f64, offset: f64) -> Raster {
+    scale_linear(r, 0.0, 1.0, offset, offset + scale)
+}
+
+/// Crop/resample a north-up raster to a geographic/projected window `ulx,uly,lrx,lry`
+/// with GDAL `-projwin` nearest (or bilinear) semantics. For a PixelIsPoint raster
+/// `transform` is the GDAL corner grid, so the same formula reproduces terrio/GDAL's
+/// inclusive point-grid window and the writer shifts the tie point back to centres.
+pub fn translate_projwin(r: Raster, ulx: f64, uly: f64, lrx: f64, lry: f64, resampling: Resampling) -> Raster fails { OpError } {
+    let t = r.transform
+    if t.rx != 0.0 || t.ry != 0.0 || !(t.dx > 0.0) || !(t.dy < 0.0) { fail OpError.UnsupportedTransform }
+    if !std.f64.is_finite(ulx) || !std.f64.is_finite(uly) || !std.f64.is_finite(lrx) || !std.f64.is_finite(lry) {
+        fail OpError.BadOptions
+    }
+    let nearest = resampling is .Nearest
+    let xoff = (ulx - t.x0) / t.dx
+    let yoff = (uly - t.y0) / t.dy
+    let ux = ulx
+    let uy = uly
+    if nearest {
+        xoff = std.f64.floor(xoff + 0.001)
+        yoff = std.f64.floor(yoff + 0.001)
+        ux = xoff * t.dx + t.x0
+        uy = yoff * t.dy + t.y0
+    }
+    let xs = (lrx - ux) / t.dx
+    let ys = (lry - uy) / t.dy
+    if nearest {
+        xs = std.f64.ceil(xs - 0.001)
+        ys = std.f64.ceil(ys - 0.001)
+    }
+    if !(xs > 0.0) || !(ys > 0.0) { fail OpError.EmptyWindow }
+    let owf = std.f64.ceil(xs - 0.001)
+    let ohf = std.f64.ceil(ys - 0.001)
+    if !(owf >= 1.0) || !(ohf >= 1.0) { fail OpError.EmptyWindow }
+    if owf > 1.0e8 || ohf > 1.0e8 { fail OpError.TooManyCells }
+    let ow = owf.to_u64()
+    let oh = ohf.to_u64()
+    if ow > 0u64 && oh > 0u64 && ow > 100_000_000u64 / oh { fail OpError.TooManyCells }
+    let g0 = t.x0 + xoff * t.dx
+    let g3 = t.y0 + yoff * t.dy
+    let g1 = t.dx * (xs / ow.to_f64())
+    let g5 = t.dy * (ys / oh.to_f64())
+    let out_gt = GeoTransform { x0: g0, dx: g1, rx: 0.0, y0: g3, ry: 0.0, dy: g5 }
+    let values: Vec<f64> = Vec.with_capacity<f64>(ow * oh)
+    let fill = match r.nodata { .Some(nd) => nd, .None => 0.0 }
+    let n = r.cols * r.rows
+    let all = Raster.values_f64(r)
+    let j: u64 = 0u64
+    while j < oh {
+        let i: u64 = 0u64
+        while i < ow {
+            if nearest {
+                let sx = xoff + (i.to_f64() + 0.5) * xs / ow.to_f64()
+                let sy = yoff + (j.to_f64() + 0.5) * ys / oh.to_f64()
+                let cx = std.f64.floor(sx)
+                let cy = std.f64.floor(sy)
+                if cx >= 0.0 && cy >= 0.0 && cx < r.cols.to_f64() && cy < r.rows.to_f64() {
+                    let idx = cy.to_u64() * r.cols + cx.to_u64()
+                    if idx < n { values.push(all[idx]) } else { values.push(fill) }
+                } else {
+                    values.push(fill)
+                }
+            } else {
+                let sx = xoff + (i.to_f64() + 0.5) * xs / ow.to_f64() - 0.5
+                let sy = yoff + (j.to_f64() + 0.5) * ys / oh.to_f64() - 0.5
+                let x0 = std.f64.floor(sx)
+                let y0 = std.f64.floor(sy)
+                let fx = sx - x0
+                let fy = sy - y0
+                let acc: f64 = 0.0
+                let div: f64 = 0.0
+                let corners = [[x0, y0, (1.0 - fx) * (1.0 - fy)], [x0 + 1.0, y0, fx * (1.0 - fy)],
+                    [x0, y0 + 1.0, (1.0 - fx) * fy], [x0 + 1.0, y0 + 1.0, fx * fy]]
+                for c in corners {
+                    let cx = c[0]
+                    let cy = c[1]
+                    let wgt = c[2]
+                    if cx >= 0.0 && cy >= 0.0 && cx < r.cols.to_f64() && cy < r.rows.to_f64() {
+                        let idx = cy.to_u64() * r.cols + cx.to_u64()
+                        if idx < n {
+                            let v = all[idx]
+                            let bad = match r.nodata { .Some(nd) => v == nd, .None => false }
+                            if !bad { acc += v * wgt; div += wgt }
+                        }
+                    }
+                }
+                if div < 1.0e-5 { values.push(fill) } else if div == 1.0 { values.push(acc) } else { values.push(acc / div) }
+            }
+            i += 1u64
+        }
+        j += 1u64
+    }
+    raster_from_values(r, ow, oh, move values, out_gt, r.nodata, r.epsg, r.pixel_is_point)
+}

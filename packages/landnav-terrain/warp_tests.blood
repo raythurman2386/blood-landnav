@@ -1,0 +1,41 @@
+namespace landnav_terrain
+
+priv fn const_grid(vals: Vec<f64>, nodata: Option<f64>) -> DemGrid {
+    DemGrid { cols: 3u64, rows: 3u64, cell_x: 0.01, cell_y: 0.01, values: vals.clone(), nodata }
+}
+
+test "warp_dem_to_utm preserves constants and frame spacing" {
+    let vals: Vec<f64> = [42.0, 42.0, 42.0, 42.0, 42.0, 42.0, 42.0, 42.0, 42.0]
+    let g = const_grid(vals, .Some(-9999.0))
+    let out = warp_dem_to_utm(g, -84.0, 34.03, 4326u32, 32617u32, 222900.0, 3766200.0, 223100.0, 3766400.0, 50.0, .Bilinear, 0.125)?
+    assert out.cols == 4u64 && out.rows == 4u64
+    assert out.cell_x == 50.0 && out.cell_y == 50.0
+    assert out.nodata == .Some(-9999.0)
+    let has_42 = false
+    for v in out.values { if v == 42.0 { has_42 = true } }
+    assert has_42
+}
+
+test "resample_dem_nearest and bilinear use the same UTM mapping" {
+    let vals: Vec<f64> = [10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 90.0]
+    let g = const_grid(vals, .Some(-9999.0))
+    let b = resample_dem_bilinear(g, -84.0, 34.03, 4326u32, 32617u32, 222900.0, 3766200.0, 223100.0, 3766400.0, 100.0, 0.0)?
+    let n = resample_dem_nearest(g, -84.0, 34.03, 4326u32, 32617u32, 222900.0, 3766200.0, 223100.0, 3766400.0, 100.0, 0.0)?
+    assert b.cols == 2u64 && b.rows == 2u64 && n.cols == 2u64 && n.rows == 2u64
+    assert b.cell_x == 100.0 && n.cell_y == 100.0
+    assert b.nodata == .Some(-9999.0) && n.nodata == .Some(-9999.0)
+    // Both fill cells outside the source extent with nodata or pick/interpolate source values.
+    for v in b.values { assert v == -9999.0 || (v >= 10.0 && v <= 90.0) }
+    for v in n.values { assert v == -9999.0 || (v >= 10.0 && v <= 90.0) }
+    let bad = try {
+        let _ = warp_dem_to_utm(const_grid([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], .None), -84.0, 34.03, 4326u32, 3857u32, 222900.0, 3766200.0, 223100.0, 3766400.0, 50.0, .Nearest, 0.125)?
+        false
+    } catch {
+        landnav_raster.OpError.EmptyWindow => false,
+        landnav_raster.OpError.UnsupportedTransform => false,
+        landnav_raster.OpError.UnsupportedCrs => true,
+        landnav_raster.OpError.BadOptions => false,
+        landnav_raster.OpError.TooManyCells => false,
+    }
+    assert bad
+}

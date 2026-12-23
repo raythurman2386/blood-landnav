@@ -53,6 +53,9 @@ priv fn write_tiff(r: Raster, compression: u16) -> Vec<u8> {
     let t = r.transform
     let north_up = t.rx == 0.0 && t.ry == 0.0 && t.dx > 0.0 && t.dy < 0.0
     let has_epsg = r.epsg is .Some(_)
+    let point = r.pixel_is_point
+    let geokey_count: u64 = (if point { 1u64 } else { 0u64 }) + (if has_epsg { 1u64 } else { 0u64 })
+    let has_geokeys = geokey_count > 0u64
     let epsg_code: u32 = match r.epsg {
         .Some(c) => c,
         .None => 0u32,
@@ -79,7 +82,7 @@ priv fn write_tiff(r: Raster, compression: u16) -> Vec<u8> {
     }
     let geo_entries: u64 = if north_up { 2u64 } else { 1u64 }
     let n_entries: u64 = 12u64 + geo_entries
-        + (if has_epsg { 1u64 } else { 0u64 })
+        + (if has_geokeys { 1u64 } else { 0u64 })
         + (if has_nodata { 1u64 } else { 0u64 })
     let ifd_end = 8u64 + 2u64 + n_entries * 12u64 + 4u64
     let extra_start = align8(ifd_end)
@@ -97,9 +100,9 @@ priv fn write_tiff(r: Raster, compression: u16) -> Vec<u8> {
         cursor += 128u64
     }
     let geokey_off = 0u64
-    if has_epsg {
+    if has_geokeys {
         geokey_off = cursor
-        cursor += 16u64
+        cursor += 8u64 + geokey_count * 8u64
     }
     let nodata_off = 0u64
     if has_nodata {
@@ -152,9 +155,9 @@ priv fn write_tiff(r: Raster, compression: u16) -> Vec<u8> {
         // 34264 ModelTransformation
         push_entry(mut w, 34264u16, 12u16, 16u32, trans_off.to_u32())
     }
-    if has_epsg {
+    if has_geokeys {
         // 34735 GeoKeyDirectory
-        push_entry(mut w, 34735u16, 3u16, 8u32, geokey_off.to_u32())
+        push_entry(mut w, 34735u16, 3u16, (4u64 + geokey_count * 4u64).to_u32(), geokey_off.to_u32())
     }
     if has_nodata {
         // 42113 GDAL_NODATA (ASCII values of <=4 bytes live inline in the entry field)
@@ -170,18 +173,31 @@ priv fn write_tiff(r: Raster, compression: u16) -> Vec<u8> {
         push_f64_le(mut w, 0.0)
         push_f64_le(mut w, 0.0)
         push_f64_le(mut w, 0.0)
-        push_f64_le(mut w, t.x0)
-        push_f64_le(mut w, t.y0)
+        if point {
+            push_f64_le(mut w, t.x0 + t.dx * 0.5)
+            push_f64_le(mut w, t.y0 + t.dy * 0.5)
+        } else {
+            push_f64_le(mut w, t.x0)
+            push_f64_le(mut w, t.y0)
+        }
         push_f64_le(mut w, 0.0)
     } else {
         push_f64_le(mut w, t.dx)
         push_f64_le(mut w, t.rx)
         push_f64_le(mut w, 0.0)
-        push_f64_le(mut w, t.x0)
+        if point {
+            push_f64_le(mut w, t.x0 + (t.dx + t.rx) * 0.5)
+        } else {
+            push_f64_le(mut w, t.x0)
+        }
         push_f64_le(mut w, t.ry)
         push_f64_le(mut w, t.dy)
         push_f64_le(mut w, 0.0)
-        push_f64_le(mut w, t.y0)
+        if point {
+            push_f64_le(mut w, t.y0 + (t.ry + t.dy) * 0.5)
+        } else {
+            push_f64_le(mut w, t.y0)
+        }
         push_f64_le(mut w, 0.0)
         push_f64_le(mut w, 0.0)
         push_f64_le(mut w, 0.0)
@@ -191,15 +207,23 @@ priv fn write_tiff(r: Raster, compression: u16) -> Vec<u8> {
         push_f64_le(mut w, 0.0)
         push_f64_le(mut w, 1.0)
     }
-    if has_epsg {
+    if has_geokeys {
         w.push_u16_le(1u16)
         w.push_u16_le(1u16)
         w.push_u16_le(0u16)
-        w.push_u16_le(1u16)
-        w.push_u16_le(geokey_id)
-        w.push_u16_le(0u16)
-        w.push_u16_le(1u16)
-        w.push_u16_le(epsg_code.to_u16())
+        w.push_u16_le(geokey_count.to_u16())
+        if point {
+            w.push_u16_le(1025u16)
+            w.push_u16_le(0u16)
+            w.push_u16_le(1u16)
+            w.push_u16_le(2u16)
+        }
+        if has_epsg {
+            w.push_u16_le(geokey_id)
+            w.push_u16_le(0u16)
+            w.push_u16_le(1u16)
+            w.push_u16_le(epsg_code.to_u16())
+        }
     }
     if has_nodata_extra {
         w.push_bytes(nodata_ascii.view_of())

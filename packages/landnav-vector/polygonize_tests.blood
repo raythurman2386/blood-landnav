@@ -12,7 +12,7 @@ priv fn poly_u8_raster(cols: u64, rows: u64, vals: [u8], nodata: Option<f64>, t:
     landnav_raster.Raster {
         cols, rows,
         data: landnav_raster.RasterData.U8(move v),
-        nodata, epsg: .Some(4326u32), transform: t,
+        nodata, epsg: .Some(4326u32), transform: t, pixel_is_point: false,
     }
 }
 

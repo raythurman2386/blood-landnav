@@ -299,6 +299,50 @@ pub enum OsmCommand {
     ImportCache(OsmSpec)
 }
 
+/// Flat four-number window/extent arguments.
+@derive(Copy)
+pub struct Win4 {
+    pub x0: f64
+    pub y0: f64
+    pub x1: f64
+    pub y1: f64
+}
+
+/// Parsed `warp-utm` request.
+pub struct WarpUtmSpec {
+    pub input_path: str
+    pub output_path: str
+    pub epsg: u32
+    pub extent: Win4
+    pub resolution: f64
+    pub bilinear: bool = false
+    pub error_threshold: f64 = 0.125
+}
+
+/// Parsed `warp-nad83` request.
+pub struct WarpNadSpec {
+    pub input_path: str
+    pub output_path: str
+    pub bilinear: bool = false
+    pub error_threshold: f64 = 0.125
+}
+
+/// Parsed `hgt` request.
+pub struct HgtSpec {
+    pub input_path: str
+    pub output_path: str
+    pub extent: Win4
+    pub clamp: bool = false
+}
+
+/// Parsed `plan-dem` request.
+pub struct PlanDemSpec {
+    pub config_path: str
+    pub output_path: str
+    pub cop30_path: Option<str> = .None
+    pub cop90_path: Option<str> = .None
+}
+
 /// Top-level command selected from argv.
 pub enum Command {
     Help
@@ -312,6 +356,13 @@ pub enum Command {
     Build(BuildSpec)
     Osm(OsmCommand)
     DeclinationSvg { decl: f64, conv: f64, gm: f64, year: str, output_path: str }
+    ClampSea { input_path: str, output_path: str }
+    Feet { input_path: str, output_path: str }
+    TranslateProjwin { input_path: str, output_path: str, extent: Win4 }
+    Hgt(HgtSpec)
+    WarpUtm(WarpUtmSpec)
+    WarpNad83(WarpNadSpec)
+    PlanDem(PlanDemSpec)
 }
 
 /// Parsed `dem` mode name, case-insensitive; `shade` is terrio's alias for `hillshade`.
@@ -625,6 +676,61 @@ pub fn parse_command(args: [str]) -> Command fails { KitError } {
             output_path: args[5].clone(),
         }
     }
+    if first == "clamp-sea" || first == "feet" {
+        if args.len() != 3u64 {
+            fail KitError { message: "usage: landnav-kit $first <input.tif> <output.tif>" }
+        }
+        if first == "clamp-sea" {
+            return Command.ClampSea { input_path: args[1].clone(), output_path: args[2].clone() }
+        }
+        return Command.Feet { input_path: args[1].clone(), output_path: args[2].clone() }
+    }
+    if first == "translate-projwin" {
+        if args.len() != 7u64 {
+            fail KitError { message: "usage: landnav-kit translate-projwin <in.tif> <out.tif> <ulx> <uly> <lrx> <lry>" }
+        }
+        return Command.TranslateProjwin {
+            input_path: args[1].clone(),
+            output_path: args[2].clone(),
+            extent: Win4 {
+                x0: parse_f64_arg("ulx", args[3])?,
+                y0: parse_f64_arg("uly", args[4])?,
+                x1: parse_f64_arg("lrx", args[5])?,
+                y1: parse_f64_arg("lry", args[6])?,
+            },
+        }
+    }
+    if first == "hgt" {
+        if args.len() < 7u64 {
+            fail KitError { message: "usage: landnav-kit hgt <in.hgt|.hgt.gz> <out.tif> <ulx> <uly> <lrx> <lry> [--clamp]" }
+        }
+        let clamp = false
+        let i = 7u64
+        while i < args.len() {
+            if args[i] == "--clamp" { clamp = true } else { fail KitError { message: "unknown hgt option '${args[i]}'" } }
+            i += 1u64
+        }
+        return Command.Hgt(HgtSpec {
+            input_path: args[1].clone(),
+            output_path: args[2].clone(),
+            extent: Win4 {
+                x0: parse_f64_arg("ulx", args[3])?,
+                y0: parse_f64_arg("uly", args[4])?,
+                x1: parse_f64_arg("lrx", args[5])?,
+                y1: parse_f64_arg("lry", args[6])?,
+            },
+            clamp,
+        })
+    }
+    if first == "warp-utm" {
+        return Command.WarpUtm(parse_warp_utm(args)?)
+    }
+    if first == "warp-nad83" {
+        return Command.WarpNad83(parse_warp_nad83(args)?)
+    }
+    if first == "plan-dem" {
+        return Command.PlanDem(parse_plan_dem(args)?)
+    }
     fail KitError { message: "unknown command '$first' (try 'landnav-kit --help')" }
 }
 
@@ -833,6 +939,112 @@ priv fn parse_osm(args: [str]) -> OsmCommand fails { KitError } {
     }
 }
 
+priv fn parse_epsg_arg(text: str) -> u32 fails { KitError } {
+    let digits = text.clone()
+    if std.text.starts_with(text, "EPSG:") || std.text.starts_with(text, "epsg:") {
+        digits = text[5..text.len()].clone()
+    }
+    let n = parse_u64_arg("epsg", digits)?
+    if n > 4294967295u64 { fail KitError { message: "EPSG code out of range" } }
+    n.to_u32()
+}
+
+priv fn parse_warp_utm(args: [str]) -> WarpUtmSpec fails { KitError } {
+    if args.len() < 9u64 {
+        fail KitError { message: "usage: landnav-kit warp-utm <in.tif> <out.tif> <epsg> <xmin> <ymin> <xmax> <ymax> <res> [--bilinear|--near] [--et E]" }
+    }
+    let spec = WarpUtmSpec {
+        input_path: args[1].clone(),
+        output_path: args[2].clone(),
+        epsg: parse_epsg_arg(args[3])?,
+        extent: Win4 {
+            x0: parse_f64_arg("xmin", args[4])?,
+            y0: parse_f64_arg("ymin", args[5])?,
+            x1: parse_f64_arg("xmax", args[6])?,
+            y1: parse_f64_arg("ymax", args[7])?,
+        },
+        resolution: parse_f64_arg("res", args[8])?,
+        bilinear: false,
+        error_threshold: 0.125,
+    }
+    let i = 9u64
+    while i < args.len() {
+        let tok = args[i]
+        if tok == "--bilinear" {
+            spec.bilinear = true
+            i += 1u64
+        } else if tok == "--near" || tok == "--nearest" {
+            spec.bilinear = false
+            i += 1u64
+        } else if tok == "--et" {
+            let v = next_value(args, i, tok)?
+            spec.error_threshold = parse_f64_arg(tok, v)?
+            i += 2u64
+        } else {
+            fail KitError { message: "unknown warp-utm option '$tok'" }
+        }
+    }
+    spec
+}
+
+priv fn parse_warp_nad83(args: [str]) -> WarpNadSpec fails { KitError } {
+    if args.len() < 3u64 {
+        fail KitError { message: "usage: landnav-kit warp-nad83 <in.tif> <out.tif> [--bilinear|--near] [--et E]" }
+    }
+    let spec = WarpNadSpec {
+        input_path: args[1].clone(),
+        output_path: args[2].clone(),
+        bilinear: false,
+        error_threshold: 0.125,
+    }
+    let i = 3u64
+    while i < args.len() {
+        let tok = args[i]
+        if tok == "--bilinear" {
+            spec.bilinear = true
+            i += 1u64
+        } else if tok == "--near" || tok == "--nearest" {
+            spec.bilinear = false
+            i += 1u64
+        } else if tok == "--et" {
+            let v = next_value(args, i, tok)?
+            spec.error_threshold = parse_f64_arg(tok, v)?
+            i += 2u64
+        } else {
+            fail KitError { message: "unknown warp-nad83 option '$tok'" }
+        }
+    }
+    spec
+}
+
+priv fn parse_plan_dem(args: [str]) -> PlanDemSpec fails { KitError } {
+    if args.len() < 3u64 {
+        fail KitError { message: "usage: landnav-kit plan-dem <config.json> <out.json> [--cop30 FILE] [--cop90 FILE]" }
+    }
+    let spec = PlanDemSpec {
+        config_path: args[1].clone(),
+        output_path: args[2].clone(),
+        cop30_path: .None,
+        cop90_path: .None,
+    }
+    let i = 3u64
+    while i < args.len() {
+        let tok = args[i]
+        if tok == "--cop30" {
+            let v = next_value(args, i, tok)?
+            spec.cop30_path = .Some(v.clone())
+            i += 2u64
+        } else if tok == "--cop90" {
+            let v = next_value(args, i, tok)?
+            spec.cop90_path = .Some(v.clone())
+            i += 2u64
+        } else {
+            fail KitError { message: "unknown plan-dem option '$tok'" }
+        }
+    }
+    spec
+}
+
 /// CLI usage and command summary.
 pub fn usage_text() -> str {
     let s = "landnav-kit 0.1.0 - pure-Blood LandNav field kernel CLI\n\n"
@@ -859,6 +1071,13 @@ pub fn usage_text() -> str {
     s.push("  landnav-kit osm import-cache --area <data-dir> --config <area.json> [--out <dir>]\n")
     s.push("  landnav-kit osm import-cache --root <landnav-maps> <slug> [--out <dir>]\n")
     s.push("  landnav-kit declination-svg <decl> <conv> <gm> <year> <out.svg>\n")
+    s.push("  landnav-kit clamp-sea <in.tif> <out.tif>\n")
+    s.push("  landnav-kit feet <in.tif> <out.tif>\n")
+    s.push("  landnav-kit translate-projwin <in.tif> <out.tif> <ulx> <uly> <lrx> <lry>\n")
+    s.push("  landnav-kit hgt <in.hgt|.hgt.gz> <out.tif> <ulx> <uly> <lrx> <lry> [--clamp]\n")
+    s.push("  landnav-kit warp-utm <in.tif> <out.tif> <epsg> <xmin> <ymin> <xmax> <ymax> <res> [--bilinear|--near] [--et E]\n")
+    s.push("  landnav-kit warp-nad83 <in.tif> <out.tif> [--bilinear|--near] [--et E]\n")
+    s.push("  landnav-kit plan-dem <config.json> <out.json> [--cop30 FILE] [--cop90 FILE]\n")
     s.push("  landnav-kit version | --help\n\n")
     s.push("DEM modes: hillshade, slope, aspect, TRI, TPI, roughness (case-insensitive)\n")
     s.push("DEM options: -b/--band 1, --kernel-version 3.12|3.13, --threads N,\n")

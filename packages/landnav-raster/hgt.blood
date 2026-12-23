@@ -1,0 +1,147 @@
+//! Pure-Blood SRTM HGT tile reader (`.hgt` / `.hgt.gz`) matching GDAL's SRTMHGT driver
+//! and terrio's `drivers/hgt.rs`: big-endian int16 grids, pixel-is-point georeferencing.
+namespace landnav_raster
+
+/// Why an HGT tile was refused.
+@derive(Copy, Eq, Show)
+pub enum HgtError {
+    BadName
+    BadSize
+    BadData
+    Decompress
+}
+
+/// Human-readable explanation for an [[HgtError]].
+pub fn HgtError.message(e: HgtError) -> str {
+    match e {
+        .BadName => "not an SRTM HGT tile name (expected N37W120.hgt etc.)",
+        .BadSize => "file size is not a known SRTM HGT tile size",
+        .BadData => "malformed SRTM HGT tile data",
+        .Decompress => "failed to decompress gzip HGT tile",
+    }
+}
+
+priv fn ascii_digit(b: u8) -> bool {
+    b >= 0x30u8 && b <= 0x39u8
+}
+
+priv fn digit_value(b: u8) -> i32 {
+    (b - 0x30u8).to_i32()
+}
+
+priv fn lower_byte(b: u8) -> u8 {
+    if b >= 0x41u8 && b <= 0x5au8 { b + 32u8 } else { b }
+}
+
+/// Basename of a path (no directory component).
+pub fn base_name(path: str) -> str {
+    let cut = 0u64
+    let i = 0u64
+    while i < path.len() {
+        if path.byte(i) == 0x2fu8 { cut = i + 1u64 }
+        i += 1u64
+    }
+    path[cut..path.len()].clone()
+}
+
+/// Latitude/longitude of the tile's south-west corner from a file name
+/// (`N37W120.hgt`, case-insensitive; extension may be `.hgt`, `.hgt.gz` etc.).
+pub fn hgt_origin(name: str) -> Option<(i32, i32)> {
+    let n = base_name(name)
+    if n.len() < 8u64 || n.byte(7u64) != 0x2eu8 { return .None }
+    let ns = lower_byte(n.byte(0u64))
+    let ew = lower_byte(n.byte(3u64))
+    if !(ns == 0x6eu8 || ns == 0x73u8) { return .None }
+    if !(ew == 0x65u8 || ew == 0x77u8) { return .None }
+    if !ascii_digit(n.byte(1u64)) || !ascii_digit(n.byte(2u64)) || !ascii_digit(n.byte(4u64)) || !ascii_digit(n.byte(5u64)) || !ascii_digit(n.byte(6u64)) {
+        return .None
+    }
+    let lat_mag = digit_value(n.byte(1u64)) * 10i32 + digit_value(n.byte(2u64))
+    let lon_mag = digit_value(n.byte(4u64)) * 100i32 + digit_value(n.byte(5u64)) * 10i32 + digit_value(n.byte(6u64))
+    let lat = if ns == 0x73u8 { 0i32 - lat_mag } else { lat_mag }
+    let lon = if ew == 0x77u8 { 0i32 - lon_mag } else { lon_mag }
+    if std.f64.abs(lat.to_f64()) > 90.0 || std.f64.abs(lon.to_f64()) > 180.0 { return .None }
+    .Some((lat, lon))
+}
+
+/// Decode an uncompressed `.hgt` tile from its bytes and file name.
+pub fn parse_hgt(name: str, bytes: [u8]) -> Raster fails { HgtError } {
+    let origin = match hgt_origin(name) {
+        .Some(o) => o,
+        .None => fail HgtError.BadName,
+    };
+    let len = bytes.len()
+    let cols: u64 = if len == 2_884_802u64 || len == 12_967_201u64 {
+        1201u64
+    } else if len == 12_970_802u64 {
+        1801u64
+    } else if len == 25_934_402u64 || len == 51_868_804u64 {
+        3601u64
+    } else if len == 103_708_802u64 {
+        7201u64
+    } else {
+        fail HgtError.BadSize
+    };
+    let rows: u64 = if len == 12_970_802u64 { 3601u64 } else { cols }
+    let n = cols * rows
+    let (lat, lon) = origin
+    let dx = 1.0 / (cols - 1u64).to_f64()
+    let dy = 1.0 / (rows - 1u64).to_f64()
+    let gt = GeoTransform {
+        x0: lon.to_f64() - dx / 2.0,
+        dx,
+        rx: 0.0,
+        y0: (lat + 1i32).to_f64() + dy / 2.0,
+        ry: 0.0,
+        dy: 0.0 - dy,
+    };
+    if len == 12_967_201u64 {
+        let out: Vec<u8> = Vec.with_capacity<u8>(n)
+        let i = 0u64
+        while i < n { out.push(bytes[i])
+            i += 1u64
+        }
+        return Raster {
+            cols, rows, data: RasterData.U8(out), nodata: .None, epsg: .Some(4326u32),
+            transform: gt, pixel_is_point: true,
+        }
+    }
+    if len == 51_868_804u64 {
+        let out: Vec<f32> = Vec.with_capacity<f32>(n)
+        let at = 0u64
+        while at < len {
+            out.push(std.f32.from_bits(std.bytes.load_u32_be(bytes, at)))
+            at += 4u64
+        }
+        return Raster {
+            cols, rows, data: RasterData.F32(out), nodata: .Some(-32768.0), epsg: .Some(4326u32),
+            transform: gt, pixel_is_point: true,
+        }
+    }
+    let out: Vec<i16> = Vec.with_capacity<i16>(n)
+    let at = 0u64
+    while at < len {
+        out.push(std.bytes.load_u16_be(bytes, at).to_i16())
+        at += 2u64
+    }
+    Raster {
+        cols, rows, data: RasterData.I16(out), nodata: .Some(-32768.0), epsg: .Some(4326u32),
+        transform: gt, pixel_is_point: true,
+    }
+}
+
+/// Decode a gzip-compressed `.hgt.gz` tile (RFC 1952, single or concatenated members).
+pub fn parse_hgt_gz(name: str, gz_bytes: [u8]) -> Raster fails { HgtError } {
+    let plain: Vec<u8> = try {
+        std.compress.gzip.decompress(gz_bytes, 300_000_000u64)?
+    } catch {
+        _ => fail HgtError.Decompress,
+    }
+    let base = base_name(name)
+    let stripped = if base.ends_with(".gz") || base.ends_with(".GZ") || base.ends_with(".Gz") {
+        base[0..base.len() - 3u64].clone()
+    } else {
+        base
+    }
+    parse_hgt(stripped, plain.view_of())?
+}

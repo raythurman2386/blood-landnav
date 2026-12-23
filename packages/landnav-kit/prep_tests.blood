@@ -1,0 +1,57 @@
+namespace landnav_kit
+
+test "parse prep and warp kit commands" {
+    match parse_command(["clamp-sea", "in.tif", "out.tif"])? {
+        .ClampSea { input_path, output_path } => assert input_path == "in.tif" && output_path == "out.tif",
+        _ => assert false,
+    }
+    match parse_command(["feet", "in.tif", "out.tif"])? {
+        .Feet { input_path, output_path } => assert input_path == "in.tif" && output_path == "out.tif",
+        _ => assert false,
+    }
+    match parse_command(["translate-projwin", "in.tif", "out.tif", "10", "42.8", "10.2", "42.7"])? {
+        .TranslateProjwin { extent, .. } => {
+            assert extent.x0 == 10.0 && extent.y0 == 42.8 && extent.x1 == 10.2 && extent.y1 == 42.7
+        },
+        _ => assert false,
+    }
+    match parse_command(["hgt", "S14W073.hgt.gz", "out.tif", "-72.62", "-13.09", "-72.485", "-13.235", "--clamp"])? {
+        .Hgt(spec) => {
+            assert spec.input_path == "S14W073.hgt.gz" && spec.output_path == "out.tif"
+            assert spec.extent.x0 == -72.62 && spec.extent.y0 == -13.09 && spec.clamp
+        },
+        _ => assert false,
+    }
+    match parse_command([
+        "warp-utm", "in.tif", "out.tif", "EPSG:32616", "759500", "3749300", "769500", "3750500", "10",
+        "--bilinear", "--et", "0",
+    ])? {
+        .WarpUtm(spec) => {
+            assert spec.epsg == 32616u32 && spec.resolution == 10.0 && spec.bilinear
+            assert spec.error_threshold == 0.0 && spec.extent.x1 == 769500.0
+        },
+        _ => assert false,
+    }
+    match parse_command(["warp-nad83", "in.tif", "out.tif", "--et", "0.5"])? {
+        .WarpNad83(spec) => assert !spec.bilinear && spec.error_threshold == 0.5,
+        _ => assert false,
+    }
+    match parse_command(["plan-dem", "areas/monte.json", "out.json", "--cop30", "list-a", "--cop90", "list-b"])? {
+        .PlanDem(spec) => {
+            assert spec.config_path == "areas/monte.json" && spec.output_path == "out.json"
+            assert spec.cop30_path == .Some("list-a") && spec.cop90_path == .Some("list-b")
+        },
+        _ => assert false,
+    }
+}
+
+test "plan_dem_json resolves merged config dem options" {
+    let cfg = "{\"prep\":{\"bbox\":[10.084,42.722,10.226,42.846],\"dem\":{\"kind\":\"copernicus\",\"sea\":\"clamp\"}}}"
+    let out = plan_dem_json(cfg, .Some("Copernicus_DSM_COG_10_N42_00_E010_00_DEM\n"), .None)?
+    assert out == "{\n \"family\": \"copernicus\",\n \"kind\": \"copernicus\",\n \"requested\": \"copernicus\",\n \"tiles\": [\n  \"https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N42_00_E010_00_DEM/Copernicus_DSM_COG_10_N42_00_E010_00_DEM.tif\"\n ],\n \"gaps\": [],\n \"sea\": \"clamp\",\n \"vertical_datum\": \"EGM2008\",\n \"fallback_from\": []\n}\n"
+    let cfg2 = "{\"prep\":{\"bbox\":[-101.995,43.674,-101.854,43.795],\"dem\":{\"kind\":\"auto\"}}}"
+    let out2 = plan_dem_json(cfg2, .None, .None)?
+    assert out2.contains("\"kind\": \"usgs_auto\"")
+    assert out2.contains("n44w102/USGS_13_n44w102.tif")
+    assert out2.contains("\"sea\": \"keep\"")
+}

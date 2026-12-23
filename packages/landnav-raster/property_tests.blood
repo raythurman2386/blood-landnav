@@ -58,6 +58,7 @@ priv fn prop_valid_tiff() -> Vec<u8> {
         nodata: .Some(-9999.0),
         epsg: .Some(32610u32),
         transform: prop_northup(),
+        pixel_is_point: false,
     }
     write_geotiff_deflate(r)
 }
@@ -135,7 +136,7 @@ priv fn prop_random_raster(mut t: std.Tape) -> Raster {
         .Some(32610u32)
     }
     let transform = if t.pick(2u64) == 0u64 { prop_northup() } else { prop_rotated() }
-    Raster { cols, rows, data, nodata, epsg, transform }
+    Raster { cols, rows, data, nodata, epsg, transform, pixel_is_point: false }
 }
 
 test "arbitrary bytes never trap" {

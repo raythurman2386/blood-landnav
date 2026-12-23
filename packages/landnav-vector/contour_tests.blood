@@ -15,7 +15,7 @@ priv fn i16_raster(cols: u64, rows: u64, vals: [i16], nodata: Option<f64>, t: la
     landnav_raster.Raster {
         cols, rows,
         data: landnav_raster.RasterData.I16(move v),
-        nodata, epsg: .Some(4326u32), transform: t,
+        nodata, epsg: .Some(4326u32), transform: t, pixel_is_point: false,
     }
 }
 
@@ -29,7 +29,7 @@ priv fn f32_raster(cols: u64, rows: u64, vals: [f32], nodata: Option<f64>, t: la
     landnav_raster.Raster {
         cols, rows,
         data: landnav_raster.RasterData.F32(move v),
-        nodata, epsg: .Some(4326u32), transform: t,
+        nodata, epsg: .Some(4326u32), transform: t, pixel_is_point: false,
     }
 }
 

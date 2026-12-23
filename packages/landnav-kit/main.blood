@@ -172,6 +172,40 @@ priv fn build_exec(spec: BuildSpec) -> () needs { std.sys.Fs, std.sys.Stdio, std
     ()
 }
 
+
+priv fn op_fail(e: landnav_raster.OpError) -> KitError {
+    KitError { message: landnav_raster.OpError.message(e) }
+}
+
+priv fn hgt_fail(e: landnav_raster.HgtError) -> KitError {
+    KitError { message: landnav_raster.HgtError.message(e) }
+}
+
+priv fn read_hgt(path: str) -> landnav_raster.Raster needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let bytes = std.sys.Fs.read(path)?
+    let r: landnav_raster.Raster = try {
+        if std.text.ends_with(path, ".gz") || std.text.ends_with(path, ".GZ") || std.text.ends_with(path, ".Gz") {
+            landnav_raster.parse_hgt_gz(path, bytes.view_of())?
+        } else {
+            landnav_raster.parse_hgt(path, bytes.view_of())?
+        }
+    } catch {
+        e => fail hgt_fail(e),
+    }
+    r
+}
+
+priv fn read_text_file(path: str) -> str needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let text: str = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.Malformed { .. } => fail KitError { message: "invalid UTF-8 text file $path" },
+        _ => ?,
+    }
+    text
+}
+
+
 priv fn execute(cmd: Command) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { KitError, std.sys.IoError } {
     match cmd {
         .Help => {
@@ -269,6 +303,78 @@ priv fn execute(cmd: Command) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.E
         .DeclinationSvg { decl, conv, gm, year, output_path } => {
             let svg = landnav_geo.declination_svg(decl, conv, gm, year)
             std.sys.Fs.write(output_path, std.bytes.of_str(svg))?
+            0u8
+        },
+        .ClampSea { input_path, output_path } => {
+            let r = read_raster(input_path)?
+            let out = landnav_raster.clamp_sea(r)
+            write_raster(output_path, out)?
+            0u8
+        },
+        .Feet { input_path, output_path } => {
+            let r = read_raster(input_path)?
+            let out = landnav_raster.write_feet(r)
+            write_raster(output_path, out)?
+            0u8
+        },
+        .TranslateProjwin { input_path, output_path, extent } => {
+            let r = read_raster(input_path)?
+            let out: landnav_raster.Raster = try {
+                landnav_raster.translate_projwin(r, extent.x0, extent.y0, extent.x1, extent.y1, .Nearest)?
+            } catch {
+                e => fail op_fail(e),
+            }
+            write_raster(output_path, out)?
+            0u8
+        },
+        .Hgt(spec) => {
+            let r = read_hgt(spec.input_path)?
+            let cropped: landnav_raster.Raster = try {
+                landnav_raster.translate_projwin(r, spec.extent.x0, spec.extent.y0, spec.extent.x1, spec.extent.y1, .Nearest)?
+            } catch {
+                e => fail op_fail(e),
+            }
+            let out = if spec.clamp { landnav_raster.clamp_sea(cropped) } else { cropped }
+            write_raster(spec.output_path, out)?
+            0u8
+        },
+        .WarpUtm(spec) => {
+            let r = read_raster(spec.input_path)?
+            let mode: landnav_raster.Resampling = if spec.bilinear { .Bilinear } else { .Nearest }
+            let out: landnav_raster.Raster = try {
+                landnav_raster.warp_geographic_to_utm(
+                    r, spec.epsg, spec.extent.x0, spec.extent.y0, spec.extent.x1, spec.extent.y1,
+                    spec.resolution, mode, spec.error_threshold,
+                )?
+            } catch {
+                e => fail op_fail(e),
+            }
+            write_raster(spec.output_path, out)?
+            0u8
+        },
+        .WarpNad83(spec) => {
+            let r = read_raster(spec.input_path)?
+            let mode: landnav_raster.Resampling = if spec.bilinear { .Bilinear } else { .Nearest }
+            let out: landnav_raster.Raster = try {
+                landnav_raster.warp_nad83_to_wgs84(r, mode, spec.error_threshold)?
+            } catch {
+                e => fail op_fail(e),
+            }
+            write_raster(spec.output_path, out)?
+            0u8
+        },
+        .PlanDem(spec) => {
+            let text = read_text_file(spec.config_path)?
+            let cop30: Option<str> = match spec.cop30_path {
+                .None => .None,
+                .Some(path) => .Some(read_text_file(path)?),
+            }
+            let cop90: Option<str> = match spec.cop90_path {
+                .None => .None,
+                .Some(path) => .Some(read_text_file(path)?),
+            }
+            let json = plan_dem_json(text, cop30, cop90)?
+            std.sys.Fs.write(spec.output_path, std.bytes.of_str(json))?
             0u8
         },
     }

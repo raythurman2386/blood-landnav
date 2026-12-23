@@ -125,6 +125,7 @@ pub fn terrain_output_raster(
             nodata: .Some(0.0),
             epsg,
             transform,
+            pixel_is_point: false,
         }
     }
     let floats: Vec<f32> = Vec.with_capacity<f32>(out.cols * out.rows)
@@ -146,6 +147,7 @@ pub fn terrain_output_raster(
         nodata: if zero_flat { .None } else { .Some(-9999.0) },
         epsg,
         transform,
+        pixel_is_point: false,
     }
 }
 
@@ -314,6 +316,7 @@ priv fn raster_from_normal(out: landnav_viewshed.DemGrid, epsg: Option<u32>, tra
         nodata: .None,
         epsg,
         transform,
+        pixel_is_point: false,
     }
 }
 
@@ -327,6 +330,7 @@ priv fn raster_from_f64(out: landnav_viewshed.DemGrid, epsg: Option<u32>, transf
         nodata: .None,
         epsg,
         transform,
+        pixel_is_point: false,
     }
 }
 

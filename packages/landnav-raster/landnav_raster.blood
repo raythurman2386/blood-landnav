@@ -45,6 +45,10 @@ pub struct Raster {
     pub nodata: Option<f64>
     pub epsg: Option<u32>
     pub transform: GeoTransform
+    /// True when the GeoTIFF declares `AREA_OR_POINT=Point` (GTRasterType 2).
+    /// `transform` in that case is in GDAL's corner convention: the raw pixel-centre
+    /// tie point is `x0 + dx/2`, `y0 + dy/2`. HGT tiles and point-grid outputs flip this.
+    pub pixel_is_point: bool
 }
 
 /// Failure modes of [[parse_geotiff]]; every malformed input maps to one of these.

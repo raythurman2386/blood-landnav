@@ -1,0 +1,86 @@
+//! Pure-Blood warp/resample API on [[DemGrid]]: WGS 84 geographic DEM grids onto a
+//! target UTM frame using `landnav-raster`'s GDAL-compatible bilinear/nearest warp.
+namespace landnav_terrain
+
+/// Warp a geographic [[DemGrid]] (source x0/y0 at the north-west corner, cell spacing in
+/// degrees, EPSG 4326 or 4269) onto a UTM frame `[xmin, ymin, xmax, ymax]` at `resolution`
+/// metres. `resampling` is `landnav_raster.Resampling.Nearest` or `.Bilinear`; the
+/// default error threshold used by GDAL/terrio is `0.125` (pass `0.0` for exact mapping).
+/// Unfilled cells take the grid's `nodata` values (or 0 when there is none).
+pub fn warp_dem_to_utm(
+    g: DemGrid,
+    src_x0: f64,
+    src_y0: f64,
+    src_epsg: u32,
+    dst_epsg: u32,
+    xmin: f64,
+    ymin: f64,
+    xmax: f64,
+    ymax: f64,
+    resolution: f64,
+    resampling: landnav_raster.Resampling,
+    error_threshold: f64,
+) -> DemGrid fails { landnav_raster.OpError } {
+    let raster = landnav_raster.Raster {
+        cols: g.cols,
+        rows: g.rows,
+        data: landnav_raster.RasterData.F64(g.values.clone()),
+        nodata: g.nodata,
+        epsg: .Some(src_epsg),
+        transform: landnav_raster.GeoTransform {
+            x0: src_x0,
+            dx: g.cell_x,
+            rx: 0.0,
+            y0: src_y0,
+            ry: 0.0,
+            dy: 0.0 - g.cell_y,
+        },
+        pixel_is_point: false,
+    }
+    let out = landnav_raster.warp_geographic_to_utm(
+        raster, dst_epsg, xmin, ymin, xmax, ymax, resolution, resampling, error_threshold,
+    )?
+    let values = landnav_raster.Raster.values_f64(out)
+    DemGrid {
+        cols: out.cols,
+        rows: out.rows,
+        cell_x: resolution,
+        cell_y: resolution,
+        values,
+        nodata: out.nodata,
+    }
+}
+
+/// Resample a [[DemGrid]] onto the target UTM frame with nearest sampling.
+pub fn resample_dem_nearest(
+    g: DemGrid,
+    src_x0: f64,
+    src_y0: f64,
+    src_epsg: u32,
+    dst_epsg: u32,
+    xmin: f64,
+    ymin: f64,
+    xmax: f64,
+    ymax: f64,
+    resolution: f64,
+    error_threshold: f64,
+) -> DemGrid fails { landnav_raster.OpError } {
+    warp_dem_to_utm(g, src_x0, src_y0, src_epsg, dst_epsg, xmin, ymin, xmax, ymax, resolution, .Nearest, error_threshold)?
+}
+
+/// Resample a [[DemGrid]] onto the target UTM frame with bilinear sampling.
+pub fn resample_dem_bilinear(
+    g: DemGrid,
+    src_x0: f64,
+    src_y0: f64,
+    src_epsg: u32,
+    dst_epsg: u32,
+    xmin: f64,
+    ymin: f64,
+    xmax: f64,
+    ymax: f64,
+    resolution: f64,
+    error_threshold: f64,
+) -> DemGrid fails { landnav_raster.OpError } {
+    warp_dem_to_utm(g, src_x0, src_y0, src_epsg, dst_epsg, xmin, ymin, xmax, ymax, resolution, .Bilinear, error_threshold)?
+}

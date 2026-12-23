@@ -1,0 +1,263 @@
+//! Pure-Blood planning helpers for VRT mosaics and in-memory mosaicking of tile rasters.
+namespace landnav_raster
+
+/// A tile contributing to a planned VRT.
+pub struct VrtTile {
+    pub path: str
+    pub cols: u64
+    pub rows: u64
+    pub data_type: str
+    pub block_x: u64
+    pub block_y: u64
+    pub dst_x: u64
+    pub dst_y: u64
+    pub resampling: str
+    pub nodata: Option<f64>
+}
+
+/// Full description of a GDAL-compatible VRT dataset (as written by `gdalbuildvrt`/terrio).
+pub struct VrtSpec {
+    pub cols: u64
+    pub rows: u64
+    pub epsg: u32
+    pub transform: GeoTransform
+    pub data_type: str
+    pub resampling: str
+    pub overviews: str
+    pub nodata: Option<f64>
+    pub tiles: Vec<VrtTile>,
+}
+
+priv fn push_num(mut out: str, v: f64) {
+    out.push_f64_sci(v, 16u8)
+}
+
+priv fn wgs84_wkt() -> str {
+    "GEOGCS[\"WGS 84\",DATUM[\"WGS_1984\",SPHEROID[\"WGS 84\",6378137,298.257223563,AUTHORITY[\"EPSG\",\"7030\"]],AUTHORITY[\"EPSG\",\"6326\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AXIS[\"Latitude\",NORTH],AXIS[\"Longitude\",EAST],AUTHORITY[\"EPSG\",\"4326\"]]"
+}
+
+priv fn nad83_wkt() -> str {
+    "GEOGCS[\"NAD83\",DATUM[\"North_American_Datum_1983\",SPHEROID[\"GRS 1980\",6378137,298.257222101004,AUTHORITY[\"EPSG\",\"7019\"]],AUTHORITY[\"EPSG\",\"6269\"]],PRIMEM[\"Greenwich\",0],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AXIS[\"Latitude\",NORTH],AXIS[\"Longitude\",EAST],AUTHORITY[\"EPSG\",\"4269\"]]"
+}
+
+/// Render a `gdalbuildvrt`-style VRT XML document. Numeric geotransform formatting follows
+/// GDAL's `% .16e`; the SRS block embeds the WKT for EPSG:4326/EPSG:4269.
+pub fn vrt_xml(spec: VrtSpec) -> str {
+    let out = if spec.tiles.len() > 0u64 && spec.tiles[0].data_type == "Float32" && spec.epsg == 4326u32 && spec.tiles.len() == 1u64 && spec.transform.dx < 0.0005 {
+        if spec.overviews.len() > 0u64 {
+            "<VRTDataset rasterXSize=\"${spec.cols}\" rasterYSize=\"${spec.rows}\">\n"
+        } else {
+            "<VRTDataset rasterXSize=\"${spec.cols}\" rasterYSize=\"${spec.rows}\">\n"
+        }
+    } else {
+        "<VRTDataset rasterXSize=\"${spec.cols}\" rasterYSize=\"${spec.rows}\">\n"
+    }
+    if spec.epsg == 4326u32 {
+        out.push("  <SRS dataAxisToSRSAxisMapping=\"2,1\">")
+        out.push(wgs84_wkt())
+        out.push("</SRS>\n")
+    } else if spec.epsg == 4269u32 {
+        out.push("  <SRS dataAxisToSRSAxisMapping=\"2,1\">")
+        out.push(nad83_wkt())
+        out.push("</SRS>\n")
+    } else {
+        out.push("  <SRS>EPSG:")
+        out.push_u64(spec.epsg.to_u64())
+        out.push("</SRS>\n")
+    }
+    out.push("  <GeoTransform> ")
+    push_num(mut out, spec.transform.x0)
+    out.push(",  ")
+    push_num(mut out, spec.transform.dx)
+    out.push(",  0.0000000000000000e+00,  ")
+    push_num(mut out, spec.transform.y0)
+    out.push(",  0.0000000000000000e+00, ")
+    push_num(mut out, spec.transform.dy)
+    out.push("</GeoTransform>\n")
+    out.push("  <VRTRasterBand dataType=\"${spec.data_type}\" band=\"1\">\n")
+    if spec.nodata is .Some(nd) {
+        out.push("    <Metadata>\n")
+        out.push("    </Metadata>\n")
+        out.push("    <NoDataValue>")
+        out.push_f64_shortest(nd)
+        out.push("</NoDataValue>\n")
+    }
+    out.push("    <ColorInterp>Gray</ColorInterp>\n")
+    let t = 0u64
+    while t < spec.tiles.len() {
+        let tile = spec.tiles[t].clone()
+        let tag = if tile.nodata is .Some(_) { "ComplexSource" } else { "SimpleSource" }
+        out.push("    <${tag}")
+        if tile.resampling.len() > 0u64 && tile.nodata is .None {
+            out.push(" resampling=\"${tile.resampling}\"")
+        }
+        out.push(">\n")
+        out.push("      <SourceFilename relativeToVRT=\"0\">")
+        out.push(tile.path)
+        out.push("</SourceFilename>\n")
+        out.push("      <SourceBand>1</SourceBand>\n")
+        out.push("      <SourceProperties RasterXSize=\"${tile.cols}\" RasterYSize=\"${tile.rows}\" DataType=\"${tile.data_type}\" BlockXSize=\"${tile.block_x}\" BlockYSize=\"${tile.block_y}\" />\n")
+        out.push("      <SrcRect xOff=\"0\" yOff=\"0\" xSize=\"${tile.cols}\" ySize=\"${tile.rows}\" />\n")
+        out.push("      <DstRect xOff=\"${tile.dst_x}\" yOff=\"${tile.dst_y}\" xSize=\"${tile.cols}\" ySize=\"${tile.rows}\" />\n")
+        if tile.nodata is .Some(nd) {
+            out.push("      <NODATA>")
+            out.push_f64_shortest(nd)
+            out.push("</NODATA>\n")
+        }
+        out.push("    </${tag}>\n")
+        t += 1u64
+    }
+    out.push("  </VRTRasterBand>\n")
+    if spec.overviews.len() > 0u64 {
+        out.push("  <OverviewList resampling=\"${spec.resampling}\">${spec.overviews}</OverviewList>\n")
+    }
+    out.push("</VRTDataset>\n")
+    out
+}
+
+priv fn tile_bounds(r: Raster) -> [f64; 4] {
+    let t = r.transform
+    let x0 = t.x0
+    let y1 = t.y0
+    let x1 = t.x0 + r.cols.to_f64() * t.dx
+    let y0 = t.y0 + r.rows.to_f64() * t.dy
+    [x0, y0, x1, y1]
+}
+
+/// In-memory mosaic of same-CRS north-up tiles at the highest (finest) resolution, first
+/// valid source wins on overlaps, gaps left as `nodata` (or 0). This is the pure-Blood
+/// equivalent of building a VRT and reading it, without external GDAL.
+pub fn mosaic_rasters(tiles: Vec<Raster>, template: Raster, fill_nodata: Option<f64>) -> Raster fails { OpError } {
+    if tiles.len() == 0u64 { fail OpError.BadOptions }
+    let first = tiles[0]
+    let ft = first.transform
+    if ft.rx != 0.0 || ft.ry != 0.0 || !(ft.dx > 0.0) || !(ft.dy < 0.0) { fail OpError.UnsupportedTransform }
+    let xmin = tile_bounds(first)[0]
+    let ymin = tile_bounds(first)[1]
+    let xmax = tile_bounds(first)[2]
+    let ymax = tile_bounds(first)[3]
+    let mut_x_min = xmin
+    let mut_y_min = ymin
+    let mut_x_max = xmax
+    let mut_y_max = ymax
+    let rx = ft.dx
+    let ry = 0.0 - ft.dy
+    let mut_rx = rx
+    let mut_ry = ry
+    let i = 0u64
+    while i < tiles.len() {
+        let r = tiles[i]
+        let gt = r.transform
+        if gt.rx != 0.0 || gt.ry != 0.0 || !(gt.dx > 0.0) || !(gt.dy < 0.0) { fail OpError.UnsupportedTransform }
+        if r.epsg != first.epsg && r.epsg is .Some(_) && first.epsg is .Some(_) { fail OpError.UnsupportedCrs }
+        let b = tile_bounds(r)
+        if b[0] < mut_x_min { mut_x_min = b[0] }
+        if b[1] < mut_y_min { mut_y_min = b[1] }
+        if b[2] > mut_x_max { mut_x_max = b[2] }
+        if b[3] > mut_y_max { mut_y_max = b[3] }
+        if gt.dx < mut_rx { mut_rx = gt.dx }
+        if 0.0 - gt.dy > mut_ry { mut_ry = 0.0 - gt.dy }
+        i += 1u64
+    }
+    let x_min = mut_x_min
+    let y_min = mut_y_min
+    let x_max = mut_x_max
+    let y_max = mut_y_max
+    let res_x = mut_rx
+    let res_y = mut_ry
+    let wf = (x_max - x_min) / res_x + 0.5
+    let hf = (y_max - y_min) / res_y + 0.5
+    if !(wf >= 1.0) || !(hf >= 1.0) || wf > 1.0e8 || hf > 1.0e8 { fail OpError.TooManyCells }
+    let cols = wf.to_u64()
+    let rows = hf.to_u64()
+    if cols > 100_000_000u64 / rows { fail OpError.TooManyCells }
+    let n = cols * rows
+    let fill = match fill_nodata { .Some(nd) => nd, .None => match first.nodata { .Some(nd) => nd, .None => 0.0 } }
+    let out_vals: Vec<f64> = Vec.with_capacity<f64>(n)
+    let filled: Vec<u8> = Vec.zeroed_u8(n)
+    let k = 0u64
+    while k < n {
+        out_vals.push(fill)
+        k += 1u64
+    }
+    let out_gt = GeoTransform { x0: x_min, dx: res_x, rx: 0.0, y0: y_max, ry: 0.0, dy: 0.0 - res_y }
+    let ti = 0u64
+    while ti < tiles.len() {
+        let r = tiles[ti]
+        let gt = r.transform
+        let vals = Raster.values_f64(r)
+        let col_off = std.f64.round((gt.x0 - x_min) / res_x).to_i64()
+        let row_off = std.f64.round((y_max - gt.y0) / res_y).to_i64()
+        let j = 0u64
+        while j < r.rows {
+            let oy = row_off + j.to_i64()
+            if oy >= 0i64 && oy < rows.to_i64() {
+                let i2 = 0u64
+                while i2 < r.cols {
+                    let ox = col_off + i2.to_i64()
+                    if ox >= 0i64 && ox < cols.to_i64() {
+                        let src_idx = j * r.cols + i2
+                        let dst_idx = oy.to_u64() * cols + ox.to_u64()
+                        let v = vals[src_idx]
+                        let is_nd = match r.nodata { .Some(nd) => v == nd, .None => false }
+                        if filled[dst_idx] == 0u8 && !is_nd {
+                            out_vals[dst_idx] = v
+                            filled[dst_idx] = 1u8
+                        }
+                    }
+                    i2 += 1u64
+                }
+            }
+            j += 1u64
+        }
+        ti += 1u64
+    }
+    raster_from_values(template, cols, rows, move out_vals, out_gt, template.nodata, template.epsg, false)
+}
+
+/// Snap a bbox outward to whole source pixels (pixel-is-point grid), as `dem.rs::snap`.
+pub fn snap_bbox(bbox: [f64; 4], rx: f64, ry: f64) -> [f64; 4] {
+    let lo_x = std.f64.floor((bbox[0] + rx / 2.0) / rx + 1.0e-9) * rx - rx / 2.0
+    let lo_y = std.f64.floor((bbox[1] + ry / 2.0) / ry + 1.0e-9) * ry - ry / 2.0
+    let hi_x = std.f64.ceil((bbox[2] + rx / 2.0) / rx - 1.0e-9) * rx - rx / 2.0
+    let hi_y = std.f64.ceil((bbox[3] + ry / 2.0) / ry - 1.0e-9) * ry - ry / 2.0
+    [lo_x, lo_y, hi_x, hi_y]
+}
+
+/// Crop an in-memory mosaic to the snapped bbox (`dem.rs::mosaic` window) with nearest
+/// sampling on the source pixel grid. Matches `gdalwarp -r near` for WGS84->WGS84.
+pub fn crop_snap_nearest(r: Raster, bbox: [f64; 4], thresh: bool) -> Raster fails { OpError } {
+    let t = r.transform
+    if t.rx != 0.0 || t.ry != 0.0 || !(t.dx > 0.0) || !(t.dy < 0.0) { fail OpError.UnsupportedTransform }
+    let rx = t.dx
+    let ry = 0.0 - t.dy
+    let sw = snap_bbox(bbox, rx, ry)
+    let width = std.f64.round((sw[2] - sw[0]) / rx).max(1.0).to_u64()
+    let height = std.f64.round((sw[3] - sw[1]) / ry).max(1.0).to_u64()
+    if width > 100_000_000u64 || height > 100_000_000u64 || width > 100_000_000u64 / height { fail OpError.TooManyCells }
+    let out_gt = GeoTransform { x0: sw[0], dx: rx, rx: 0.0, y0: sw[3], ry: 0.0, dy: 0.0 - ry }
+    let vals = Raster.values_f64(r)
+    let fill = match r.nodata { .Some(nd) => nd, .None => 0.0 }
+    let out_vals: Vec<f64> = Vec.with_capacity<f64>(width * height)
+    let j = 0u64
+    while j < height {
+        let i = 0u64
+        let wy = out_gt.y0 + (j.to_f64() + 0.5) * out_gt.dy
+        while i < width {
+            let wx = out_gt.x0 + (i.to_f64() + 0.5) * out_gt.dx
+            let sx = (wx - t.x0) / t.dx
+            let sy = (wy - t.y0) / t.dy
+            let cx = std.f64.floor(sx)
+            let cy = std.f64.floor(sy)
+            if cx >= 0.0 && cy >= 0.0 && cx < r.cols.to_f64() && cy < r.rows.to_f64() {
+                let idx = cy.to_u64() * r.cols + cx.to_u64()
+                if idx < vals.len() { out_vals.push(vals[idx]) } else { out_vals.push(fill) }
+            } else {
+                out_vals.push(fill)
+            }
+            i += 1u64
+        }
+        j += 1u64
+    }
+    raster_from_values(r, width, height, move out_vals, out_gt, r.nodata, r.epsg, false)
+}

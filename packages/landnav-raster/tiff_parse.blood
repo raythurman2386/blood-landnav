@@ -331,7 +331,7 @@ priv fn decode_tiles(
     }
 }
 
-/// True when GeoKey 1025 (GTRasterTypeGeoKey) says RasterPixelIsPoint (2).
+/// GTRasterTypeGeoKey (1025) == 2 (PixelIsPoint) in the GeoKeyDirectory.
 priv fn parse_pixel_is_point(
     bytes: [u8], little: bool, entries_start: u64, entry_count: u64,
 ) -> bool fails { RasterError } {
@@ -351,26 +351,15 @@ priv fn parse_pixel_is_point(
         let loc = tag_uint(bytes, little, tr, at + 1u64)?
         let cnt = tag_uint(bytes, little, tr, at + 2u64)?
         let val = tag_uint(bytes, little, tr, at + 3u64)?
-        if key == 1025u64 && loc == 0u64 && cnt >= 1u64 && val == 2u64 {
-            return true
-        }
+        if key == 1025u64 && loc == 0u64 && cnt >= 1u64 { return val == 2u64 }
         k += 1u64
     }
     false
 }
 
-/// Shift a PixelIsPoint tie point to pixel corners by half a pixel, as GDAL/terrio do.
-priv fn point_to_corner(gt: GeoTransform, is_point: bool) -> GeoTransform {
-    if !is_point { return gt }
-    let x0 = gt.x0 - (gt.dx * 0.5 + gt.rx * 0.5)
-    let y0 = gt.y0 - (gt.ry * 0.5 + gt.dy * 0.5)
-    GeoTransform { x0, dx: gt.dx, rx: gt.rx, y0, ry: gt.ry, dy: gt.dy }
-}
-
 priv fn parse_transform(
-    bytes: [u8], little: bool, entries_start: u64, entry_count: u64,
+    bytes: [u8], little: bool, entries_start: u64, entry_count: u64, point: bool,
 ) -> GeoTransform fails { RasterError } {
-    let is_point = parse_pixel_is_point(bytes, little, entries_start, entry_count)?
     match find_tag(bytes, little, entries_start, entry_count, 34264u16)? {
         .Some(tr) => {
             if tr.typ != 12u16 && tr.typ != 11u16 { fail RasterError.BadTag }
@@ -381,7 +370,7 @@ priv fn parse_transform(
             let m4 = tag_double(bytes, little, tr, 4u64)?
             let m5 = tag_double(bytes, little, tr, 5u64)?
             let m7 = tag_double(bytes, little, tr, 7u64)?
-            return point_to_corner(GeoTransform { x0: m3, dx: m0, rx: m1, y0: m7, ry: m4, dy: m5 }, is_point)
+            return GeoTransform { x0: m3, dx: m0, rx: m1, y0: m7, ry: m4, dy: m5 }
         },
         .None => (),
     }
@@ -412,7 +401,17 @@ priv fn parse_transform(
         x0 = tx - ti * dx
         y0 = ty - tj * dy
     }
-    point_to_corner(GeoTransform { x0, dx, rx: 0.0, y0, ry: 0.0, dy }, is_point)
+    let g = GeoTransform { x0, dx, rx: 0.0, y0, ry: 0.0, dy }
+    if !point { return g }
+    // GDAL's corner geotransform: PixelIsPoint tie points refer to pixel centres.
+    GeoTransform {
+        x0: x0 - (g.dx * 0.5 + g.rx * 0.5),
+        dx: g.dx,
+        rx: g.rx,
+        y0: y0 - (g.ry * 0.5 + g.dy * 0.5),
+        ry: g.ry,
+        dy: g.dy,
+    }
 }
 
 priv fn parse_epsg(
@@ -645,7 +644,8 @@ pub fn parse_geotiff(bytes: [u8]) -> Raster fails { RasterError } {
         .None => .None,
     }
     let epsg = parse_epsg(bytes, little, entries_start, entry_count)?
-    let transform = parse_transform(bytes, little, entries_start, entry_count)?
+    let point = parse_pixel_is_point(bytes, little, entries_start, entry_count)?
+    let transform = parse_transform(bytes, little, entries_start, entry_count, point)?
     let data = raw_to_typed(move raw, kind)
-    Raster { cols, rows, data, nodata, epsg, transform }
+    Raster { cols, rows, data, nodata, epsg, transform, pixel_is_point: point }
 }

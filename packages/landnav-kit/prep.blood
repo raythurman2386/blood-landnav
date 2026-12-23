@@ -1,0 +1,96 @@
+//! Offline DEM source planning and `dem_source.json` rendering for the kit CLI.
+namespace landnav_kit
+
+priv fn value_get(v: std.json.Value, key: str) -> Option<std.json.Value> {
+    let got: std.json.Value = try { v.get(key)? } catch { std.NotFound {} => return .None }
+    .Some(got)
+}
+
+priv fn value_is_truthy(v: std.json.Value) -> bool {
+    match v {
+        .Null => false,
+        .Bool { value } => value,
+        .Number { .. } => true,
+        .Str { value } => value.len() > 0u64,
+        .List { .. } => true,
+        .Object { .. } => true,
+    }
+}
+
+/// Resolve `prep.bbox`/`prep.dem` from an area config JSON text and render the exact
+/// `dem_source.json` contents for the offline source plan.
+pub fn plan_dem_json(config_text: str, cop30: Option<str>, cop90: Option<str>) -> str fails { KitError } {
+    let root: std.json.Value = try { std.json.Value.parse(config_text)? } catch {
+        _ => fail KitError { message: "invalid config JSON" },
+    }
+    let prep = match value_get(root, "prep") {
+        .Some(v) => v,
+        .None => fail KitError { message: "config missing prep" },
+    }
+    let bbox_val = match value_get(prep, "bbox") {
+        .Some(v) => v,
+        .None => fail KitError { message: "prep.bbox missing" },
+    }
+    let bbox: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    match bbox_val {
+        .List { items } => {
+            if items.len() != 4u64 { fail KitError { message: "prep.bbox must have 4 numbers" } }
+            let i = 0u64
+            while i < 4u64 {
+                let x = match items.get(i).clone().as_f64() {
+                    .Some(v) => v,
+                    .None => fail KitError { message: "prep.bbox entries must be numbers" },
+                }
+                bbox[i] = x
+                i += 1u64
+            }
+        },
+        _ => fail KitError { message: "prep.bbox must be an array" },
+    }
+    let mut_kind: Option<str> = .None
+    let mut_sea: Option<str> = .None
+    let mut_fallback = true
+    let mut_has_url = false
+    match value_get(prep, "dem") {
+        .Some(dem) if !(dem is .Null) => {
+            match dem {
+                .Object { keys, values } => {
+                    let n = std.num.min<u64>(keys.len(), values.len())
+                    let i = 0u64
+                    while i < n {
+                        let k = keys.get(i)
+                        let val = values.get(i).clone()
+                        if k == "kind" {
+                            match val {
+                                .Str { value } => { mut_kind = .Some(value) },
+                                .Null => { mut_kind = .None },
+                                _ => fail KitError { message: "DEM kind must be a string" },
+                            }
+                        } else if k == "fallback" {
+                            mut_fallback = value_is_truthy(val)
+                        } else if k == "sea" {
+                            match val {
+                                .Str { value } => { mut_sea = .Some(value) },
+                                _ => { mut_sea = .Some("__invalid__") },
+                            }
+                        } else if k == "url" {
+                            mut_has_url = value_is_truthy(val)
+                        }
+                        i += 1u64
+                    }
+                },
+                _ => fail KitError { message: "prep.dem must be an object" },
+            }
+        },
+        _ => {},
+    }
+    if landnav_raster.is_legacy(mut_kind, mut_has_url) {
+        fail KitError { message: "legacy DEM source does not produce dem_source.json" }
+    }
+    let plan = try {
+        landnav_raster.plan_offline(mut_kind, mut_fallback, mut_sea, bbox, cop30, cop90)?
+    } catch {
+        e => fail KitError { message: landnav_raster.PlanError.message(e) },
+    }
+    landnav_raster.dem_source_json(plan)
+}

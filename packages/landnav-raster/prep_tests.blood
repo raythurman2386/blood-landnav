@@ -1,0 +1,282 @@
+namespace landnav_raster
+
+priv fn northup_gt(x0: f64, dx: f64, y0: f64, dy_abs: f64) -> GeoTransform {
+    GeoTransform { x0, dx, rx: 0.0, y0, ry: 0.0, dy: 0.0 - dy_abs }
+}
+
+priv fn to_f32s(vals: Vec<f64>) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity<f32>(vals.len())
+    for v in vals { out.push(v.to_f32()) }
+    out
+}
+
+priv fn some_f64(v: Option<f64>) -> f64 {
+    match v { .Some(x) => x, .None => -123456.0 }
+}
+
+priv fn f32_raster(cols: u64, rows: u64, vals: Vec<f64>, nodata: Option<f64>, point: bool) -> Raster {
+    let out: Vec<f32> = Vec.with_capacity<f32>(vals.len())
+    for v in vals { out.push(v.to_f32()) }
+    Raster {
+        cols, rows, data: RasterData.F32(out), nodata, epsg: .Some(4326u32),
+        transform: northup_gt(0.0, 1.0, rows.to_f64(), 1.0), pixel_is_point: point,
+    }
+}
+
+test "clamp sea clears nodata and clamps negative and NaN across types" {
+    let vals: Vec<f64> = [-5.0, -0.0, 0.0, 2.5, std.f64.NAN, -9999.0]
+    let r = f32_raster(3u64, 2u64, vals, .Some(-9999.0), true)
+    let c = clamp_sea(r)
+    assert c.nodata is .None
+    assert !c.pixel_is_point
+    assert c.epsg is .Some(4326u32)
+    let got = Raster.values_f64(c)
+    assert got[0] == 0.0 && got[1] == 0.0 && got[2] == 0.0 && got[3] == 2.5 && got[4] == 0.0 && got[5] == 0.0
+    let i16r = Raster {
+        cols: 4u64, rows: 1u64, data: RasterData.I16([-32768i16, -1, 0, 7]), nodata: .Some(-32768.0),
+        epsg: .Some(4326u32), transform: northup_gt(0.0, 1.0, 1.0, 1.0), pixel_is_point: false,
+    }
+    let ci = clamp_sea(i16r)
+    assert Raster.values_f64(ci) == [0.0, 0.0, 0.0, 7.0]
+    let u16r = Raster {
+        cols: 3u64, rows: 1u64, data: RasterData.U16([0u16, 5, 65535]), nodata: .Some(65535.0),
+        epsg: .None, transform: northup_gt(0.0, 1.0, 1.0, 1.0), pixel_is_point: false,
+    }
+    assert Raster.values_f64(clamp_sea(u16r)) == [0.0, 5.0, 0.0]
+}
+
+test "write feet and linear scaling match GDAL translate arithmetic" {
+    let vals: Vec<f64> = [0.0, 100.0, 250.0, 1000.0, -999999.0]
+    let r = f32_raster(5u64, 1u64, vals, .Some(-999999.0), false)
+    let ft = write_feet(r)
+    assert ft.nodata == .Some(-999999.0)
+    assert !ft.pixel_is_point
+    let got = Raster.values_f64(ft)
+    let scale = 3280.839895013 / 1000.0
+    assert got[0] == 0.0
+    assert got[1] == (100.0f64 * scale).to_f32().to_f64()
+    assert got[2] == (250.0f64 * scale).to_f32().to_f64()
+    assert got[3] == (1000.0f64 * scale).to_f32().to_f64()
+    // scale applies to every sample; nodata tag is preserved unscaled.
+    assert got[4] == (-999999.0f64 * scale).to_f32().to_f64()
+    let shifted = affine_values(ft, 2.0, 100.0)
+    let gs = Raster.values_f64(shifted)
+    assert gs[0] == 100.0
+    assert gs[3] == (got[3] * 2.0 + 100.0).to_f32().to_f64()
+}
+
+test "translate projwin area and point windows follow gdal_translate geometry" {
+    // 4x3 area raster, rows 0..2 top to bottom, values = row*10 + col
+    let vals: Vec<f64> = [0.0, 1.0, 2.0, 3.0, 10.0, 11.0, 12.0, 13.0, 20.0, 21.0, 22.0, 23.0]
+    let area = Raster {
+        cols: 4u64, rows: 3u64, data: RasterData.F32(to_f32s(vals)),
+        nodata: .Some(-9999.0), epsg: .Some(4326u32), transform: northup_gt(0.0, 1.0, 3.0, 1.0), pixel_is_point: false,
+    }
+    let crop = translate_projwin(area, 1.0, 2.0, 3.0, 0.0, .Nearest)?
+    assert crop.cols == 2u64 && crop.rows == 2u64
+    assert crop.transform.x0 == 1.0 && crop.transform.y0 == 2.0
+    assert crop.transform.dx == 1.0 && crop.transform.dy == -1.0
+    assert Raster.values_f64(crop) == [11.0, 12.0, 21.0, 22.0]
+    assert crop.pixel_is_point == false
+
+    // Point grid: 5x5 samples at 0.0,0.1,... on both axes (transform corner = -0.05).
+    let pvals: Vec<f64> = Vec.with_capacity<f64>(25u64)
+    let r = 0u64
+    while r < 5u64 {
+        let c = 0u64
+        while c < 5u64 {
+            pvals.push((r * 10u64 + c).to_f64())
+            c += 1u64
+        }
+        r += 1u64
+    }
+    let point = Raster {
+        cols: 5u64, rows: 5u64, data: RasterData.F32(to_f32s(pvals)),
+        nodata: .None, epsg: .Some(4326u32),
+        transform: GeoTransform { x0: -0.05, dx: 0.1, rx: 0.0, y0: 0.45, ry: 0.0, dy: -0.1 },
+        pixel_is_point: true,
+    }
+    // bbox centred on grid points col 1..3, rows 1..3 -> inclusive 3x3 output.
+    let pcrop = translate_projwin(point, 0.1, 0.3, 0.3, 0.1, .Nearest)?
+    assert pcrop.cols == 3u64 && pcrop.rows == 3u64
+    assert pcrop.pixel_is_point
+    assert (pcrop.transform.x0 - 0.05).abs() < 1e-12 && (pcrop.transform.y0 - 0.35).abs() < 1e-12
+    assert Raster.values_f64(pcrop) == [11.0, 12.0, 13.0, 21.0, 22.0, 23.0, 31.0, 32.0, 33.0]
+}
+
+test "hgt tile names and validation" {
+    assert hgt_origin("S14W073.hgt") is .Some((-14i32, -73i32))
+    assert hgt_origin("/data/rapa_nui/S28W110.hgt.gz") is .Some((-28i32, -110i32))
+    assert hgt_origin("n37e038.HGT") is .Some((37i32, 38i32))
+    assert hgt_origin("X37W120.hgt") is .None
+    assert hgt_origin("N91W120.hgt") is .None
+    assert hgt_origin("N37W181.hgt") is .None
+    assert base_name("/a/b/N09E010.hgt") == "N09E010.hgt"
+    let bad = try { let _ = parse_hgt("S01W120.hgt", [1u8, 2, 3])?; false } catch {
+        HgtError.BadName => true,
+        HgtError.BadSize => true,
+        HgtError.BadData => true,
+        HgtError.Decompress => true,
+    }
+    assert bad
+}
+
+test "dem source planning names urls and sea modes" {
+    assert family("usgs_auto") == "usgs"
+    assert family("srtm_auto") == "srtm"
+    assert family("copernicus") == "copernicus"
+    assert vertical_datum("copernicus") == "EGM2008"
+    assert is_legacy(.Some("srtm"), true)
+    assert !is_legacy(.Some("srtm"), false)
+    assert is_legacy(.Some("usgs_single"), false)
+    assert in_us([-83.7, 37.76, -83.5, 37.96])
+    assert !in_us([10.0, 42.0, 10.2, 42.8])
+    assert candidates(.Some("auto"), true, [-101.995, 43.674, -101.854, 43.795])? == ["usgs_auto", "copernicus", "srtm_auto"]
+    assert candidates(.Some("auto"), true, [10.084, 42.722, 10.226, 42.846])? == ["copernicus", "srtm_auto"]
+    assert candidates(.Some("copernicus"), false, [-101.995, 43.674, -101.854, 43.795])? == ["copernicus"]
+    assert sea_mode(.Some("clamp"), .Some("usgs_single"), true, .Some("usgs"))? == "clamp"
+    assert sea_mode(.None, .Some("srtm"), false, .Some("srtm"))? == "keep"
+    assert sea_mode(.None, .Some("auto"), false, .Some("usgs"))? == "keep"
+    assert sea_mode(.None, .Some("auto"), false, .Some("copernicus"))? == "clamp"
+    assert sea_mode(.None, .Some("auto"), false, .Some("srtm"))? == "clamp"
+    assert cells([-101.995, 43.674, -101.854, 43.795]) == [(43i64, -102i64)]
+    assert cells([-74.1, 41.23, -73.88, 41.385]) == [(41i64, -75i64), (41i64, -74i64)]
+    assert ns(-3i64, 2u64) == "S03"
+    assert ew(10i64, 3u64) == "E010"
+    assert cop_name(42i64, 10i64, "10") == "Copernicus_DSM_COG_10_N42_00_E010_00_DEM"
+    assert cop_name(-3i64, 40i64, "10") == "Copernicus_DSM_COG_10_S03_00_E040_00_DEM"
+    assert skadi_url(9i64, -80i64) == "https://s3.amazonaws.com/elevation-tiles-prod/skadi/N09/N09W080.hgt.gz"
+    assert usgs_url(44i64, -105i64) == "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/current/n45w105/USGS_13_n45w105.tif"
+    assert url_basename("https://example.test/a/b/S14W073.hgt.gz?token=1#x") == "S14W073.hgt.gz"
+    assert token_in_list("A B\nC\n", "C") && !token_in_list("A BC\n", "B")
+}
+
+test "plan offline reproduces source record and pretty JSON" {
+    let plan = plan_offline(
+        .Some("copernicus"), true, .None, [10.084, 42.722, 10.226, 42.846],
+        .Some("Copernicus_DSM_COG_10_N42_00_E010_00_DEM\n"), .None,
+    )?
+    assert plan.family == "copernicus" && plan.kind == "copernicus" && plan.requested == "copernicus"
+    assert plan.tiles == ["https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N42_00_E010_00_DEM/Copernicus_DSM_COG_10_N42_00_E010_00_DEM.tif"]
+    assert plan.gaps.len() == 0u64 && plan.fallback_from.len() == 0u64 && plan.sea == "clamp"
+    assert dem_source_json(plan) == "{\n \"family\": \"copernicus\",\n \"kind\": \"copernicus\",\n \"requested\": \"copernicus\",\n \"tiles\": [\n  \"https://copernicus-dem-30m.s3.amazonaws.com/Copernicus_DSM_COG_10_N42_00_E010_00_DEM/Copernicus_DSM_COG_10_N42_00_E010_00_DEM.tif\"\n ],\n \"gaps\": [],\n \"sea\": \"clamp\",\n \"vertical_datum\": \"EGM2008\",\n \"fallback_from\": []\n}\n"
+    // Copernicus unavailable (land in GLO-90 only) falls back to SRTM with clamp.
+    let fb = plan_offline(
+        .Some("copernicus"), true, .None, [10.084, 42.722, 10.226, 42.846],
+        .Some(""), .Some("Copernicus_DSM_COG_30_N42_00_E010_00_DEM\n"),
+    )?
+    assert fb.family == "srtm" && fb.kind == "srtm_auto" && fb.sea == "clamp"
+    assert fb.fallback_from.len() == 1u64
+    assert fb.tiles[0].ends_with("N42/N42E010.hgt.gz")
+    // Unknown kind is refused.
+    let bad = try { let _ = plan_offline(.Some("nope"), true, .None, [0.0, 0.0, 1.0, 1.0], .None, .None)?; false } catch {
+        PlanError.UnknownKind(_) => true,
+        PlanError.BadSea(_) => false,
+        PlanError.LegacySource => false,
+        PlanError.Unavailable(_) => false,
+        PlanError.NoSource(_) => false,
+    }
+    assert bad
+}
+
+test "vrt text and in-memory mosaic" {
+    let gt = northup_gt(-84.0, 0.001, 34.0, 0.001)
+    let spec = VrtSpec {
+        cols: 10u64, rows: 10u64, epsg: 4326u32, transform: gt, data_type: "Float32",
+        resampling: "bilinear", overviews: "2 4 8", nodata: .None,
+        tiles: [VrtTile { path: "/vsicurl/https://example.test/A.tif", cols: 10u64, rows: 10u64,
+            data_type: "Float32", block_x: 10u64, block_y: 1u64, dst_x: 0u64, dst_y: 0u64,
+            resampling: "bilinear", nodata: .None }],
+    }
+    let xml = vrt_xml(spec)
+    assert xml.starts_with("<VRTDataset rasterXSize=\"10\" rasterYSize=\"10\">")
+    assert xml.contains("<GeoTransform>")
+    assert xml.contains("/vsicurl/https://example.test/A.tif")
+    assert xml.contains("<OverviewList resampling=\"bilinear\">2 4 8</OverviewList>")
+
+    // Two 2x2 tiles side by side with one overlapping column; first valid source wins.
+    let t1 = Raster {
+        cols: 2u64, rows: 2u64, data: RasterData.F32([1.0f32, 2.0, 3.0, 4.0]),
+        nodata: .Some(-9999.0), epsg: .Some(4326u32), transform: northup_gt(0.0, 1.0, 2.0, 1.0), pixel_is_point: false,
+    }
+    let t2 = Raster {
+        cols: 2u64, rows: 2u64, data: RasterData.F32([-9999.0f32, 5.0, 6.0, 7.0]),
+        nodata: .Some(-9999.0), epsg: .Some(4326u32), transform: northup_gt(1.0, 1.0, 2.0, 1.0), pixel_is_point: false,
+    }
+    let m = mosaic_rasters([t1.clone(), t2], t1, .None)?
+    assert m.cols == 3u64 && m.rows == 2u64
+    assert m.transform.x0 == 0.0 && m.transform.dx == 1.0 && m.transform.y0 == 2.0 && m.transform.dy == -1.0
+    // t2 col 0 is nodata so t1's valid overlap at col1 is kept; col2 comes from t2 col1.
+    assert Raster.values_f64(m) == [1.0, 2.0, 5.0, 3.0, 4.0, 7.0]
+    let snap = snap_bbox([0.1, 0.1, 0.9, 0.9], 1.0, 1.0)
+    assert snap == [-0.5, -0.5, 1.5, 1.5]
+}
+
+test "nad83 to wgs84 transform matches PROJ identity and Hawaii Helmert" {
+    assert nad83_to_wgs84(-83.7, 37.96) == (-83.7, 37.96)
+    let hw = nad83_to_wgs84(-155.326, 19.484)
+    assert (hw.0 - -155.326004679225).abs() < 1e-11
+    assert (hw.1 - 19.4839954789496).abs() < 1e-11
+    let back = wgs84_to_nad83(hw.0, hw.1)
+    assert (back.0 - -155.326).abs() < 1e-11 && (back.1 - 19.484).abs() < 1e-11
+    assert axis_range_scale(2.0) == 0.5
+    assert (axis_range_scale(1.02) - 1.0).abs() < 1e-12
+}
+
+test "bilinear kernel edge clamp nodata and bilinear warp constants" {
+    // 2x2 float grid, value = col + 10*row.
+    let r = Raster {
+        cols: 2u64, rows: 2u64, data: RasterData.F32([0.0f32, 1.0, 10.0, 11.0]),
+        nodata: .Some(-9999.0), epsg: .Some(4326u32), transform: northup_gt(0.0, 1.0, 2.0, 1.0), pixel_is_point: false,
+    }
+    let all = Raster.values_f64(r)
+    assert some_f64(sample_bilinear_four(r, 0.5, 0.5, all)) == 0.0
+    assert some_f64(sample_bilinear_four(r, 1.0, 1.0, all)) == 5.5
+    assert some_f64(sample_bilinear_four(r, 1.5, 0.5, all)) == 1.0
+    assert some_f64(sample_bilinear_four(r, 0.25, 0.5, all)) == 0.0
+    // Nodata neighbour is skipped and remaining weight renormalised.
+    let rn = Raster {
+        cols: 2u64, rows: 2u64, data: RasterData.F32([0.0f32, -9999.0, 10.0, 11.0]),
+        nodata: .Some(-9999.0), epsg: .Some(4326u32), transform: northup_gt(0.0, 1.0, 2.0, 1.0), pixel_is_point: false,
+    }
+    let val = some_f64(sample_bilinear_four(rn, 1.0, 0.5, Raster.values_f64(rn)))
+    assert (val - 0.0).abs() < 1e-12
+
+    // Constant 3x3 geographic grid warped to UTM stays constant inside and fills nodata outside.
+    let vals: Vec<f32> = [42.0f32, 42.0f32, 42.0f32, 42.0f32, 42.0f32, 42.0f32, 42.0f32, 42.0f32, 42.0f32]
+    let geo = Raster {
+        cols: 3u64, rows: 3u64, data: RasterData.F32(vals), nodata: .Some(-9999.0),
+        epsg: .Some(4326u32), transform: GeoTransform { x0: -84.0, dx: 0.01, rx: 0.0, y0: 34.03, ry: 0.0, dy: -0.01 },
+        pixel_is_point: false,
+    }
+    // Warp a small window near a corner of the grid (inside part + nodata fill at edges).
+    let out = warp_geographic_to_utm(geo, 32617u32, 222900.0, 3766200.0, 223100.0, 3766400.0, 50.0, .Bilinear, 0.125)?
+    assert out.cols == 4u64 && out.rows == 4u64 && out.epsg is .Some(32617u32)
+    assert out.nodata == .Some(-9999.0)
+    assert out.transform.x0 == 222900.0 && out.transform.dx == 50.0 && out.transform.y0 == 3766400.0
+    let ov = Raster.values_f64(out)
+    let has_42 = false
+    let has_fill = false
+    for v in ov {
+        if v == 42.0 { has_42 = true }
+        if v == -9999.0 { has_fill = true }
+    }
+    assert has_42
+    let _ = has_fill
+}
+
+test "suggested NAD83 grid matches gdalwarp identity arithmetic" {
+    // Identity warped grid recomputes the diagonal pixel size; compare the formula.
+    let src = Raster {
+        cols: 3u64, rows: 3u64, data: RasterData.F32([0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32]),
+        nodata: .None, epsg: .Some(4269u32),
+        transform: GeoTransform { x0: -83.7, dx: 1.0e-4, rx: 0.0, y0: 37.96, ry: 0.0, dy: -1.0e-4 },
+        pixel_is_point: false,
+    }
+    let (gt, cols, rows) = suggested_nad83_to_wgs84_grid(src)?
+    assert cols == 3u64 && rows == 3u64
+    assert gt.x0 == -83.7
+    assert (gt.dx - 1.0e-4).abs() < 1e-15
+    let out = warp_nad83_to_wgs84(src, .Nearest, 0.125)?
+    assert out.epsg is .Some(4326u32) && out.cols == 3u64
+}

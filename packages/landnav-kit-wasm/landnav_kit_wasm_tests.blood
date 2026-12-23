@@ -27,6 +27,7 @@ priv fn test_utm_dem(cols: u64, rows: u64, flat: bool) -> Vec<u8> {
             ry: 0.0,
             dy: -10.0,
         },
+        pixel_is_point: false,
     }
     landnav_raster.write_geotiff(r)
 }
@@ -52,6 +53,7 @@ priv fn test_geo_flat() -> Vec<u8> {
             ry: 0.0,
             dy: -0.0005,
         },
+        pixel_is_point: false,
     }
     landnav_raster.write_geotiff(r)
 }

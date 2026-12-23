@@ -39,6 +39,7 @@ priv fn flat_raster(epsg: Option<u32>) -> landnav_raster.Raster {
             ry: 0.0,
             dy: -10.0,
         },
+        pixel_is_point: false,
     }
 }
 
@@ -360,6 +361,7 @@ test "dump and info JSON follow the terrio parity shape" {
         nodata: .Some(-9999.0),
         epsg: .Some(4326u32),
         transform: t,
+        pixel_is_point: false,
     }
     let text = dump_json(f32r, true)
     assert text.starts_with("{\"cols\":2,\"rows\":1,\"data_type\":\"Float32\",\"nodata\":-9999,")
@@ -375,6 +377,7 @@ test "dump and info JSON follow the terrio parity shape" {
         nodata: .Some(0.0),
         epsg: .None,
         transform: t,
+        pixel_is_point: false,
     }
     let btext = dump_json(byte_r, true)
     assert btext.contains("\"data_type\":\"Byte\",\"nodata\":0,")

@@ -160,7 +160,7 @@ test "contour_gpkg from raster produces a SQLite GeoPackage" {
         cols: 5u64, rows: 4u64,
         data: landnav_raster.RasterData.I16(move vals),
         nodata: .None, epsg: .Some(4326u32),
-        transform: landnav_raster.GeoTransform { x0: 100.0, dx: 2.0, rx: 0.0, y0: 200.0, ry: 0.0, dy: -3.0 },
+        transform: landnav_raster.GeoTransform { x0: 100.0, dx: 2.0, rx: 0.0, y0: 200.0, ry: 0.0, dy: -3.0 }, pixel_is_point: false,
     }
     let opts = ContourOptions { interval: .None, offset: 0.0, levels: [5.0f64, 15.0, 35.0], field_name: "ELEV", layer_name: "contour", nodata: .None, ignore_nodata: false }
     let gpkg = contour_gpkg(r, opts)?

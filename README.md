@@ -16,15 +16,15 @@ exports. All geospatial math is pure Blood and compiles both natively and to WAS
 | Package | Path | What it does |
 |---|---|---|
 | `landnav-geo` | root `.blood` | WGS 84 ↔ UTM/UPS, MGRS, DMS, WMM2020/2025 declination, declination SVG, grid convergence, G-M/mils, haversine/bearing/area |
-| `landnav-raster` | `packages/landnav-raster` | Raster model + classic GeoTIFF reader/writer: strips/tiles, DEFLATE, Int16/UInt16/Float32/Float64, predictors, nodata, geotransform, EPSG |
-| `landnav-terrain` | `packages/landnav-terrain` | Hillshade, slope, aspect, TRI, TPI, roughness matching terrio 0.15.0 / GDAL semantics; official science pack (Float32 hillshade, curvature, TPI r5, SPI/CTI via priority-flood/D8, fill depth, depression components/stats) |
+| `landnav-raster` | `packages/landnav-raster` | Raster model + classic GeoTIFF reader/writer, PixelIsPoint, clamp-sea/feet/translate, SRTM HGT, offline DEM source planning, GDAL-compatible NAD83/WGS84/UTM warp |
+| `landnav-terrain` | `packages/landnav-terrain` | Hillshade, slope, aspect, TRI, TPI, roughness matching terrio 0.15.0 / GDAL semantics; official science pack (Float32 hillshade, curvature, TPI r5, SPI/CTI via priority-flood/D8, fill depth, depression components/stats); DemGrid warp/resample |
 | `landnav-viewshed` | `packages/landnav-viewshed` | Single-observer viewshed (NORMAL, DEM, GROUND, cumulative) using GDAL's Wang edge recurrence |
 | `landnav-build` | `packages/landnav-build` | Pure port of `landnav-maps` build stream: ordered JSON/Python formatting, config/extends validation, defaults, cartography surround, `emit_project`/`emit_layout` |
 | `landnav-vector` | `packages/landnav-vector` | Exact terrio/GDAL contour tracing, 4/8-connected polygonize, compact GeoJSON, pure SQLite/GeoPackage writer |
 | `landnav-osm` | `packages/landnav-osm` | Pure OSM XML parser, cache/query planning, military filter, exact GeoJSON vectorization |
-| `landnav-kit` | `packages/landnav-kit` | Native CLI host: `dem`, `viewshed`, `contours`, `osm`, `info`, `dump`, `geo`, `build`, file I/O with `caps` |
+| `landnav-kit` | `packages/landnav-kit` | Native CLI host: `dem`, `viewshed`, `contours`, `osm`, DEM prep (`feet`, `clamp-sea`, `hgt`, `warp-*`, `plan-dem`), `info`, `dump`, `geo`, `build`, file I/O with `caps` |
 | `landnav-kit-wasm` | `packages/landnav-kit-wasm` | Thin C-ABI/WASM adapter over the pure kernel |
-| `landnav-geo.wasm` | `wasm/` | Thin C-ABI/WASM adapter for `landnav-geo`: 27 `lg_*` exports, 114,620 B, 0 imports |
+| `landnav-geo.wasm` | `wasm/` | Thin C-ABI/WASM adapter for `landnav-geo`: 28 `lg_*` exports, 186,930 B, 0 imports |
 
 Supporting tree:
 
@@ -47,7 +47,7 @@ export HOME=/tmp/opencode/blood-home
 cd /mnt/development/blood-landnav
 blood pkg fetch
 blood check
-blood test .          # 151 tests across all workspace members
+blood test .          # 165 tests across all workspace members
 sh tools/verify_all.sh  # check + test + lints + both WASM builds + 45/45 CLI/WASM parity
 ```
 
@@ -149,11 +149,12 @@ including all viewshed crop cases and bit-identical aspect fixtures. Details are
 [`packages/landnav-kit/README.md`](packages/landnav-kit/README.md) and
 [`demo/README.md`](demo/README.md).
 
-Workspace tests: **151/151 pass** (including WMM/declination, kit geo/build/contour/osm helpers,
-the terrain science pack, exact contour/GeoPackage parity and OSM vectorization). The geodetic package has its
+Workspace tests: **165/165 pass** (including WMM/declination, build command fixtures, exact
+contours/GeoPackage, OSM vectorization, terrain science pack, and pixel-exact DEM prep/warp).
+The geodetic package has its
 own **33 tests** and **4,050 judged parity checks** against `landnav-maps` Rust/JS oracles and
 `mgrs-convert 0.1.0`, plus a stress harness, PROJ accuracy check, four-backend benchmark, and
-the 114,620-byte/0-import `landnav-geo.wasm` build; see
+the 186,930-byte/0-import `landnav-geo.wasm` build; see
 [`docs/GEODETIC.md`](docs/GEODETIC.md) and [`docs/WASM_SPIKE.md`](docs/WASM_SPIKE.md).
 
 ## Map-run acceptance harness

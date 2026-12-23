@@ -1,0 +1,804 @@
+//! Pure-Blood CRS warp and resampling: WGS 84 geographic -> UTM frame (bilinear /
+//! nearest, GDAL 3.12 kernel scaling, approximate row transformer) and NAD83 -> WGS 84
+//! no-shift / Hawaii Helmert warp with GDALSuggestedWarpOutput2 grid selection.
+namespace landnav_raster
+
+@derive(Copy, Eq, Show)
+pub enum WarpKind {
+    GeographicToUtm
+    Nad83ToWgs84
+}
+
+priv fn floor_i(x: f64) -> i64 {
+    let t = x.to_i64()
+    if t.to_f64() > x { t - 1i64 } else { t }
+}
+
+priv fn floor_div(a: i64, b: i64) -> i64 {
+    let q = a / b
+    let r = a % b
+    if r != 0i64 && ((r < 0i64) != (b < 0i64)) { q - 1i64 } else { q }
+}
+
+priv fn valid_value(r: Raster, v: f64, nd: Option<f64>) -> bool {
+    match nd {
+        .None => true,
+        .Some(n) => {
+            if std.f64.is_nan(n) { !std.f64.is_nan(v) } else { v != n }
+        },
+    }
+}
+
+priv fn value_at(r: Raster, x: i64, y: i64, all: Vec<f64>) -> Option<f64> {
+    if x < 0i64 || y < 0i64 || x >= r.cols.to_i64() || y >= r.rows.to_i64() { return .None }
+    let idx = y.to_u64() * r.cols + x.to_u64()
+    if idx >= all.len() { return .None }
+    .Some(all[idx])
+}
+
+/// Sample one source raster at continuous pixel coordinates `(sx, sy)` where pixel centres
+/// lie at `(col + 0.5, row + 0.5)`.
+pub fn sample_nearest(r: Raster, sx: f64, sy: f64) -> Option<f64> {
+    let all = Raster.values_f64(r)
+    sample_nearest_all(r, sx, sy, all)
+}
+
+priv fn sample_nearest_all(r: Raster, sx: f64, sy: f64, all: Vec<f64>) -> Option<f64> {
+    if !std.f64.is_finite(sx) || !std.f64.is_finite(sy) { return .None }
+    let ix = floor_i(sx)
+    let iy = floor_i(sy)
+    if ix < 0i64 || iy < 0i64 || ix >= r.cols.to_i64() || iy >= r.rows.to_i64() { return .None }
+    let idx = iy.to_u64() * r.cols + ix.to_u64()
+    if idx >= all.len() { return .None }
+    let v = all[idx]
+    if !valid_value(r, v, r.nodata) { return .None }
+    .Some(v)
+}
+
+/// Fixed four-tap bilinear kernel (`GWKBilinearResample4Sample`) with GDAL edge clamping,
+/// nodata taps skipped and weights renormalised.
+pub fn sample_bilinear_four(r: Raster, sx: f64, sy: f64, all: Vec<f64>) -> Option<f64> {
+    if !std.f64.is_finite(sx) || !std.f64.is_finite(sy) { return .None }
+    let ix = floor_i(sx - 0.5)
+    let iy = floor_i(sy - 0.5)
+    let rx = 1.5 - (sx - ix.to_f64())
+    let ry = 1.5 - (sy - iy.to_f64())
+    let last_x = 1i64
+    let last_y = 1i64
+    if ix == -1i64 {
+        ix = 0i64
+        rx = 1.0
+        last_x = 0i64
+    }
+    if iy == -1i64 {
+        iy = 0i64
+        ry = 1.0
+        last_y = 0i64
+    }
+    let w = r.cols.to_i64()
+    let h = r.rows.to_i64()
+    let acc = 0.0
+    let div = 0.0
+    let tap = 0u64
+    while tap < 4u64 {
+        let dx = if tap == 1u64 || tap == 3u64 { 1i64 } else { 0i64 }
+        let dy = if tap >= 2u64 { 1i64 } else { 0i64 }
+        let m = if dx == 0i64 && dy == 0i64 { rx * ry }
+            else if dx == 1i64 && dy == 0i64 { (1.0 - rx) * ry }
+            else if dx == 0i64 && dy == 1i64 { rx * (1.0 - ry) }
+            else { (1.0 - rx) * (1.0 - ry) }
+        if dx <= last_x && dy <= last_y {
+            let x = ix + dx
+            let y = iy + dy
+            if x >= 0i64 && x < w && y >= 0i64 && y < h {
+                if value_at(r, x, y, all) is .Some(v) {
+                    if valid_value(r, v, r.nodata) {
+                        div += m
+                        acc += v * m
+                    }
+                }
+            }
+        }
+        tap += 1u64
+    }
+    if div == 1.0 { .Some(acc) } else if div < 0.00001 { .None } else { .Some(acc / div) }
+}
+
+priv fn kernel_weight(d: f64, scale: f64) -> f64 {
+    let a = std.f64.abs(if scale < 1.0 { d * scale } else { d })
+    if a <= 1.0 { 1.0 - a } else { 0.0 }
+}
+
+priv fn kernel_reach(scale: f64) -> i64 {
+    if scale < 1.0 {
+        let r = 1.0 / scale
+        let t = r.to_i64()
+        let ce = if t.to_f64() < r { t + 1i64 } else { t }
+        if ce < 1i64 { 1i64 } else { ce }
+    } else {
+        1i64
+    }
+}
+
+priv fn kernel_init(scale: f64, reach: i64) -> i64 {
+    let smin = if scale < 1.0 { scale } else { 1.0 }
+    if reach.to_f64() * smin >= 1.0 { 1i64 - reach } else { 0i64 - reach }
+}
+
+/// Bilinear kernel with GDAL 3.12 window-ratio scales (`is_four_tap` threshold 0.95): fixed
+/// four-tap when both scales >= 0.95, otherwise the stretched separable bilinear kernel.
+pub fn sample_bilinear_scaled(r: Raster, sx: f64, sy: f64, xscale: f64, yscale: f64) -> Option<f64> {
+    let all = Raster.values_f64(r)
+    sample_bilinear_scaled_all(r, sx, sy, xscale, yscale, all)
+}
+
+priv fn sample_bilinear_scaled_all(r: Raster, sx: f64, sy: f64, xscale: f64, yscale: f64, all: Vec<f64>) -> Option<f64> {
+    if !std.f64.is_finite(sx) || !std.f64.is_finite(sy) { return .None }
+    if xscale >= 0.95 && yscale >= 0.95 {
+        return sample_bilinear_four(r, sx, sy, all)
+    }
+    let ix = floor_i(sx - 0.5)
+    let iy = floor_i(sy - 0.5)
+    let dx = sx - 0.5 - ix.to_f64()
+    let dy = sy - 0.5 - iy.to_f64()
+    let w = r.cols.to_i64()
+    let h = r.rows.to_i64()
+    let reach_x = kernel_reach(xscale)
+    let reach_y = kernel_reach(yscale)
+    let i0 = kernel_init(xscale, reach_x)
+    let i1 = reach_x
+    if ix + i0 < 0i64 { i0 = 0i64 - ix }
+    if ix + i1 >= w { i1 = w - ix - 1i64 }
+    let j0 = kernel_init(yscale, reach_y)
+    let j1 = reach_y
+    if iy + j0 < 0i64 { j0 = 0i64 - iy }
+    if iy + j1 >= h { j1 = h - iy - 1i64 }
+    if i0 > i1 || j0 > j1 { return .None }
+    let nx = (i1 - i0 + 1i64).to_u64()
+    let ny = (j1 - j0 + 1i64).to_u64()
+    let wxs: Vec<f64> = Vec.with_capacity<f64>(nx)
+    let n = 0u64
+    let wx_sum = 0.0
+    while n < nx {
+        let wx = kernel_weight((i0 + n.to_i64()).to_f64() - dx, xscale)
+        wxs.push(wx)
+        wx_sum += wx
+        n += 1u64
+    }
+    let wys: Vec<f64> = Vec.with_capacity<f64>(ny)
+    let wsum = 0.0
+    let m = 0u64
+    while m < ny {
+        let wy = kernel_weight((j0 + m.to_i64()).to_f64() - dy, yscale)
+        wys.push(wy)
+        wsum += wx_sum * wy
+        m += 1u64
+    }
+    if wsum < 0.000001 { return .None }
+    // Check whether all taps are valid; if so reproduce the unmasked sequential accumulation.
+    let all_valid = true
+    let yy = 0u64
+    while yy < ny {
+        let xx = 0u64
+        while xx < nx {
+            match value_at(r, ix + i0 + xx.to_i64(), iy + j0 + yy.to_i64(), all) {
+                .Some(v) => { if !valid_value(r, v, r.nodata) { all_valid = false } },
+                .None => { all_valid = false },
+            }
+            xx += 1u64
+        }
+        yy += 1u64
+    }
+    if all_valid {
+        let acc = 0.0
+        let ry = 0u64
+        while ry < ny {
+            let la = 0.0
+            let rx = 0u64
+            let y = iy + j0 + ry.to_i64()
+            while rx < nx {
+                let x = ix + i0 + rx.to_i64()
+                let v = match value_at(r, x, y, all) { .Some(v) => v, .None => 0.0 }
+                la += v * wxs[rx]
+                rx += 1u64
+            }
+            acc += la * wys[ry]
+            ry += 1u64
+        }
+        let normalize = !(wsum >= 0.99999 && wsum <= 1.00001)
+        if normalize { return .Some(acc / wsum) }
+        return .Some(acc)
+    }
+    // Masked general kernel: skip invalid taps and renormalise by their weight sum.
+    let acc = 0.0
+    let div = 0.0
+    let ry = 0u64
+    while ry < ny {
+        let la = 0.0
+        let lw = 0.0
+        let rx = 0u64
+        let y = iy + j0 + ry.to_i64()
+        while rx < nx {
+            let x = ix + i0 + rx.to_i64()
+            if value_at(r, x, y, all) is .Some(v) {
+                if valid_value(r, v, r.nodata) {
+                    let wx = wxs[rx]
+                    la += v * wx
+                    lw += wx
+                }
+            }
+            rx += 1u64
+        }
+        let wy = wys[ry]
+        acc += la * wy
+        div += lw * wy
+        ry += 1u64
+    }
+    if div < 0.000001 { return .None }
+    let normalize = !(div >= 0.99999 && div <= 1.00001)
+    if normalize { .Some(acc / div) } else { .Some(acc) }
+}
+
+/// `axis_range_scale`: GDAL 3.12 kernel scale from one pixel's source footprint width.
+pub fn axis_range_scale(width: f64) -> f64 {
+    if !std.f64.is_finite(width) || width <= 1.0e-10 { return 1.0 }
+    if width > 1.0 {
+        let nearest = (width + 0.5).to_i64().to_f64()
+        if std.f64.abs(width - nearest) < 0.05 {
+            if nearest == 0.0 { return 1.0 }
+            return 1.0 / nearest
+        }
+    }
+    1.0 / width
+}
+
+// -------------------------------------------------------------- CRS transforms
+
+const GRS80_A: f64 = 6378137.0
+const GRS80_F: f64 = 1.0 / 298.257222101
+const WGS84_A: f64 = 6378137.0
+const WGS84_F: f64 = 1.0 / 298.257223563
+const DEG2RAD: f64 = std.f64.PI / 180.0
+const RAD2DEG: f64 = 180.0 / std.f64.PI
+
+/// Area where the official NAD83 -> WGS 84 transform is `NAD83 to WGS 84 (3)`
+/// (Hawaii main islands: Helmert x=+1, y=+1, z=-1 m on GRS 80 -> WGS 84).
+pub fn is_hawaii(lon: f64, lat: f64) -> bool {
+    lon >= -161.5 && lon <= -154.0 && lat >= 18.0 && lat <= 23.0
+}
+
+priv fn ecef_from_geodetic(lon: f64, lat: f64, a: f64, f: f64) -> (f64, f64, f64) {
+    let e2 = f * (2.0 - f)
+    let phi = lat * DEG2RAD
+    let lam = lon * DEG2RAD
+    let sphi = std.f64.sin(phi)
+    let cphi = std.f64.cos(phi)
+    let n = a / std.f64.sqrt(1.0 - e2 * sphi * sphi)
+    let x = n * cphi * std.f64.cos(lam)
+    let y = n * cphi * std.f64.sin(lam)
+    let z = n * (1.0 - e2) * sphi
+    (x, y, z)
+}
+
+priv fn geodetic_from_ecef(x: f64, y: f64, z: f64, a: f64, f: f64) -> (f64, f64) {
+    let e2 = f * (2.0 - f)
+    let p = std.f64.sqrt(x * x + y * y)
+    let lam = std.f64.atan2(y, x)
+    let lat = std.f64.atan2(z, p * (1.0 - e2))
+    let k = 0u64
+    while k < 12u64 {
+        let sphi = std.f64.sin(lat)
+        let n = a / std.f64.sqrt(1.0 - e2 * sphi * sphi)
+        let next = std.f64.atan2(z + e2 * n * sphi, p)
+        let d = std.f64.abs(next - lat)
+        lat = next
+        if d < 1.0e-15 { k = 12u64 } else { k += 1u64 }
+    }
+    (lam * RAD2DEG, lat * RAD2DEG)
+}
+
+/// NAD83 (EPSG:4269) lon/lat degrees -> WGS 84 (EPSG:4326): null transform outside
+/// Hawaii, `NAD83 to WGS 84 (3)` Helmert inside it, matching PROJ/GDAL/terrio.
+pub fn nad83_to_wgs84(lon: f64, lat: f64) -> (f64, f64) {
+    if !is_hawaii(lon, lat) { return (lon, lat) }
+    let (x, y, z) = ecef_from_geodetic(lon, lat, GRS80_A, GRS80_F)
+    geodetic_from_ecef(x + 1.0, y + 1.0, z - 1.0, WGS84_A, WGS84_F)
+}
+
+/// WGS 84 lon/lat degrees -> NAD83 (inverse of [[nad83_to_wgs84]]).
+pub fn wgs84_to_nad83(lon: f64, lat: f64) -> (f64, f64) {
+    if !is_hawaii(lon, lat) { return (lon, lat) }
+    let (x, y, z) = ecef_from_geodetic(lon, lat, WGS84_A, WGS84_F)
+    geodetic_from_ecef(x - 1.0, y - 1.0, z + 1.0, GRS80_A, GRS80_F)
+}
+
+priv fn apply_gt(gt: GeoTransform, x: f64, y: f64) -> (f64, f64) {
+    (gt.x0 + gt.dx * x + gt.rx * y, gt.y0 + gt.ry * x + gt.dy * y)
+}
+
+/// Convert an output-grid coordinate `(xout, yout)` (pixel coordinates, corners at integers)
+/// to source pixel coordinates (pixel centres at col+0.5, row+0.5) for `kind` warp.
+priv fn exact_map(
+    r: Raster,
+    kind: WarpKind,
+    zone: u8,
+    north: bool,
+    dst_gt: GeoTransform,
+    xout: f64,
+    yout: f64,
+) -> Option<(f64, f64)> {
+    let (wx, wy) = apply_gt(dst_gt, xout, yout)
+    let lonlat: (f64, f64) = match kind {
+        .GeographicToUtm => {
+            let u = landnav_geo.Utm { zone, north, easting: wx, northing: wy }
+            let ll: landnav_geo.LatLon = try { landnav_geo.utm_inverse(u)? } catch {
+                landnav_geo.GeoError.BadLatitude => return .None,
+                landnav_geo.GeoError.BadLongitude => return .None,
+                landnav_geo.GeoError.BadZone => return .None,
+                landnav_geo.GeoError.BadPrecision => return .None,
+                landnav_geo.GeoError.BadEasting => return .None,
+                landnav_geo.GeoError.BadNorthing => return .None,
+                landnav_geo.GeoError.OutsideMgrsExtent => return .None,
+                landnav_geo.GeoError.BadMgrs => return .None,
+                landnav_geo.GeoError.BadDate => return .None,
+                landnav_geo.GeoError.NonFinite => return .None,
+            }
+            if r.epsg is .Some(4269u32) {
+                wgs84_to_nad83(ll.lon, ll.lat)
+            } else {
+                (ll.lon, ll.lat)
+            }
+        },
+        .Nad83ToWgs84 => wgs84_to_nad83(wx, wy),
+    }
+    let t = r.transform
+    if t.rx != 0.0 || t.ry != 0.0 || t.dx == 0.0 || t.dy == 0.0 { return .None }
+    let sx = (lonlat.0 - t.x0) / t.dx
+    let sy = (lonlat.1 - t.y0) / t.dy
+    if !std.f64.is_finite(sx) || !std.f64.is_finite(sy) { return .None }
+    .Some((sx, sy))
+}
+
+priv fn approx_rec(
+    r: Raster,
+    kind: WarpKind,
+    zone: u8,
+    north: bool,
+    dst_gt: GeoTransform,
+    xs: Vec<f64>,
+    y: f64,
+    mut ox: Vec<f64>,
+    mut oy: Vec<f64>,
+    mut ook: Vec<u8>,
+    lo: u64,
+    hi: u64,
+    max_error: f64,
+) {
+    let n = hi - lo + 1u64
+    let exact_all = n <= 5u64 || max_error == 0.0
+    if exact_all {
+        let i = lo
+        while i <= hi {
+            match exact_map(r, kind, zone, north, dst_gt, xs[i], y) {
+                .Some(p) => {
+                    ox[i] = p.0
+                    oy[i] = p.1
+                    ook[i] = 1u8
+                },
+                .None => {
+                    ox[i] = 0.0
+                    oy[i] = 0.0
+                    ook[i] = 0u8
+                },
+            }
+            i += 1u64
+        }
+        return
+    }
+    let mid = lo + (n - 1u64) / 2u64
+    let p0 = exact_map(r, kind, zone, north, dst_gt, xs[lo], y)
+    let pm = exact_map(r, kind, zone, north, dst_gt, xs[mid], y)
+    let p1 = exact_map(r, kind, zone, north, dst_gt, xs[hi], y)
+    let ok_anchors = p0 is .Some(_) && pm is .Some(_) && p1 is .Some(_)
+    if !ok_anchors {
+        let i = lo
+        while i <= hi {
+            match exact_map(r, kind, zone, north, dst_gt, xs[i], y) {
+                .Some(p) => {
+                    ox[i] = p.0
+                    oy[i] = p.1
+                    ook[i] = 1u8
+                },
+                .None => {
+                    ox[i] = 0.0
+                    oy[i] = 0.0
+                    ook[i] = 0u8
+                },
+            }
+            i += 1u64
+        }
+        return
+    }
+    let a0: (f64, f64) = match p0 { .Some(p) => p, .None => (0.0, 0.0) }
+    let am: (f64, f64) = match pm { .Some(p) => p, .None => (0.0, 0.0) }
+    let a1: (f64, f64) = match p1 { .Some(p) => p, .None => (0.0, 0.0) }
+    let xspan = xs[hi] - xs[lo]
+    let ddx = (a1.0 - a0.0) / xspan
+    let ddy = (a1.1 - a0.1) / xspan
+    let xm = xs[mid] - xs[lo]
+    let err = std.f64.abs((a0.0 + ddx * xm) - am.0) + std.f64.abs((a0.1 + ddy * xm) - am.1)
+    if err > max_error {
+        approx_rec(r, kind, zone, north, dst_gt, xs, y, mut ox, mut oy, mut ook, lo, mid, max_error)
+        approx_rec(r, kind, zone, north, dst_gt, xs, y, mut ox, mut oy, mut ook, mid, hi, max_error)
+        return
+    }
+    // grid_invariant aliasing probe halfway between the first anchor and the next point.
+    let step = xspan / (n - 1u64).to_f64() / 2.0
+    let probe_x = xs[lo] + step
+    let faithful = match exact_map(r, kind, zone, north, dst_gt, probe_x, y) {
+        .Some(pp) => {
+            let pe = std.f64.abs(pp.0 - (a0.0 + ddx * step)) + std.f64.abs(pp.1 - (a0.1 + ddy * step))
+            pe <= max_error
+        },
+        .None => false,
+    }
+    if !faithful {
+        let i = lo
+        while i <= hi {
+            match exact_map(r, kind, zone, north, dst_gt, xs[i], y) {
+                .Some(p) => {
+                    ox[i] = p.0
+                    oy[i] = p.1
+                    ook[i] = 1u8
+                },
+                .None => {
+                    ox[i] = 0.0
+                    oy[i] = 0.0
+                    ook[i] = 0u8
+                },
+            }
+            i += 1u64
+        }
+        return
+    }
+    let i = lo
+    while i <= hi {
+        let d = xs[i] - xs[lo]
+        ox[i] = a0.0 + ddx * d
+        oy[i] = a0.1 + ddy * d
+        ook[i] = 1u8
+        i += 1u64
+    }
+}
+
+priv fn zeros_f64(n: u64) -> Vec<f64> {
+    let out: Vec<f64> = Vec.with_capacity<f64>(n)
+    let i = 0u64
+    while i < n {
+        out.push(0.0)
+        i += 1u64
+    }
+    out
+}
+
+priv struct RowCoords {
+    sx: Vec<f64>,
+    sy: Vec<f64>,
+    ok: Vec<u8>,
+}
+
+/// Transform a row of output-grid pixel coordinates to source pixel coordinates with
+/// terrio's `transform_row` chunking (SPAN 512 aligned to the output grid) and GDAL's
+/// approximate transformer (`-et`, default 0.125 pixels).
+priv fn transform_row(
+    r: Raster,
+    kind: WarpKind,
+    zone: u8,
+    north: bool,
+    dst_gt: GeoTransform,
+    out_xs: Vec<f64>,
+    y: f64,
+    max_error: f64,
+) -> RowCoords {
+    let n = out_xs.len()
+    let sx: Vec<f64> = zeros_f64(n)
+    let sy: Vec<f64> = zeros_f64(n)
+    let ok: Vec<u8> = Vec.zeroed_u8(n)
+    if n == 0u64 { return RowCoords { sx, sy, ok } }
+    if max_error == 0.0 {
+        let i = 0u64
+        while i < n {
+            match exact_map(r, kind, zone, north, dst_gt, out_xs[i], y) {
+                .Some(p) => {
+                    sx[i] = p.0
+                    sy[i] = p.1
+                    ok[i] = 1u8
+                },
+                .None => {},
+            }
+            i += 1u64
+        }
+        return RowCoords { sx, sy, ok }
+    }
+    let det = dst_gt.dx * dst_gt.dy - dst_gt.rx * dst_gt.ry
+    if det == 0.0 {
+        let i = 0u64
+        while i < n {
+            sx[i] = 0.0
+            sy[i] = 0.0
+            ok[i] = 0u8
+            i += 1u64
+        }
+        return RowCoords { sx, sy, ok }
+    }
+    let off_raw = (dst_gt.dy * dst_gt.x0 - dst_gt.rx * dst_gt.y0) / det
+    let off_round = std.f64.round(off_raw)
+    let off = if std.f64.abs(off_raw - off_round) < 1.0e-7 { off_round } else { std.f64.floor(off_raw) }
+    let offset = floor_i(off)
+    let begin = floor_i(out_xs[0])
+    let end = begin + n.to_i64()
+    let phase = out_xs[0] - begin.to_f64()
+    let start = floor_div(offset + begin, 512i64) * 512i64 - offset
+    while start < end {
+        let bx: Vec<f64> = Vec.with_capacity<f64>(513u64)
+        let i = 0u64
+        while i <= 512u64 {
+            bx.push(start.to_f64() + i.to_f64() + phase)
+            i += 1u64
+        }
+        let cx: Vec<f64> = zeros_f64(513u64)
+        let cy: Vec<f64> = zeros_f64(513u64)
+        let cok: Vec<u8> = Vec.zeroed_u8(513u64)
+        approx_rec(r, kind, zone, north, dst_gt, bx, y, mut cx, mut cy, mut cok, 0u64, 512u64, max_error)
+        let lo = if begin > start { begin } else { start }
+        let hi = if end < start + 512i64 { end } else { start + 512i64 }
+        let pos = lo
+        while pos < hi {
+            let src_i = (pos - start).to_u64()
+            let dst_i = (pos - begin).to_u64()
+            sx[dst_i] = cx[src_i]
+            sy[dst_i] = cy[src_i]
+            ok[dst_i] = cok[src_i]
+            pos += 1i64
+        }
+        start += 512i64
+    }
+    RowCoords { sx, sy, ok }
+}
+
+priv fn utm_zone_north(epsg: u32) -> Option<(u8, bool)> {
+    if epsg >= 32601u32 && epsg <= 32660u32 { return .Some(((epsg - 32600u32).to_u8(), true)) }
+    if epsg >= 32701u32 && epsg <= 32760u32 { return .Some(((epsg - 32700u32).to_u8(), false)) }
+    .None
+}
+
+priv fn row_centers(count: u64) -> Vec<f64> {
+    let out: Vec<f64> = Vec.with_capacity<f64>(count)
+    let i = 0u64
+    while i < count {
+        out.push(i.to_f64() + 0.5)
+        i += 1u64
+    }
+    out
+}
+
+priv fn row_corners(count: u64) -> Vec<f64> {
+    let out: Vec<f64> = Vec.with_capacity<f64>(count + 1u64)
+    let i = 0u64
+    while i <= count {
+        out.push(i.to_f64())
+        i += 1u64
+    }
+    out
+}
+
+/// Resample a WGS 84 geographic raster onto a target UTM frame `[xmin, ymin, xmax, ymax]`
+/// at `resolution` metres, matching terrio/GDAL 3.12 bilinear/nearest semantics.
+pub fn warp_geographic_to_utm(
+    src: Raster,
+    dst_epsg: u32,
+    xmin: f64,
+    ymin: f64,
+    xmax: f64,
+    ymax: f64,
+    resolution: f64,
+    resampling: Resampling,
+    error_threshold: f64,
+) -> Raster fails { OpError } {
+    let (zone, north) = match utm_zone_north(dst_epsg) {
+        .Some(z) => z,
+        .None => fail OpError.UnsupportedCrs,
+    };
+    if src.epsg is .None { fail OpError.UnsupportedCrs }
+    let sep = match src.epsg { .Some(e) => e, .None => 0u32 }
+    if sep != 4326u32 && sep != 4269u32 { fail OpError.UnsupportedCrs }
+    let st = src.transform
+    if st.rx != 0.0 || st.ry != 0.0 || st.dx == 0.0 || st.dy == 0.0 { fail OpError.UnsupportedTransform }
+    if !(resolution > 0.0) || !std.f64.is_finite(resolution) || !std.f64.is_finite(error_threshold) || error_threshold < 0.0 {
+        fail OpError.BadOptions
+    }
+    if !std.f64.is_finite(xmin) || !std.f64.is_finite(ymin) || !std.f64.is_finite(xmax) || !std.f64.is_finite(ymax) || !(xmax > xmin) || !(ymax > ymin) {
+        fail OpError.BadOptions
+    }
+    let colsf = std.f64.round((xmax - xmin) / resolution).max(1.0)
+    let rowsf = std.f64.round((ymax - ymin) / resolution).max(1.0)
+    if colsf > 100_000_000.0 || rowsf > 100_000_000.0 { fail OpError.TooManyCells }
+    let cols = colsf.to_u64()
+    let rows = rowsf.to_u64()
+    if cols > 100_000_000u64 / rows { fail OpError.TooManyCells }
+    let dst_gt = GeoTransform { x0: xmin, dx: resolution, rx: 0.0, y0: ymax, ry: 0.0, dy: 0.0 - resolution }
+    let n = cols * rows
+    let fill = match src.nodata { .Some(nd) => nd, .None => 0.0 }
+    let values: Vec<f64> = Vec.with_capacity<f64>(n)
+    let src_all = Raster.values_f64(src)
+    let centers = row_centers(cols)
+    let corners = row_corners(cols)
+    let bilinear = resampling is .Bilinear && !(src.data_type() is .U8)
+    if !bilinear {
+        let j = 0u64
+        while j < rows {
+            let ycenter = j.to_f64() + 0.5
+            let row = transform_row(src, .GeographicToUtm, zone, north, dst_gt, centers, ycenter, error_threshold)
+            let i = 0u64
+            while i < cols {
+                if row.ok[i] == 1u8 {
+                    match sample_nearest_all(src, row.sx[i], row.sy[i], src_all) {
+                        .Some(v) => values.push(v),
+                        .None => values.push(fill),
+                    }
+                } else {
+                    values.push(fill)
+                }
+                i += 1u64
+            }
+            j += 1u64
+        }
+    } else {
+        let top = transform_row(src, .GeographicToUtm, zone, north, dst_gt, corners, 0.0, error_threshold)
+        let j = 0u64
+        while j < rows {
+            let ycenter = j.to_f64() + 0.5
+            let center = transform_row(src, .GeographicToUtm, zone, north, dst_gt, centers, ycenter, error_threshold)
+            let bottom = transform_row(src, .GeographicToUtm, zone, north, dst_gt, corners, (j + 1u64).to_f64(), error_threshold)
+            let i = 0u64
+            while i < cols {
+                let sx = fill
+                if center.ok[i] == 1u8 && top.ok[i] == 1u8 && top.ok[i + 1u64] == 1u8 && bottom.ok[i] == 1u8 && bottom.ok[i + 1u64] == 1u8 {
+                    let xlo = std.f64.min(std.f64.min(top.sx[i], top.sx[i + 1u64]), std.f64.min(bottom.sx[i], bottom.sx[i + 1u64]))
+                    let xhi = std.f64.max(std.f64.max(top.sx[i], top.sx[i + 1u64]), std.f64.max(bottom.sx[i], bottom.sx[i + 1u64]))
+                    let ylo = std.f64.min(std.f64.min(top.sy[i], top.sy[i + 1u64]), std.f64.min(bottom.sy[i], bottom.sy[i + 1u64]))
+                    let yhi = std.f64.max(std.f64.max(top.sy[i], top.sy[i + 1u64]), std.f64.max(bottom.sy[i], bottom.sy[i + 1u64]))
+                    let xs = axis_range_scale(xhi - xlo)
+                    let ys = axis_range_scale(yhi - ylo)
+                    match sample_bilinear_scaled_all(src, center.sx[i], center.sy[i], xs, ys, src_all) {
+                        .Some(v) => sx = v,
+                        .None => {},
+                    }
+                }
+                values.push(sx)
+                i += 1u64
+            }
+            top = bottom
+            j += 1u64
+        }
+    }
+    raster_from_values(src, cols, rows, move values, dst_gt, src.nodata, .Some(dst_epsg), src.pixel_is_point)
+}
+
+/// `GDALSuggestedWarpOutput2` grid for a NAD83 source warped to WGS 84 (as terrio's
+/// `suggested_warp_output`): border samples plus transformed diagonal give square pixels
+/// and the output extent. Returns `(dst_gt, cols, rows)`.
+pub fn suggested_nad83_to_wgs84_grid(src: Raster) -> (GeoTransform, u64, u64) fails { OpError } {
+    let t = src.transform
+    if t.rx != 0.0 || t.ry != 0.0 || !(t.dx > 0.0) || !(t.dy < 0.0) { fail OpError.UnsupportedTransform }
+    let wf = src.cols.to_f64()
+    let hf = src.rows.to_f64()
+    let steps_f = (std.f64.min(wf, hf) / 50.0 + 0.5).to_i64()
+    let steps = if steps_f < 20i64 { 20i64 } else if steps_f > 100i64 { 100i64 } else { steps_f }
+    let n1 = steps + 1i64
+    let total = 4i64 * n1
+    let xs: Vec<f64> = Vec.with_capacity<f64>(total.to_u64())
+    let ys: Vec<f64> = Vec.with_capacity<f64>(total.to_u64())
+    let edge = 0i64
+    while edge < 4i64 {
+        let i = 0i64
+        while i <= steps {
+            let r = if i == steps { 1.0 } else { i.to_f64() / steps.to_f64() }
+            let px = if edge == 0i64 || edge == 1i64 { r * wf } else if edge == 2i64 { 0.0 } else { wf }
+            let py = if edge == 0i64 { 0.0 } else if edge == 1i64 { hf } else { r * hf }
+            let (wx, wy) = apply_gt(t, px, py)
+            let w = nad83_to_wgs84(wx, wy)
+            xs.push(w.0)
+            ys.push(w.1)
+            i += 1i64
+        }
+        edge += 1i64
+    }
+    let n = xs.len()
+    let minx = xs[0]
+    let maxx = xs[0]
+    let miny = ys[0]
+    let maxy = ys[0]
+    let i = 1u64
+    while i < n {
+        if xs[i] < minx { minx = xs[i] }
+        if xs[i] > maxx { maxx = xs[i] }
+        if ys[i] < miny { miny = ys[i] }
+        if ys[i] > maxy { maxy = ys[i] }
+        i += 1u64
+    }
+    let ddx = xs[n - 1u64] - xs[0]
+    let ddy = ys[n - 1u64] - ys[0]
+    let diag = std.f64.sqrt(ddx * ddx + ddy * ddy)
+    let wh = std.f64.sqrt(wf * wf + hf * hf)
+    let pixel = diag / wh
+    if !(pixel > 0.0) || !std.f64.is_finite(pixel) { fail OpError.BadOptions }
+    let pixels = ((maxx - minx) / pixel + 0.5).to_i64()
+    let lines = ((maxy - miny) / pixel + 0.5).to_i64()
+    if pixels < 1i64 || lines < 1i64 { fail OpError.BadOptions }
+    let cols = pixels.to_u64()
+    let rows = lines.to_u64()
+    if cols > 100_000_000u64 || rows > 100_000_000u64 { fail OpError.TooManyCells }
+    let gt = GeoTransform { x0: minx, dx: pixel, rx: 0.0, y0: maxy, ry: 0.0, dy: 0.0 - pixel }
+    (gt, cols, rows)
+}
+
+/// Warp a NAD83 (EPSG:4269) geographic raster to WGS 84 (EPSG:4326) with the
+/// `GDALSuggestedWarpOutput2` output grid, matching `dem.rs::warp_nad83_to_wgs84`.
+pub fn warp_nad83_to_wgs84(src: Raster, resampling: Resampling, error_threshold: f64) -> Raster fails { OpError } {
+    if !(src.epsg is .Some(4269u32)) { fail OpError.UnsupportedCrs }
+    if !std.f64.is_finite(error_threshold) || error_threshold < 0.0 { fail OpError.BadOptions }
+    let (dst_gt, cols, rows) = suggested_nad83_to_wgs84_grid(src)?
+    let n = cols * rows
+    if cols > 100_000_000u64 / rows { fail OpError.TooManyCells }
+    let fill = match src.nodata { .Some(nd) => nd, .None => 0.0 }
+    let values: Vec<f64> = Vec.with_capacity<f64>(n)
+    let src_all = Raster.values_f64(src)
+    let centers = row_centers(cols)
+    let corners = row_corners(cols)
+    if resampling is .Nearest || src.data_type() is .U8 {
+        let j = 0u64
+        while j < rows {
+            let row = transform_row(src, .Nad83ToWgs84, 0u8, true, dst_gt, centers, j.to_f64() + 0.5, error_threshold)
+            let i = 0u64
+            while i < cols {
+                if row.ok[i] == 1u8 {
+                    match sample_nearest_all(src, row.sx[i], row.sy[i], src_all) {
+                        .Some(v) => values.push(v),
+                        .None => values.push(fill),
+                    }
+                } else {
+                    values.push(fill)
+                }
+                i += 1u64
+            }
+            j += 1u64
+        }
+    } else {
+        let top = transform_row(src, .Nad83ToWgs84, 0u8, true, dst_gt, corners, 0.0, error_threshold)
+        let j = 0u64
+        while j < rows {
+            let center = transform_row(src, .Nad83ToWgs84, 0u8, true, dst_gt, centers, j.to_f64() + 0.5, error_threshold)
+            let bottom = transform_row(src, .Nad83ToWgs84, 0u8, true, dst_gt, corners, (j + 1u64).to_f64(), error_threshold)
+            let i = 0u64
+            while i < cols {
+                let outv = fill
+                if center.ok[i] == 1u8 && top.ok[i] == 1u8 && top.ok[i + 1u64] == 1u8 && bottom.ok[i] == 1u8 && bottom.ok[i + 1u64] == 1u8 {
+                    let xlo = std.f64.min(std.f64.min(top.sx[i], top.sx[i + 1u64]), std.f64.min(bottom.sx[i], bottom.sx[i + 1u64]))
+                    let xhi = std.f64.max(std.f64.max(top.sx[i], top.sx[i + 1u64]), std.f64.max(bottom.sx[i], bottom.sx[i + 1u64]))
+                    let ylo = std.f64.min(std.f64.min(top.sy[i], top.sy[i + 1u64]), std.f64.min(bottom.sy[i], bottom.sy[i + 1u64]))
+                    let yhi = std.f64.max(std.f64.max(top.sy[i], top.sy[i + 1u64]), std.f64.max(bottom.sy[i], bottom.sy[i + 1u64]))
+                    match sample_bilinear_scaled_all(src, center.sx[i], center.sy[i], axis_range_scale(xhi - xlo), axis_range_scale(yhi - ylo), src_all) {
+                        .Some(v) => outv = v,
+                        .None => {},
+                    }
+                }
+                values.push(outv)
+                i += 1u64
+            }
+            top = bottom
+            j += 1u64
+        }
+    }
+    raster_from_values(src, cols, rows, move values, dst_gt, src.nodata, .Some(4326u32), src.pixel_is_point)
+}

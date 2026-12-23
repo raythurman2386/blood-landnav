@@ -1,9 +1,9 @@
 # landnav-kit
 
 Native command-line host for the pure-Blood LandNav field kernel (`landnav-geo`,
-`landnav-raster`, `landnav-terrain`, `landnav-viewshed`, `landnav-build`). This package is the
-only layer with filesystem/stdio/env capabilities; the core packages stay `caps: []` and
-FFI-free.
+`landnav-raster`, `landnav-terrain`, `landnav-viewshed`, `landnav-build`, `landnav-vector`,
+`landnav-osm`). This package is the only layer with filesystem/stdio/env capabilities; the
+core packages stay `caps: []` and FFI-free.
 
 ## Layout
 
@@ -11,9 +11,11 @@ FFI-free.
 - `transform.blood` — CRS scale derivation, raster ↔ terrain grid conversion, terrio-compatible
   terrain/viewshed output conversion, observer pixel snapping and `--md` crop math
 - `report.blood` — `dump`/`info` JSON and `geo` helper JSON renderers
-- `main.blood` — CLI dispatch, filesystem I/O (`build` config/asset loading), error reporting
-- `kit_tests.blood` — pure unit tests for parsing, scale derivation, conversion, crop math,
-  dump shape, geo helpers and error paths
+- `prep.blood` — offline DEM source planning (`plan-dem`) and `dem_source.json` rendering
+- `osm_cli.blood` — `osm` host commands over the pure `landnav-osm` package
+- `main.blood` — CLI dispatch, filesystem I/O (`build` config/asset loading, raster/vector
+  writers), error reporting
+- `kit_tests.blood`, `prep_tests.blood`, `osm_cli_tests.blood` — pure unit tests
 
 ## Build
 
@@ -32,6 +34,18 @@ blood build landnav_kit.main -o /tmp/opencode/bin/landnav-kit
 ```text
 landnav-kit dem <mode> [options] <input.tif> <output.tif>
 landnav-kit viewshed [options] <input.tif> <output.tif>
+landnav-kit contours <input.tif> (--interval M | --levels A,B) --out <out.gpkg> \
+  [--index-levels A,B --index-out <index.gpkg>] [--field ELEV] [--layer contour]
+landnav-kit osm vectorize --root <landnav-maps> <slug> [--out <dir>]
+landnav-kit osm import-cache --root <landnav-maps> <slug> [--out <dir>]
+landnav-kit clamp-sea <in.tif> <out.tif>
+landnav-kit feet <in.tif> <out.tif>
+landnav-kit translate-projwin <in.tif> <out.tif> ULX ULY LRX LRY
+landnav-kit hgt <in.hgt> <out.tif> ULX ULY LRX LRY [--clamp]
+landnav-kit warp-nad83 <in.tif> <out.tif> [--bilinear|--near] [--et E]
+landnav-kit warp-utm <in.tif> <out.tif> EPSG XMIN YMIN XMAX YMAX RES \
+  [--bilinear|--near] [--et E]
+landnav-kit plan-dem <config.json> <out.json> [--cop30 FILE] [--cop90 FILE]
 landnav-kit info <input.tif>
 landnav-kit dump <input.tif>
 landnav-kit geo utm <lat> <lon>
@@ -135,8 +149,6 @@ Emits the official `landnav-maps` build command stream for one area config
 `config.rs`) through the pure `landnav-build` package:
 
 ```sh
-landnav-kit contours data/rapa_nui/dem_wgs84.tif --interval 20 --out contours20.gpkg
-landnav-kit osm vectorize --root /mnt/development/landnav-maps rapa_nui --out /tmp/osm-rapa
 landnav-kit build slade --root /mnt/development/landnav-maps --dry-run \
   --cmds-out /tmp/slade_commands.txt
 # equivalently: LANDNAV_REPO_ROOT=/mnt/development/landnav-maps landnav-kit build slade --dry-run
@@ -156,18 +168,39 @@ landnav-kit build slade --root /mnt/development/landnav-maps --dry-run \
   `python3 parity/build_commands.py --kit <landnav-kit> --root /mnt/development/landnav-maps --all-configs`.
   See [`docs/BUILD_COMMANDS.md`](../../docs/BUILD_COMMANDS.md).
 
+### `contours`, `osm`, and DEM prep helpers
+
+```sh
+landnav-kit contours data/rapa_nui/dem_wgs84.tif --interval 20 --out contours20.gpkg
+landnav-kit osm vectorize --root /mnt/development/landnav-maps rapa_nui --out /tmp/osm-rapa
+landnav-kit osm import-cache --root /mnt/development/landnav-maps rapa_nui --out /tmp/osm-cache
+landnav-kit feet data/fort_sill/dem_wgs84.tif /tmp/fort_sill_ft.tif
+landnav-kit clamp-sea data/rapa_nui/dem_wgs84.tif /tmp/rapa_clamped.tif
+landnav-kit hgt data/rapa_nui/S28W110.hgt /tmp/rapa.tif -109.35 -27.20 -109.20 -27.05 --clamp
+landnav-kit warp-nad83 data/slade/dem_nad83.tif /tmp/slade_wgs84.tif
+landnav-kit warp-utm in.tif out.tif EPSG:32616 XMIN YMIN XMAX YMAX 10 --bilinear
+landnav-kit plan-dem areas/monte_capanne.json /tmp/dem_source.json
+```
+
+Parity measured against `landnav-maps`: feet 0 pixel diff on `slade`/`fort_sill`; clamp-sea
+0 diff on `monte_capanne`/`rapa_nui`; SRTM HGT 0 diff on `rapa_nui`, `uluru`, `machu_picchu`,
+`gobekli`, `thingvellir`; `warp-nad83` 19/19 pixel-exact; `warp-utm` bilinear bit-identical to
+terrio/GDAL; offline `plan-dem` 11/11 `dem_source.json` byte-exact. Contours: 58/58 committed
+GPKGs exact; OSM: 195/195 cache JSONs and 305/311 GeoJSONs byte-exact (remaining six differ
+only in ≤2 ULP Python-compensated averaged points).
+
 ## Validation
 
 With the workspace including this package:
 
 ```sh
 blood check
-blood test .          # workspace: 106 tests (this package: 14)
+blood test .          # workspace: 165 tests
 blood lint landnav_kit
 ```
 
-Results in this environment: `blood check` ok; workspace `blood test .` 106/106 passed (this
-package 14/14); `blood lint landnav_kit` 0 findings.
+Results in this environment: `blood check` ok; workspace `blood test .` 165/165 passed;
+`blood lint landnav_kit` 0 findings.
 
 ## Terrio parity
 

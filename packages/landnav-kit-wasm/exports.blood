@@ -187,6 +187,7 @@ priv fn write_hillshade_out(
         nodata: .Some(0.0),
         epsg: epsg,
         transform: t,
+        pixel_is_point: false,
     }
     let bytes = landnav_raster.write_geotiff(r)
     write_bytes(bytes.view_of(), mut out)
@@ -219,6 +220,7 @@ priv fn write_float_out(
         nodata: nd,
         epsg: epsg,
         transform: t,
+        pixel_is_point: false,
     }
     let bytes = landnav_raster.write_geotiff(r)
     write_bytes(bytes.view_of(), mut out)
@@ -519,6 +521,7 @@ priv fn viewshed_run(
         nodata: .None,
         epsg: r.epsg,
         transform: out_t,
+        pixel_is_point: false,
     }
     let bytes = landnav_raster.write_geotiff(out_r)
     write_bytes(bytes.view_of(), mut out)
