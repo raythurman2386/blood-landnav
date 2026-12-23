@@ -542,3 +542,105 @@ test "hydro parser accepts tuning flags and validates required options" {
     assert parse_failure(["hydro", "--in", "dem.tif", "--out-dir", "out", "--bogus"])
     assert parse_failure(["hydro", "--in", "dem.tif", "--out-dir", "out", "extra"])
 }
+
+test "parse verify summarize portabilize pipeline and fixture commands" {
+    match parse_command(["verify", "--root", "/repo", "--json"])? {
+        .Verify(spec) => {
+            assert spec.root is .Some("/repo")
+            assert spec.json
+            assert spec.positionals.len() == 0u64
+            assert spec.config is .None
+        },
+        _ => assert false,
+    }
+    match parse_command([
+        "verify", "project.rgis", "--config", "areas/demo.json", "--layout", "L",
+        "--crs", "EPSG:32617", "--scale", "25000", "--area", "demo", "--json",
+    ])? {
+        .Verify(spec) => {
+            assert spec.positionals.len() == 1u64 && spec.positionals[0u64] == "project.rgis"
+            assert spec.config is .Some("areas/demo.json")
+            assert spec.layout is .Some("L")
+            assert spec.crs is .Some("EPSG:32617")
+            assert spec.scale == Option.Some(25000.0)
+            assert spec.area is .Some("demo")
+            assert spec.json
+        },
+        _ => assert false,
+    }
+    match parse_command(["verify", "slade", "rapa_nui"])? {
+        .Verify(spec) => {
+            assert spec.positionals.len() == 2u64 && spec.positionals[1u64] == "rapa_nui"
+            assert !spec.json
+        },
+        _ => assert false,
+    }
+    match parse_command(["summarize", "p.rgis", "--layout", "Sheet", "--pretty"])? {
+        .Summarize(spec) => {
+            assert spec.path == "p.rgis"
+            assert spec.layout is .Some("Sheet")
+            assert spec.pretty
+        },
+        _ => assert false,
+    }
+    match parse_command([
+        "portabilize", "in.rgis", "out.rgis", "--area", "rapa_nui",
+        "--root", "/repo", "--data-dir", "/tmp/data",
+    ])? {
+        .Portabilize(spec) => {
+            assert spec.input_path == "in.rgis" && spec.output_path == "out.rgis"
+            assert spec.area is .Some("rapa_nui")
+            assert spec.root is .Some("/repo")
+            assert spec.data_dir is .Some("/tmp/data")
+            assert spec.config is .None
+        },
+        _ => assert false,
+    }
+    match parse_command(["portabilize", "in.rgis", "out.rgis", "--config", "area.json"])? {
+        .Portabilize(spec) => {
+            assert spec.config is .Some("area.json")
+            assert spec.area is .None
+        },
+        _ => assert false,
+    }
+    match parse_command(["verify-pipeline", "--commands", "--root", "/repo"])? {
+        .VerifyPipeline(spec) => {
+            assert spec.commands && spec.root is .Some("/repo")
+            assert spec.area is .None && spec.project is .None && spec.reference is .None
+        },
+        _ => assert false,
+    }
+    match parse_command([
+        "verify-pipeline", "--area", "slade", "--project", "a.rgis",
+        "--reference", "b.rgis", "--root", "/repo",
+    ])? {
+        .VerifyPipeline(spec) => {
+            assert !spec.commands
+            assert spec.area is .Some("slade")
+            assert spec.project is .Some("a.rgis")
+            assert spec.reference is .Some("b.rgis")
+            assert spec.root is .Some("/repo")
+        },
+        _ => assert false,
+    }
+    match parse_command(["fixture", "slade", "--out", "f.txt", "--root", "/repo"])? {
+        .Fixture(spec) => {
+            assert spec.area == "slade"
+            assert spec.out is .Some("f.txt")
+            assert spec.root is .Some("/repo")
+        },
+        _ => assert false,
+    }
+    assert parse_failure(["verify"])
+    assert parse_failure(["verify", "--bogus"])
+    assert parse_failure(["verify", "--root"])
+    assert parse_failure(["summarize"])
+    assert parse_failure(["summarize", "a", "b"])
+    assert parse_failure(["portabilize", "in"])
+    assert parse_failure(["portabilize", "in", "out"])
+    assert parse_failure(["verify-pipeline"])
+    assert parse_failure(["verify-pipeline", "--bogus"])
+    assert parse_failure(["fixture"])
+    assert parse_failure(["fixture", "a", "b"])
+    assert parse_failure(["fixture", "a", "--bogus"])
+}

@@ -25,7 +25,8 @@ exports. All geospatial math is pure Blood and compiles both natively and to WAS
 | `landnav-osm` | `packages/landnav-osm` | Pure OSM XML parser, cache/query planning, military filter, exact GeoJSON vectorization |
 | `landnav-hydro` | `packages/landnav-hydro` | Official hydrology prototype: Priority-Flood/D8/accumulation, Strahler stream tracing, watershed sliver merge, TWI/HAND rasters, GeoJSON/stats |
 | `landnav-analysis` | `packages/landnav-analysis` | Official terrain/cliff, viewshed (all modes, peak selection), and science pack output writers: rasters, WGS84 GeoJSON, exact stats JSON |
-| `landnav-kit` | `packages/landnav-kit` | Native CLI host: `dem`, `viewshed`, `contours`, `osm`, `hydro`, `prepare-terrain/viewshed/science`, DEM prep (`feet`, `clamp-sea`, `hgt`, `warp-*`, `plan-dem`), `info`, `dump`, `geo`, `build`, file I/O with `caps` |
+| `landnav-verify` | `packages/landnav-verify` | Pure project audit (`verify.rs` checks + raster overlay paths), structural summary/diff, command fixture gate, `portabilize`/`strip_sources`, direct ordered JSON parser |
+| `landnav-kit` | `packages/landnav-kit` | Native CLI host: `dem`, `viewshed`, `contours`, `osm`, `hydro`, `prepare-terrain/viewshed/science`, DEM prep (`feet`, `clamp-sea`, `hgt`, `warp-*`, `plan-dem`), `info`, `dump`, `geo`, `build`, `verify`, `summarize`, `portabilize`, `verify-pipeline`, `fixture`, file I/O with `caps` |
 | `landnav-kit-wasm` | `packages/landnav-kit-wasm` | Thin C-ABI/WASM adapter over the pure kernel |
 | `landnav-geo.wasm` | `wasm/` | Thin C-ABI/WASM adapter for `landnav-geo`: 28 `lg_*` exports, 186,930 B, 0 imports |
 
@@ -50,7 +51,7 @@ export HOME=/tmp/opencode/blood-home
 cd /mnt/development/blood-landnav
 blood pkg fetch
 blood check
-blood test .          # 183 tests across all workspace members
+blood test .          # 196 tests across all workspace members
 sh tools/verify_all.sh  # check + test + lints + both WASM builds + 45/45 CLI/WASM parity
 ```
 
@@ -157,13 +158,37 @@ including all viewshed crop cases and bit-identical aspect fixtures. Details are
 [`packages/landnav-kit/README.md`](packages/landnav-kit/README.md) and
 [`demo/README.md`](demo/README.md).
 
-Workspace tests: **183/183 pass** (including WMM/declination, build command fixtures, exact
+Workspace tests: **196/196 pass** (including WMM/declination, build command fixtures, exact
 contours/GeoPackage, OSM vectorization, terrain/viewshed/science prep outputs, pixel-exact
-DEM prep/warp, and hydrology). The geodetic package has its
+DEM prep/warp, hydrology, and project verification/audit). The geodetic package has its
 own **33 tests** and **4,050 judged parity checks** against `landnav-maps` Rust/JS oracles and
 `mgrs-convert 0.1.0`, plus a stress harness, PROJ accuracy check, four-backend benchmark, and
 the 186,930-byte/0-import `landnav-geo.wasm` build; see
 [`docs/GEODETIC.md`](docs/GEODETIC.md) and [`docs/WASM_SPIKE.md`](docs/WASM_SPIKE.md).
+
+## Verification, summary and portabilize
+
+`packages/landnav-verify` ports the official project audit, structural summary and
+portabilize rules in pure Blood, with `landnav-kit` commands:
+
+```sh
+landnav-kit verify --root /mnt/development/landnav-maps            # 29/29 sheets
+landnav-kit verify projects/rapa_nui_landnav.rgis --config areas/rapa_nui.json \
+  --root /mnt/development/landnav-maps --json
+landnav-kit summarize projects/rapa_nui_landnav.rgis [--pretty]
+landnav-kit portabilize in.rgis out.rgis --area rapa_nui --root /mnt/development/landnav-maps
+landnav-kit verify-pipeline --commands --root /mnt/development/landnav-maps
+landnav-kit verify-pipeline --area rapa_nui --project out.rgis \
+  --reference projects/rapa_nui_landnav.rgis --root /mnt/development/landnav-maps
+python3 tools/verify/parity.py --kit /tmp/opencode/landnav-verify/bin/landnav-kit
+```
+
+Results on the committed `landnav-maps` projects: audit 29/29 PASS with identical official
+rows (plus Python's `raster overlay paths` row), fixture gate 29/29 stdout-identical,
+`summarize` 29/29 equal to `scripts/verify_pipeline.py`, `portabilize` byte-idempotent on all
+29, fixture regeneration 29/29 byte-identical. The direct JSON parser maps the 131.7 MiB
+`kansas_city_property.rgis` to DOM in ~0.9–1.1 s / ~1.2 GiB peak RSS; `verify` ~1.2 s,
+`summarize` ~1.6 s, `portabilize` ~1.8 s. See [`packages/landnav-verify/README.md`].
 
 ## Map-run acceptance harness
 

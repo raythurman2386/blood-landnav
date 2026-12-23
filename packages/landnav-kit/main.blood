@@ -467,6 +467,11 @@ priv fn execute(cmd: Command) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.E
             std.sys.Fs.write(spec.output_path, std.bytes.of_str(json))?
             0u8
         },
+        .Verify(spec) => run_verify(spec)?,
+        .Summarize(spec) => run_summarize(spec)?,
+        .Portabilize(spec) => run_portabilize(spec)?,
+        .VerifyPipeline(spec) => run_verify_pipeline(spec)?,
+        .Fixture(spec) => run_fixture(spec)?,
     }
 }
 

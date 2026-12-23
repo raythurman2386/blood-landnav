@@ -26,6 +26,18 @@ Initial Blood LandNav Field Kit workspace (terrio-compatible field subset).
   339,202-byte zero-import module, 4 tests; offline zero-build browser demo under `demo/` with
   bundled samples, canvas rendering, timing and GeoTIFF download.
 
+### Verification and portabilize
+
+- **`landnav-verify`**: pure project audit (`verify.rs::audit` + Python raster overlay paths),
+  structural summary/diff, golden command-fixture helpers and `.rgis` `portabilize`/`strip_sources`;
+  12 synthetic broken-project tests.
+- **`landnav-build/json.blood`**: direct ordered JSON parser (`JValue` incl. `uint`) replacing
+  the two-pass `std.json.Value` path; 138 MB project parses in ~1 s and round-trips byte-exact.
+- **`landnav-kit`**: `verify`, `summarize`, `portabilize`, `verify-pipeline` and `fixture`
+  commands; `tools/verify/parity.py` gates 29/29 audit (identical official rows), command
+  fixtures (stdout-identical), summary JSON and byte-idempotent portabilize.
+- Workspace tests: `blood test .` passes **178/178** after this addition (165 existing preserved).
+
 ### Verification infrastructure
 
 - **`tools/terrio-parity/`**: 7 deterministic GeoTIFF inputs (including real `rapa_nui` and

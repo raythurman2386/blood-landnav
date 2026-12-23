@@ -15,6 +15,7 @@ pub enum JValue {
     Null,
     Bool(bool),
     Int(i64),
+    Uint(u64),
     Float(f64),
     Str(str),
     Arr(Vec<JValue>),
@@ -24,6 +25,7 @@ pub enum JValue {
 pub fn jnull() -> JValue { JValue.Null }
 pub fn jbool(b: bool) -> JValue { JValue.Bool(b) }
 pub fn jint(i: i64) -> JValue { JValue.Int(i) }
+pub fn juint(u: u64) -> JValue { JValue.Uint(u) }
 pub fn jfloat(f: f64) -> JValue { JValue.Float(f) }
 pub fn jstr(s: str) -> JValue { JValue.Str(s.clone()) }
 pub fn jarr(v: Vec<JValue>) -> JValue { JValue.Arr(v.clone()) }
@@ -81,6 +83,23 @@ pub fn obj_get(v: JValue, key: str) -> Option<JValue> {
     }
 }
 
+/// Borrow an object member without cloning its value.
+pub fn obj_get_ref(v: JValue, key: str) -> Option<view JValue> {
+    match v {
+        JValue.Obj(rows) => {
+            let i: u64 = 0
+            while i < rows.len() {
+                if rows[i].0 == key {
+                    return Option.Some(rows[i].1)
+                }
+                i += 1u64
+            }
+            Option.None
+        },
+        _ => Option.None,
+    }
+}
+
 /// Lookup `key` or return `default`.
 pub fn obj_get_or(v: JValue, key: str, default: JValue) -> JValue {
     match obj_get(v, key) {
@@ -110,7 +129,7 @@ pub fn is_null(v: JValue) -> bool {
 }
 
 pub fn is_number(v: JValue) -> bool {
-    v is JValue.Int(_) || v is JValue.Float(_)
+    v is JValue.Int(_) || v is JValue.Uint(_) || v is JValue.Float(_)
 }
 
 pub fn as_str_opt(v: JValue) -> Option<str> {
@@ -134,9 +153,18 @@ pub fn as_i64_opt(v: JValue) -> Option<i64> {
     }
 }
 
+pub fn as_u64_opt(v: JValue) -> Option<u64> {
+    match v {
+        JValue.Uint(u) => Option.Some(u),
+        JValue.Int(i) => if i >= 0i64 { Option.Some(i.to_u64()) } else { Option.None },
+        _ => Option.None,
+    }
+}
+
 pub fn as_f64_opt(v: JValue) -> Option<f64> {
     match v {
         JValue.Int(i) => Option.Some(i.to_f64()),
+        JValue.Uint(u) => Option.Some(u.to_f64()),
         JValue.Float(f) => Option.Some(f),
         _ => Option.None,
     }
@@ -162,6 +190,7 @@ pub fn truthy(v: JValue) -> bool {
         JValue.Null => false,
         JValue.Bool(b) => b,
         JValue.Int(i) => i != 0i64,
+        JValue.Uint(u) => u != 0u64,
         JValue.Float(f) => f != 0.0,
         JValue.Str(s) => s.len() != 0u64,
         JValue.Arr(items) => items.len() != 0u64,
@@ -226,6 +255,11 @@ pub fn py_repr(v: JValue) -> str {
         JValue.Int(i) => {
             let out: str = ""
             out.push_i64(i)
+            out
+        },
+        JValue.Uint(u) => {
+            let out: str = ""
+            out.push_u64(u)
             out
         },
         JValue.Float(f) => py_float_str(f),
@@ -368,6 +402,7 @@ priv fn write_json_value(mut out: str, v: JValue, spaced: bool) {
         JValue.Null => out.push("null"),
         JValue.Bool(b) => out.push(if b { "true" } else { "false" }),
         JValue.Int(i) => out.push_i64(i),
+        JValue.Uint(u) => out.push_u64(u),
         JValue.Float(f) => out.push(py_float_str(f)),
         JValue.Str(s) => {
             out.push("\"")
@@ -379,7 +414,7 @@ priv fn write_json_value(mut out: str, v: JValue, spaced: bool) {
             let i: u64 = 0
             while i < items.len() {
                 if i > 0u64 { out.push(if spaced { ", " } else { "," }) }
-                write_json_value(mut out, items[i].clone(), spaced)
+                write_json_value(mut out, items[i], spaced)
                 i += 1u64
             }
             out.push("]")
@@ -390,9 +425,9 @@ priv fn write_json_value(mut out: str, v: JValue, spaced: bool) {
             while i < rows.len() {
                 if i > 0u64 { out.push(if spaced { ", " } else { "," }) }
                 out.push("\"")
-                write_json_string(mut out, rows[i].0.clone())
+                write_json_string(mut out, rows[i].0)
                 if spaced { out.push("\": ") } else { out.push("\":") }
-                write_json_value(mut out, rows[i].1.clone(), spaced)
+                write_json_value(mut out, rows[i].1, spaced)
                 i += 1u64
             }
             out.push("}")
@@ -408,58 +443,262 @@ pub fn py_json_dumps(v: JValue, spaced: bool) -> str {
     out
 }
 
-priv fn parse_f64_or_zero(text: str) -> f64 {
-    try { std.num.parse_f64(text)? } catch { std.Malformed { .. } => 0.0 }
+// ---------------------------------------------------------------- parser
+
+priv fn jp_is_ws(c: u8) -> bool {
+    c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8
 }
 
-priv fn parse_i64_opt(text: str) -> Option<i64> {
-    try { Option.Some(std.num.parse_i64(text)?) } catch { std.Malformed { .. } | std.Overflow { .. } => Option.None }
+priv fn jp_skip_ws(src: str, mut at: u64) -> u64 {
+    let b: [u8] = src
+    let n: u64 = b.len()
+    while at < n && jp_is_ws(b[at]) { at += 1u64 }
+    at
 }
 
-priv fn jnum_from_text(text: str) -> JValue {
-    let is_float: bool = text.contains(".") || text.contains("e") || text.contains("E")
-    if is_float {
-        return JValue.Float(parse_f64_or_zero(text))
+priv fn jp_hex_digit(c: u8) -> Option<u32> {
+    if c >= 48u8 && c <= 57u8 { return Option.Some((c - 48u8).to_u32()) }
+    if c >= 65u8 && c <= 70u8 { return Option.Some((c - 55u8).to_u32()) }
+    if c >= 97u8 && c <= 102u8 { return Option.Some((c - 87u8).to_u32()) }
+    Option.None
+}
+
+priv fn jp_read_hex4(src: str, at: u64) -> u32 fails { BuildError } {
+    let b: [u8] = src
+    if at + 4u64 > b.len() { fail BuildError { message: "invalid JSON" } }
+    let v: u32 = 0u32
+    let i: u64 = 0u64
+    while i < 4u64 {
+        let d = match jp_hex_digit(b[at + i]) {
+            Option.Some(x) => x,
+            Option.None => fail BuildError { message: "invalid JSON" },
+        }
+        v = (v << 4u32) | d
+        i += 1u64
     }
-    match parse_i64_opt(text) {
-        Option.Some(i) => JValue.Int(i),
-        Option.None => JValue.Float(parse_f64_or_zero(text)),
+    v
+}
+
+priv fn jp_parse_string(src: str, mut at: u64) -> (str, u64) fails { BuildError } {
+    let b: [u8] = src
+    let n: u64 = b.len()
+    if at >= n || b[at] != 34u8 { fail BuildError { message: "invalid JSON" } }
+    at += 1u64
+    let out: str = ""
+    let chunk: u64 = at
+    loop {
+        let stop: u64 = std.bytes.find_byte2(b, at, n, 34u8, 92u8)
+        if stop >= n { fail BuildError { message: "invalid JSON" } }
+        if stop > chunk {
+            out.push(src[chunk..stop].clone())
+        }
+        if b[stop] == 34u8 {
+            at = stop + 1u64
+            break
+        }
+        at = stop + 1u64
+        if at >= n { fail BuildError { message: "invalid JSON" } }
+        let e: u8 = b[at]
+        if e == 34u8 { out.push_byte(34u8); at += 1u64 }
+        else if e == 92u8 { out.push_byte(92u8); at += 1u64 }
+        else if e == 47u8 { out.push_byte(47u8); at += 1u64 }
+        else if e == 98u8 { out.push_byte(8u8); at += 1u64 }
+        else if e == 102u8 { out.push_byte(12u8); at += 1u64 }
+        else if e == 110u8 { out.push_byte(10u8); at += 1u64 }
+        else if e == 114u8 { out.push_byte(13u8); at += 1u64 }
+        else if e == 116u8 { out.push_byte(9u8); at += 1u64 }
+        else if e == 117u8 {
+            let hi: u32 = jp_read_hex4(src, at + 1u64)?
+            at += 5u64
+            if hi >= 0xd800u32 && hi <= 0xdbffu32 {
+                if at + 6u64 > n || b[at] != 92u8 || b[at + 1u64] != 117u8 {
+                    fail BuildError { message: "invalid JSON" }
+                }
+                let lo: u32 = jp_read_hex4(src, at + 2u64)?
+                if lo < 0xdc00u32 || lo > 0xdfffu32 {
+                    fail BuildError { message: "invalid JSON" }
+                }
+                at += 6u64
+                let cp: u32 = 0x10000u32 + ((hi - 0xd800u32) << 10u32) + (lo - 0xdc00u32)
+                out.push_scalar(cp)
+            } else if hi >= 0xdc00u32 && hi <= 0xdfffu32 {
+                fail BuildError { message: "invalid JSON" }
+            } else {
+                out.push_scalar(hi)
+            }
+        } else {
+            fail BuildError { message: "invalid JSON" }
+        }
+        chunk = at
+    }
+    (out, at)
+}
+
+priv fn jp_is_digit(c: u8) -> bool { c >= 48u8 && c <= 57u8 }
+
+priv fn jp_parse_number(src: str, mut at: u64) -> (JValue, u64) fails { BuildError } {
+    let b: [u8] = src
+    let n: u64 = b.len()
+    let start: u64 = at
+    let neg: bool = b[at] == 45u8
+    if neg { at += 1u64 }
+    if at >= n || !jp_is_digit(b[at]) { fail BuildError { message: "invalid JSON" } }
+    let mut_float: bool = false
+    if b[at] == 48u8 {
+        at += 1u64
+    } else {
+        while at < n && jp_is_digit(b[at]) { at += 1u64 }
+    }
+    if at < n && b[at] == 46u8 {
+        mut_float = true
+        at += 1u64
+        if at >= n || !jp_is_digit(b[at]) { fail BuildError { message: "invalid JSON" } }
+        while at < n && jp_is_digit(b[at]) { at += 1u64 }
+    }
+    if at < n && (b[at] == 101u8 || b[at] == 69u8) {
+        mut_float = true
+        at += 1u64
+        if at < n && (b[at] == 43u8 || b[at] == 45u8) { at += 1u64 }
+        if at >= n || !jp_is_digit(b[at]) { fail BuildError { message: "invalid JSON" } }
+        while at < n && jp_is_digit(b[at]) { at += 1u64 }
+    }
+    let tok: [u8] = b[start..at]
+    if mut_float {
+        let f = try { std.num.parse_f64_bytes(tok)? } catch {
+            std.Malformed { .. } => fail BuildError { message: "invalid JSON" },
+        }
+        (JValue.Float(f), at)
+    } else if neg {
+        let iv = try { std.num.parse_i64_bytes(tok)? } catch {
+            std.Malformed { .. } => fail BuildError { message: "invalid JSON" },
+            std.Overflow { .. } => {
+                let f = try { std.num.parse_f64_bytes(tok)? } catch {
+                    std.Malformed { .. } => fail BuildError { message: "invalid JSON" },
+                }
+                return (JValue.Float(f), at)
+            },
+        }
+        (JValue.Int(iv), at)
+    } else {
+        let iv = try { std.num.parse_i64_bytes(tok)? } catch {
+            std.Malformed { .. } => fail BuildError { message: "invalid JSON" },
+            std.Overflow { .. } => {
+                let s: str = src[start..at].clone()
+                let uv = try { std.num.parse_u64(s)? } catch {
+                    std.Malformed { .. } | std.Overflow { .. } => {
+                        let f = try { std.num.parse_f64_bytes(tok)? } catch {
+                            std.Malformed { .. } => fail BuildError { message: "invalid JSON" },
+                        }
+                        return (JValue.Float(f), at)
+                    },
+                }
+                return (JValue.Uint(uv), at)
+            },
+        }
+        (JValue.Int(iv), at)
     }
 }
 
-priv fn from_std_json(v: std.json.Value) -> JValue {
-    match v {
-        .Null => JValue.Null,
-        .Bool { value } => JValue.Bool(value),
-        .Number { value } => jnum_from_text(value.text),
-        .Str { value } => JValue.Str(value.clone()),
-        .List { items } => {
-            let out: Vec<JValue> = Vec.with_capacity(items.len())
-            let i: u64 = 0
-            while i < items.len() {
-                out.push(from_std_json(items.get(i)))
-                i += 1u64
+priv fn jp_parse_value(src: str, mut at: u64) -> (JValue, u64) fails { BuildError } {
+    let b: [u8] = src
+    let n: u64 = b.len()
+    at = jp_skip_ws(src, mut at)
+    if at >= n { fail BuildError { message: "invalid JSON" } }
+    let c: u8 = b[at]
+    if c == 34u8 {
+        let (s, next) = jp_parse_string(src, mut at)?
+        (JValue.Str(s), next)
+    } else if c == 123u8 {
+        let start: u64 = at + 1u64
+        jp_parse_object(src, mut start)?
+    } else if c == 91u8 {
+        let start: u64 = at + 1u64
+        jp_parse_array(src, mut start)?
+    } else if c == 116u8 {
+        if at + 4u64 > n || b[at + 1u64] != 114u8 || b[at + 2u64] != 117u8 || b[at + 3u64] != 101u8 {
+            fail BuildError { message: "invalid JSON" }
+        }
+        (JValue.Bool(true), at + 4u64)
+    } else if c == 102u8 {
+        if at + 5u64 > n || b[at + 1u64] != 97u8 || b[at + 2u64] != 108u8 || b[at + 3u64] != 115u8 || b[at + 4u64] != 101u8 {
+            fail BuildError { message: "invalid JSON" }
+        }
+        (JValue.Bool(false), at + 5u64)
+    } else if c == 110u8 {
+        if at + 4u64 > n || b[at + 1u64] != 117u8 || b[at + 2u64] != 108u8 || b[at + 3u64] != 108u8 {
+            fail BuildError { message: "invalid JSON" }
+        }
+        (JValue.Null, at + 4u64)
+    } else if c == 45u8 || jp_is_digit(c) {
+        jp_parse_number(src, mut at)?
+    } else {
+        fail BuildError { message: "invalid JSON" }
+    }
+}
+
+priv fn jp_parse_array(src: str, mut at: u64) -> (JValue, u64) fails { BuildError } {
+    let b: [u8] = src
+    let n: u64 = b.len()
+    let items: Vec<JValue> = Vec.new()
+    at = jp_skip_ws(src, mut at)
+    if at < n && b[at] == 93u8 { return (JValue.Arr(items), at + 1u64) }
+    loop {
+        let (v, next) = jp_parse_value(src, mut at)?
+        items.push(v)
+        at = jp_skip_ws(src, mut next)
+        if at >= n { fail BuildError { message: "invalid JSON" } }
+        if b[at] == 44u8 {
+            at += 1u64
+        } else if b[at] == 93u8 {
+            return (JValue.Arr(items), at + 1u64)
+        } else {
+            fail BuildError { message: "invalid JSON" }
+        }
+    }
+}
+
+priv fn jp_parse_object(src: str, mut at: u64) -> (JValue, u64) fails { BuildError } {
+    let b: [u8] = src
+    let n: u64 = b.len()
+    let fields: Vec<(str, JValue)> = Vec.new()
+    at = jp_skip_ws(src, mut at)
+    if at < n && b[at] == 125u8 { return (JValue.Obj(fields), at + 1u64) }
+    loop {
+        at = jp_skip_ws(src, mut at)
+        if at >= n || b[at] != 34u8 { fail BuildError { message: "invalid JSON" } }
+        let (key, after_key) = jp_parse_string(src, mut at)?
+        at = jp_skip_ws(src, mut after_key)
+        if at >= n || b[at] != 58u8 { fail BuildError { message: "invalid JSON" } }
+        let start: u64 = at + 1u64
+        let (val, next) = jp_parse_value(src, mut start)?
+        let replaced: bool = for row in mut fields {
+            if row.0 == key {
+                row.1 = val.clone()
+                break true
             }
-            JValue.Arr(out)
-        },
-        .Object { keys, values } => {
-            let out: Vec<(str, JValue)> = Vec.with_capacity(keys.len())
-            let i: u64 = 0
-            while i < keys.len() {
-                out.push((keys.get(i).clone(), from_std_json(values.get(i))))
-                i += 1u64
-            }
-            JValue.Obj(out)
-        },
+        } else { false }
+        if !replaced {
+            fields.push((key, val))
+        }
+        at = jp_skip_ws(src, mut next)
+        if at >= n { fail BuildError { message: "invalid JSON" } }
+        if b[at] == 44u8 {
+            at += 1u64
+        } else if b[at] == 125u8 {
+            return (JValue.Obj(fields), at + 1u64)
+        } else {
+            fail BuildError { message: "invalid JSON" }
+        }
     }
 }
 
 /// Parse JSON text into an ordered [[JValue]] preserving source member order.
 pub fn jparse(text: str) -> JValue fails { BuildError } {
-    let v = try { std.json.Value.parse(text)? } catch {
-        std.json.Bad { .. } => fail BuildError { message: "invalid JSON" },
-    }
-    from_std_json(v)
+    let start: u64 = 0u64
+    let (v, at) = jp_parse_value(text, mut start)?
+    let tail: u64 = jp_skip_ws(text, mut at)
+    if tail != text.len() { fail BuildError { message: "invalid JSON" } }
+    v
 }
 
 /// Parse trusted embedded JSON (defaults tables); returns Null on malformed input.

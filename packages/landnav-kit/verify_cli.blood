@@ -1,0 +1,745 @@
+//! Host-side wiring for verification: audit, summarize, portabilize, fixture gate.
+namespace landnav_kit
+
+priv fn vc_build_err(e: landnav_build.BuildError) -> KitError {
+    KitError { message: landnav_build.BuildError.message(e) }
+}
+
+priv fn vc_verify_err(e: landnav_verify.VerifyError) -> KitError {
+    KitError { message: landnav_verify.VerifyError.message(e) }
+}
+
+priv fn vc_out(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let line: str = "$text\n"
+    std.sys.Stdio.write_out(std.bytes.of_str(line))?
+}
+
+priv fn vc_read_text(path: str) -> str needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let text: str = try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.Malformed { .. } => fail KitError { message: "invalid UTF-8 text file $path" },
+        _ => ?,
+    }
+    text
+}
+
+priv fn vc_parent_str(path: str) -> str {
+    let idx_opt: Option<u64> = try { Option.Some(std.text.rfind(path, "/")?) } catch { std.NotFound { .. } => Option.None }
+    match idx_opt {
+        Option.Some(idx) => if idx == 0u64 { "/" } else { path[0u64..idx].clone() },
+        Option.None => "",
+    }
+}
+
+priv fn vc_basename(path: str) -> str {
+    let idx_opt: Option<u64> = try { Option.Some(std.text.rfind(path, "/")?) } catch { std.NotFound { .. } => Option.None }
+    match idx_opt {
+        Option.Some(idx) => path[idx + 1u64..path.len()].clone(),
+        Option.None => path.clone(),
+    }
+}
+
+priv fn vc_stem_json(path: str) -> str {
+    let base: str = vc_basename(path)
+    if std.text.ends_with(base, ".json") {
+        base[0u64..base.len() - 5u64].clone()
+    } else {
+        base
+    }
+}
+
+priv fn vc_absolutize(path: str) -> str needs { std.sys.Fs } {
+    if std.text.starts_with(path, "/") {
+        return path.clone()
+    }
+    let cwd_opt: Option<str> = try { Option.Some(std.sys.Fs.resolve(".")?) } catch { std.sys.IoError { .. } => Option.None }
+    let cwd: str = match cwd_opt {
+        Option.Some(c) => c,
+        Option.None => ".",
+    }
+    landnav_verify.lexical_clean(std.path.join(cwd, path))
+}
+
+priv fn vc_resolve_root_opt(root: Option<str>) -> str needs { std.sys.Env, std.sys.Fs } {
+    match root {
+        Option.Some(r) => r.clone(),
+        Option.None => {
+            let spec: BuildSpec = BuildSpec.default("")
+            spec.root = .None
+            resolve_root(spec)
+        },
+    }
+}
+
+priv fn vc_read_areas_opt(root: str) -> Vec<landnav_build.AreaSource> needs { std.sys.Fs } {
+    let out: Vec<landnav_build.AreaSource> = Vec.new()
+    let dir: str = landnav_build.areas_dir_for(root)
+    let entries: Option<Vec<std.sys.DirEntry>> = try { Option.Some(std.sys.Fs.list(dir)?) } catch { std.sys.IoError { .. } => Option.None }
+    match entries {
+        Option.Some(list) => {
+            let i: u64 = 0u64
+            while i < list.len() {
+                let e = list[i]
+                if std.text.ends_with(e.name, ".json") {
+                    let path: str = std.path.join(dir, e.name)
+                    let txt_opt: Option<str> = try { Option.Some(std.sys.Fs.read_text(path)?) } catch { std.sys.IoError { .. } | std.Malformed { .. } => Option.None }
+                    match txt_opt {
+                        Option.Some(text) => {
+                            let cut: u64 = e.name.len() - 5u64
+                            out.push(landnav_build.AreaSource { slug: e.name[0u64..cut].clone(), text })
+                        },
+                        Option.None => {},
+                    }
+                }
+                i += 1u64
+            }
+        },
+        Option.None => {},
+    }
+    out
+}
+
+priv fn vc_sort_strs(values: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = values.clone()
+    out.sort_unstable_by(|a: str, b: str| -> std.Ordering {
+        if a < b { std.Ordering.Less }
+        else if a > b { std.Ordering.Greater }
+        else { std.Ordering.Equal }
+    })
+    out
+}
+
+priv fn vc_unique_sorted(values: Vec<str>) -> Vec<str> {
+    let sorted: Vec<str> = vc_sort_strs(values)
+    let out: Vec<str> = Vec.new()
+    let i: u64 = 0u64
+    while i < sorted.len() {
+        let s: str = sorted[i].clone()
+        if out.len() == 0u64 || out[out.len() - 1u64] != s {
+            out.push(s)
+        }
+        i += 1u64
+    }
+    out
+}
+
+priv fn vc_contains_str(items: Vec<str>, needle: str) -> bool {
+    let i: u64 = 0u64
+    while i < items.len() {
+        if items[i] == needle { return true }
+        i += 1u64
+    }
+    false
+}
+
+priv fn vc_cfg_str(cfg: landnav_build.JValue, key: str) -> str {
+    match landnav_build.obj_get_ref(cfg, key) {
+        Option.Some(v) => match v {
+            landnav_build.JValue.Str(s) => s.clone(),
+            _ => "",
+        },
+        Option.None => "",
+    }
+}
+
+priv fn vc_cfg_f64(cfg: landnav_build.JValue, key: str) -> Option<f64> {
+    match landnav_build.obj_get_ref(cfg, key) {
+        Option.Some(v) => landnav_build.as_f64_opt(v),
+        Option.None => Option.None,
+    }
+}
+
+priv fn vc_cfg_truthy(cfg: landnav_build.JValue, key: str) -> bool {
+    match landnav_build.obj_get_ref(cfg, key) {
+        Option.Some(v) => landnav_build.truthy(v),
+        Option.None => false,
+    }
+}
+
+priv fn vc_make_ctx(
+    root: str, slug: str, cfg: landnav_build.JValue,
+    data_override: Option<str>, project_override: Option<str>,
+) -> landnav_build.BuildContext needs { std.sys.Fs } {
+    let d: str = landnav_build.data_dir(cfg, root, data_override)
+    let project_path: str = match project_override {
+        Option.Some(p) => p.clone(),
+        Option.None => {
+            let name: str = vc_cfg_str(cfg, "project")
+            std.path.join(std.path.join(root, "projects"), name)
+        },
+    }
+    let scripts_dir: str = landnav_build.scripts_dir_for(root)
+    let scripts_names: Vec<str> = list_names(scripts_dir)
+    let data_names: Vec<str> = list_names(d)
+    let dem_source: Option<str> = read_optional_text(std.path.join(d, "dem_source.json"))
+    landnav_build.BuildContext {
+        root: root.clone(),
+        slug: slug.clone(),
+        data_dir: d,
+        scripts_dir,
+        scripts_names,
+        data_names,
+        dem_source_text: dem_source,
+        project_path,
+    }
+}
+
+priv fn vc_load_from_root(root: str, slug: str) -> landnav_build.JValue needs { std.sys.Fs } fails { KitError } {
+    if !landnav_build.is_valid_slug(slug) {
+        fail KitError { message: "invalid area slug '$slug'" }
+    }
+    let areas: Vec<landnav_build.AreaSource> = vc_read_areas_opt(root)
+    let areas_dir: str = landnav_build.areas_dir_for(root)
+    try { landnav_build.load(slug, areas, areas_dir)? } catch { e => fail vc_build_err(e) }
+}
+
+priv fn vc_load_explicit_config(root: str, config_path: str, slug_opt: Option<str>) -> (landnav_build.JValue, str) needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let text: str = vc_read_text(config_path)?
+    let slug: str = match slug_opt {
+        Option.Some(s) => s.clone(),
+        Option.None => vc_stem_json(config_path),
+    }
+    let areas: Vec<landnav_build.AreaSource> = vc_read_areas_opt(root)
+    let filtered: Vec<landnav_build.AreaSource> = Vec.new()
+    let i: u64 = 0u64
+    while i < areas.len() {
+        if areas[i].slug != slug {
+            filtered.push(areas[i].clone())
+        }
+        i += 1u64
+    }
+    filtered.push(landnav_build.AreaSource { slug: slug.clone(), text })
+    let areas_dir: str = landnav_build.areas_dir_for(root)
+    let cfg: landnav_build.JValue = try {
+        landnav_build.load(slug, filtered, areas_dir)?
+    } catch {
+        e => fail vc_build_err(e),
+    }
+    (cfg, slug)
+}
+
+priv fn vc_read_project(path: str) -> landnav_build.JValue needs { std.sys.Fs } fails { KitError } {
+    let text: str = try {
+        vc_read_text(path)?
+    } catch {
+        std.sys.IoError { kind, path: _ } => fail KitError { message: "${kind}" },
+        KitError { message } => fail KitError { message },
+    }
+    if std.text.starts_with(text, "version https://git-lfs.github.com/spec/") {
+        fail KitError { message: "Git LFS pointer, not a project (run: git lfs pull)" }
+    }
+    try {
+        landnav_build.jparse(text)?
+    } catch {
+        landnav_build.BuildError { .. } => fail KitError { message: "invalid JSON" },
+    }
+}
+priv fn vc_check_missing(label: str) -> Vec<landnav_verify.CheckResult> {
+    let out: Vec<landnav_verify.CheckResult> = Vec.new()
+    out.push(landnav_verify.CheckResult { label: label.clone(), ok: false, detail: "" })
+    out
+}
+
+priv fn vc_check_failed(label: str, detail: str) -> Vec<landnav_verify.CheckResult> {
+    let out: Vec<landnav_verify.CheckResult> = Vec.new()
+    out.push(landnav_verify.CheckResult { label: label.clone(), ok: false, detail: detail.clone() })
+    out
+}
+
+priv fn vc_checks_passed(checks: Vec<landnav_verify.CheckResult>) -> bool {
+    if checks.len() == 0u64 { return false }
+    let i: u64 = 0u64
+    while i < checks.len() {
+        if !checks[i].ok { return false }
+        i += 1u64
+    }
+    true
+}
+
+priv fn vc_audit_project(
+    cfg: landnav_build.JValue, root: str, slug: str, project_path: str,
+    layout_override: Option<str>, crs_override: Option<str>, scale_override: Option<f64>,
+    data_override: Option<str>,
+) -> Vec<landnav_verify.CheckResult> needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    if !std.sys.Fs.exists(project_path)? {
+        return vc_check_missing("project exists")
+    }
+    let read_res: Result<landnav_build.JValue, KitError> = try { Result.Ok(vc_read_project(project_path)?) } catch {
+        KitError { message } => Result.Err(KitError { message }),
+    }
+    let d: landnav_build.JValue = match read_res {
+        Result.Ok(v) => v,
+        Result.Err(KitError { message }) => return vc_check_failed("project readable", message),
+    }
+    let layout: str = match layout_override {
+        Option.Some(l) => l.clone(),
+        Option.None => vc_cfg_str(cfg, "layout"),
+    }
+    let crs: str = match crs_override {
+        Option.Some(c) => c.clone(),
+        Option.None => vc_cfg_str(cfg, "crs"),
+    }
+    let scale: f64 = match scale_override {
+        Option.Some(s) => s,
+        Option.None => match vc_cfg_f64(cfg, "scale") { Option.Some(x) => x, Option.None => 50000.0 },
+    }
+    let data_dir: str = match data_override {
+        Option.Some(p) => p.clone(),
+        Option.None => landnav_build.data_dir(cfg, root, Option.None),
+    }
+    let dem_source_text: Option<str> = read_optional_text(std.path.join(data_dir, "dem_source.json"))
+    let parent: str = vc_parent_str(project_path)
+    let dem_info: landnav_verify.DemPathInfo = landnav_verify.dem_path_info(d, cfg, parent)
+    let dem_exists: bool = if dem_info.relative && dem_info.path_detail.len() != 0u64 {
+        let joined: str = if parent.len() == 0u64 {
+            dem_info.path_detail.clone()
+        } else {
+            std.path.join(parent, dem_info.path_detail)
+        }
+        std.sys.Fs.exists(joined)?
+    } else {
+        false
+    }
+    let refs: Vec<landnav_verify.RasterRef> = landnav_verify.raster_refs(d, parent)
+    let flags: Vec<bool> = Vec.with_capacity<bool>(refs.len())
+    let i: u64 = 0u64
+    while i < refs.len() {
+        let r = refs[i]
+        let ex: bool = if r.relative_ok && r.resolved.len() != 0u64 {
+            std.sys.Fs.exists(r.resolved)?
+        } else {
+            false
+        }
+        flags.push(ex)
+        i += 1u64
+    }
+    let checks: Vec<landnav_verify.CheckResult> = try {
+        landnav_verify.audit_project(
+            d, cfg, layout, crs, scale, parent, dem_exists, flags,
+            dem_source_text, data_dir,
+        )?
+    } catch {
+        e => fail vc_verify_err(e),
+    }
+    checks
+}
+
+priv fn vc_check_json(c: landnav_verify.CheckResult) -> landnav_build.JValue {
+    let rows: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    landnav_build.obj_put(mut rows, "label", landnav_build.jstr(c.label))
+    landnav_build.obj_put(mut rows, "ok", landnav_build.jbool(c.ok))
+    landnav_build.obj_put(mut rows, "detail", landnav_build.jstr(c.detail))
+    landnav_build.JValue.Obj(rows)
+}
+
+priv fn vc_checks_json(checks: Vec<landnav_verify.CheckResult>) -> landnav_build.JValue {
+    let items: Vec<landnav_build.JValue> = Vec.with_capacity<landnav_build.JValue>(checks.len())
+    let i: u64 = 0u64
+    while i < checks.len() {
+        items.push(vc_check_json(checks[i].clone()))
+        i += 1u64
+    }
+    landnav_build.JValue.Arr(items)
+}
+
+priv fn vc_sheet_json(
+    slug: str, name: str, project_path: str, checks: Vec<landnav_verify.CheckResult>,
+) -> landnav_build.JValue {
+    let rows: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    landnav_build.obj_put(mut rows, "slug", landnav_build.jstr(slug))
+    landnav_build.obj_put(mut rows, "name", landnav_build.jstr(name))
+    landnav_build.obj_put(mut rows, "project", landnav_build.jstr(project_path))
+    landnav_build.obj_put(mut rows, "checks", vc_checks_json(checks))
+    landnav_build.obj_put(mut rows, "passed", landnav_build.jbool(vc_checks_passed(checks)))
+    landnav_build.JValue.Obj(rows)
+}
+
+priv fn vc_print_checks(checks: Vec<landnav_verify.CheckResult>) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let i: u64 = 0u64
+    while i < checks.len() {
+        let line: str = landnav_verify.format_check(checks[i].clone())
+        vc_out(line)?
+        i += 1u64
+    }
+}
+
+// ---------------------------------------------------------------- verify
+
+pub fn run_verify(spec: VerifySpec) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { KitError, std.sys.IoError } {
+    let project_opt: Option<str> = match spec.project {
+        Option.Some(p) => Option.Some(p.clone()),
+        Option.None => {
+            if spec.config is .Some(_) && spec.positionals.len() > 0u64 {
+                Option.Some(spec.positionals[0u64].clone())
+            } else if spec.positionals.len() > 0u64 && std.text.ends_with(spec.positionals[0u64], ".rgis") {
+                Option.Some(spec.positionals[0u64].clone())
+            } else {
+                Option.None
+            }
+        },
+    }
+    let single: bool = project_opt is .Some(_) || spec.config is .Some(_)
+    if single {
+        run_verify_single(spec, project_opt)?
+    } else {
+        run_verify_batch(spec)?
+    }
+}
+
+priv fn run_verify_single(spec: VerifySpec, project_opt: Option<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { KitError, std.sys.IoError } {
+    let project_path: str = match project_opt {
+        Option.Some(p) => p.clone(),
+        Option.None => fail KitError { message: "verify requires a project path (usage: landnav-kit verify <project.rgis> --config <area.json>)" },
+    }
+    let root: str = vc_resolve_root_opt(spec.root)
+    let loaded: (landnav_build.JValue, str) = match spec.config {
+        Option.Some(cfg_path) => vc_load_explicit_config(root, cfg_path, spec.area)?,
+        Option.None => {
+            let slug: str = match spec.area {
+                Option.Some(s) => s.clone(),
+                Option.None => fail KitError { message: "verify <project> requires --config <area.json> or --area <slug>" },
+            }
+            let cfg: landnav_build.JValue = vc_load_from_root(root, slug)?
+            (cfg, slug)
+        },
+    }
+    let cfg: landnav_build.JValue = loaded.0
+    let slug: str = loaded.1
+    let name: str = vc_cfg_str(cfg, "name")
+    let checks: Vec<landnav_verify.CheckResult> = vc_audit_project(
+        cfg, root, slug, project_path,
+        spec.layout, spec.crs, spec.scale, spec.data_dir,
+    )?
+    let passed: bool = vc_checks_passed(checks)
+    if spec.json {
+        let out: landnav_build.JValue = vc_sheet_json(slug, name, project_path, checks)
+        vc_out(landnav_build.py_json_dumps(out, false))?
+    } else {
+        vc_out("\n== ${name} (${project_path})")?
+        vc_print_checks(checks)?
+        let pass_n: u64 = if passed { 1u64 } else { 0u64 }
+        vc_out("\n${pass_n}/1 sheets passed")?
+    }
+    if passed { 0u8 } else { 1u8 }
+}
+
+struct VerifyRow {
+    slug: str,
+    name: str,
+    project_path: str,
+    cfg: landnav_build.JValue,
+}
+
+priv fn run_verify_batch(spec: VerifySpec) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { KitError, std.sys.IoError } {
+    let root: str = vc_resolve_root_opt(spec.root)
+    let areas: Vec<landnav_build.AreaSource> = vc_read_areas_opt(root)
+    let areas_dir: str = landnav_build.areas_dir_for(root)
+    let slug_list: Vec<str> = Vec.new()
+    let ai: u64 = 0u64
+    while ai < areas.len() {
+        slug_list.push(areas[ai].slug.clone())
+        ai += 1u64
+    }
+    let slugs: Vec<str> = vc_unique_sorted(slug_list)
+    let requested: Vec<str> = vc_unique_sorted(spec.positionals)
+    let unknown: Vec<str> = Vec.new()
+    let ri: u64 = 0u64
+    while ri < requested.len() {
+        if !vc_contains_str(slugs, requested[ri]) {
+            unknown.push(requested[ri].clone())
+        }
+        ri += 1u64
+    }
+    if unknown.len() != 0u64 {
+        fail KitError { message: "unknown area slug(s): ${std.text.join(unknown, ", ")}" }
+    }
+    let sheets_json: Vec<landnav_build.JValue> = Vec.new()
+    let skipped_json: Vec<str> = Vec.new()
+    let rows: Vec<VerifyRow> = Vec.new()
+    let si: u64 = 0u64
+    while si < slugs.len() {
+        let slug: str = slugs[si].clone()
+        si += 1u64
+        if requested.len() != 0u64 && !vc_contains_str(requested, slug) {
+            continue
+        }
+        let cfg: landnav_build.JValue = try {
+            landnav_build.load(slug, areas, areas_dir)?
+        } catch {
+            e => fail vc_build_err(e),
+        }
+        if vc_cfg_truthy(cfg, "prototype") {
+            if spec.json {
+                skipped_json.push(slug.clone())
+            } else {
+                vc_out("\n== ${slug}: prototype, not audited")?
+            }
+            continue
+        }
+        let name: str = vc_cfg_str(cfg, "name")
+        let project_name: str = vc_cfg_str(cfg, "project")
+        let project_path: str = std.path.join(std.path.join(root, "projects"), project_name)
+        rows.push(VerifyRow { slug, name, project_path, cfg })
+    }
+    let total: u64 = 0u64
+    let passed_count: u64 = 0u64
+    let layout_opt: Option<str> = spec.layout.clone()
+    let crs_opt: Option<str> = spec.crs.clone()
+    let data_opt: Option<str> = spec.data_dir.clone()
+    let ri2: u64 = 0u64
+    while ri2 < rows.len() {
+        let row = rows[ri2]
+        ri2 += 1u64
+        let checks: Vec<landnav_verify.CheckResult> = vc_audit_project(
+            row.cfg, root, row.slug, row.project_path,
+            layout_opt, crs_opt, spec.scale, data_opt,
+        )?
+        let passed: bool = vc_checks_passed(checks)
+        total += 1u64
+        if passed { passed_count += 1u64 }
+        if spec.json {
+            sheets_json.push(vc_sheet_json(row.slug, row.name, row.project_path, checks))
+        } else {
+            vc_out("\n== ${row.name} (${row.project_path})")?
+            vc_print_checks(checks)?
+        }
+    }
+    let all_passed: bool = total != 0u64 && passed_count == total
+    if spec.json {
+        let rows: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+        landnav_build.obj_put(mut rows, "sheets", landnav_build.JValue.Arr(sheets_json))
+        landnav_build.obj_put(mut rows, "passed_count", landnav_build.JValue.Uint(passed_count))
+        landnav_build.obj_put(mut rows, "total", landnav_build.JValue.Uint(total))
+        landnav_build.obj_put(mut rows, "passed", landnav_build.jbool(all_passed))
+        if skipped_json.len() != 0u64 {
+            let sk: Vec<landnav_build.JValue> = Vec.new()
+            let ki: u64 = 0u64
+            while ki < skipped_json.len() {
+                sk.push(landnav_build.jstr(skipped_json[ki].clone()))
+                ki += 1u64
+            }
+            landnav_build.obj_put(mut rows, "skipped", landnav_build.JValue.Arr(sk))
+        }
+        vc_out(landnav_build.py_json_dumps(landnav_build.JValue.Obj(rows), false))?
+    } else {
+        vc_out("\n${passed_count}/${total} sheets passed")?
+    }
+    if all_passed { 0u8 } else { 1u8 }
+}
+
+// ---------------------------------------------------------------- summarize
+
+priv fn vc_summarize_file(path: str, layout: Option<str>) -> Result<landnav_build.JValue, str> needs { std.sys.Fs } {
+    let read_res: Result<landnav_build.JValue, KitError> = try { Result.Ok(vc_read_project(path)?) } catch {
+        KitError { message } => Result.Err(KitError { message }),
+    }
+    let d: landnav_build.JValue = match read_res {
+        Result.Ok(v) => v,
+        Result.Err(KitError { message }) => return Result.Err(message),
+    }
+    let sum_res: Result<landnav_build.JValue, landnav_verify.VerifyError> = try { Result.Ok(landnav_verify.summarize(d, layout)?) } catch {
+        e => Result.Err(e),
+    }
+    match sum_res {
+        Result.Ok(v) => Result.Ok(v),
+        Result.Err(e) => Result.Err(landnav_verify.VerifyError.message(e)),
+    }
+}
+pub fn run_summarize(spec: SummarizeSpec) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { KitError, std.sys.IoError } {
+    let summary: landnav_build.JValue = match vc_summarize_file(spec.path, spec.layout) {
+        Result.Ok(v) => v,
+        Result.Err(m) => fail KitError { message: m },
+    }
+    let text: str = landnav_build.py_json_dumps(summary, spec.pretty)
+    vc_out(text)?
+    0u8
+}
+
+// ---------------------------------------------------------------- portabilize
+
+pub fn run_portabilize(spec: PortabilizeSpec) -> u8 needs { std.sys.Fs, std.sys.Env } fails { KitError, std.sys.IoError } {
+    let root: str = vc_resolve_root_opt(spec.root)
+    let loaded: (landnav_build.JValue, str) = match spec.config {
+        Option.Some(cfg_path) => vc_load_explicit_config(root, cfg_path, spec.area)?,
+        Option.None => {
+            let slug: str = match spec.area {
+                Option.Some(s) => s.clone(),
+                Option.None => fail KitError { message: "portabilize requires --area <slug>" },
+            }
+            let cfg: landnav_build.JValue = vc_load_from_root(root, slug)?
+            (cfg, slug)
+        },
+    }
+    let cfg: landnav_build.JValue = loaded.0
+    let data_dir: str = match spec.data_dir {
+        Option.Some(p) => p.clone(),
+        Option.None => landnav_build.data_dir(cfg, root, Option.None),
+    }
+    let abs_data: str = vc_absolutize(data_dir)
+    let out_parent_raw: str = vc_parent_str(spec.output_path)
+    let out_parent: str = if out_parent_raw.len() == 0u64 {
+        ""
+    } else {
+        vc_absolutize(out_parent_raw)
+    }
+    let text: str = vc_read_text(spec.input_path)?
+    let out: str = try {
+        landnav_verify.portabilize_text(text, cfg, abs_data, out_parent)?
+    } catch {
+        e => fail vc_verify_err(e),
+    }
+    std.sys.Fs.write(spec.output_path, std.bytes.of_str(out))?
+    0u8
+}
+
+// ---------------------------------------------------------------- verify-pipeline
+
+pub fn run_verify_pipeline(spec: VerifyPipelineSpec) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { KitError, std.sys.IoError } {
+    let root: str = vc_resolve_root_opt(spec.root)
+    if spec.commands {
+        return run_verify_commands(root)?
+    }
+    match (spec.area, spec.project) {
+        (Option.Some(area), Option.Some(project)) => run_verify_pipeline_project(root, area, project, spec.reference)?,
+        _ => fail KitError { message: "use --commands, or --area and --project" },
+    }
+}
+
+priv fn run_verify_commands(root: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { KitError, std.sys.IoError } {
+    let areas: Vec<landnav_build.AreaSource> = vc_read_areas_opt(root)
+    let slug_list: Vec<str> = Vec.new()
+    let ai: u64 = 0u64
+    while ai < areas.len() {
+        slug_list.push(areas[ai].slug.clone())
+        ai += 1u64
+    }
+    let slugs: Vec<str> = vc_unique_sorted(slug_list)
+    let ok: bool = true
+    let si: u64 = 0u64
+    while si < slugs.len() {
+        let slug: str = slugs[si].clone()
+        si += 1u64
+        let cfg: landnav_build.JValue = vc_load_from_root(root, slug)?
+        if vc_cfg_truthy(cfg, "prototype") {
+            vc_out("  SKIP  ${slug}: prototype, no golden fixture")?
+            continue
+        }
+        let ctx: landnav_build.BuildContext = vc_make_ctx(root, slug, cfg, Option.None, Option.None)
+        let cmds_raw: Vec<str> = try {
+            landnav_build.build_commands(slug, cfg, ctx)?
+        } catch {
+            e => fail vc_build_err(e),
+        }
+        let cmds: Vec<str> = landnav_build.normalize_commands(cmds_raw, ctx.data_dir, ctx.scripts_dir)
+        let rel: str = "tests/fixtures/${slug}_commands.txt"
+        let fixture_path: str = std.path.join(root, rel)
+        if !std.sys.Fs.exists(fixture_path)? {
+            vc_out("  FAIL  ${slug}: missing golden fixture ${rel}")?
+            ok = false
+            continue
+        }
+        let fixture_text: str = vc_read_text(fixture_path)?
+        let fixture: Vec<str> = landnav_verify.split_lines(fixture_text)
+        let good: bool = landnav_verify.commands_match(cmds, fixture_text)
+        if !good { ok = false }
+        if good {
+            vc_out("  PASS  ${slug}: ${cmds.len()} commands")?
+        } else {
+            vc_out("  FAIL  ${slug}: ${cmds.len()} commands (fixture has ${fixture.len()})")?
+            let diff: Vec<str> = landnav_verify.unified_diff(fixture, cmds)
+            let di: u64 = 0u64
+            while di < diff.len() && di < 40u64 {
+                vc_out(diff[di].clone())?
+                di += 1u64
+            }
+        }
+    }
+    if ok {
+        vc_out("\ncommands: all match")?
+        0u8
+    } else {
+        vc_out("\ncommands: MISMATCH")?
+        1u8
+    }
+}
+
+priv fn run_verify_pipeline_project(root: str, area: str, project: str, reference: Option<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { KitError, std.sys.IoError } {
+    let cfg: landnav_build.JValue = vc_load_from_root(root, area)?
+    let name: str = vc_cfg_str(cfg, "name")
+    let layout_for_summary: str = vc_cfg_str(cfg, "layout")
+    vc_out("\n== ${name} (${project})")?
+    let checks: Vec<landnav_verify.CheckResult> = vc_audit_project(
+        cfg, root, area, project,
+        Option.None, Option.None, Option.None, Option.None,
+    )?
+    vc_print_checks(checks)?
+    let good: bool = vc_checks_passed(checks)
+    match reference {
+        Option.Some(ref_path) => {
+            let a_opt: Result<landnav_build.JValue, str> = vc_summarize_file(project, Option.Some(layout_for_summary.clone()))
+            let b_opt: Result<landnav_build.JValue, str> = vc_summarize_file(ref_path, Option.Some(layout_for_summary.clone()))
+            match (a_opt, b_opt) {
+                (Result.Err(m), _) => {
+                    vc_out("\nstructural diff unavailable: ${m}")?
+                    return 1u8
+                },
+                (_, Result.Err(m)) => {
+                    vc_out("\nstructural diff unavailable: ${m}")?
+                    return 1u8
+                },
+                (Result.Ok(a), Result.Ok(b)) => {
+                    let diffs: Vec<str> = landnav_verify.structural_diff_keys(a, b)
+                    let status: str = if diffs.len() == 0u64 {
+                        "identical"
+                    } else {
+                        let s: str = "differ in "
+                        s.push(landnav_build.py_repr_strings(diffs))
+                        s
+                    }
+                    vc_out("\nstructural diff vs ${ref_path}: ${status}")?
+                    if diffs.len() != 0u64 {
+                        good = false
+                        let di: u64 = 0u64
+                        while di < diffs.len() {
+                            let k: str = diffs[di].clone()
+                            let av: landnav_build.JValue = landnav_build.obj_get_or(a, k, landnav_build.JValue.Null)
+                            let bv: landnav_build.JValue = landnav_build.obj_get_or(b, k, landnav_build.JValue.Null)
+                            let astr: str = landnav_verify.truncate_chars(landnav_build.py_str(av), 160u64)
+                            let bstr: str = landnav_verify.truncate_chars(landnav_build.py_str(bv), 160u64)
+                            vc_out("  ${k}: new=${astr}  ref=${bstr}")?
+                            di += 1u64
+                        }
+                    }
+                },
+            }
+        },
+        Option.None => {},
+    }
+    if good { 0u8 } else { 1u8 }
+}
+
+// ---------------------------------------------------------------- fixture
+
+pub fn run_fixture(spec: FixtureSpec) -> u8 needs { std.sys.Fs, std.sys.Env } fails { KitError, std.sys.IoError } {
+    let root: str = vc_resolve_root_opt(spec.root)
+    let cfg: landnav_build.JValue = vc_load_from_root(root, spec.area)?
+    let ctx: landnav_build.BuildContext = vc_make_ctx(root, spec.area, cfg, Option.None, Option.None)
+    let cmds_raw: Vec<str> = try {
+        landnav_build.build_commands(spec.area, cfg, ctx)?
+    } catch {
+        e => fail vc_build_err(e),
+    }
+    let cmds: Vec<str> = landnav_build.normalize_commands(cmds_raw, ctx.data_dir, ctx.scripts_dir)
+    let content: str = landnav_verify.fixture_text(cmds)
+    let out_path: str = match spec.out {
+        Option.Some(p) => p.clone(),
+        Option.None => std.path.join(std.path.join(std.path.join(root, "tests"), "fixtures"), "${spec.area}_commands.txt"),
+    }
+    let parent: str = vc_parent_str(out_path)
+    if parent.len() != 0u64 {
+        std.sys.Fs.make_dir_all(parent)?
+    }
+    std.sys.Fs.write(out_path, std.bytes.of_str(content))?
+    0u8
+}

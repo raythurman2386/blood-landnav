@@ -1,0 +1,658 @@
+//! Synthetic audit/summary/diff/portabilize tests for `landnav-verify`.
+namespace landnav_verify
+
+const BASE_CFG_JSON: str = r##"{
+  "name": "Test Sheet",
+  "layout": "Sheet",
+  "crs": "EPSG:32617",
+  "zone": 17,
+  "center": {"e": 500000, "n": 4000000, "lon": -81.0, "lat": 36.0},
+  "corner_labels": ["37°51′37.2″N", "83°35′50.8″W", "37°54′47.1″N", "83°39′22.2″W"],
+  "mgrs_square": "17S AB",
+  "title": "TEST",
+  "subtitle": "SUB",
+  "layers": [["Relief", "dem_wgs84.tif"], ["Trails", "trails.geojson"], ["Places", "places.geojson"], ["Peaks", "peaks.geojson"]],
+  "relief": {"shadow": 0.18, "ambient": 0.5},
+  "declination": {"gm_text": "G-M ANGLE 5.0° W  •  MAGNETIC NORTH 6.6° W OF TRUE"},
+  "legend": {"classLabels": {"Trails": {"Class A": "Forest"}}},
+  "credit": "Terrain: {terrain}",
+  "prep": {"bbox": [-84.0, 37.0, -83.5, 38.0], "dem": {"kind": "usgs_single"}}
+}"##
+
+const BASE_PROJECT_JSON: str = r##"{
+  "coordinate_system": "EPSG:32617",
+  "maps": [{
+    "layers": [
+      {"name": "Relief", "transparency": 100, "raster": {"path": "dem_wgs84.tif"}},
+      {"name": "Trails", "dataset": {"source": null, "features": [{"id": 1}], "fields": [{"name": "name"}, {"name": "id"}]}},
+      {"name": "Places", "dataset": {"source": null, "features": [{"id": 2}]}},
+      {"name": "Peaks", "dataset": {"source": null, "features": [{"id": 3}]}}
+    ]
+  }],
+  "layouts": [{
+    "name": "Sheet",
+    "elements": [
+      {"id": 1, "x": 20.0, "y": 22.0, "w": 200.0, "h": 240.0, "kind": {"MapFrame": {"scale": 50000.0, "grid": {"color": [27, 27, 27], "step": 1000, "kind": "measured", "short": true, "labels": true, "mgrs": false, "edges": {"top": true, "bottom": true, "left": true, "right": true}, "crs": "EPSG:32617"}}}},
+      {"kind": {"Picture": {"image": "AA=="}}},
+      {"kind": {"Legend": {"exclude": ["Places"], "labels": {"Peaks": "Spot elevation"}, "class_labels": {"Trails": {"Class A": "Forest"}}}}},
+      {"kind": {"Text": {"text": "100 000 m SQUARE ID / GZD\nEXAMPLE: READ RIGHT, THEN UP"}}},
+      {"kind": {"Text": {"text": "G-M ANGLE 5.0° W  •  MAGNETIC NORTH 6.6° W OF TRUE"}}},
+      {"kind": {"Text": {"text": "RAVENWOOD SOFTWARE  •  SOPER, OK  •  RAVENWOODSOFTWARE.DEV"}}},
+      {"kind": {"Text": {"text": "37°51′37.2″N"}}},
+      {"kind": {"Text": {"text": "83°35′50.8″W"}}},
+      {"kind": {"Text": {"text": "37°54′47.1″N"}}},
+      {"kind": {"Text": {"text": "83°39′22.2″W"}}},
+      {"x": 40.0, "y": 22.0, "w": 0.05, "h": 1.8, "kind": {"Line": {"width": 0.4}}},
+      {"x": 40.0, "y": 260.2, "w": 0.05, "h": 1.8, "kind": {"Line": {"width": 0.4}}},
+      {"x": 80.0, "y": 22.0, "w": 0.05, "h": 1.8, "kind": {"Line": {"width": 0.4}}},
+      {"x": 80.0, "y": 260.2, "w": 0.05, "h": 1.8, "kind": {"Line": {"width": 0.4}}},
+      {"x": 120.0, "y": 22.0, "w": 0.05, "h": 1.8, "kind": {"Line": {"width": 0.4}}},
+      {"x": 120.0, "y": 260.2, "w": 0.05, "h": 1.8, "kind": {"Line": {"width": 0.4}}},
+      {"x": 160.0, "y": 22.0, "w": 0.05, "h": 1.8, "kind": {"Line": {"width": 0.4}}},
+      {"x": 160.0, "y": 260.2, "w": 0.05, "h": 1.8, "kind": {"Line": {"width": 0.4}}},
+      {"x": 20.0, "y": 50.0, "w": 1.8, "h": 0.05, "kind": {"Line": {"width": 0.4}}},
+      {"x": 218.2, "y": 50.0, "w": 1.8, "h": 0.05, "kind": {"Line": {"width": 0.4}}},
+      {"x": 20.0, "y": 100.0, "w": 1.8, "h": 0.05, "kind": {"Line": {"width": 0.4}}},
+      {"x": 218.2, "y": 100.0, "w": 1.8, "h": 0.05, "kind": {"Line": {"width": 0.4}}},
+      {"x": 20.0, "y": 150.0, "w": 1.8, "h": 0.05, "kind": {"Line": {"width": 0.4}}},
+      {"x": 218.2, "y": 150.0, "w": 1.8, "h": 0.05, "kind": {"Line": {"width": 0.4}}},
+      {"x": 20.0, "y": 200.0, "w": 1.8, "h": 0.05, "kind": {"Line": {"width": 0.4}}},
+      {"x": 218.2, "y": 200.0, "w": 1.8, "h": 0.05, "kind": {"Line": {"width": 0.4}}}
+    ]
+  }]
+}"##
+
+// ---------------------------------------------------------------- JSON path helpers
+
+priv fn p1(a: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    out.push(a.clone())
+    out
+}
+
+priv fn p2(a: str, b: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    out.push(a.clone())
+    out.push(b.clone())
+    out
+}
+
+priv fn p3(a: str, b: str, c: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    out.push(a.clone())
+    out.push(b.clone())
+    out.push(c.clone())
+    out
+}
+
+priv fn p4(a: str, b: str, c: str, d: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    out.push(a.clone())
+    out.push(b.clone())
+    out.push(c.clone())
+    out.push(d.clone())
+    out
+}
+
+priv fn p5(a: str, b: str, c: str, d: str, e: str) -> Vec<str> {
+    let out: Vec<str> = p4(a, b, c, d)
+    out.push(e.clone())
+    out
+}
+
+priv fn p6(a: str, b: str, c: str, d: str, e: str, f: str) -> Vec<str> {
+    let out: Vec<str> = p5(a, b, c, d, e)
+    out.push(f.clone())
+    out
+}
+
+priv fn cat(base: Vec<str>, tail: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = base.clone()
+    let i: u64 = 0u64
+    while i < tail.len() {
+        out.push(tail[i].clone())
+        i += 1u64
+    }
+    out
+}
+
+priv fn parse_idx(text: str) -> u64 {
+    try { std.num.parse_u64(text)? } catch { std.Malformed { .. } | std.Overflow { .. } => 0u64 }
+}
+
+priv fn get_child(v: landnav_build.JValue, seg: str) -> landnav_build.JValue {
+    match v {
+        landnav_build.JValue.Obj(_) => landnav_build.obj_get(v, seg) ?? landnav_build.JValue.Null,
+        landnav_build.JValue.Arr(_) => {
+            let items: Vec<landnav_build.JValue> = landnav_build.as_arr_opt(v) ?? Vec.new<landnav_build.JValue>()
+            let idx: u64 = parse_idx(seg)
+            match items.get_view(idx) {
+                Option.Some(x) => x.to_owned(),
+                Option.None => landnav_build.JValue.Null,
+            }
+        },
+        _ => landnav_build.JValue.Null,
+    }
+}
+
+priv fn get_path(v: landnav_build.JValue, path: Vec<str>) -> landnav_build.JValue {
+    let cur: landnav_build.JValue = v.clone()
+    let i: u64 = 0u64
+    while i < path.len() {
+        cur = get_child(cur, path[i].clone())
+        i += 1u64
+    }
+    cur
+}
+
+priv fn set_path(v: landnav_build.JValue, path: Vec<str>, val: landnav_build.JValue) -> landnav_build.JValue {
+    let owned: landnav_build.JValue = v.clone()
+    set_path_owned(move owned, path, val)
+}
+
+priv fn set_path_owned(move v: landnav_build.JValue, path: Vec<str>, val: landnav_build.JValue) -> landnav_build.JValue {
+    if path.len() == 0u64 { return val.clone() }
+    let key: str = path[0u64].clone()
+    let rest: Vec<str> = Vec.new()
+    let i: u64 = 1u64
+    while i < path.len() { rest.push(path[i].clone()); i += 1u64 }
+    if rest.len() == 0u64 && landnav_build.is_obj(v) {
+        return landnav_build.obj_set(v, key, val)
+    }
+    match v {
+        landnav_build.JValue.Obj(rows) => {
+            let out: Vec<(str, landnav_build.JValue)> = Vec.with_capacity(rows.len())
+            for row in move rows {
+                let k: str = row.0.clone()
+                let child: landnav_build.JValue = row.1
+                if k == key {
+                    if rest.len() == 0u64 {
+                        out.push((k, val.clone()))
+                    } else {
+                        out.push((k, set_path_owned(move child, rest, val)))
+                    }
+                } else {
+                    out.push((k, child))
+                }
+            }
+            landnav_build.JValue.Obj(out)
+        },
+        landnav_build.JValue.Arr(items) => {
+            let idx: u64 = parse_idx(key)
+            let out: Vec<landnav_build.JValue> = Vec.with_capacity(items.len())
+            let stash: Vec<landnav_build.JValue> = Vec.new()
+            stash.push(val.clone())
+            let j: u64 = 0u64
+            for x in move items {
+                if j == idx {
+                    if rest.len() == 0u64 {
+                        let taken: Option<landnav_build.JValue> = try { Option.Some(stash.pop()?) } catch { std.NotFound { .. } => Option.None }
+                        match taken {
+                            Option.Some(tv) => out.push(tv),
+                            Option.None => out.push(landnav_build.JValue.Null),
+                        }
+                    } else {
+                        out.push(set_path_owned(move x, rest, val))
+                    }
+                } else {
+                    out.push(x)
+                }
+                j += 1u64
+            }
+            landnav_build.JValue.Arr(out)
+        },
+        other => other,
+    }
+}
+priv fn set_layer(proj: landnav_build.JValue, idx: u64, layer: landnav_build.JValue) -> landnav_build.JValue {
+    let path: Vec<str> = p3("maps", "0", "layers")
+    let layers_val: landnav_build.JValue = get_path(proj, path)
+    let layers: Vec<landnav_build.JValue> = landnav_build.as_arr_opt(layers_val) ?? Vec.new<landnav_build.JValue>()
+    let out: Vec<landnav_build.JValue> = Vec.new()
+    let i: u64 = 0u64
+    for x in move layers {
+        if i == idx { out.push(layer.clone()) } else { out.push(x) }
+        i += 1u64
+    }
+    set_path(proj, path, landnav_build.JValue.Arr(out))
+}
+
+priv fn append_element(proj: landnav_build.JValue, elem: landnav_build.JValue) -> landnav_build.JValue {
+    let path: Vec<str> = p3("layouts", "0", "elements")
+    let elems_val: landnav_build.JValue = get_path(proj, path)
+    let items: Vec<landnav_build.JValue> = landnav_build.as_arr_opt(elems_val) ?? Vec.new<landnav_build.JValue>()
+    items.push(elem.clone())
+    set_path(proj, path, landnav_build.JValue.Arr(items))
+}
+
+priv fn text_element(text: str) -> landnav_build.JValue {
+    let txt: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    landnav_build.obj_put(mut txt, "text", landnav_build.jstr(text))
+    let kind: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    landnav_build.obj_put(mut kind, "Text", landnav_build.JValue.Obj(txt))
+    let el: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    landnav_build.obj_put(mut el, "kind", landnav_build.JValue.Obj(kind))
+    landnav_build.JValue.Obj(el)
+}
+
+// ---------------------------------------------------------------- base fixtures
+
+priv fn base_cfg() -> landnav_build.JValue {
+    landnav_build.jparse_trusted(BASE_CFG_JSON)
+}
+
+priv fn base_project() -> landnav_build.JValue {
+    landnav_build.jparse_trusted(BASE_PROJECT_JSON)
+}
+
+priv fn flags_true() -> Vec<bool> {
+    let f: Vec<bool> = Vec.new()
+    f.push(true)
+    f
+}
+
+priv fn run_audit(proj: landnav_build.JValue, cfg: landnav_build.JValue) -> Vec<CheckResult> fails { VerifyError } {
+    audit_project(proj, cfg, "Sheet", "EPSG:32617", 50000.0, "/proj", true, flags_true(), Option.None, "/data/demo")?
+}
+
+priv fn find_check(checks: Vec<CheckResult>, label: str) -> Option<CheckResult> {
+    let i: u64 = 0u64
+    while i < checks.len() {
+        if checks[i].label == label { return Option.Some(checks[i].clone()) }
+        i += 1u64
+    }
+    Option.None
+}
+
+priv fn check_ok(checks: Vec<CheckResult>, label: str) -> bool {
+    match find_check(checks, label) {
+        Option.Some(c) => c.ok,
+        Option.None => false,
+    }
+}
+
+priv fn check_detail(checks: Vec<CheckResult>, label: str) -> str {
+    match find_check(checks, label) {
+        Option.Some(c) => c.detail.clone(),
+        Option.None => "MISSING",
+    }
+}
+
+// ---------------------------------------------------------------- audit tests
+
+test "base project passes every audit check including raster overlay row" {
+    let cfg: landnav_build.JValue = base_cfg()
+    let proj: landnav_build.JValue = base_project()
+    let checks: Vec<CheckResult> = run_audit(proj, cfg)?
+    assert checks.len() == 24u64
+    let labels: [str; 24] = [
+        "frame scale", "black 1 km grid", "measured, short, labelled", "MGRS off",
+        "4 labelled edges", "grid CRS", "no GZD SQUARE in body", "hillshade off",
+        "picture element", "grid-box instructions", "G-M text", "no datum warning text",
+        "vector sources embedded", "packaged DEM path", "vector layers carry data",
+        "raster overlay paths", "legend element", "legend excludes Places",
+        "spot-elevation legend label", "legend class labels",
+        "no interior grid ladder (detail crop)", "four corner DMS labels",
+        "graticule neatline ticks", "imprint (public)",
+    ]
+    let i: u64 = 0u64
+    while i < 24u64 {
+        assert checks[i].label == labels[i]
+        assert checks[i].ok
+        i += 1u64
+    }
+    assert checks[0u64].detail == "50000.0"
+    assert checks[5u64].detail == "EPSG:32617"
+    assert checks[13u64].detail == "dem_wgs84.tif"
+    assert checks[20u64].detail == "0 two-digit text elements"
+    assert checks[21u64].detail == "4 found, 0 expected labels missing"
+    assert checks[22u64].detail == "16"
+    assert checks[23u64].detail == "RAVENWOOD SOFTWARE  •  SOPER, OK  •  RAVENWOODSOFTWARE.DEV"
+    assert audit_ok(checks)
+    assert format_check(checks[0u64]) == "  PASS  frame scale  [50000.0]"
+}
+
+test "audit detects frame, grid, measured, MGRS, edges, CRS, GZD, hillshade and picture breakages" {
+    let cfg: landnav_build.JValue = base_cfg()
+    let base: landnav_build.JValue = base_project()
+    let mf: Vec<str> = p4("layouts", "0", "elements", "0")
+    let grid: Vec<str> = cat(mf, p3("kind", "MapFrame", "grid"))
+    let p_scale: landnav_build.JValue = set_path(base, cat(mf, p3("kind", "MapFrame", "scale")), landnav_build.jfloat(25000.0))
+    let c1: Vec<CheckResult> = run_audit(p_scale, cfg)?
+    assert !check_ok(c1, "frame scale") && check_detail(c1, "frame scale") == "25000.0"
+    let p_color: landnav_build.JValue = set_path(base, cat(grid, p1("color")), landnav_build.jparse_trusted("[0,0,0]"))
+    assert !check_ok(run_audit(p_color, cfg)?, "black 1 km grid")
+    let p_step: landnav_build.JValue = set_path(base, cat(grid, p1("step")), landnav_build.jint(2000i64))
+    assert !check_ok(run_audit(p_step, cfg)?, "black 1 km grid")
+    let p_short: landnav_build.JValue = set_path(base, cat(grid, p1("short")), landnav_build.jbool(false))
+    assert !check_ok(run_audit(p_short, cfg)?, "measured, short, labelled")
+    let p_labels: landnav_build.JValue = set_path(base, cat(grid, p1("labels")), landnav_build.jbool(false))
+    assert !check_ok(run_audit(p_labels, cfg)?, "measured, short, labelled")
+    let p_mgrs: landnav_build.JValue = set_path(base, cat(grid, p1("mgrs")), landnav_build.jbool(true))
+    assert !check_ok(run_audit(p_mgrs, cfg)?, "MGRS off")
+    let p_edge: landnav_build.JValue = set_path(base, cat(grid, p2("edges", "right")), landnav_build.jbool(false))
+    assert !check_ok(run_audit(p_edge, cfg)?, "4 labelled edges")
+    let p_crs: landnav_build.JValue = set_path(base, cat(grid, p1("crs")), landnav_build.jstr("EPSG:4326"))
+    let c_crs: Vec<CheckResult> = run_audit(p_crs, cfg)?
+    assert !check_ok(c_crs, "grid CRS") && check_detail(c_crs, "grid CRS") == "EPSG:4326"
+    let p_gzd: landnav_build.JValue = append_element(base, text_element("GZD SQUARE"))
+    assert !check_ok(run_audit(p_gzd, cfg)?, "no GZD SQUARE in body")
+    let p_gbox: landnav_build.JValue = set_path(base, p4("layouts", "0", "elements", "3"), text_element("SQUARE ID"))
+    assert !check_ok(run_audit(p_gbox, cfg)?, "grid-box instructions")
+    let p_datum: landnav_build.JValue = append_element(base, text_element("warning: datum transformation required"))
+    assert !check_ok(run_audit(p_datum, cfg)?, "no datum warning text")
+    let p_hill: landnav_build.JValue = set_path(base, p5("maps", "0", "layers", "0", "transparency"), landnav_build.jfloat(99.0))
+    assert !check_ok(run_audit(p_hill, cfg)?, "hillshade off")
+    let p_pic: landnav_build.JValue = set_path(base, p4("layouts", "0", "elements", "1"), landnav_build.jparse_trusted(r#"{"kind":{"Line":{"width":1.0}}}"#))
+    assert !check_ok(run_audit(p_pic, cfg)?, "picture element")
+    let cfg_gm: landnav_build.JValue = set_path(cfg, p2("declination", "gm_text"), landnav_build.jstr("G-M ANGLE 9.9° E"))
+    let c_gm: Vec<CheckResult> = run_audit(base, cfg_gm)?
+    assert !check_ok(c_gm, "G-M text") && check_detail(c_gm, "G-M text") == "G-M ANGLE 9.9° E"
+}
+
+test "audit detects vector sources, data, DEM path, raster overlay, legend and labels breakages" {
+    let cfg: landnav_build.JValue = base_cfg()
+    let base: landnav_build.JValue = base_project()
+    let p_lsrc: landnav_build.JValue = set_path(base, p5("maps", "0", "layers", "1", "source"), landnav_build.jstr("/abs/trails.geojson"))
+    assert !check_ok(run_audit(p_lsrc, cfg)?, "vector sources embedded")
+    let p_dsrc: landnav_build.JValue = set_path(base, p6("maps", "0", "layers", "1", "dataset", "source"), landnav_build.jstr("/abs/trails.geojson"))
+    assert !check_ok(run_audit(p_dsrc, cfg)?, "vector sources embedded")
+    let empty_layer = landnav_build.jparse_trusted(r#"{"name":"Trails","dataset":{"source":null,"features":[]}}"#)
+    let p_empty: landnav_build.JValue = set_layer(base, 1u64, empty_layer)
+    let c_empty: Vec<CheckResult> = run_audit(p_empty, cfg)?
+    assert !check_ok(c_empty, "vector layers carry data") && check_detail(c_empty, "vector layers carry data") == "Trails"
+    let c_nodem: Vec<CheckResult> = audit_project(base, cfg, "Sheet", "EPSG:32617", 50000.0, "/proj", false, flags_true(), Option.None, "/data/demo")?
+    assert !check_ok(c_nodem, "packaged DEM path")
+    let abs_rel = landnav_build.jparse_trusted(r#"{"name":"Relief","transparency":100,"raster":{"path":"/tmp/dem_wgs84.tif"}}"#)
+    let p_abs: landnav_build.JValue = set_layer(base, 0u64, abs_rel)
+    let c_abs: Vec<CheckResult> = run_audit(p_abs, cfg)?
+    assert !check_ok(c_abs, "packaged DEM path") && check_detail(c_abs, "packaged DEM path") == "/tmp/dem_wgs84.tif"
+    let other_rel = landnav_build.jparse_trusted(r#"{"name":"Relief","transparency":100,"raster":{"path":"other.tif"}}"#)
+    assert !check_ok(run_audit(set_layer(base, 0u64, other_rel), cfg)?, "packaged DEM path")
+    let no_flag: Vec<bool> = Vec.new()
+    let c_raster: Vec<CheckResult> = audit_project(base, cfg, "Sheet", "EPSG:32617", 50000.0, "/proj", true, no_flag, Option.None, "/data/demo")?
+    assert !check_ok(c_raster, "raster overlay paths")
+    assert check_detail(c_raster, "raster overlay paths") == "Relief:dem_wgs84.tif"
+    let p_noleg: landnav_build.JValue = set_path(base, p4("layouts", "0", "elements", "2"), landnav_build.jparse_trusted(r#"{"kind":{"Text":{"text":"none"}}}"#))
+    assert !check_ok(run_audit(p_noleg, cfg)?, "legend element")
+    let p_ex: landnav_build.JValue = set_path(base, p5("layouts", "0", "elements", "2", "kind"), landnav_build.jparse_trusted(r#"{"Legend":{"exclude":["Relief"],"labels":{"Peaks":"Spot elevation"},"class_labels":{"Trails":{"Class A":"Forest"}}}}"#))
+    let c_ex: Vec<CheckResult> = run_audit(p_ex, cfg)?
+    assert !check_ok(c_ex, "legend excludes Places") && check_ok(c_ex, "spot-elevation legend label")
+    let p_spot: landnav_build.JValue = set_path(base, p5("layouts", "0", "elements", "2", "kind"), landnav_build.jparse_trusted(r#"{"Legend":{"exclude":["Places"],"labels":{"Peaks":"Elevation"},"class_labels":{"Trails":{"Class A":"Forest"}}}}"#))
+    assert !check_ok(run_audit(p_spot, cfg)?, "spot-elevation legend label")
+    let p_cls: landnav_build.JValue = set_path(base, p5("layouts", "0", "elements", "2", "kind"), landnav_build.jparse_trusted(r#"{"Legend":{"exclude":["Places"],"labels":{"Peaks":"Spot elevation"},"class_labels":{"Trails":{"Class A":"Meadow"}}}}"#))
+    assert !check_ok(run_audit(p_cls, cfg)?, "legend class labels")
+}
+
+test "audit detects profile, corner, tick and brand breakages" {
+    let cfg: landnav_build.JValue = base_cfg()
+    let base: landnav_build.JValue = base_project()
+    // full profile needs >= 16 two-digit texts
+    let cfg_full: landnav_build.JValue = landnav_build.obj_set(cfg, "sheet_profile", landnav_build.jstr("full"))
+    let c_full: Vec<CheckResult> = run_audit(base, cfg_full)?
+    assert !check_ok(c_full, "interior grid ladder (full sheet)")
+    assert check_detail(c_full, "interior grid ladder (full sheet)") == "0 two-digit text elements"
+    let mut_proj: landnav_build.JValue = base.clone()
+    let i: u64 = 0u64
+    while i < 16u64 { mut_proj = append_element(mut_proj, text_element("01")); i += 1u64 }
+    assert check_ok(run_audit(mut_proj, cfg_full)?, "interior grid ladder (full sheet)")
+    // detail crop rejects any two-digit exterior text
+    let p_two: landnav_build.JValue = append_element(base, text_element("12"))
+    assert !check_ok(run_audit(p_two, cfg)?, "no interior grid ladder (detail crop)")
+    // corners missing label / fewer DMS texts
+    let cfg_corner: landnav_build.JValue = set_path(cfg, p2("corner_labels", "0"), landnav_build.jstr("MISSING"))
+    assert !check_ok(run_audit(base, cfg_corner)?, "four corner DMS labels")
+    let p_corner: landnav_build.JValue = set_path(base, p4("layouts", "0", "elements", "6"), text_element("not-a-corner"))
+    assert !check_ok(run_audit(p_corner, cfg)?, "four corner DMS labels")
+    // ticks below threshold
+    let p_tick: landnav_build.JValue = set_path(base, p5("layouts", "0", "elements", "10", "kind"), landnav_build.jparse_trusted(r#"{"Line":{"width":0.5}}"#))
+    assert !check_ok(run_audit(p_tick, cfg)?, "graticule neatline ticks")
+    // white-label leaked public text
+    let cfg_none: landnav_build.JValue = landnav_build.obj_set(cfg, "brand", landnav_build.jparse_trusted(r#"{"mode":"none"}"#))
+    let c_none: Vec<CheckResult> = run_audit(base, cfg_none)?
+    assert !check_ok(c_none, "no imprint (white-label)")
+    assert check_detail(c_none, "no imprint (white-label)").contains("RAVENWOOD SOFTWARE")
+    // white-label clean without imprint
+    let clean_proj: landnav_build.JValue = set_path(base, p4("layouts", "0", "elements", "5"), text_element("plain"))
+    assert check_ok(run_audit(clean_proj, cfg_none)?, "no imprint (white-label)")
+    // client imprint custom text
+    let cfg_client: landnav_build.JValue = landnav_build.obj_set(cfg, "brand", landnav_build.jparse_trusted(r#"{"mode":"client","text":"CUSTOM IMPRINT"}"#))
+    let p_imprint: landnav_build.JValue = set_path(base, p4("layouts", "0", "elements", "5"), text_element("CUSTOM IMPRINT"))
+    assert check_ok(run_audit(p_imprint, cfg_client)?, "imprint (client)")
+}
+
+test "audit detects sidebar panel, content, legend-inside and sidebar ladder exclusion" {
+    let base: landnav_build.JValue = base_project()
+    let cfg: landnav_build.JValue = landnav_build.obj_set(base_cfg(), "sidebar", landnav_build.jparse_trusted(r#"{"width":88,"gap":12,"legend_height":46,"sections":[{"heading":"STATS","stats":[["Area","400"]],"note":"NOTE"}]}"#))
+    let c_missing: Vec<CheckResult> = run_audit(base, cfg)?
+    assert !check_ok(c_missing, "sidebar panel element")
+    assert !check_ok(c_missing, "sidebar content") && check_detail(c_missing, "sidebar content") == "4 pieces missing"
+    assert !check_ok(c_missing, "legend inside sidebar")
+    // Build passing sidebar project
+    let rect = landnav_build.jparse_trusted(r#"{"x":232.0,"y":22.0,"w":88.0,"h":240.0,"kind":{"Rectangle":{"fill":[255,255,255,0]}}}"#)
+    let mut_p: landnav_build.JValue = append_element(base, rect)
+    mut_p = append_element(mut_p, text_element("STATS"))
+    mut_p = append_element(mut_p, text_element("Area"))
+    mut_p = append_element(mut_p, text_element("400"))
+    mut_p = append_element(mut_p, text_element("NOTE"))
+    let p_leg: landnav_build.JValue = set_path(mut_p, p4("layouts", "0", "elements", "2"), landnav_build.jparse_trusted(r#"{"x":235.0,"y":42.0,"w":70.0,"h":46.0,"kind":{"Legend":{"exclude":["Places"],"labels":{"Peaks":"Spot elevation"},"class_labels":{"Trails":{"Class A":"Forest"}}}}}"#))
+    let c_ok: Vec<CheckResult> = run_audit(p_leg, cfg)?
+    assert check_ok(c_ok, "sidebar panel element")
+    assert check_ok(c_ok, "sidebar content")
+    assert check_ok(c_ok, "legend inside sidebar")
+    assert check_ok(c_ok, "no interior grid ladder (detail crop)")
+    // Two-digit text inside sidebar must not fail detail crop; outside must fail
+    let p_in: landnav_build.JValue = append_element(p_leg, landnav_build.jparse_trusted(r#"{"x":240.0,"y":40.0,"w":10.0,"h":5.0,"kind":{"Text":{"text":"42"}}}"#))
+    assert check_ok(run_audit(p_in, cfg)?, "no interior grid ladder (detail crop)")
+    let p_out: landnav_build.JValue = append_element(p_leg, text_element("42"))
+    assert !check_ok(run_audit(p_out, cfg)?, "no interior grid ladder (detail crop)")
+    // Panel mismatch
+    let p_badpanel: landnav_build.JValue = append_element(base, landnav_build.jparse_trusted(r#"{"x":0.0,"y":22.0,"w":88.0,"h":240.0,"kind":{"Rectangle":{}}}"#))
+    assert !check_ok(run_audit(p_badpanel, cfg)?, "sidebar panel element")
+    // Legend outside sidebar
+    let p_outleg: landnav_build.JValue = set_path(p_leg, p4("layouts", "0", "elements", "2"), landnav_build.jparse_trusted(r#"{"x":10.0,"y":42.0,"w":70.0,"h":46.0,"kind":{"Legend":{"exclude":["Places"],"labels":{"Peaks":"Spot elevation"},"class_labels":{"Trails":{"Class A":"Forest"}}}}}"#))
+    assert !check_ok(run_audit(p_outleg, cfg)?, "legend inside sidebar")
+    // Content missing (replace one text)
+    let p_miss: landnav_build.JValue = set_path(p_leg, p4("layouts", "0", "elements", "30"), text_element("OTHER"))
+    assert !check_ok(run_audit(p_miss, cfg)?, "sidebar content")
+}
+
+test "audit detects Copernicus notice and terrain family failures" {
+    let cfg: landnav_build.JValue = base_cfg()
+    let base: landnav_build.JValue = base_project()
+    let cop = landnav_build.COPERNICUS_NOTICE
+    let c_missing: Vec<CheckResult> = audit_project(base, cfg, "Sheet", "EPSG:32617", 50000.0, "/proj", true, flags_true(), Option.Some("{\"family\":\"copernicus\"}"), "/data/demo")?
+    assert !check_ok(c_missing, "Copernicus licence notice")
+    assert check_detail(c_missing, "Copernicus licence notice") == ""
+    let p_cop: landnav_build.JValue = append_element(base, text_element(cop))
+    let c_ok: Vec<CheckResult> = audit_project(p_cop, cfg, "Sheet", "EPSG:32617", 50000.0, "/proj", true, flags_true(), Option.Some("{\"family\":\"copernicus\"}"), "/data/demo")?
+    assert check_ok(c_ok, "Copernicus licence notice")
+    // invalid dem_source -> VerifyError
+    let bad = try {
+        let _ = audit_project(base, cfg, "Sheet", "EPSG:32617", 50000.0, "/proj", true, flags_true(), Option.Some("not json"), "/data/demo")?
+        false
+    } catch { VerifyError { .. } => true }
+    assert bad
+}
+
+test "audit returns project structure check for malformed layouts/maps" {
+    let cfg: landnav_build.JValue = base_cfg()
+    let base: landnav_build.JValue = base_project()
+    let p_nolayout: landnav_build.JValue = landnav_build.jparse_trusted(r#"{"layouts":[]}"#)
+    let c1: Vec<CheckResult> = run_audit(p_nolayout, cfg)?
+    assert c1.len() == 1u64 && c1[0u64].label == "project structure" && !c1[0u64].ok && c1[0u64].detail == "layout missing"
+    let p_nomap: landnav_build.JValue = set_path(base, p1("maps"), landnav_build.jparse_trusted("[]"))
+    let c2: Vec<CheckResult> = run_audit(p_nomap, cfg)?
+    assert c2.len() == 1u64 && c2[0u64].detail == "no map"
+    let p_noframe: landnav_build.JValue = set_path(base, p4("layouts", "0", "elements", "0"), text_element("x"))
+    let c3: Vec<CheckResult> = run_audit(p_noframe, cfg)?
+    assert c3.len() == 1u64 && c3[0u64].detail == "no map frame"
+    let p_norelief: landnav_build.JValue = set_layer(base, 0u64, landnav_build.jparse_trusted(r#"{"name":"Other","dataset":{"features":[1]}}"#))
+    let c4: Vec<CheckResult> = run_audit(p_norelief, cfg)?
+    assert c4.len() == 1u64 && c4[0u64].detail == "Relief layer missing"
+}
+
+// ---------------------------------------------------------------- summary + diff
+
+test "summarize keeps layer config, sorted fields, counts and image sha256" {
+    let cfg: landnav_build.JValue = base_cfg()
+    let base: landnav_build.JValue = base_project()
+    // add source attr on kind and picture element source to ensure removal
+    let p_src: landnav_build.JValue = landnav_build.jparse_trusted(r#"{"coordinate_system":"EPSG:32617","maps":[{"layers":[{"name":"L","transparency":80,"reference_scale":25000,"renderer":{"Single":{"size":2.0}},"line_strokes":[1],"labels":{"enabled":true,"field":"name"},"raster":{"path":"r.tif"},"dataset":{"source":null,"geometry_type":"Point","fields":[{"name":"z"},{"name":"a"}],"features":[{"id":1},{"id":2}]}}]}],"layouts":[{"name":"Sheet","elements":[{"id":1,"kind":{"Picture":{"image":"AA==","source":"/abs/p.png"}}},{"id":2,"kind":{"Text":{"text":"x"}}}]}]}"#)
+    let s: landnav_build.JValue = summarize(p_src, Option.Some("Sheet"))?
+    assert landnav_build.py_str(landnav_build.obj_get(s, "crs") ?? landnav_build.JValue.Null) == "EPSG:32617"
+    let layers = landnav_build.obj_get(s, "layers") ?? landnav_build.JValue.Null
+    match landnav_build.as_arr_opt(layers) {
+        Option.Some(arr) => {
+            assert arr.len() == 1u64
+            let l = arr[0u64]
+            assert landnav_build.py_str(landnav_build.obj_get(l, "name") ?? landnav_build.JValue.Null) == "L"
+            assert landnav_build.py_str(landnav_build.obj_get(l, "raster_path") ?? landnav_build.JValue.Null) == "r.tif"
+            assert landnav_build.py_str(landnav_build.obj_get(l, "transparency") ?? landnav_build.JValue.Null) == "80"
+            assert landnav_build.py_str(landnav_build.obj_get(l, "feature_count") ?? landnav_build.JValue.Null) == "2"
+            let fields = landnav_build.as_arr_opt(landnav_build.obj_get(l, "fields") ?? landnav_build.JValue.Null) ?? Vec.new<landnav_build.JValue>()
+            assert fields.len() == 2u64
+            assert landnav_build.py_str(fields[0u64].clone()) == "a"
+            assert landnav_build.py_str(fields[1u64].clone()) == "z"
+            let labels = landnav_build.obj_get(l, "labels") ?? landnav_build.JValue.Null
+            assert landnav_build.py_json_dumps(labels, false) == r##"{"enabled":true,"field":"name"}"##
+        },
+        Option.None => assert false,
+    }
+    let els = landnav_build.obj_get(s, "elements") ?? landnav_build.JValue.Null
+    let el0 = match landnav_build.as_arr_opt(els) {
+        Option.Some(a) => a[0u64].clone(),
+        Option.None => landnav_build.JValue.Null,
+    }
+    let kind = landnav_build.obj_get(el0, "kind") ?? landnav_build.JValue.Null
+    let pic = landnav_build.obj_get(kind, "Picture") ?? landnav_build.JValue.Null
+    assert landnav_build.obj_get(pic, "image") is Option.None
+    assert landnav_build.obj_get(pic, "source") is Option.None
+    assert landnav_build.py_str(landnav_build.obj_get(pic, "image_sha256") ?? landnav_build.JValue.Null) == "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d"
+    // errors
+    let p_noname: landnav_build.JValue = landnav_build.jparse_trusted(r#"{"layouts":[{"name":""}],"maps":[{}]}"#)
+    let e1 = try { let _ = summarize(p_noname, Option.None)?; false } catch { VerifyError { message } => message == "project has no named layout" }
+    assert e1
+    let _ = base
+    let p_empty: landnav_build.JValue = landnav_build.jparse_trusted(r#"{"layouts":[{"name":"Sheet","elements":[]}],"maps":[]}"#)
+    let e2 = try { let _ = summarize(p_empty, Option.None)?; false } catch { VerifyError { message } => message == "project has no map" }
+    assert e2
+    let p_badpic: landnav_build.JValue = landnav_build.jparse_trusted(r#"{"layouts":[{"name":"Sheet","elements":[{"kind":{"Picture":{"image":5}}}]}],"maps":[{}]}"#)
+    let e3 = try { let _ = summarize(p_badpic, Option.None)?; false } catch { VerifyError { message } => message == "image is not a string" }
+    assert e3
+    let p_badb64: landnav_build.JValue = landnav_build.jparse_trusted(r#"{"layouts":[{"name":"Sheet","elements":[{"kind":{"Picture":{"image":"!!!"}}}]}],"maps":[{}]}"#)
+    let e4 = try { let _ = summarize(p_badb64, Option.None)?; false } catch { VerifyError { message } => message.contains("invalid base64 image") }
+    assert e4
+    let e5 = try { let _ = summarize(landnav_build.jparse_trusted(r#"{"layouts":[{"name":"Sheet","elements":[{"id":1}]}],"maps":[{}]}"#), Option.None)?; false } catch { VerifyError { message } => message == "layout element has no kind" }
+    assert e5
+    let _ = cfg
+}
+
+test "json_eq, structural_diff_keys, truncate_chars and fixture diff helpers match verify.rs" {
+    assert json_eq(landnav_build.jparse_trusted("1"), landnav_build.jparse_trusted("1.0"))
+    assert json_eq(landnav_build.jparse_trusted(r#"{"a":1,"b":[2,3]}"#), landnav_build.jparse_trusted(r#"{"b":[2.0,3],"a":1}"#))
+    assert !json_eq(landnav_build.jparse_trusted(r#"{"a":1}"#), landnav_build.jparse_trusted(r#"{"a":1,"b":2}"#))
+    let a: landnav_build.JValue = landnav_build.jparse_trusted(r#"{"x":1,"y":2}"#)
+    let b: landnav_build.JValue = landnav_build.jparse_trusted(r#"{"x":1,"z":3}"#)
+    let diffs: Vec<str> = structural_diff_keys(a, b)
+    assert diffs.len() == 2u64 && diffs[0u64] == "y" && diffs[1u64] == "z"
+    let diffs2: Vec<str> = structural_diff_keys(b, a)
+    assert diffs2.len() == 2u64 && diffs2[0u64] == "z" && diffs2[1u64] == "y"
+    assert truncate_chars("abcdef", 3u64) == "abc"
+    assert truncate_chars("ab", 3u64) == "ab"
+    let old: [str; 3] = ["a", "b", "c"]
+    let new: [str; 3] = ["a", "B", "c"]
+    let oldv: Vec<str> = Vec.new()
+    for x in old { oldv.push(x.clone()) }
+    let newv: Vec<str> = Vec.new()
+    for x in new { newv.push(x.clone()) }
+    let d: Vec<str> = unified_diff(oldv, newv)
+    assert d.len() > 4u64 && d[0u64] == "---" && d[1u64] == "+++"
+    let has_del: bool = false
+    let has_ins: bool = false
+    let i: u64 = 0u64
+    while i < d.len() {
+        if d[i] == "-b" { has_del = true }
+        if d[i] == "+B" { has_ins = true }
+        i += 1u64
+    }
+    assert has_del && has_ins
+    assert unified_diff(oldv, oldv).len() == 0u64
+    let lines: Vec<str> = split_lines("a\nb\n")
+    assert lines.len() == 2u64 && lines[0u64] == "a" && lines[1u64] == "b"
+    let lines2: Vec<str> = split_lines("a\r\nb")
+    assert lines2.len() == 2u64 && lines2[0u64] == "a" && lines2[1u64] == "b"
+    let cmds: Vec<str> = Vec.new()
+    cmds.push("x")
+    cmds.push("y")
+    assert commands_match(cmds, "x\ny\n")
+    assert !commands_match(cmds, "x\nz\n")
+    assert fixture_text(cmds) == "x\ny\n"
+    assert fixture_text(Vec.new<str>()) == ""
+}
+
+test "relpath_posix and lexical_clean match Rust build/config helpers" {
+    assert relpath_posix("/a/b/data/x/dem.tif", "/a/b/projects") == "../data/x/dem.tif"
+    assert relpath_posix("/a/b", "/a/b") == "."
+    assert relpath_posix("/a/b/c", "/a/b/d/e") == "../../c"
+    assert relpath_posix("/a/b/c", "/a/b/c/d") == ".."
+    assert lexical_clean("/a/b/../c/./d") == "/a/c/d"
+    assert lexical_clean("/") == "/"
+}
+
+// ---------------------------------------------------------------- portabilize
+
+test "portabilize strips sources, keeps feature sources, relativizes rasters and adds relief path" {
+    let cfg: landnav_build.JValue = landnav_build.jparse_trusted(r#"{"layers":[["Relief","dem_wgs84.tif"],["Cover","cover.tif"]]}"#)
+    let proj: landnav_build.JValue = landnav_build.jparse_trusted(r##"{
+      "source":"/top.json",
+      "keep":{"source":{"a":1},"nested":{"source":["x"]}},
+      "features":[{"source":"feature-attr"}],
+      "maps":[{
+        "layers":[
+          {"name":"Relief","source":"/abs/relief.geojson","dataset":{"source":"/abs/data.geojson","features":[{"source":"keep"}],"source_attr":"x"}},
+          {"name":"Cover","source":null,"raster":{"path":"/a/b/data/demo/cover.tif"}},
+          {"name":"Cover2","raster":{"path":"already/rel.tif"}},
+          {"name":"Trails","dataset":{"source":"/abs/trails.geojson"}},
+          {"name":"Misc","source":false,"raster":{"fill":"x"}}
+        ]
+      }]
+    }"##)
+    let out: landnav_build.JValue = portabilize_value(proj, cfg, "/a/b/data/demo", "/a/b/projects")
+    let text: str = landnav_build.py_json_dumps(out, false)
+    assert !text.contains("\"/top.json\"")
+    assert !text.contains("\"/abs/relief.geojson\"")
+    assert !text.contains("\"/abs/trails.geojson\"")
+    assert text.contains(r##""keep":{"nested":{}}"##)
+    assert text.contains(r##""features":[{"source":"feature-attr"}]"##)
+    // dataset features skipped and source becomes null preserving key position
+    let maps = landnav_build.as_arr_opt(landnav_build.obj_get(out, "maps") ?? landnav_build.JValue.Null) ?? Vec.new<landnav_build.JValue>()
+    let larr = landnav_build.as_arr_opt(landnav_build.obj_get(maps[0u64].clone(), "layers") ?? landnav_build.JValue.Null) ?? Vec.new<landnav_build.JValue>()
+    assert larr.len() == 5u64
+    let l0 = larr[0u64].clone()
+    assert landnav_build.obj_get(l0, "source") is Option.None
+    assert landnav_build.py_json_dumps(l0, false) == r##"{"name":"Relief","dataset":{"source":null,"features":[{"source":"keep"}],"source_attr":"x"},"raster":{"path":"../data/demo/dem_wgs84.tif"}}"##
+    let l1 = larr[1u64].clone()
+    assert landnav_build.py_json_dumps(l1, false) == r##"{"name":"Cover","source":null,"raster":{"path":"../data/demo/cover.tif"}}"##
+    let l2 = larr[2u64].clone()
+    assert landnav_build.py_json_dumps(l2, false) == r##"{"name":"Cover2","raster":{"path":"already/rel.tif"}}"##
+    // Covered missing path fallback? Cover2 had relative path so no fallback; add a layer missing path
+    let proj2: landnav_build.JValue = landnav_build.jparse_trusted(r#"{"maps":[{"layers":[{"name":"Cover","raster":{"fill":"x"}},{"name":"Other","raster":{"path":"/a/b/data/demo/o.tif"}}]}]}"#)
+    let out2: landnav_build.JValue = portabilize_value(proj2, cfg, "/a/b/data/demo", "/a/b/projects")
+    let t2: str = landnav_build.py_json_dumps(out2, false)
+    assert t2 == r##"{"maps":[{"layers":[{"name":"Cover","raster":{"fill":"x","path":"../data/demo/cover.tif"}},{"name":"Other","raster":{"path":"../data/demo/o.tif"}}]}]}"##
+    // idempotence
+    let once: landnav_build.JValue = portabilize_value(base_project(), base_cfg(), "/a/b/data/demo", "/a/b/projects")
+    let twice: landnav_build.JValue = portabilize_value(once.clone(), base_cfg(), "/a/b/data/demo", "/a/b/projects")
+    assert landnav_build.py_json_dumps(once, false) == landnav_build.py_json_dumps(twice, false)
+    // invalid JSON text
+    let bad = try { let _ = portabilize_text("not json", cfg, "/a/b/data/demo", "/a/b/projects")?; false } catch { VerifyError { message } => message == "invalid project JSON" }
+    assert bad
+}
+
+test "portabilize adds raster object to relief layer missing it" {
+    let cfg: landnav_build.JValue = landnav_build.jparse_trusted(r#"{"layers":[["Relief","dem_wgs84.tif"]]}"#)
+    let proj: landnav_build.JValue = landnav_build.jparse_trusted(r#"{"maps":[{"layers":[{"name":"Relief"}]}]}"#)
+    let out: landnav_build.JValue = portabilize_value(proj, cfg, "/a/b/data/demo", "/a/b/projects")
+    assert landnav_build.py_json_dumps(out, false) == r##"{"maps":[{"layers":[{"name":"Relief","raster":{"path":"../data/demo/dem_wgs84.tif"}}]}]}"##
+}

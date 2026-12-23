@@ -299,6 +299,68 @@ pub fn HydroSpec.default() -> HydroSpec {
     }
 }
 
+/// Parsed `verify` request (batch slugs or one project file).
+pub struct VerifySpec {
+    pub positionals: Vec<str>
+    pub root: Option<str> = .None
+    pub data_dir: Option<str> = .None
+    pub json: bool = false
+    pub config: Option<str> = .None
+    pub layout: Option<str> = .None
+    pub crs: Option<str> = .None
+    pub area: Option<str> = .None
+    pub project: Option<str> = .None
+    pub scale: Option<f64> = .None
+}
+
+pub fn VerifySpec.default() -> VerifySpec {
+    VerifySpec {
+        positionals: Vec.new(),
+        root: .None,
+        data_dir: .None,
+        json: false,
+        config: .None,
+        layout: .None,
+        crs: .None,
+        area: .None,
+        project: .None,
+        scale: .None,
+    }
+}
+
+/// Parsed `summarize` request.
+pub struct SummarizeSpec {
+    pub path: str
+    pub layout: Option<str> = .None
+    pub pretty: bool = false
+}
+
+/// Parsed `portabilize` request.
+pub struct PortabilizeSpec {
+    pub input_path: str
+    pub output_path: str
+    pub area: Option<str> = .None
+    pub config: Option<str> = .None
+    pub root: Option<str> = .None
+    pub data_dir: Option<str> = .None
+}
+
+/// Parsed `verify-pipeline` request.
+pub struct VerifyPipelineSpec {
+    pub commands: bool = false
+    pub area: Option<str> = .None
+    pub project: Option<str> = .None
+    pub reference: Option<str> = .None
+    pub root: Option<str> = .None
+}
+
+/// Parsed `fixture` request.
+pub struct FixtureSpec {
+    pub area: str
+    pub out: Option<str> = .None
+    pub root: Option<str> = .None
+}
+
 /// OSM cache/data locations accepted by `osm vectorize` and `osm import-cache`.
 @derive(Eq, Show)
 pub struct OsmSpec {
@@ -415,6 +477,11 @@ pub enum Command {
     WarpUtm(WarpUtmSpec)
     WarpNad83(WarpNadSpec)
     PlanDem(PlanDemSpec)
+    Verify(VerifySpec)
+    Summarize(SummarizeSpec)
+    Portabilize(PortabilizeSpec)
+    VerifyPipeline(VerifyPipelineSpec)
+    Fixture(FixtureSpec)
 }
 
 /// Parsed `dem` mode name, case-insensitive; `shade` is terrio's alias for `hillshade`.
@@ -794,6 +861,21 @@ pub fn parse_command(args: [str]) -> Command fails { KitError } {
     }
     if first == "plan-dem" {
         return Command.PlanDem(parse_plan_dem(args)?)
+    }
+    if first == "verify" {
+        return Command.Verify(parse_verify(args)?)
+    }
+    if first == "summarize" {
+        return Command.Summarize(parse_summarize(args)?)
+    }
+    if first == "portabilize" {
+        return Command.Portabilize(parse_portabilize(args)?)
+    }
+    if first == "verify-pipeline" {
+        return Command.VerifyPipeline(parse_verify_pipeline(args)?)
+    }
+    if first == "fixture" {
+        return Command.Fixture(parse_fixture(args)?)
     }
     fail KitError { message: "unknown command '$first' (try 'landnav-kit --help')" }
 }
@@ -1205,6 +1287,209 @@ priv fn parse_plan_dem(args: [str]) -> PlanDemSpec fails { KitError } {
     spec
 }
 
+priv fn parse_verify(args: [str]) -> VerifySpec fails { KitError } {
+    if args.len() < 2u64 {
+        fail KitError { message: "usage: landnav-kit verify [slugs...] [--root DIR] [--json] | <project.rgis> --config <area.json> [--json]" }
+    }
+    let spec = VerifySpec.default()
+    let i: u64 = 1u64
+    while i < args.len() {
+        let tok = args[i]
+        if tok == "--root" {
+            spec.root = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--data-dir" {
+            spec.data_dir = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--json" {
+            spec.json = true
+            i += 1u64
+        } else if tok == "--config" {
+            spec.config = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--layout" {
+            spec.layout = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--crs" {
+            spec.crs = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--area" || tok == "--slug" {
+            spec.area = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--project" {
+            spec.project = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--scale" {
+            let v = next_value(args, i, tok)?
+            spec.scale = .Some(parse_f64_arg("scale", v)?)
+            i += 2u64
+        } else if tok == "-h" || tok == "--help" {
+            fail KitError { message: "run 'landnav-kit --help' for usage" }
+        } else if tok.starts_with("-") {
+            fail KitError { message: "unknown verify option '$tok'" }
+        } else {
+            spec.positionals.push(tok.clone())
+            i += 1u64
+        }
+    }
+    spec
+}
+
+priv fn parse_summarize(args: [str]) -> SummarizeSpec fails { KitError } {
+    if args.len() < 2u64 {
+        fail KitError { message: "usage: landnav-kit summarize <project.rgis> [--layout NAME] [--pretty]" }
+    }
+    let path: str = ""
+    let has_path: bool = false
+    let layout: Option<str> = .None
+    let pretty: bool = false
+    let i: u64 = 1u64
+    while i < args.len() {
+        let tok = args[i]
+        if tok == "--layout" {
+            layout = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--pretty" {
+            pretty = true
+            i += 1u64
+        } else if tok == "-h" || tok == "--help" {
+            fail KitError { message: "run 'landnav-kit --help' for usage" }
+        } else if tok.starts_with("-") {
+            fail KitError { message: "unknown summarize option '$tok'" }
+        } else if !has_path {
+            path = tok.clone()
+            has_path = true
+            i += 1u64
+        } else {
+            fail KitError { message: "summarize takes only one project path (got '$tok')" }
+        }
+    }
+    if !has_path { fail KitError { message: "summarize requires a project path" } }
+    SummarizeSpec { path, layout, pretty }
+}
+
+priv fn parse_portabilize(args: [str]) -> PortabilizeSpec fails { KitError } {
+    if args.len() < 3u64 {
+        fail KitError { message: "usage: landnav-kit portabilize <in.rgis> <out.rgis> --area <slug> [--root DIR] [--data-dir DIR]" }
+    }
+    let positionals: Vec<str> = Vec.new()
+    let spec_area: Option<str> = .None
+    let spec_config: Option<str> = .None
+    let spec_root: Option<str> = .None
+    let spec_data: Option<str> = .None
+    let i: u64 = 1u64
+    while i < args.len() {
+        let tok = args[i]
+        if tok == "--area" || tok == "--slug" {
+            spec_area = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--config" {
+            spec_config = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--root" {
+            spec_root = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--data-dir" {
+            spec_data = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "-h" || tok == "--help" {
+            fail KitError { message: "run 'landnav-kit --help' for usage" }
+        } else if tok.starts_with("-") {
+            fail KitError { message: "unknown portabilize option '$tok'" }
+        } else {
+            positionals.push(tok.clone())
+            i += 1u64
+        }
+    }
+    if positionals.len() != 2u64 {
+        fail KitError { message: "portabilize requires <in.rgis> <out.rgis>" }
+    }
+    if spec_area is .None && spec_config is .None {
+        fail KitError { message: "portabilize requires --area <slug> (or --config <area.json>)" }
+    }
+    PortabilizeSpec {
+        input_path: positionals[0u64].clone(),
+        output_path: positionals[1u64].clone(),
+        area: spec_area,
+        config: spec_config,
+        root: spec_root,
+        data_dir: spec_data,
+    }
+}
+
+priv fn parse_verify_pipeline(args: [str]) -> VerifyPipelineSpec fails { KitError } {
+    if args.len() < 2u64 {
+        fail KitError { message: "usage: landnav-kit verify-pipeline --commands [--root DIR] | --area <slug> --project <file.rgis> [--reference <ref.rgis>] [--root DIR]" }
+    }
+    let spec = VerifyPipelineSpec {
+        commands: false,
+        area: .None,
+        project: .None,
+        reference: .None,
+        root: .None,
+    }
+    let i: u64 = 1u64
+    while i < args.len() {
+        let tok = args[i]
+        if tok == "--commands" {
+            spec.commands = true
+            i += 1u64
+        } else if tok == "--area" {
+            spec.area = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--project" {
+            spec.project = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--reference" {
+            spec.reference = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--root" {
+            spec.root = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "-h" || tok == "--help" {
+            fail KitError { message: "run 'landnav-kit --help' for usage" }
+        } else if tok.starts_with("-") {
+            fail KitError { message: "unknown verify-pipeline option '$tok'" }
+        } else {
+            fail KitError { message: "unexpected verify-pipeline argument '$tok'" }
+        }
+    }
+    spec
+}
+
+priv fn parse_fixture(args: [str]) -> FixtureSpec fails { KitError } {
+    if args.len() < 2u64 {
+        fail KitError { message: "usage: landnav-kit fixture <area> [--out FILE] [--root DIR]" }
+    }
+    let area: str = ""
+    let has_area: bool = false
+    let out: Option<str> = .None
+    let root: Option<str> = .None
+    let i: u64 = 1u64
+    while i < args.len() {
+        let tok = args[i]
+        if tok == "--out" {
+            out = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--root" {
+            root = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "-h" || tok == "--help" {
+            fail KitError { message: "run 'landnav-kit --help' for usage" }
+        } else if tok.starts_with("-") {
+            fail KitError { message: "unknown fixture option '$tok'" }
+        } else if !has_area {
+            area = tok.clone()
+            has_area = true
+            i += 1u64
+        } else {
+            fail KitError { message: "fixture takes only one area slug (got '$tok')" }
+        }
+    }
+    if !has_area { fail KitError { message: "fixture requires an area slug" } }
+    FixtureSpec { area, out, root }
+}
+
 /// CLI usage and command summary.
 pub fn usage_text() -> str {
     let s = "landnav-kit 0.1.0 - pure-Blood LandNav field kernel CLI\n\n"
@@ -1239,6 +1524,13 @@ pub fn usage_text() -> str {
     s.push("  landnav-kit prepare-viewshed --config <area.json> --in <dem.tif> --out-dir <dir>\n")
     s.push("  landnav-kit prepare-science --root <landnav-maps> <slug> [--out-dir <dir>]\n")
     s.push("  landnav-kit prepare-science --config <area.json> --in <dem.tif> --out-dir <dir>\n")
+    s.push("  landnav-kit verify [slugs...] [--root DIR] [--json]\n")
+    s.push("  landnav-kit verify <project.rgis> [--config area.json] [--layout NAME] [--crs CRS] [--area SLUG] [--json]\n")
+    s.push("  landnav-kit summarize <project.rgis> [--layout NAME] [--pretty]\n")
+    s.push("  landnav-kit portabilize <in.rgis> <out.rgis> --area <slug> [--root DIR] [--data-dir DIR]\n")
+    s.push("  landnav-kit verify-pipeline --commands [--root DIR]\n")
+    s.push("  landnav-kit verify-pipeline --area <slug> --project <file.rgis> [--reference <ref.rgis>] [--root DIR]\n")
+    s.push("  landnav-kit fixture <area> [--out FILE] [--root DIR]\n")
     s.push("  landnav-kit declination-svg <decl> <conv> <gm> <year> <out.svg>\n")
     s.push("  landnav-kit clamp-sea <in.tif> <out.tif>\n")
     s.push("  landnav-kit feet <in.tif> <out.tif>\n")

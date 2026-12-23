@@ -1,0 +1,2222 @@
+//! Project audit, structural summary/diff and fixture-stream helpers matching
+//! `landnav-maps/src/verify.rs` (plus Python's raster overlay path check).
+namespace landnav_verify
+
+/// A verification failure.
+pub struct VerifyError {
+    pub message: str
+}
+
+pub fn VerifyError.message(e: VerifyError) -> str {
+    e.message.clone()
+}
+
+/// One audit check row (label, PASS/FAIL, optional detail).
+pub struct CheckResult {
+    pub label: str
+    pub ok: bool
+    pub detail: str
+}
+
+/// One raster path referenced by a map layer.
+pub struct RasterRef {
+    pub layer_name: str
+    pub path_text: str
+    pub relative_ok: bool
+    pub resolved: str
+}
+
+/// Dem path resolution result for the `packaged DEM path` check.
+pub struct DemPathInfo {
+    pub path_detail: str,
+    pub relative: bool,
+    pub resolved: str
+}
+
+// ---------------------------------------------------------------- JSON views
+
+fn jget(v: landnav_build.JValue, key: str) -> Option<view landnav_build.JValue> {
+    landnav_build.obj_get_ref(v, key)
+}
+
+fn jget_str(v: landnav_build.JValue, key: str) -> Option<str> {
+    match jget(v, key) {
+        Option.Some(x) => landnav_build.as_str_opt(x),
+        Option.None => Option.None,
+    }
+}
+
+fn jget_f64(v: landnav_build.JValue, key: str) -> Option<f64> {
+    match jget(v, key) {
+        Option.Some(x) => landnav_build.as_f64_opt(x),
+        Option.None => Option.None,
+    }
+}
+
+fn jget_clone(v: landnav_build.JValue, key: str) -> landnav_build.JValue {
+    match jget(v, key) {
+        Option.Some(x) => x.to_owned(),
+        Option.None => landnav_build.JValue.Null,
+    }
+}
+
+fn jget_truthy(v: landnav_build.JValue, key: str) -> bool {
+    match jget(v, key) {
+        Option.Some(x) => landnav_build.truthy(x),
+        Option.None => false,
+    }
+}
+
+fn jget_num_eq(v: landnav_build.JValue, key: str, target: f64) -> bool {
+    match jget(v, key) {
+        Option.Some(x) => num_eq(x, target),
+        Option.None => false,
+    }
+}
+
+fn num_eq(v: landnav_build.JValue, target: f64) -> bool {
+    match v {
+        landnav_build.JValue.Int(i) => i.to_f64() == target,
+        landnav_build.JValue.Uint(u) => u.to_f64() == target,
+        landnav_build.JValue.Float(f) => f == target,
+        _ => false,
+    }
+}
+
+fn is_abs_path(p: str) -> bool {
+    std.text.starts_with(p, "/")
+}
+
+fn is_two_digits(s: str) -> bool {
+    if s.len() != 2u64 { return false }
+    let b0: u8 = s.byte(0u64)
+    let b1: u8 = s.byte(1u64)
+    b0 >= 48u8 && b0 <= 57u8 && b1 >= 48u8 && b1 <= 57u8
+}
+
+fn ends_corner_letter(s: str) -> bool {
+    if s.len() == 0u64 { return false }
+    // decode the last character safely
+    let last: u32 = 0u32
+    for c: u32 in s.chars() { last = c }
+    last == 78u32 || last == 83u32 || last == 69u32 || last == 87u32
+}
+
+fn contains_nonempty(haystack: str, needle: str) -> bool {
+    needle.len() != 0u64 && haystack.contains(needle)
+}
+
+// ---------------------------------------------------------------- structure
+
+fn cfg_relief_name(cfg: landnav_build.JValue) -> Result<str, VerifyError> {
+    let layers = match jget(cfg, "layers") {
+        Option.Some(v) => match v {
+            landnav_build.JValue.Arr(items) => items,
+            _ => return Result.Err(VerifyError { message: "config has no layers" }),
+        },
+        Option.None => return Result.Err(VerifyError { message: "config has no layers" }),
+    }
+    if layers.len() == 0u64 {
+        return Result.Err(VerifyError { message: "config has no layers" })
+    }
+    match layers[0u64] {
+        landnav_build.JValue.Arr(pair) => {
+            if pair.len() == 0u64 {
+                return Result.Err(VerifyError { message: "config has no layers" })
+            }
+            match landnav_build.as_str_opt(pair[0u64]) {
+                Option.Some(s) => Result.Ok(s),
+                Option.None => Result.Err(VerifyError { message: "config has no layers" }),
+            }
+        },
+        _ => Result.Err(VerifyError { message: "config has no layers" }),
+    }
+}
+
+fn find_layout(d: landnav_build.JValue, layout_name: str) -> Result<landnav_build.JValue, VerifyError> {
+    let layouts = match jget(d, "layouts") {
+        Option.Some(v) => match v {
+            landnav_build.JValue.Arr(items) => items,
+            _ => return Result.Err(VerifyError { message: "layout missing" }),
+        },
+        Option.None => return Result.Err(VerifyError { message: "layout missing" }),
+    }
+    let i: u64 = 0u64
+    while i < layouts.len() {
+        let x = layouts[i]
+        match jget_str(x, "name") {
+            Option.Some(n) => if n == layout_name {
+                return Result.Ok(x.clone())
+            },
+            Option.None => {},
+        }
+        i += 1u64
+    }
+    Result.Err(VerifyError { message: "layout missing" })
+}
+
+fn kind_contains(e: landnav_build.JValue, key: str) -> bool {
+    match jget(e, "kind") {
+        Option.Some(k) => match k {
+            landnav_build.JValue.Obj(rows) => {
+                let i: u64 = 0u64
+                while i < rows.len() {
+                    if rows[i].0 == key { return true }
+                    i += 1u64
+                }
+                false
+            },
+            _ => false,
+        },
+        Option.None => false,
+    }
+}
+
+fn find_frame(lay: landnav_build.JValue) -> Result<landnav_build.JValue, VerifyError> {
+    let els = match jget(lay, "elements") {
+        Option.Some(v) => match v {
+            landnav_build.JValue.Arr(items) => items,
+            _ => return Result.Err(VerifyError { message: "no map frame" }),
+        },
+        Option.None => return Result.Err(VerifyError { message: "no map frame" }),
+    }
+    let i: u64 = 0u64
+    while i < els.len() {
+        if kind_contains(els[i], "MapFrame") {
+            return Result.Ok(els[i].clone())
+        }
+        i += 1u64
+    }
+    Result.Err(VerifyError { message: "no map frame" })
+}
+
+/// One element's text value (join helper).
+fn collect_texts(els_val: landnav_build.JValue) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    match els_val {
+        landnav_build.JValue.Arr(els) => {
+            let i: u64 = 0u64
+            while i < els.len() {
+                let e = els[i]
+                match jget(e, "kind") {
+                    Option.Some(k) => match k {
+                        landnav_build.JValue.Obj(krows) => {
+                            let j: u64 = 0u64
+                            while j < krows.len() {
+                                if krows[j].0 == "Text" {
+                                    let t = match jget_str(krows[j].1, "text") {
+                                        Option.Some(s) => s.clone(),
+                                        Option.None => "",
+                                    }
+                                    out.push(t)
+                                    break
+                                }
+                                j += 1u64
+                            }
+                        },
+                        _ => {},
+                    },
+                    Option.None => {},
+                }
+                i += 1u64
+            }
+        },
+        _ => {},
+    }
+    out
+}
+
+fn join_texts(texts: Vec<str>) -> str {
+    let out: str = ""
+    let i: u64 = 0u64
+    while i < texts.len() {
+        if i > 0u64 { out.push("\n") }
+        out.push(texts[i].clone())
+        i += 1u64
+    }
+    out
+}
+
+// ---------------------------------------------------------------- layers
+
+struct LayerScan {
+    relief_path: Option<str>,
+    relief_transparency_ok: bool,
+    vector_sources_ok: bool,
+    empty_names: Vec<str>,
+    has_places: bool,
+    has_peaks: bool,
+}
+
+struct ScanAccum {
+    relief_found: bool,
+    relief_path: Option<str>,
+    relief_transparency_ok: bool,
+    vector_sources_ok: bool,
+    empty_names: Vec<str>,
+    has_places: bool,
+    has_peaks: bool,
+}
+
+fn scan_one_layer(l: landnav_build.JValue, relief_name: str, mut acc: ScanAccum) {
+    let name_opt: Option<str> = jget_str(l, "name")
+    match name_opt {
+        Option.Some(n) => {
+            if n == "Places" { acc.has_places = true }
+            if n == "Peaks" { acc.has_peaks = true }
+            if n == relief_name && !acc.relief_found {
+                acc.relief_found = true
+                let r_opt = jget(l, "raster")
+                match r_opt {
+                    Option.Some(r) => acc.relief_path = jget_str(r, "path"),
+                    Option.None => acc.relief_path = Option.None,
+                }
+                acc.relief_transparency_ok = jget_num_eq(l, "transparency", 100.0)
+            }
+            let is_raster: bool = match jget(l, "raster") {
+                Option.Some(r) => landnav_build.is_obj(r),
+                Option.None => false,
+            }
+            if n != relief_name && !is_raster {
+                let has_features: bool = match jget(l, "dataset") {
+                    Option.Some(ds) => jget_truthy(ds, "features"),
+                    Option.None => false,
+                }
+                if !has_features {
+                    acc.empty_names.push(n.clone())
+                }
+            }
+        },
+        Option.None => {},
+    }
+    let ds_source_none: bool = match jget(l, "dataset") {
+        Option.None => true,
+        Option.Some(ds) => if ds is landnav_build.JValue.Null {
+            true
+        } else if landnav_build.is_obj(ds) {
+            match jget(ds, "source") {
+                Option.None => true,
+                Option.Some(src) => src is landnav_build.JValue.Null,
+            }
+        } else {
+            true
+        },
+    }
+    let layer_source_not_string: bool = match jget(l, "source") {
+        Option.Some(src) => !(src is landnav_build.JValue.Str(_)),
+        Option.None => true,
+    }
+    if !(ds_source_none && layer_source_not_string) {
+        acc.vector_sources_ok = false
+    }
+}
+
+fn scan_layers_array(layers_val: landnav_build.JValue, relief_name: str, mut acc: ScanAccum) {
+    match layers_val {
+        landnav_build.JValue.Arr(layers) => {
+            for l in layers {
+                scan_one_layer(l, relief_name, mut acc)
+            }
+        },
+        _ => {},
+    }
+}
+
+fn scan_layers_in_maps(maps_val: landnav_build.JValue, relief_name: str, mut acc: ScanAccum) -> Result<(), VerifyError> {
+    match maps_val {
+        landnav_build.JValue.Arr(maps) => {
+            if maps.len() == 0u64 {
+                return Result.Err(VerifyError { message: "no map" })
+            }
+            match jget(maps[0u64], "layers") {
+                Option.Some(lv) => {
+                    if !landnav_build.is_arr(lv) {
+                        return Result.Err(VerifyError { message: "map has no layers" })
+                    }
+                    scan_layers_array(lv, relief_name, mut acc)
+                    Result.Ok(())
+                },
+                Option.None => Result.Err(VerifyError { message: "map has no layers" }),
+            }
+        },
+        _ => Result.Err(VerifyError { message: "no map" }),
+    }
+}
+
+fn scan_layers(d: landnav_build.JValue, relief_name: str) -> Result<LayerScan, VerifyError> {
+    let acc = ScanAccum {
+        relief_found: false,
+        relief_path: Option.None,
+        relief_transparency_ok: false,
+        vector_sources_ok: true,
+        empty_names: Vec.new(),
+        has_places: false,
+        has_peaks: false,
+    }
+    let maps_opt = jget(d, "maps")
+    match maps_opt {
+        Option.Some(maps_val) => match scan_layers_in_maps(maps_val, relief_name, mut acc) {
+            Result.Ok(_) => {},
+            Result.Err(e) => return Result.Err(e),
+        },
+        Option.None => return Result.Err(VerifyError { message: "no map" }),
+    }
+    if !acc.relief_found {
+        return Result.Err(VerifyError { message: "$relief_name layer missing" })
+    }
+    Result.Ok(LayerScan {
+        relief_path: acc.relief_path,
+        relief_transparency_ok: acc.relief_transparency_ok,
+        vector_sources_ok: acc.vector_sources_ok,
+        empty_names: acc.empty_names,
+        has_places: acc.has_places,
+        has_peaks: acc.has_peaks,
+    })
+}
+
+fn collect_rasters_in_layers(layers_val: landnav_build.JValue, project_parent: str, mut out: Vec<RasterRef>) {
+    match layers_val {
+        landnav_build.JValue.Arr(layers) => {
+            for l in layers {
+                let r_opt = jget(l, "raster")
+                match r_opt {
+                    Option.Some(r) => {
+                        if landnav_build.is_obj(r) {
+                            let rp_opt = jget(r, "path")
+                            let rp_str_opt: Option<str> = match rp_opt {
+                                Option.Some(pv) => landnav_build.as_str_opt(pv),
+                                Option.None => Option.None,
+                            }
+                            let layer_name: str = match jget_str(l, "name") {
+                                Option.Some(n) => n,
+                                Option.None => "",
+                            }
+                            let relative_ok: bool = match rp_str_opt {
+                                Option.Some(ps) => ps.len() != 0u64 && !is_abs_path(ps),
+                                Option.None => false,
+                            }
+                            let raw_detail: str = match rp_opt {
+                                Option.Some(pv) => {
+                                    if landnav_build.truthy(pv) {
+                                        landnav_build.py_str(pv)
+                                    } else {
+                                        "<missing>"
+                                    }
+                                },
+                                Option.None => "<missing>",
+                            }
+                            let resolved: str = match rp_str_opt {
+                                Option.Some(ps) => if is_abs_path(ps) {
+                                    ps
+                                } else {
+                                    std.path.join(project_parent, ps)
+                                },
+                                Option.None => "",
+                            }
+                            out.push(RasterRef {
+                                layer_name,
+                                path_text: raw_detail,
+                                relative_ok,
+                                resolved,
+                            })
+                        }
+                    },
+                    Option.None => {},
+                }
+            }
+        },
+        _ => {},
+    }
+}
+
+fn collect_rasters_in_maps(maps_val: landnav_build.JValue, project_parent: str, mut out: Vec<RasterRef>) {
+    match maps_val {
+        landnav_build.JValue.Arr(maps) => {
+            if maps.len() != 0u64 {
+                match jget(maps[0u64], "layers") {
+                    Option.Some(lv) => collect_rasters_in_layers(lv, project_parent, mut out),
+                    Option.None => {},
+                }
+            }
+        },
+        _ => {},
+    }
+}
+
+fn layer_raster_refs(d: landnav_build.JValue, project_parent: str) -> Vec<RasterRef> {
+    let out: Vec<RasterRef> = Vec.new()
+    let maps_opt = jget(d, "maps")
+    match maps_opt {
+        Option.Some(maps_val) => collect_rasters_in_maps(maps_val, project_parent, mut out),
+        Option.None => {},
+    }
+    out
+}
+/// Raster paths checked by the Python audit's extra `raster overlay paths` row.
+pub fn raster_refs(d: landnav_build.JValue, project_parent: str) -> Vec<RasterRef> {
+    layer_raster_refs(d, project_parent)
+}
+
+/// Resolve the relief DEM path exactly like `verify.rs::audit` / Python's check.
+fn dem_info_in_layers(layers_val: landnav_build.JValue, relief_name: str, project_parent: str) -> Option<DemPathInfo> {
+    match layers_val {
+        landnav_build.JValue.Arr(layers) => {
+            for l in layers {
+                let is_relief = match jget_str(l, "name") {
+                    Option.Some(n) => n == relief_name,
+                    Option.None => false,
+                }
+                if is_relief {
+                    let path_detail: str = match jget(l, "raster") {
+                        Option.Some(r) => match jget_str(r, "path") {
+                            Option.Some(p) => p,
+                            Option.None => "",
+                        },
+                        Option.None => "",
+                    }
+                    let relative: bool = path_detail.len() != 0u64 && !is_abs_path(path_detail)
+                    let resolved: str = if path_detail.len() == 0u64 {
+                        ""
+                    } else if is_abs_path(path_detail) {
+                        path_detail.clone()
+                    } else {
+                        std.path.join(project_parent, path_detail)
+                    }
+                    return Option.Some(DemPathInfo { path_detail, relative, resolved })
+                }
+            }
+            Option.None
+        },
+        _ => Option.None,
+    }
+}
+
+fn dem_info_in_maps(maps_val: landnav_build.JValue, relief_name: str, project_parent: str) -> Option<DemPathInfo> {
+    match maps_val {
+        landnav_build.JValue.Arr(maps) => {
+            if maps.len() == 0u64 { return Option.None }
+            match jget(maps[0u64], "layers") {
+                Option.Some(lv) => dem_info_in_layers(lv, relief_name, project_parent),
+                Option.None => Option.None,
+            }
+        },
+        _ => Option.None,
+    }
+}
+
+pub fn dem_path_info(d: landnav_build.JValue, cfg: landnav_build.JValue, project_parent: str) -> DemPathInfo {
+    let none = DemPathInfo { path_detail: "", relative: false, resolved: "" }
+    let relief_name: str = match cfg_relief_name(cfg) {
+        Result.Ok(s) => s,
+        Result.Err(_) => "",
+    }
+    match jget(d, "maps") {
+        Option.Some(maps_val) => match dem_info_in_maps(maps_val, relief_name, project_parent) {
+            Option.Some(info) => info,
+            Option.None => none,
+        },
+        Option.None => none,
+    }
+}
+// ---------------------------------------------------------------- legend
+
+struct LegendInfo {
+    present: bool,
+    x: Option<f64>,
+    y: Option<f64>,
+    w: Option<f64>,
+    h: Option<f64>,
+    exclude: landnav_build.JValue,
+    peaks_label: Option<str>,
+    class_labels: landnav_build.JValue,
+}
+
+fn find_legend(els_val: landnav_build.JValue) -> LegendInfo {
+    let out = LegendInfo {
+        present: false,
+        x: Option.None,
+        y: Option.None,
+        w: Option.None,
+        h: Option.None,
+        exclude: landnav_build.JValue.Null,
+        peaks_label: Option.None,
+        class_labels: landnav_build.JValue.Null,
+    }
+    let els = match els_val {
+        landnav_build.JValue.Arr(items) => items,
+        _ => return out,
+    }
+    let i: u64 = 0u64
+    while i < els.len() {
+        let e = els[i]
+        if kind_contains(e, "Legend") {
+            out.present = true
+            out.x = jget_f64(e, "x")
+            out.y = jget_f64(e, "y")
+            out.w = jget_f64(e, "w")
+            out.h = jget_f64(e, "h")
+            match jget(e, "kind") {
+                Option.Some(k) => match k {
+                    landnav_build.JValue.Obj(krows) => {
+                        let j: u64 = 0u64
+                        while j < krows.len() {
+                            if krows[j].0 == "Legend" {
+                                let leg = krows[j].1
+                                out.exclude = jget_clone(leg, "exclude")
+                                match jget(leg, "labels") {
+                                    Option.Some(labels) => {
+                                        out.peaks_label = jget_str(labels, "Peaks")
+                                    },
+                                    Option.None => {},
+                                }
+                                out.class_labels = jget_clone(leg, "class_labels")
+                                break
+                            }
+                            j += 1u64
+                        }
+                    },
+                    _ => {},
+                },
+                Option.None => {},
+            }
+            return out
+        }
+        i += 1u64
+    }
+    out
+}
+
+fn contains_str_value(v: landnav_build.JValue, needle: str) -> bool {
+    match v {
+        landnav_build.JValue.Arr(items) => {
+            let i: u64 = 0u64
+            while i < items.len() {
+                match landnav_build.as_str_opt(items[i]) {
+                    Option.Some(s) => if s == needle { return true },
+                    Option.None => {},
+                }
+                i += 1u64
+            }
+            false
+        },
+        landnav_build.JValue.Str(s) => s.contains(needle),
+        landnav_build.JValue.Obj(rows) => {
+            let i: u64 = 0u64
+            while i < rows.len() {
+                if rows[i].0 == needle { return true }
+                i += 1u64
+            }
+            false
+        },
+        _ => false,
+    }
+}
+
+fn value_eq(a: landnav_build.JValue, b: landnav_build.JValue) -> bool {
+    match (a, b) {
+        (landnav_build.JValue.Null, landnav_build.JValue.Null) => true,
+        (landnav_build.JValue.Bool(x), landnav_build.JValue.Bool(y)) => x == y,
+        (landnav_build.JValue.Int(x), landnav_build.JValue.Int(y)) => x == y,
+        (landnav_build.JValue.Uint(x), landnav_build.JValue.Uint(y)) => x == y,
+        (landnav_build.JValue.Float(x), landnav_build.JValue.Float(y)) => x == y,
+        (landnav_build.JValue.Str(x), landnav_build.JValue.Str(y)) => x == y,
+        (landnav_build.JValue.Arr(xs), landnav_build.JValue.Arr(ys)) => {
+            if xs.len() != ys.len() { return false }
+            let i: u64 = 0u64
+            while i < xs.len() {
+                if !value_eq(xs[i], ys[i]) { return false }
+                i += 1u64
+            }
+            true
+        },
+        (landnav_build.JValue.Obj(xo), landnav_build.JValue.Obj(yo)) => {
+            if xo.len() != yo.len() { return false }
+            let i: u64 = 0u64
+            while i < xo.len() {
+                match obj_lookup(yo, xo[i].0) {
+                    Option.Some(v) => if !value_eq(xo[i].1, v) { return false },
+                    Option.None => return false,
+                }
+                i += 1u64
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+fn obj_lookup(rows: Vec<(str, landnav_build.JValue)>, key: str) -> Option<landnav_build.JValue> {
+    let i: u64 = 0u64
+    while i < rows.len() {
+        if rows[i].0 == key {
+            return Option.Some(rows[i].1.clone())
+        }
+        i += 1u64
+    }
+    Option.None
+}
+
+fn class_labels_ok(expected: landnav_build.JValue, saved: landnav_build.JValue) -> bool {
+    let exp_rows = match expected {
+        landnav_build.JValue.Obj(rows) => rows,
+        _ => return false,
+    }
+    let i: u64 = 0u64
+    while i < exp_rows.len() {
+        let layer: str = exp_rows[i].0.clone()
+        let classes = exp_rows[i].1
+        let class_rows = match classes {
+            landnav_build.JValue.Obj(rows) => rows,
+            _ => return false,
+        }
+        let got_obj = match jget(saved, layer) {
+            Option.Some(v) => v,
+            Option.None => return false,
+        }
+        if !landnav_build.is_obj(got_obj) { return false }
+        let j: u64 = 0u64
+        while j < class_rows.len() {
+            let key: str = class_rows[j].0.clone()
+            let want = class_rows[j].1
+            match jget(got_obj, key) {
+                Option.Some(gv) => {
+                    if !value_eq(gv, want) { return false }
+                },
+                Option.None => return false,
+            }
+            j += 1u64
+        }
+        i += 1u64
+    }
+    true
+}
+// ---------------------------------------------------------------- sidebar
+
+fn collect_sidebar_wanted(side: landnav_build.JValue) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let sections = match jget(side, "sections") {
+        Option.Some(v) => match v {
+            landnav_build.JValue.Arr(items) => items,
+            _ => return out,
+        },
+        Option.None => return out,
+    }
+    let i: u64 = 0u64
+    while i < sections.len() {
+        let sec = sections[i]
+        match jget_str(sec, "heading") {
+            Option.Some(h) => out.push(h),
+            Option.None => {},
+        }
+        match jget(sec, "stats") {
+            Option.Some(st) => match st {
+                landnav_build.JValue.Arr(rows) => {
+                    let r: u64 = 0u64
+                    while r < rows.len() {
+                        match rows[r] {
+                            landnav_build.JValue.Arr(cells) => {
+                                let c: u64 = 0u64
+                                while c < cells.len() {
+                                    match landnav_build.as_str_opt(cells[c]) {
+                                        Option.Some(s) => out.push(s),
+                                        Option.None => {},
+                                    }
+                                    c += 1u64
+                                }
+                            },
+                            _ => {},
+                        }
+                        r += 1u64
+                    }
+                },
+                _ => {},
+            },
+            Option.None => {},
+        }
+        match jget_str(sec, "note") {
+            Option.Some(n) => out.push(n),
+            Option.None => {},
+        }
+        i += 1u64
+    }
+    out
+}
+
+fn has_sidebar_panel(els_val: landnav_build.JValue, panel: landnav_build.JValue) -> bool {
+    let els = match els_val {
+        landnav_build.JValue.Arr(items) => items,
+        _ => return false,
+    }
+    let i: u64 = 0u64
+    while i < els.len() {
+        let e = els[i]
+        if kind_contains(e, "Rectangle") {
+            let keys: [str; 4] = ["x", "y", "w", "h"]
+            let all_ok: bool = true
+            let k: u64 = 0u64
+            while k < 4u64 {
+                let want_opt = jget_f64(panel, keys[k])
+                match want_opt {
+                    Option.Some(want) => {
+                        match jget_f64(e, keys[k]) {
+                            Option.Some(got) => {
+                                if std.f64.abs(got - want) >= 0.01 { all_ok = false }
+                            },
+                            Option.None => all_ok = false,
+                        }
+                    },
+                    Option.None => all_ok = false,
+                }
+                if !all_ok { break }
+                k += 1u64
+            }
+            if all_ok { return true }
+        }
+        i += 1u64
+    }
+    false
+}
+
+fn in_sidebar(e: landnav_build.JValue, sidebar_panel: Option<view landnav_build.JValue>) -> bool {
+    let panel = match sidebar_panel {
+        Option.Some(p) => p,
+        Option.None => return false,
+    }
+    let px_opt = jget_f64(panel, "x")
+    let py_opt = jget_f64(panel, "y")
+    let pw_opt = jget_f64(panel, "w")
+    let ph_opt = jget_f64(panel, "h")
+    let px: f64 = match px_opt { Option.Some(x) => x, Option.None => return false }
+    let py: f64 = match py_opt { Option.Some(x) => x, Option.None => return false }
+    let pw: f64 = match pw_opt { Option.Some(x) => x, Option.None => return false }
+    let ph: f64 = match ph_opt { Option.Some(x) => x, Option.None => return false }
+    let x_opt = jget_f64(e, "x")
+    let y_opt = jget_f64(e, "y")
+    let x: f64 = match x_opt { Option.Some(v) => v, Option.None => return false }
+    let y: f64 = match y_opt { Option.Some(v) => v, Option.None => return false }
+    let w: f64 = match jget_f64(e, "w") { Option.Some(v) => v, Option.None => 0.0 }
+    let h: f64 = match jget_f64(e, "h") { Option.Some(v) => v, Option.None => 0.0 }
+    x >= px && y >= py && x + w <= px + pw + 0.01 && y + h <= py + ph + 0.01
+}
+
+fn count_two_digit_texts(els_val: landnav_build.JValue, sidebar_panel: Option<view landnav_build.JValue>) -> u64 {
+    let els = match els_val {
+        landnav_build.JValue.Arr(items) => items,
+        _ => return 0u64,
+    }
+    let count: u64 = 0u64
+    let i: u64 = 0u64
+    while i < els.len() {
+        let e = els[i]
+        if !in_sidebar(e, sidebar_panel) {
+            match jget(e, "kind") {
+                Option.Some(k) => match k {
+                    landnav_build.JValue.Obj(krows) => {
+                        let j: u64 = 0u64
+                        while j < krows.len() {
+                            if krows[j].0 == "Text" {
+                                match jget_str(krows[j].1, "text") {
+                                    Option.Some(t) => if is_two_digits(t) { count += 1u64 },
+                                    Option.None => {},
+                                }
+                                break
+                            }
+                            j += 1u64
+                        }
+                    },
+                    _ => {},
+                },
+                Option.None => {},
+            }
+        }
+        i += 1u64
+    }
+    count
+}
+
+// ---------------------------------------------------------------- graticule
+
+fn is_graticule_tick(e: landnav_build.JValue, gx: f64, gy: f64, gw: f64, gh: f64) -> bool {
+    let line: view landnav_build.JValue = match jget(e, "kind") {
+        Option.Some(k) => match k {
+            landnav_build.JValue.Obj(krows) => {
+                let found: bool = false
+                let j: u64 = 0u64
+                while j < krows.len() {
+                    if krows[j].0 == "Line" { found = true; break }
+                    j += 1u64
+                }
+                if !found { return false }
+                krows[j].1
+            },
+            _ => return false,
+        },
+        Option.None => return false,
+    }
+    let width_ok: bool = match jget(line, "width") {
+        Option.Some(w) => num_eq(w, 0.4),
+        Option.None => false,
+    }
+    if !width_ok { return false }
+    let x_opt = jget_f64(e, "x")
+    let y_opt = jget_f64(e, "y")
+    let w_opt = jget_f64(e, "w")
+    let h_opt = jget_f64(e, "h")
+    let x: f64 = match x_opt { Option.Some(v) => v, Option.None => return false }
+    let y: f64 = match y_opt { Option.Some(v) => v, Option.None => return false }
+    let w: f64 = match w_opt { Option.Some(v) => v, Option.None => return false }
+    let h: f64 = match h_opt { Option.Some(v) => v, Option.None => return false }
+    if w < h {
+        let on_top_or_bottom: bool = std.f64.abs(y - gy) < 0.01 || std.f64.abs(y - (gy + gh - 1.8)) < 0.01
+        on_top_or_bottom && x > gx && x < gx + gw && std.f64.abs(h - 1.8) < 0.1
+    } else if w > h {
+        let on_left_or_right: bool = std.f64.abs(x - gx) < 0.01 || std.f64.abs(x - (gx + gw - 1.8)) < 0.01
+        on_left_or_right && y > gy && y < gy + gh && std.f64.abs(w - 1.8) < 0.1
+    } else {
+        false
+    }
+}
+
+fn count_graticule_ticks(els_val: landnav_build.JValue, gx: f64, gy: f64, gw: f64, gh: f64) -> u64 {
+    let els = match els_val {
+        landnav_build.JValue.Arr(items) => items,
+        _ => return 0u64,
+    }
+    let count: u64 = 0u64
+    let i: u64 = 0u64
+    while i < els.len() {
+        if is_graticule_tick(els[i], gx, gy, gw, gh) { count += 1u64 }
+        i += 1u64
+    }
+    count
+}
+
+fn min_graticule_ticks(scale: f64) -> u64 {
+    let raw: f64 = std.f64.floor(16.0 * (scale / landnav_build.SCALE))
+    if !std.f64.is_finite(raw) { return 4u64 }
+    if raw <= 4.0 { return 4u64 }
+    if raw >= 16.0 { return 16u64 }
+    raw.to_u64()
+}
+
+// ---------------------------------------------------------------- audit
+
+fn check(label: str, ok: bool, detail: str) -> CheckResult {
+    CheckResult { label: label.clone(), ok, detail: detail.clone() }
+}
+
+fn structure_fail(message: str) -> Vec<CheckResult> {
+    let out: Vec<CheckResult> = Vec.new()
+    out.push(CheckResult { label: "project structure", ok: false, detail: message.clone() })
+    out
+}
+
+
+/// Format one audit row exactly like `verify.rs::check`.
+pub fn format_check(c: CheckResult) -> str {
+    let out: str = if c.ok { "  PASS  " } else { "  FAIL  " }
+    out.push(c.label)
+    if c.detail.len() != 0u64 {
+        out.push("  [")
+        out.push(c.detail)
+        out.push("]")
+    }
+    out
+}
+
+/// Run every `verify.rs::audit` check on a decoded project plus Python's raster
+/// overlay path check. `dem_exists` and `raster_exists` are host existence results
+/// for the paths resolved by [[dem_path_info]] / [[raster_refs]].
+pub fn audit_project(
+    d: landnav_build.JValue, cfg: landnav_build.JValue, layout_name: str, crs: str, scale: f64,
+    project_parent: str, dem_exists: bool,
+    raster_exists: Vec<bool>, dem_source_text: Option<str>, data_dir_path: str,
+) -> Vec<CheckResult> fails { VerifyError } {
+    let results: Vec<CheckResult> = Vec.new()
+
+    let relief_name: str = match cfg_relief_name(cfg) {
+        Result.Ok(s) => s,
+        Result.Err(e) => return structure_fail(e.message),
+    }
+    let layout: landnav_build.JValue = match find_layout(d, layout_name) {
+        Result.Ok(v) => v,
+        Result.Err(e) => return structure_fail(e.message),
+    }
+    let frame: landnav_build.JValue = match find_frame(layout) {
+        Result.Ok(v) => v,
+        Result.Err(e) => return structure_fail(e.message),
+    }
+    let scan: LayerScan = match scan_layers(d, relief_name) {
+        Result.Ok(s) => s,
+        Result.Err(e) => return structure_fail(e.message),
+    }
+
+    let map_frame: landnav_build.JValue = match jget(frame, "kind") {
+        Option.Some(k) => match k {
+            landnav_build.JValue.Obj(krows) => {
+                let found: bool = false
+                let j: u64 = 0u64
+                while j < krows.len() {
+                    if krows[j].0 == "MapFrame" { found = true; break }
+                    j += 1u64
+                }
+                if !found { return structure_fail("no map frame") }
+                krows[j].1.clone()
+            },
+            _ => return structure_fail("no map frame"),
+        },
+        Option.None => return structure_fail("no map frame"),
+    }
+    let grid: Option<view landnav_build.JValue> = jget(map_frame, "grid")
+    // grid_val = grid.unwrap_or(Null); use helper with Option
+    let els_val: landnav_build.JValue = match jget(layout, "elements") {
+        Option.Some(v) => v.to_owned(),
+        Option.None => landnav_build.JValue.Arr(Vec.new()),
+    }
+    let texts: Vec<str> = collect_texts(els_val)
+    let all_text: str = join_texts(texts)
+
+    // frame scale
+    {
+        let detail: str = match jget(map_frame, "scale") {
+            Option.Some(v) => landnav_build.py_str(v),
+            Option.None => "",
+        }
+        let ok: bool = match jget(map_frame, "scale") {
+            Option.Some(v) => num_eq(v, scale),
+            Option.None => false,
+        }
+        results.push(check("frame scale", ok, detail))
+    }
+    // black 1 km grid
+    {
+        let ok: bool = false
+        match grid {
+            Option.Some(g) => {
+                let color_ok: bool = match jget(g, "color") {
+                    Option.Some(c) => match c {
+                        landnav_build.JValue.Arr(arr) => {
+                            if arr.len() >= 3u64 {
+                                let a: bool = num_eq(arr[0u64], 27.0)
+                                let b: bool = num_eq(arr[1u64], 27.0)
+                                let d0: bool = num_eq(arr[2u64], 27.0)
+                                a && b && d0
+                            } else { false }
+                        },
+                        _ => false,
+                    },
+                    Option.None => false,
+                }
+                ok = color_ok && jget_num_eq(g, "step", 1000.0)
+            },
+            Option.None => {},
+        }
+        results.push(check("black 1 km grid", ok, ""))
+    }
+    // measured, short, labelled
+    {
+        let ok: bool = false
+        match grid {
+            Option.Some(g) => {
+                let kind_ok: bool = match jget_str(g, "kind") {
+                    Option.Some(k) => k == "measured",
+                    Option.None => false,
+                }
+                ok = kind_ok && jget_truthy(g, "short") && jget_truthy(g, "labels")
+            },
+            Option.None => {},
+        }
+        results.push(check("measured, short, labelled", ok, ""))
+    }
+    // MGRS off
+    {
+        let mgrs_on: bool = match grid {
+            Option.Some(g) => jget_truthy(g, "mgrs"),
+            Option.None => false,
+        }
+        results.push(check("MGRS off", !mgrs_on, ""))
+    }
+    // 4 labelled edges
+    {
+        let ok: bool = false
+        match grid {
+            Option.Some(g) => match jget(g, "edges") {
+                Option.Some(edges) => match edges {
+                    landnav_build.JValue.Obj(_) => {
+                        let names: [str; 4] = ["top", "bottom", "left", "right"]
+                        ok = true
+                        let k: u64 = 0u64
+                        while k < 4u64 {
+                            if !jget_truthy(edges, names[k]) { ok = false }
+                            k += 1u64
+                        }
+                    },
+                    _ => {},
+                },
+                Option.None => {},
+            },
+            Option.None => {},
+        }
+        results.push(check("4 labelled edges", ok, ""))
+    }
+    // grid CRS
+    {
+        let detail: str = match grid {
+            Option.Some(g) => match jget(g, "crs") {
+                Option.Some(v) => if v is landnav_build.JValue.Null { "" } else { landnav_build.py_str(v) },
+                Option.None => "",
+            },
+            Option.None => "",
+        }
+        let ok: bool = match grid {
+            Option.Some(g) => match jget_str(g, "crs") {
+                Option.Some(s) => s == crs,
+                Option.None => false,
+            },
+            Option.None => false,
+        }
+        results.push(check("grid CRS", ok, detail))
+    }
+    results.push(check("no GZD SQUARE in body", !all_text.contains("GZD SQUARE"), ""))
+    results.push(check("hillshade off", scan.relief_transparency_ok, ""))
+    {
+        let has_picture: bool = false
+        match els_val {
+            landnav_build.JValue.Arr(items) => {
+                let i: u64 = 0u64
+                while i < items.len() {
+                    if kind_contains(items[i], "Picture") { has_picture = true; break }
+                    i += 1u64
+                }
+            },
+            _ => {},
+        }
+        results.push(check("picture element", has_picture, ""))
+    }
+    results.push(check(
+        "grid-box instructions",
+        all_text.contains("READ RIGHT, THEN UP") && all_text.contains("SQUARE ID"),
+        "",
+    ))
+    {
+        let gm_text: str = match jget(cfg, "declination") {
+            Option.Some(dec) => match jget_str(dec, "gm_text") {
+                Option.Some(t) => t,
+                Option.None => "",
+            },
+            Option.None => "",
+        }
+        results.push(check("G-M text", contains_nonempty(all_text, gm_text), gm_text))
+    }
+    {
+        let lower_text: str = std.text.lower(all_text)
+        results.push(check("no datum warning text", !lower_text.contains("datum transformation"), ""))
+    }
+    results.push(check("vector sources embedded", scan.vector_sources_ok, ""))
+    {
+        let detail: str = match scan.relief_path {
+            Option.Some(p) => p,
+            Option.None => "",
+        }
+        let relative: bool = detail.len() != 0u64 && !is_abs_path(detail)
+        let ok: bool = detail.len() != 0u64 && relative
+            && std.text.ends_with(detail, "dem_wgs84.tif") && dem_exists
+        results.push(check("packaged DEM path", ok, detail))
+    }
+    results.push(check(
+        "vector layers carry data",
+        scan.empty_names.len() == 0u64,
+        std.text.join(scan.empty_names, ", "),
+    ))
+    // Python's extra raster overlay path check, inserted in Python order.
+    {
+        let refs: Vec<RasterRef> = layer_raster_refs(d, project_parent)
+        let bad: Vec<str> = Vec.new()
+        let i: u64 = 0u64
+        while i < refs.len() {
+            let exists: bool = if i < raster_exists.len() { raster_exists[i] } else { false }
+            let r: RasterRef = refs[i]
+            if !r.relative_ok || !exists {
+                let item: str = r.layer_name.clone()
+                item.push(":")
+                item.push(r.path_text)
+                bad.push(item)
+            }
+            i += 1u64
+        }
+        results.push(check(
+            "raster overlay paths",
+            bad.len() == 0u64,
+            std.text.join(bad, ", "),
+        ))
+    }
+
+    let legend: LegendInfo = find_legend(els_val)
+    results.push(check("legend element", legend.present, ""))
+    if scan.has_places {
+        results.push(check("legend excludes Places", contains_str_value(legend.exclude, "Places"), ""))
+    }
+    if scan.has_peaks {
+        let label_ok: bool = match legend.peaks_label {
+            Option.Some(lbl) => lbl == "Spot elevation",
+            Option.None => false,
+        }
+        results.push(check("spot-elevation legend label", label_ok, ""))
+    }
+    // legend class labels (Rust: only when cfg.legend.classLabels is an object)
+    {
+        match jget(cfg, "legend") {
+            Option.Some(lg) => match jget(lg, "classLabels") {
+                Option.Some(cl) => if cl is landnav_build.JValue.Obj(_) {
+                    let ok: bool = class_labels_ok(cl, legend.class_labels)
+                    results.push(check("legend class labels", ok, ""))
+                },
+                Option.None => {},
+            },
+            Option.None => {},
+        }
+    }
+
+    let geom: landnav_build.JValue = landnav_build.geometry_for(cfg)
+    let sidebar_opt = jget(cfg, "sidebar")
+    let side_truthy: bool = match sidebar_opt {
+        Option.Some(s) => landnav_build.truthy(s),
+        Option.None => false,
+    }
+    let panel_opt: Option<view landnav_build.JValue> = jget(geom, "sidebar")
+    if side_truthy {
+        let side: landnav_build.JValue = match sidebar_opt {
+            Option.Some(sv) => sv.to_owned(),
+            Option.None => landnav_build.JValue.Null,
+        }
+        let panel: landnav_build.JValue = match panel_opt {
+            Option.Some(p) => p.to_owned(),
+            Option.None => landnav_build.JValue.Null,
+        }
+        results.push(check("sidebar panel element", has_sidebar_panel(els_val, panel), ""))
+        let wanted: Vec<str> = collect_sidebar_wanted(side)
+        let missing_side: u64 = 0u64
+        let w: u64 = 0u64
+        while w < wanted.len() {
+            let t: str = wanted[w].clone()
+            let found: bool = false
+            let ti: u64 = 0u64
+            while ti < texts.len() {
+                if texts[ti] == t { found = true; break }
+                ti += 1u64
+            }
+            if !found { missing_side += 1u64 }
+            w += 1u64
+        }
+        results.push(check(
+            "sidebar content",
+            missing_side == 0u64,
+            "${missing_side} pieces missing",
+        ))
+        if legend.present {
+            match jget(geom, "sidebar") {
+                Option.Some(p) => {
+                    let lx: f64 = match legend.x { Option.Some(v) => v, Option.None => 0.0 }
+                    let ly: f64 = match legend.y { Option.Some(v) => v, Option.None => 0.0 }
+                    let lw: f64 = match legend.w { Option.Some(v) => v, Option.None => 0.0 }
+                    let lh: f64 = match legend.h { Option.Some(v) => v, Option.None => 0.0 }
+                    let px: f64 = match jget_f64(p, "x") { Option.Some(v) => v, Option.None => 0.0 }
+                    let py: f64 = match jget_f64(p, "y") { Option.Some(v) => v, Option.None => 0.0 }
+                    let pw: f64 = match jget_f64(p, "w") { Option.Some(v) => v, Option.None => 0.0 }
+                    let ph: f64 = match jget_f64(p, "h") { Option.Some(v) => v, Option.None => 0.0 }
+                    let inside: bool = lx >= px && ly >= py
+                        && lx + lw <= px + pw + 0.01 && ly + lh <= py + ph + 0.01
+                    results.push(check("legend inside sidebar", inside, ""))
+                },
+                Option.None => {},
+            }
+        }
+    }
+
+    let sidebar_panel: Option<view landnav_build.JValue> = if side_truthy { panel_opt } else { Option.None }
+    let two_digits: u64 = count_two_digit_texts(els_val, sidebar_panel)
+    let two_detail: str = "${two_digits} two-digit text elements"
+    let profile: str = match jget_str(cfg, "sheet_profile") {
+        Option.Some(s) => s,
+        Option.None => "detail",
+    }
+    if profile == "full" {
+        results.push(check("interior grid ladder (full sheet)", two_digits >= 16u64, two_detail))
+    } else {
+        results.push(check("no interior grid ladder (detail crop)", two_digits == 0u64, two_detail))
+    }
+
+    // corners
+    {
+        let corners: u64 = 0u64
+        let ti: u64 = 0u64
+        while ti < texts.len() {
+            let t = texts[ti]
+            if t.contains("′") && t.contains("″") && ends_corner_letter(t) {
+                corners += 1u64
+            }
+            ti += 1u64
+        }
+        let missing: u64 = 0u64
+        match jget(cfg, "corner_labels") {
+            Option.Some(cl) => match cl {
+                landnav_build.JValue.Arr(labels) => {
+                    let i: u64 = 0u64
+                    while i < labels.len() {
+                        match landnav_build.as_str_opt(labels[i]) {
+                            Option.Some(s) => {
+                                let found: bool = false
+                                let ti2: u64 = 0u64
+                                while ti2 < texts.len() {
+                                    if texts[ti2] == s { found = true; break }
+                                    ti2 += 1u64
+                                }
+                                if !found { missing += 1u64 }
+                            },
+                            Option.None => missing += 1u64,
+                        }
+                        i += 1u64
+                    }
+                },
+                _ => {},
+            },
+            Option.None => {},
+        }
+        results.push(check(
+            "four corner DMS labels",
+            corners == 4u64 && missing == 0u64,
+            "${corners} found, ${missing} expected labels missing",
+        ))
+    }
+    // graticule ticks
+    {
+        let frame_geom = jget(geom, "frame")
+        let gx: f64 = match frame_geom { Option.Some(f) => match jget_f64(f, "x") { Option.Some(v) => v, Option.None => 0.0 }, Option.None => 0.0 }
+        let gy: f64 = match frame_geom { Option.Some(f) => match jget_f64(f, "y") { Option.Some(v) => v, Option.None => 0.0 }, Option.None => 0.0 }
+        let gw: f64 = match frame_geom { Option.Some(f) => match jget_f64(f, "w") { Option.Some(v) => v, Option.None => 0.0 }, Option.None => 0.0 }
+        let gh: f64 = match frame_geom { Option.Some(f) => match jget_f64(f, "h") { Option.Some(v) => v, Option.None => 0.0 }, Option.None => 0.0 }
+        let ticks: u64 = count_graticule_ticks(els_val, gx, gy, gw, gh)
+        let min_ticks: u64 = min_graticule_ticks(scale)
+        results.push(check(
+            "graticule neatline ticks",
+            ticks >= min_ticks,
+            "${ticks}",
+        ))
+    }
+    // brand / imprint
+    {
+        let brand: landnav_build.JValue = match jget(cfg, "brand") {
+            Option.Some(b) => b.to_owned(),
+            Option.None => landnav_build.JValue.Null,
+        }
+        let mode: str = match jget_str(brand, "mode") {
+            Option.Some(s) => s,
+            Option.None => "public",
+        }
+        if mode == "none" {
+            let leaked: Vec<str> = Vec.new()
+            match jget_str(brand, "text") {
+                Option.Some(t) => {
+                    if t.len() != 0u64 && all_text.contains(t) { leaked.push(t.clone()) }
+                },
+                Option.None => {},
+            }
+            let modes: [str; 2] = ["public", "client"]
+            let mi: u64 = 0u64
+            while mi < 2u64 {
+                match landnav_build.brand_text(modes[mi]) {
+                    Option.Some(t) => {
+                        if t.len() != 0u64 && all_text.contains(t) { leaked.push(t.clone()) }
+                    },
+                    Option.None => {},
+                }
+                mi += 1u64
+            }
+            let detail: str = if leaked.len() == 0u64 {
+                ""
+            } else {
+                let s: str = "found "
+                s.push(landnav_build.py_repr_strings(leaked))
+                s
+            }
+            results.push(check("no imprint (white-label)", leaked.len() == 0u64, detail))
+        } else {
+            let text_opt: Option<str> = Option.None
+            match jget_str(brand, "text") {
+                Option.Some(s) => if s.len() != 0u64 { text_opt = Option.Some(s) },
+                Option.None => {},
+            }
+            match text_opt {
+                Option.Some(_) => {},
+                Option.None => {
+                    text_opt = landnav_build.brand_text(mode)
+                },
+            }
+            let text: str = match text_opt { Option.Some(s) => s, Option.None => "" }
+            let label: str = "imprint ("
+            label.push(mode)
+            label.push(")")
+            results.push(check(label, contains_nonempty(all_text, text), text))
+        }
+    }
+    // Copernicus notice (terrain family resolution may fail)
+    {
+        let fam: str = try {
+            landnav_build.terrain_family(cfg, dem_source_text, data_dir_path)?
+        } catch {
+            landnav_build.BuildError { message } => fail VerifyError { message },
+        }
+        if fam == "copernicus" {
+            results.push(check(
+                "Copernicus licence notice",
+                all_text.contains(landnav_build.COPERNICUS_NOTICE),
+                "",
+            ))
+        }
+    }
+    results
+}
+
+/// All audit rows passed?
+pub fn audit_ok(results: Vec<CheckResult>) -> bool {
+    let i: u64 = 0u64
+    while i < results.len() {
+        if !results[i].ok { return false }
+        i += 1u64
+    }
+    results.len() != 0u64
+}
+
+// ---------------------------------------------------------------- base64 + sha256
+
+priv fn b64_val(c: u8) -> i32 {
+    if c >= 65u8 && c <= 90u8 { (c - 65u8).to_i32() }
+    else if c >= 97u8 && c <= 122u8 { (c - 97u8).to_i32() + 26i32 }
+    else if c >= 48u8 && c <= 57u8 { (c - 48u8).to_i32() + 52i32 }
+    else if c == 43u8 { 62i32 }
+    else if c == 47u8 { 63i32 }
+    else { -1i32 }
+}
+
+priv fn b64_decode_strict(s: str, require_pad: bool) -> Option<Vec<u8>> {
+    let b: [u8] = s
+    let n: u64 = b.len()
+    if n == 0u64 {
+        if require_pad { return Option.Some(Vec.new<u8>()) }
+        return Option.Some(Vec.new<u8>())
+    }
+    let pad: u64 = 0u64
+    if require_pad {
+        if n % 4u64 != 0u64 { return Option.None }
+        while pad < 2u64 && n >= pad + 1u64 && b[n - 1u64 - pad] == 61u8 { pad += 1u64 }
+        if n == pad { return Option.None }
+    } else {
+        // require no padding
+        let i: u64 = 0u64
+        while i < n {
+            if b[i] == 61u8 { return Option.None }
+            i += 1u64
+        }
+    }
+    let data_len: u64 = n - pad
+    if data_len == 0u64 || data_len % 4u64 == 1u64 { return Option.None }
+    if require_pad {
+        let rem: u64 = data_len % 4u64
+        let want_pad: u64 = if rem == 0u64 { 0u64 } else if rem == 2u64 { 2u64 } else if rem == 3u64 { 1u64 } else { return Option.None }
+        if pad != want_pad { return Option.None }
+    }
+    let out: Vec<u8> = Vec.with_capacity<u8>((data_len / 4u64) * 3u64 + 2u64)
+    let at: u64 = 0u64
+    while at + 4u64 <= data_len {
+        let v0: i32 = b64_val(b[at])
+        let v1: i32 = b64_val(b[at + 1u64])
+        let v2: i32 = b64_val(b[at + 2u64])
+        let v3: i32 = b64_val(b[at + 3u64])
+        if v0 < 0i32 || v1 < 0i32 || v2 < 0i32 || v3 < 0i32 { return Option.None }
+        out.push((((v0 << 2i32) | (v1 >> 4i32)) & 255i32).to_u8())
+        out.push((((v1 << 4i32) | (v2 >> 2i32)) & 255i32).to_u8())
+        out.push((((v2 << 6i32) | v3) & 255i32).to_u8())
+        at += 4u64
+    }
+    let rem: u64 = data_len - at
+    if rem == 1u64 { return Option.None }
+    if rem == 2u64 {
+        let v0: i32 = b64_val(b[at])
+        let v1: i32 = b64_val(b[at + 1u64])
+        if v0 < 0i32 || v1 < 0i32 { return Option.None }
+        if (v1 & 15i32) != 0i32 { return Option.None }
+        out.push((((v0 << 2i32) | (v1 >> 4i32)) & 255i32).to_u8())
+    } else if rem == 3u64 {
+        let v0: i32 = b64_val(b[at])
+        let v1: i32 = b64_val(b[at + 1u64])
+        let v2: i32 = b64_val(b[at + 2u64])
+        if v0 < 0i32 || v1 < 0i32 || v2 < 0i32 { return Option.None }
+        if (v2 & 3i32) != 0i32 { return Option.None }
+        out.push((((v0 << 2i32) | (v1 >> 4i32)) & 255i32).to_u8())
+        out.push((((v1 << 4i32) | (v2 >> 2i32)) & 255i32).to_u8())
+    }
+    Option.Some(out)
+}
+
+priv fn decode_base64_image(cleaned: str) -> Vec<u8> fails { VerifyError } {
+    match b64_decode_strict(cleaned, true) {
+        Option.Some(v) => return v,
+        Option.None => {},
+    }
+    // STANDARD_NO_PAD on cleaned.trim_end_matches('=')
+    let end: u64 = cleaned.len()
+    while end > 0u64 && cleaned.byte(end - 1u64) == 61u8 { end -= 1u64 }
+    let trimmed: str = cleaned[0u64..end].clone()
+    match b64_decode_strict(trimmed, false) {
+        Option.Some(v) => v,
+        Option.None => fail VerifyError { message: "invalid base64 image: invalid input" },
+    }
+}
+
+priv fn sha256_hex(bytes: Vec<u8>) -> str {
+    let digest: [u8; 32] = std.crypto.sha256(bytes.view_of())
+    std.enc.hex_32(digest)
+}
+
+// ---------------------------------------------------------------- summarize
+
+priv fn clean_ws(s: str) -> str {
+    let out: str = ""
+    for c: u32 in s.chars() {
+        if c == 32u32 || c == 9u32 || c == 10u32 || c == 13u32 || c == 11u32 || c == 12u32 {
+            // skip
+        } else {
+            out.push_scalar(c)
+        }
+    }
+    out
+}
+
+priv fn summarize_kind_map(move v: landnav_build.JValue) -> landnav_build.JValue fails { VerifyError } {
+    match v {
+        landnav_build.JValue.Obj(rows) => {
+            let out: Vec<(str, landnav_build.JValue)> = Vec.with_capacity(rows.len())
+            let image_text: Option<str> = Option.None
+            let sha_slot: Option<u64> = Option.None
+            for row in move rows {
+                let k: str = row.0.clone()
+                let val: landnav_build.JValue = row.1
+                if k == "image" {
+                    match compact_str_view(val) {
+                        Option.Some(s) => image_text = Option.Some(s.clone()),
+                        Option.None => fail VerifyError { message: "image is not a string" },
+                    }
+                } else if k == "source" {
+                    // dropped on kind map
+                } else if k == "image_sha256" {
+                    let idx: u64 = out.len()
+                    out.push((k, val))
+                    // remember potential slot if image present
+                    sha_slot = Option.Some(idx)
+                } else {
+                    out.push((k, val))
+                }
+            }
+            match image_text {
+                Option.Some(b64) => {
+                    let cleaned: str = clean_ws(b64)
+                    let decoded: Vec<u8> = decode_base64_image(cleaned)?
+                    let digest: str = sha256_hex(decoded)
+                    match sha_slot {
+                        Option.Some(idx) => {
+                            out[idx] = ("image_sha256", landnav_build.JValue.Str(digest.clone()))
+                        },
+                        Option.None => {
+                            out.push(("image_sha256", landnav_build.JValue.Str(digest.clone())))
+                        },
+                    }
+                },
+                Option.None => {},
+            }
+            landnav_build.JValue.Obj(out)
+        },
+        other => other,
+    }
+}
+
+priv fn compact_str_view(v: landnav_build.JValue) -> Option<str> {
+    match v {
+        landnav_build.JValue.Str(s) => Option.Some(s.clone()),
+        _ => Option.None,
+    }
+}
+
+priv fn summarize_kind(move v: landnav_build.JValue) -> landnav_build.JValue fails { VerifyError } {
+    match v {
+        landnav_build.JValue.Obj(rows) => {
+            if rows.len() == 0u64 {
+                fail VerifyError { message: "layout element has no kind" }
+            }
+            let out: Vec<(str, landnav_build.JValue)> = Vec.with_capacity(rows.len())
+            let first: bool = true
+            for row in move rows {
+                let k: str = row.0.clone()
+                let val: landnav_build.JValue = row.1
+                if first {
+                    first = false
+                    let newval: landnav_build.JValue = summarize_kind_map(move val)?
+                    out.push((k, newval))
+                } else {
+                    out.push((k, val))
+                }
+            }
+            landnav_build.JValue.Obj(out)
+        },
+        _ => fail VerifyError { message: "layout element has no kind" },
+    }
+}
+
+priv fn summarize_element(original: landnav_build.JValue) -> landnav_build.JValue fails { VerifyError } {
+    let cloned: landnav_build.JValue = original.clone()
+    match cloned {
+        landnav_build.JValue.Obj(rows) => {
+            let out: Vec<(str, landnav_build.JValue)> = Vec.with_capacity(rows.len())
+            let found_kind: bool = false
+            for row in move rows {
+                let k: str = row.0.clone()
+                let val: landnav_build.JValue = row.1
+                if k == "kind" {
+                    found_kind = true
+                    let nk: landnav_build.JValue = summarize_kind(move val)?
+                    out.push((k, nk))
+                } else {
+                    out.push((k, val))
+                }
+            }
+            if !found_kind {
+                fail VerifyError { message: "layout element has no kind" }
+            }
+            landnav_build.JValue.Obj(out)
+        },
+        _ => fail VerifyError { message: "layout element has no kind" },
+    }
+}
+
+priv fn sort_strs(values: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = values.clone()
+    out.sort_unstable_by(|a: str, b: str| -> std.Ordering {
+        if a < b { std.Ordering.Less }
+        else if a > b { std.Ordering.Greater }
+        else { std.Ordering.Equal }
+    })
+    out
+}
+
+fn layer_scalar(ds_opt: Option<view landnav_build.JValue>, key: str) -> landnav_build.JValue {
+    match ds_opt {
+        Option.Some(ds) => if landnav_build.is_obj(ds) {
+            jget_clone(ds, key)
+        } else {
+            landnav_build.JValue.Null
+        },
+        Option.None => landnav_build.JValue.Null,
+    }
+}
+
+fn layer_ds_view(l: landnav_build.JValue) -> Option<view landnav_build.JValue> {
+    match jget(l, "dataset") {
+        Option.Some(ds) => if landnav_build.truthy(ds) { Option.Some(ds) } else { Option.None },
+        Option.None => Option.None,
+    }
+}
+
+fn summarize_layer(l: landnav_build.JValue) -> landnav_build.JValue {
+    let name: landnav_build.JValue = jget_clone(l, "name")
+    let transparency: landnav_build.JValue = jget_clone(l, "transparency")
+    let reference_scale: landnav_build.JValue = jget_clone(l, "reference_scale")
+    let renderer: landnav_build.JValue = jget_clone(l, "renderer")
+    let line_strokes: landnav_build.JValue = jget_clone(l, "line_strokes")
+    let labels_field: landnav_build.JValue = match jget(l, "labels") {
+        Option.Some(labels) => {
+            if landnav_build.truthy(labels) && jget_truthy(labels, "enabled") {
+                labels.to_owned()
+            } else {
+                landnav_build.JValue.Null
+            }
+        },
+        Option.None => landnav_build.JValue.Null,
+    }
+    let raster_path: landnav_build.JValue = match jget(l, "raster") {
+        Option.Some(r) => jget_clone(r, "path"),
+        Option.None => landnav_build.JValue.Null,
+    }
+    let ds_opt: Option<view landnav_build.JValue> = layer_ds_view(l)
+    let dataset_source: landnav_build.JValue = layer_scalar(ds_opt, "source")
+    let geometry_type: landnav_build.JValue = layer_scalar(ds_opt, "geometry_type")
+    let feature_count: u64 = match ds_opt {
+        Option.Some(ds) => match jget(ds, "features") {
+            Option.Some(f) => match f {
+                landnav_build.JValue.Arr(items) => items.len(),
+                _ => 0u64,
+            },
+            Option.None => 0u64,
+        },
+        Option.None => 0u64,
+    }
+    let fields_list: Vec<str> = Vec.new()
+    match ds_opt {
+        Option.Some(ds) => match jget(ds, "fields") {
+            Option.Some(fv) => match fv {
+                landnav_build.JValue.Arr(items) => {
+                    let i: u64 = 0u64
+                    while i < items.len() {
+                        match jget_str(items[i], "name") {
+                            Option.Some(n) => fields_list.push(n),
+                            Option.None => {},
+                        }
+                        i += 1u64
+                    }
+                },
+                _ => {},
+            },
+            Option.None => {},
+        },
+        Option.None => {},
+    }
+    let fields: Vec<str> = sort_strs(fields_list)
+    let fields_val: Vec<landnav_build.JValue> = Vec.with_capacity<landnav_build.JValue>(fields.len())
+    let fi: u64 = 0u64
+    while fi < fields.len() {
+        fields_val.push(landnav_build.JValue.Str(fields[fi].clone()))
+        fi += 1u64
+    }
+    let rows: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    landnav_build.obj_put(mut rows, "name", name)
+    landnav_build.obj_put(mut rows, "transparency", transparency)
+    landnav_build.obj_put(mut rows, "reference_scale", reference_scale)
+    landnav_build.obj_put(mut rows, "renderer", renderer)
+    landnav_build.obj_put(mut rows, "line_strokes", line_strokes)
+    landnav_build.obj_put(mut rows, "labels", labels_field)
+    landnav_build.obj_put(mut rows, "raster_path", raster_path)
+    landnav_build.obj_put(mut rows, "dataset_source", dataset_source)
+    landnav_build.obj_put(mut rows, "geometry_type", geometry_type)
+    landnav_build.obj_put(mut rows, "feature_count", landnav_build.JValue.Uint(feature_count))
+    landnav_build.obj_put(mut rows, "fields", landnav_build.JValue.Arr(fields_val))
+    landnav_build.JValue.Obj(rows)
+}
+
+fn maps_has_entry(maps_val: landnav_build.JValue) -> bool {
+    match maps_val {
+        landnav_build.JValue.Arr(maps) => maps.len() != 0u64,
+        _ => false,
+    }
+}
+
+fn summarize_layers_array(layers_val: landnav_build.JValue, mut layer_order: Vec<landnav_build.JValue>, mut layers_out: Vec<landnav_build.JValue>) {
+    match layers_val {
+        landnav_build.JValue.Arr(items) => {
+            for l in items {
+                layer_order.push(jget_clone(l, "name"))
+                layers_out.push(summarize_layer(l))
+            }
+        },
+        _ => {},
+    }
+}
+
+fn summarize_layers_into(maps_val: landnav_build.JValue, mut layer_order: Vec<landnav_build.JValue>, mut layers_out: Vec<landnav_build.JValue>) {
+    match maps_val {
+        landnav_build.JValue.Arr(maps) => {
+            if maps.len() == 0u64 { return () }
+            match jget(maps[0u64], "layers") {
+                Option.Some(lv) => summarize_layers_array(lv, mut layer_order, mut layers_out),
+                Option.None => {},
+            }
+        },
+        _ => {},
+    }
+}
+
+/// Cartographically meaningful project summary matching `verify.rs::summarize`.
+pub fn summarize(d: landnav_build.JValue, layout_name: Option<str>) -> landnav_build.JValue fails { VerifyError } {
+    let layouts_val: landnav_build.JValue = jget_clone(d, "layouts")
+    let layouts = match layouts_val {
+        landnav_build.JValue.Arr(items) => items,
+        _ => Vec.new<landnav_build.JValue>(),
+    }
+    let named_idx: Vec<u64> = Vec.new()
+    let li: u64 = 0u64
+    while li < layouts.len() {
+        let name_truthy: bool = match jget(layouts[li], "name") {
+            Option.Some(n) => landnav_build.truthy(n),
+            Option.None => false,
+        }
+        if name_truthy { named_idx.push(li) }
+        li += 1u64
+    }
+    if named_idx.len() == 0u64 {
+        fail VerifyError { message: "project has no named layout" }
+    }
+    let chosen_idx: u64 = named_idx[0u64]
+    match layout_name {
+        Option.Some(ln) => {
+            let i: u64 = 0u64
+            while i < named_idx.len() {
+                let idx: u64 = named_idx[i]
+                match jget_str(layouts[idx], "name") {
+                    Option.Some(n) => if n == ln { chosen_idx = idx; break },
+                    Option.None => {},
+                }
+                i += 1u64
+            }
+        },
+        Option.None => {},
+    }
+    let chosen: landnav_build.JValue = layouts[chosen_idx].clone()
+    let has_map: bool = match jget(d, "maps") {
+        Option.Some(mv) => maps_has_entry(mv),
+        Option.None => false,
+    }
+    if !has_map {
+        fail VerifyError { message: "project has no map" }
+    }
+
+    let elements: Vec<landnav_build.JValue> = Vec.new()
+    match jget(chosen, "elements") {
+        Option.Some(ev) => match ev {
+            landnav_build.JValue.Arr(items) => {
+                let i: u64 = 0u64
+                while i < items.len() {
+                    let se: landnav_build.JValue = summarize_element(items[i])?
+                    elements.push(se)
+                    i += 1u64
+                }
+            },
+            _ => {},
+        },
+        Option.None => {},
+    }
+
+    let layer_order: Vec<landnav_build.JValue> = Vec.new()
+    let layers_out: Vec<landnav_build.JValue> = Vec.new()
+    match jget(d, "maps") {
+        Option.Some(mv) => summarize_layers_into(mv, mut layer_order, mut layers_out),
+        Option.None => {},
+    }
+
+    let layout_names: Vec<landnav_build.JValue> = Vec.new()
+    match jget(d, "layouts") {
+        Option.Some(lv) => match lv {
+            landnav_build.JValue.Arr(items) => {
+                let i: u64 = 0u64
+                while i < items.len() {
+                    layout_names.push(jget_clone(items[i], "name"))
+                    i += 1u64
+                }
+            },
+            _ => {},
+        },
+        Option.None => {},
+    }
+
+    let out: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    let crs: landnav_build.JValue = match jget(d, "coordinate_system") {
+        Option.Some(v) => v.to_owned(),
+        Option.None => landnav_build.JValue.Null,
+    }
+    landnav_build.obj_put(mut out, "crs", crs)
+    landnav_build.obj_put(mut out, "layer_order", landnav_build.JValue.Arr(layer_order))
+    landnav_build.obj_put(mut out, "layers", landnav_build.JValue.Arr(layers_out))
+    landnav_build.obj_put(mut out, "layout_names", landnav_build.JValue.Arr(layout_names))
+    landnav_build.obj_put(mut out, "elements", landnav_build.JValue.Arr(elements))
+    landnav_build.JValue.Obj(out)
+}
+
+// ---------------------------------------------------------------- diff
+
+fn number_i64(v: landnav_build.JValue) -> Option<i64> {
+    match v {
+        landnav_build.JValue.Int(i) => Option.Some(i),
+        landnav_build.JValue.Uint(u) => if u <= 9223372036854775807u64 { Option.Some(u.to_i64()) } else { Option.None },
+        _ => Option.None,
+    }
+}
+
+fn number_u64(v: landnav_build.JValue) -> Option<u64> {
+    match v {
+        landnav_build.JValue.Int(i) => if i >= 0i64 { Option.Some(i.to_u64()) } else { Option.None },
+        landnav_build.JValue.Uint(u) => Option.Some(u),
+        _ => Option.None,
+    }
+}
+
+fn number_f64(v: landnav_build.JValue) -> Option<f64> {
+    landnav_build.as_f64_opt(v)
+}
+
+/// Rust `verify.rs::json_eq` (numbers compare by integer value, else f64).
+pub fn json_eq(a: landnav_build.JValue, b: landnav_build.JValue) -> bool {
+    match (a, b) {
+        (landnav_build.JValue.Null, landnav_build.JValue.Null) => true,
+        (landnav_build.JValue.Bool(x), landnav_build.JValue.Bool(y)) => x == y,
+        (landnav_build.JValue.Str(x), landnav_build.JValue.Str(y)) => x == y,
+        (landnav_build.JValue.Int(_) | landnav_build.JValue.Uint(_) | landnav_build.JValue.Float(_), landnav_build.JValue.Int(_) | landnav_build.JValue.Uint(_) | landnav_build.JValue.Float(_)) => {
+            match (number_i64(a), number_i64(b)) {
+                (Option.Some(x), Option.Some(y)) => return x == y,
+                _ => {},
+            }
+            match (number_u64(a), number_u64(b)) {
+                (Option.Some(x), Option.Some(y)) => return x == y,
+                _ => {},
+            }
+            match (number_f64(a), number_f64(b)) {
+                (Option.Some(x), Option.Some(y)) => x == y,
+                _ => false,
+            }
+        },
+        (landnav_build.JValue.Arr(xs), landnav_build.JValue.Arr(ys)) => {
+            if xs.len() != ys.len() { return false }
+            let i: u64 = 0u64
+            while i < xs.len() {
+                if !json_eq(xs[i], ys[i]) { return false }
+                i += 1u64
+            }
+            true
+        },
+        (landnav_build.JValue.Obj(xo), landnav_build.JValue.Obj(yo)) => {
+            if xo.len() != yo.len() { return false }
+            let i: u64 = 0u64
+            while i < xo.len() {
+                match obj_lookup_view(yo, xo[i].0) {
+                    Option.Some(yv) => if !json_eq(xo[i].1, yv) { return false },
+                    Option.None => return false,
+                }
+                i += 1u64
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+priv fn obj_lookup_view(rows: Vec<(str, landnav_build.JValue)>, key: str) -> Option<landnav_build.JValue> {
+    let i: u64 = 0u64
+    while i < rows.len() {
+        if rows[i].0 == key {
+            return Option.Some(rows[i].1.clone())
+        }
+        i += 1u64
+    }
+    Option.None
+}
+
+/// Keys where two summary objects differ (order: a's keys, then b-only keys).
+pub fn structural_diff_keys(a: landnav_build.JValue, b: landnav_build.JValue) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let ao = match a {
+        landnav_build.JValue.Obj(rows) => rows,
+        _ => return out,
+    }
+    let bo = match b {
+        landnav_build.JValue.Obj(rows) => rows,
+        _ => return out,
+    }
+    let seen: Vec<str> = Vec.new()
+    let i: u64 = 0u64
+    while i < ao.len() {
+        let k: str = ao[i].0.clone()
+        seen.push(k.clone())
+        let equal: bool = match obj_lookup_view(bo, k) {
+            Option.Some(bv) => json_eq(ao[i].1, bv),
+            Option.None => false,
+        }
+        if !equal { out.push(k) }
+        i += 1u64
+    }
+    let j: u64 = 0u64
+    while j < bo.len() {
+        let k: str = bo[j].0.clone()
+        let in_a: bool = false
+        let ai: u64 = 0u64
+        while ai < ao.len() {
+            if ao[ai].0 == k { in_a = true; break }
+            ai += 1u64
+        }
+        if !in_a { out.push(k) }
+        j += 1u64
+    }
+    out
+}
+
+/// Character-count truncation matching `verify.rs::truncate_chars`.
+pub fn truncate_chars(s: str, max: u64) -> str {
+    let count: u64 = 0u64
+    for _ in s.chars() { count += 1u64 }
+    if count <= max { return s.clone() }
+    let out: str = ""
+    let taken: u64 = 0u64
+    for c in s.chars() {
+        if taken >= max { break }
+        out.push_scalar(c)
+        taken += 1u64
+    }
+    out
+}
+
+// ---------------------------------------------------------------- fixture gate
+
+/// Rust `str::lines()` semantics (no trailing empty line, strips trailing CR).
+pub fn split_lines(text: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let n: u64 = text.len()
+    if n == 0u64 { return out }
+    let b: [u8] = text
+    let start: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        if b[i] == 10u8 {
+            let end: u64 = i
+            if end > start && b[end - 1u64] == 13u8 { end -= 1u64 }
+            out.push(text[start..end].clone())
+            start = i + 1u64
+        }
+        i += 1u64
+    }
+    if start < n {
+        let end: u64 = n
+        if end > start && b[end - 1u64] == 13u8 { end -= 1u64 }
+        out.push(text[start..end].clone())
+    }
+    out
+}
+
+/// Compare emitted command stream with a golden fixture text.
+pub fn commands_match(cmds: Vec<str>, fixture_text: str) -> bool {
+    let fixture: Vec<str> = split_lines(fixture_text)
+    vec_str_eq(cmds, fixture)
+}
+
+fn vec_str_eq(a: Vec<str>, b: Vec<str>) -> bool {
+    if a.len() != b.len() { return false }
+    let i: u64 = 0u64
+    while i < a.len() {
+        if a[i] != b[i] { return false }
+        i += 1u64
+    }
+    true
+}
+
+/// Fixture file contents (`verify.rs::write_fixture`) for normalized commands.
+pub fn fixture_text(cmds: Vec<str>) -> str {
+    let out: str = ""
+    if cmds.len() == 0u64 { return out }
+    let i: u64 = 0u64
+    while i < cmds.len() {
+        out.push(cmds[i].clone())
+        out.push("\n")
+        i += 1u64
+    }
+    out
+}
+
+@derive(Copy)
+enum DiffOp {
+    Eq,
+    Del(u64),
+    Ins(u64),
+}
+
+priv fn format_range_unified(start: u64, stop: u64) -> str {
+    let beginning: u64 = start + 1u64
+    let length: u64 = stop - start
+    if length == 1u64 {
+        let s: str = "${beginning}"
+        return s
+    }
+    if length == 0u64 { beginning -= 1u64 }
+    "${beginning},${length}"
+}
+
+/// Unified line diff matching `verify.rs::unified_diff` (LCS, 0 context).
+pub fn unified_diff(old: Vec<str>, new: Vec<str>) -> Vec<str> {
+    let n: u64 = old.len()
+    let m: u64 = new.len()
+    let dp: Vec<Vec<u64>> = Vec.with_capacity(n + 1u64)
+    let rows: u64 = n + 1u64
+    let ri: u64 = 0u64
+    while ri < rows {
+        let row: Vec<u64> = Vec.new()
+        let cols: u64 = m + 1u64
+        let ci: u64 = 0u64
+        while ci < cols {
+            row.push(0u64)
+            ci += 1u64
+        }
+        dp.push(row)
+        ri += 1u64
+    }
+    let i: u64 = 1u64
+    while i <= n {
+        let j: u64 = 1u64
+        while j <= m {
+            if old[i - 1u64] == new[j - 1u64] {
+                dp[i][j] = dp[i - 1u64][j - 1u64] + 1u64
+            } else {
+                let a: u64 = dp[i - 1u64][j]
+                let b: u64 = dp[i][j - 1u64]
+                dp[i][j] = if a > b { a } else { b }
+            }
+            j += 1u64
+        }
+        i += 1u64
+    }
+    let rev: Vec<DiffOp> = Vec.new()
+    let oi: u64 = n
+    let nj: u64 = m
+    while oi > 0u64 || nj > 0u64 {
+        if oi > 0u64 && nj > 0u64 && old[oi - 1u64] == new[nj - 1u64] {
+            rev.push(DiffOp.Eq)
+            oi -= 1u64
+            nj -= 1u64
+        } else if nj > 0u64 && (oi == 0u64 || dp[oi][nj - 1u64] >= dp[oi - 1u64][nj]) {
+            rev.push(DiffOp.Ins(nj - 1u64))
+            nj -= 1u64
+        } else {
+            rev.push(DiffOp.Del(oi - 1u64))
+            oi -= 1u64
+        }
+    }
+    let ops: Vec<DiffOp> = Vec.with_capacity<DiffOp>(rev.len())
+    let k: u64 = rev.len()
+    while k > 0u64 {
+        k -= 1u64
+        ops.push(rev[k])
+    }
+    let hunks: Vec<str> = Vec.new()
+    let idx: u64 = 0u64
+    let old_pos: u64 = 0u64
+    let new_pos: u64 = 0u64
+    while idx < ops.len() {
+        match ops[idx] {
+            DiffOp.Eq => {
+                old_pos += 1u64
+                new_pos += 1u64
+                idx += 1u64
+            },
+            _ => {
+                let start_old: u64 = old_pos
+                let start_new: u64 = new_pos
+                let end: u64 = idx
+                let old_len: u64 = 0u64
+                let new_len: u64 = 0u64
+                while end < ops.len() {
+                    match ops[end] {
+                        DiffOp.Eq => break,
+                        DiffOp.Del(_) => { old_len += 1u64; end += 1u64 },
+                        DiffOp.Ins(_) => { new_len += 1u64; end += 1u64 },
+                    }
+                }
+                let header: str = "@@ -${format_range_unified(start_old, start_old + old_len)} +${format_range_unified(start_new, start_new + new_len)} @@"
+                hunks.push(header)
+                let oi2: u64 = idx
+                while oi2 < end {
+                    match ops[oi2] {
+                        DiffOp.Del(old_i) => {
+                            let s: str = "-"
+                            s.push(old[old_i].clone())
+                            hunks.push(s)
+                        },
+                        DiffOp.Ins(new_i) => {
+                            let s: str = "+"
+                            s.push(new[new_i].clone())
+                            hunks.push(s)
+                        },
+                        DiffOp.Eq => {},
+                    }
+                    oi2 += 1u64
+                }
+                old_pos += old_len
+                new_pos += new_len
+                idx = end
+            },
+        }
+    }
+    let out: Vec<str> = Vec.new()
+    if hunks.len() == 0u64 { return out }
+    out.push("---")
+    out.push("+++")
+    let hi: u64 = 0u64
+    while hi < hunks.len() {
+        out.push(hunks[hi].clone())
+        hi += 1u64
+    }
+    out
+}
+
+// ---------------------------------------------------------------- paths
+
+/// Lexical path cleanup matching `config.rs::lexical_clean` for POSIX paths.
+pub fn lexical_clean(path: str) -> str {
+    let absolute: bool = std.text.starts_with(path, "/")
+    let parts: Vec<str> = Vec.new()
+    let segs = path.split("/")
+    for seg in segs {
+        if seg.len() == 0u64 || seg == "." {
+            // skip
+        } else if seg == ".." {
+            if parts.len() != 0u64 {
+                let _removed: Option<str> = try { Option.Some(parts.pop()?) } catch { std.NotFound { .. } => Option.None }
+            }
+        } else {
+            parts.push(seg.clone())
+        }
+    }
+    let out: str = if absolute { "/" } else { "" }
+    let i: u64 = 0u64
+    while i < parts.len() {
+        if i > 0u64 { out.push("/") }
+        out.push(parts[i].clone())
+        i += 1u64
+    }
+    if out.len() == 0u64 { "." } else { out }
+}
+
+/// POSIX relative path matching `build.rs::relpath_posix` for absolute inputs.
+pub fn relpath_posix(target: str, start: str) -> str {
+    let t: str = lexical_clean(target)
+    let s: str = lexical_clean(start)
+    let t_abs: bool = std.text.starts_with(t, "/")
+    let s_abs: bool = std.text.starts_with(s, "/")
+    if t_abs != s_abs { return t }
+    let t_parts: Vec<str> = split_nonempty(strip_leading_slash(t))
+    let s_parts: Vec<str> = split_nonempty(strip_leading_slash(s))
+    let common: u64 = 0u64
+    while common < t_parts.len() && common < s_parts.len() && t_parts[common] == s_parts[common] {
+        common += 1u64
+    }
+    let parts: Vec<str> = Vec.new()
+    let si: u64 = common
+    while si < s_parts.len() {
+        parts.push("..")
+        si += 1u64
+    }
+    let ti: u64 = common
+    while ti < t_parts.len() {
+        parts.push(t_parts[ti].clone())
+        ti += 1u64
+    }
+    if parts.len() == 0u64 { return "." }
+    std.text.join(parts, "/")
+}
+
+fn strip_leading_slash(s: str) -> str {
+    if std.text.starts_with(s, "/") {
+        s[1u64..s.len()].clone()
+    } else {
+        s.clone()
+    }
+}
+
+fn split_nonempty(s: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    if s.len() == 0u64 { return out }
+    for seg in s.split("/") {
+        if seg.len() != 0u64 { out.push(seg.clone()) }
+    }
+    out
+}

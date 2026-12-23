@@ -699,6 +699,7 @@ priv fn push_pretty(mut out: str, v: landnav_build.JValue, level: u64) {
         .Null => out.push("null"),
         .Bool(b) => out.push(if b { "true" } else { "false" }),
         .Int(i) => out.push_i64(i),
+        .Uint(u) => out.push_u64(u),
         .Float(f) => out.push(serde_float_str(f)),
         .Str(s) => push_json_escaped(mut out, s),
         .Arr(items) => {

@@ -1,0 +1,344 @@
+//! Portable-project transform matching `landnav-maps/src/build.rs::portabilize`
+//! and `strip_sources` (embed vectors, strip file-path sources, relativize rasters).
+namespace landnav_verify
+
+fn pjget(v: landnav_build.JValue, key: str) -> Option<view landnav_build.JValue> {
+    landnav_build.obj_get_ref(v, key)
+}
+
+fn cfg_layer_files(cfg: landnav_build.JValue) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = Vec.new()
+    match pjget(cfg, "layers") {
+        Option.Some(lv) => match lv {
+            landnav_build.JValue.Arr(pairs) => {
+                let i: u64 = 0u64
+                while i < pairs.len() {
+                    let pair_v = pairs[i]
+                    match pair_v {
+                        landnav_build.JValue.Arr(arr) => {
+                            if arr.len() >= 2u64 {
+                                match (landnav_build.as_str_opt(arr[0u64]), landnav_build.as_str_opt(arr[1u64])) {
+                                    (Option.Some(name), Option.Some(filename)) => {
+                                        out.push((name, filename))
+                                    },
+                                    _ => {},
+                                }
+                            }
+                        },
+                        _ => {},
+                    }
+                    i += 1u64
+                }
+            },
+            _ => {},
+        },
+        Option.None => {},
+    }
+    out
+}
+
+fn p_cfg_relief_name(cfg: landnav_build.JValue) -> str {
+    match pjget(cfg, "layers") {
+        Option.Some(lv) => match lv {
+            landnav_build.JValue.Arr(pairs) => {
+                if pairs.len() == 0u64 { return "Relief" }
+                match pairs[0u64] {
+                    landnav_build.JValue.Arr(pair) => {
+                        if pair.len() == 0u64 { return "Relief" }
+                        match landnav_build.as_str_opt(pair[0u64]) {
+                            Option.Some(s) => s,
+                            Option.None => "Relief",
+                        }
+                    },
+                    _ => "Relief",
+                }
+            },
+            _ => "Relief",
+        },
+        Option.None => "Relief",
+    }
+}
+
+fn find_cfg_file(files: Vec<(str, str)>, name: str) -> Option<str> {
+    let i: u64 = 0u64
+    while i < files.len() {
+        if files[i].0 == name {
+            return Option.Some(files[i].1.clone())
+        }
+        i += 1u64
+    }
+    Option.None
+}
+
+fn set_obj_string(move v: landnav_build.JValue, key: str, val: str) -> landnav_build.JValue {
+    match v {
+        landnav_build.JValue.Obj(rows) => {
+            let out: Vec<(str, landnav_build.JValue)> = Vec.with_capacity(rows.len() + 1u64)
+            let found: bool = false
+            for row in move rows {
+                let k: str = row.0.clone()
+                let vv: landnav_build.JValue = row.1
+                if k == key {
+                    out.push((k, landnav_build.JValue.Str(val.clone())))
+                    found = true
+                } else {
+                    out.push((k, vv))
+                }
+            }
+            if !found {
+                out.push((key.clone(), landnav_build.JValue.Str(val.clone())))
+            }
+            landnav_build.JValue.Obj(out)
+        },
+        other => other,
+    }
+}
+
+fn set_dataset_source_null(move v: landnav_build.JValue) -> landnav_build.JValue {
+    match v {
+        landnav_build.JValue.Obj(rows) => {
+            let out: Vec<(str, landnav_build.JValue)> = Vec.with_capacity(rows.len())
+            for row in move rows {
+                let k: str = row.0.clone()
+                let vv: landnav_build.JValue = row.1
+                if k == "source" {
+                    out.push((k, landnav_build.JValue.Null))
+                } else {
+                    out.push((k, vv))
+                }
+            }
+            landnav_build.JValue.Obj(out)
+        },
+        other => other,
+    }
+}
+
+fn transform_raster(
+    move v: landnav_build.JValue, is_relief: bool, layer_name: Option<str>,
+    files: Vec<(str, str)>, data_dir: str, project_parent: str, dem_rel: str,
+) -> landnav_build.JValue {
+    if !(v is landnav_build.JValue.Obj(_)) {
+        return v
+    }
+    if is_relief {
+        return set_obj_string(move v, "path", dem_rel)
+    }
+    let p_opt: Option<str> = match pjget(v, "path") {
+        Option.Some(pv) => match pv {
+            landnav_build.JValue.Str(s) => if s.len() != 0u64 { Option.Some(s.clone()) } else { Option.None },
+            _ => Option.None,
+        },
+        Option.None => Option.None,
+    }
+    let new_path: Option<str> = match p_opt {
+        Option.Some(p) => if std.text.starts_with(p, "/") {
+            Option.Some(relpath_posix(p, project_parent))
+        } else {
+            Option.None
+        },
+        Option.None => match layer_name {
+            Option.Some(name) => match find_cfg_file(files, name) {
+                Option.Some(filename) => Option.Some(relpath_posix(std.path.join(data_dir, filename), project_parent)),
+                Option.None => Option.None,
+            },
+            Option.None => Option.None,
+        },
+    }
+    match new_path {
+        Option.Some(rel) => set_obj_string(move v, "path", rel),
+        Option.None => v,
+    }
+}
+
+fn transform_layer(
+    move layer: landnav_build.JValue, relief_name: str,
+    files: Vec<(str, str)>, data_dir: str, project_parent: str, dem_rel: str,
+) -> landnav_build.JValue {
+    let layer_name_opt: Option<str> = match pjget(layer, "name") {
+        Option.Some(nv) => match nv {
+            landnav_build.JValue.Str(s) => Option.Some(s.clone()),
+            _ => Option.None,
+        },
+        Option.None => Option.None,
+    }
+    let is_relief: bool = match layer_name_opt {
+        Option.Some(n) => n == relief_name,
+        Option.None => false,
+    }
+    match layer {
+        landnav_build.JValue.Obj(rows) => {
+            let out: Vec<(str, landnav_build.JValue)> = Vec.with_capacity(rows.len() + 1u64)
+            let raster_seen: bool = false
+            for row in move rows {
+                let k: str = row.0.clone()
+                let val: landnav_build.JValue = row.1
+                if k == "source" && val is landnav_build.JValue.Str(_) {
+                    // drop file-path layer source
+                } else if k == "dataset" {
+                    out.push((k, set_dataset_source_null(move val)))
+                } else if k == "raster" {
+                    raster_seen = true
+                    let nv: landnav_build.JValue = transform_raster(
+                        move val, is_relief, layer_name_opt, files, data_dir,
+                        project_parent, dem_rel,
+                    )
+                    out.push((k, nv))
+                } else {
+                    out.push((k, val))
+                }
+            }
+            if is_relief && !raster_seen {
+                let rrows: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+                landnav_build.obj_put(mut rrows, "path", landnav_build.jstr(dem_rel))
+                out.push(("raster", landnav_build.JValue.Obj(rrows)))
+            }
+            landnav_build.JValue.Obj(out)
+        },
+        other => other,
+    }
+}
+
+fn transform_layers(
+    move v: landnav_build.JValue, relief_name: str,
+    files: Vec<(str, str)>, data_dir: str, project_parent: str, dem_rel: str,
+) -> landnav_build.JValue {
+    match v {
+        landnav_build.JValue.Arr(items) => {
+            let out: Vec<landnav_build.JValue> = Vec.with_capacity(items.len())
+            for item in move items {
+                out.push(transform_layer(move item, relief_name, files, data_dir, project_parent, dem_rel))
+            }
+            landnav_build.JValue.Arr(out)
+        },
+        other => other,
+    }
+}
+
+fn transform_map(
+    move m: landnav_build.JValue, relief_name: str,
+    files: Vec<(str, str)>, data_dir: str, project_parent: str, dem_rel: str,
+) -> landnav_build.JValue {
+    match m {
+        landnav_build.JValue.Obj(rows) => {
+            let out: Vec<(str, landnav_build.JValue)> = Vec.with_capacity(rows.len())
+            for row in move rows {
+                let k: str = row.0.clone()
+                let val: landnav_build.JValue = row.1
+                if k == "layers" {
+                    out.push((k, transform_layers(move val, relief_name, files, data_dir, project_parent, dem_rel)))
+                } else {
+                    out.push((k, val))
+                }
+            }
+            landnav_build.JValue.Obj(out)
+        },
+        other => other,
+    }
+}
+
+fn transform_maps(
+    move v: landnav_build.JValue, relief_name: str,
+    files: Vec<(str, str)>, data_dir: str, project_parent: str, dem_rel: str,
+) -> landnav_build.JValue {
+    match v {
+        landnav_build.JValue.Arr(items) => {
+            let out: Vec<landnav_build.JValue> = Vec.with_capacity(items.len())
+            let idx: u64 = 0u64
+            for item in move items {
+                if idx == 0u64 {
+                    out.push(transform_map(move item, relief_name, files, data_dir, project_parent, dem_rel))
+                } else {
+                    out.push(item)
+                }
+                idx += 1u64
+            }
+            landnav_build.JValue.Arr(out)
+        },
+        other => other,
+    }
+}
+
+fn transform_project(
+    move project: landnav_build.JValue, relief_name: str,
+    files: Vec<(str, str)>, data_dir: str, project_parent: str, dem_rel: str,
+) -> landnav_build.JValue {
+    match project {
+        landnav_build.JValue.Obj(rows) => {
+            let out: Vec<(str, landnav_build.JValue)> = Vec.with_capacity(rows.len())
+            for row in move rows {
+                let k: str = row.0.clone()
+                let val: landnav_build.JValue = row.1
+                if k == "maps" {
+                    out.push((k, transform_maps(move val, relief_name, files, data_dir, project_parent, dem_rel)))
+                } else {
+                    out.push((k, val))
+                }
+            }
+            landnav_build.JValue.Obj(out)
+        },
+        other => other,
+    }
+}
+
+/// Remove absolute path `source` keys without descending into `features` arrays so OSM
+/// feature attributes named `source` are preserved (matching `build.rs::strip_sources`).
+pub fn strip_sources(move v: landnav_build.JValue) -> landnav_build.JValue {
+    match v {
+        landnav_build.JValue.Obj(rows) => {
+            let out: Vec<(str, landnav_build.JValue)> = Vec.with_capacity(rows.len())
+            for row in move rows {
+                let k: str = row.0.clone()
+                let val: landnav_build.JValue = row.1
+                if k == "features" && val is landnav_build.JValue.Arr(_) {
+                    out.push((k, val))
+                } else if k == "source" && (
+                    val is landnav_build.JValue.Str(_)
+                    || val is landnav_build.JValue.Arr(_)
+                    || val is landnav_build.JValue.Obj(_)
+                ) {
+                    // drop
+                } else {
+                    out.push((k, strip_sources(move val)))
+                }
+            }
+            landnav_build.JValue.Obj(out)
+        },
+        landnav_build.JValue.Arr(items) => {
+            let out: Vec<landnav_build.JValue> = Vec.with_capacity(items.len())
+            for item in move items {
+                out.push(strip_sources(move item))
+            }
+            landnav_build.JValue.Arr(out)
+        },
+        other => other,
+    }
+}
+
+/// Embed vectors, drop file-path sources and relativize all raster paths.
+/// `data_dir` and `project_parent` should be absolute POSIX paths for exact
+/// `build.rs::relpath_posix` parity.
+pub fn portabilize_value(
+    move project: landnav_build.JValue, cfg: landnav_build.JValue,
+    data_dir: str, project_parent: str,
+) -> landnav_build.JValue {
+    let files: Vec<(str, str)> = cfg_layer_files(cfg)
+    let relief_name: str = p_cfg_relief_name(cfg)
+    let dem_rel: str = relpath_posix(std.path.join(data_dir, "dem_wgs84.tif"), project_parent)
+    let transformed: landnav_build.JValue = transform_project(
+        move project, relief_name, files, data_dir, project_parent, dem_rel,
+    )
+    strip_sources(move transformed)
+}
+
+/// Parse, portabilize and serialize compact JSON (Python `json.dumps` separators).
+pub fn portabilize_text(
+    project_text: str, cfg: landnav_build.JValue, data_dir: str, project_parent: str,
+) -> str fails { VerifyError } {
+    let d: landnav_build.JValue = try {
+        landnav_build.jparse(project_text)?
+    } catch {
+        landnav_build.BuildError { .. } => fail VerifyError { message: "invalid project JSON" },
+    }
+    let out: landnav_build.JValue = portabilize_value(move d, cfg, data_dir, project_parent)
+    landnav_build.py_json_dumps(out, false)
+}

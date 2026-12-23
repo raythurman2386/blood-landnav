@@ -1,0 +1,15 @@
+/// `landnav-verify`: pure-Blood project audit, structural summary/diff, fixture gate
+/// and project portabilize matching `landnav-maps/src/verify.rs` and `src/build.rs`.
+///
+/// Pure (`caps: []`), no I/O, no FFI, no runtime dependencies. The `landnav-kit`
+/// host owns filesystem reads/writes and passes JSON/text and existence flags in.
+Package {
+    name: "landnav-verify"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    deps: [
+        Dep { name: "landnav-build", source: .Path { path: "../landnav-build" } }
+    ]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

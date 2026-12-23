@@ -2,7 +2,7 @@
 
 Native command-line host for the pure-Blood LandNav field kernel (`landnav-geo`,
 `landnav-raster`, `landnav-terrain`, `landnav-viewshed`, `landnav-build`, `landnav-vector`,
-`landnav-osm`, `landnav-hydro`, `landnav-analysis`). This package is the only layer with filesystem/stdio/env capabilities; the
+`landnav-osm`, `landnav-hydro`, `landnav-analysis`, `landnav-verify`). This package is the only layer with filesystem/stdio/env capabilities; the
 core packages stay `caps: []` and FFI-free.
 
 ## Layout
@@ -13,6 +13,8 @@ core packages stay `caps: []` and FFI-free.
 - `report.blood` — `dump`/`info` JSON and `geo` helper JSON renderers
 - `prep.blood` — offline DEM source planning (`plan-dem`) and `dem_source.json` rendering
 - `osm_cli.blood` — `osm` host commands over the pure `landnav-osm` package
+- `verify_cli.blood` — `verify`, `summarize`, `portabilize`, `verify-pipeline` and `fixture`
+  host commands over the pure `landnav-verify` package
 - `prepare_cli.blood` — `prepare-terrain`/`prepare-viewshed`/`prepare-science` host commands over
   the pure `landnav-analysis` package
 - `main.blood` — CLI dispatch, filesystem I/O (`build` config/asset loading, raster/vector
@@ -70,6 +72,13 @@ landnav-kit geo wmm <lat> <lon> <year>
 landnav-kit geo wmm-date <lat> <lon> <year> <month> <day>
 landnav-kit build <slug> [--root DIR] [--data-dir DIR] [--project PATH] \
   [--cmds-out PATH] --dry-run
+landnav-kit verify [slugs...] [--root DIR] [--json]
+landnav-kit verify <project.rgis> [--config area.json] [--layout NAME] [--crs CRS] [--area SLUG] [--json]
+landnav-kit summarize <project.rgis> [--layout NAME] [--pretty]
+landnav-kit portabilize <in.rgis> <out.rgis> --area <slug> [--root DIR] [--data-dir DIR]
+landnav-kit verify-pipeline --commands [--root DIR]
+landnav-kit verify-pipeline --area <slug> --project <file> [--reference <file>] [--root DIR]
+landnav-kit fixture <area> [--out FILE] [--root DIR]
 landnav-kit declination-svg <decl> <conv> <gm> <year> <out.svg>
 landnav-kit version | --help
 ```
@@ -206,11 +215,11 @@ With the workspace including this package:
 
 ```sh
 blood check
-blood test .          # workspace: 183 tests
+blood test .          # workspace: 196 tests
 blood lint landnav_kit
 ```
 
-Results in this environment: `blood check` ok; workspace `blood test .` 183/183 passed;
+Results in this environment: `blood check` ok; workspace `blood test .` 196/196 passed;
 `blood lint landnav_kit` 0 findings.
 
 ## Terrio parity

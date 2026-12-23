@@ -7,7 +7,7 @@ C-ABI WASM adapters, parity fixtures, and an offline browser demo.
 
 - Preserve the capability boundary:
   - `landnav-geo` (root), `packages/landnav-raster`, `packages/landnav-terrain`,
-    `packages/landnav-viewshed`, `packages/landnav-build`, `packages/landnav-vector`, `packages/landnav-osm`, `packages/landnav-hydro`, `packages/landnav-analysis`: `caps: []`, no FFI, no
+    `packages/landnav-viewshed`, `packages/landnav-build`, `packages/landnav-vector`, `packages/landnav-osm`, `packages/landnav-hydro`, `packages/landnav-analysis`, `packages/landnav-verify`: `caps: []`, no FFI, no
     runtime deps; `verify` is test-only.
   - `packages/landnav-kit`: native host with `[.Fs, .Stdio, .Env]`; keep parsing/conversion
     helpers pure and tested.
@@ -34,7 +34,7 @@ Blood 0.0.19 source/docs: `/tmp/opencode/blood-src` (`docs/guide/`, `blood guide
 ```sh
 blood pkg fetch
 blood check
-blood test .          # 183 tests across all members (some cached)
+blood test .          # 196 tests across all members (some cached)
 blood lint landnav-geo
 blood lint landnav-geo.wasm
 blood lint landnav-raster
@@ -45,6 +45,7 @@ blood lint landnav-vector
 blood lint landnav-osm
 blood lint landnav-hydro
 blood lint landnav-analysis
+blood lint landnav-verify
 blood lint landnav_kit
 blood lint landnav-kit-wasm
 ```
@@ -82,6 +83,7 @@ sh tools/verify_all.sh   # full local validation chain
 - **`packages/landnav-osm`**: pure XML parser + OSM cache/Overpass/core-API planning + military filter + vectorization; 195/195 `os_*.json` cache files and 305/311 committed GeoJSONs byte-exact (remaining 6 differ only ≤2 ULP in Python-compensated averaged `sites` points).
 - **`packages/landnav-hydro`**: official hydrology prototype on projected DEMs (priority flood/D8/accumulation, Strahler/reach tracing, sliver BFS watershed merge, TWI/HAND, GeoJSON/stats). Validated against fresh official Rust stone_mountain: flow_accum bit-exact, TWI 4 cells/ULP, HAND 1 cell/ULP, stats byte-exact, streams/basins properties & counts exact (coords ≤3e-14°).
 - **`packages/landnav-analysis`**: official prep-output wiring for terrain/cliffs, viewshed, science pack on warped UTM frames, WGS84 reprojection via PROJ-compatible TM (`proj_tmerc.blood`), polygonize/GeoJSON/stats. Fresh-official parity on stone_mountain: viewshed raster exact, viewshed/terrain stats byte-exact, science rapa exact, stone science ≤227 cells/ULP; cliffs 77/77 and depressions 257/257 features with coords ≤2.8e-14°.
+- **`packages/landnav-verify`**: pure project audit (`verify.blood`, all `verify.rs::audit` checks + Python raster overlay path), `summarize`/structural diff, fixture helpers, and `portabilize`/`strip_sources` (`portabilize.blood`); 12 synthetic audit/summary/diff/portabilize tests. `tools/verify/parity.py` gates 29/29 audit, fixture, summarize and portabilize parity.
 - **`packages/landnav-kit`**: `args.blood`, `transform.blood`, `report.blood`, `main.blood`,
   `kit_tests.blood`. CLI host only. `build <slug> --root DIR --dry-run --cmds-out FILE`
   wires `landnav-build` (no `.rgis` save). `viewshed --md` crop and geographic scale

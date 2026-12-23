@@ -37,6 +37,8 @@ maps_root=${LANDNAV_MAPS_ROOT:-/mnt/development/landnav-maps}
 if [ -d "$maps_root/areas" ]; then
   echo "== build command parity =="
   python3 parity/build_commands.py --kit "$tmp/bin/landnav-kit" --root "$maps_root" | tail -n 2
+  echo "== project verification parity =="
+  python3 tools/verify/parity.py --kit "$tmp/bin/landnav-kit" | tail -n 4
 fi
 
 echo "== geodetic parity =="
