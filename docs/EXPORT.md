@@ -83,6 +83,6 @@ Semantics (verified against `export_cli.blood` / `field_cli.blood`):
   `tools/verify_all.sh`.
 
 ```sh
-blood test .               # workspace: 248 tests (this package: 9)
+blood test .               # workspace: 249 tests (this package: 9)
 blood lint landnav-export
 ```

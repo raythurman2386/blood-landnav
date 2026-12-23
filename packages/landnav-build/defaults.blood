@@ -533,6 +533,131 @@ const FULL_GEOMETRY_JSON: str = r##"{
         ]
     }"##
 
+const COUNTY_GEOMETRY_JSON: str = r##"{
+        "page": {
+            "orientation": "landscape",
+            "width": 820,
+            "height": 430,
+            "template": "blank"
+        },
+        "frame": {"x": 20, "y": 25, "w": 780, "h": 350},
+        "frame_geo": [20.0, 25.0, 780.0, 350.0],
+        "frame_center": [410.0, 200.0],
+        "neataline": {
+            "kind": "rectangle",
+            "x": 20,
+            "y": 25,
+            "w": 780,
+            "h": 350,
+            "fill": "#FFFFFF00",
+            "outline": "#222222",
+            "width": 1.0
+        },
+        "legend": {
+            "frame": 1,
+            "title": "LEGEND",
+            "x": 20,
+            "y": 381,
+            "w": 88,
+            "h": 40,
+            "columns": 2,
+            "textSize": 7,
+            "exclude": ["Relief", "Places"]
+        },
+        "scale_bar": {
+            "frame": 1,
+            "style": "alternating",
+            "units": "meters",
+            "divisions": 3,
+            "subdivisions": 2,
+            "x": 116,
+            "y": 400,
+            "w": 80,
+            "h": 12,
+            "textSize": 7
+        },
+        "grid_box": {"x": 116, "y": 381, "w": 48, "h": 17},
+        "decl_box": {"x": 752, "y": 380, "w": 38, "h": 30},
+        "credit": {
+            "x": 20,
+            "y": 426,
+            "w": 520,
+            "h": 4,
+            "size": 5.3,
+            "color": "#555555"
+        },
+        "dem_notice": {
+            "x": 540,
+            "y": 418,
+            "w": 260,
+            "h": 4,
+            "size": 4.2,
+            "align": "right",
+            "color": "#555555"
+        },
+        "brand_box": {
+            "x": 684,
+            "y": 414,
+            "w": 116,
+            "h": 4.5,
+            "align": "right"
+        },
+        "title_x": 16,
+        "title_w": 788,
+        "subtitle": {"x": 20, "y": 17, "w": 780, "h": 5, "size": 9},
+        "notes": {
+            "contour_note": {
+                "x": 204,
+                "y": 381,
+                "w": 110,
+                "h": 5,
+                "size": 8,
+                "bold": true,
+                "color": "#222222"
+            },
+            "utm_note": {
+                "x": 204,
+                "y": 389,
+                "w": 110,
+                "h": 4,
+                "size": 6,
+                "color": "#333333"
+            },
+            "vertical_note": {
+                "x": 204,
+                "y": 395,
+                "w": 110,
+                "h": 4,
+                "size": 5.5,
+                "color": "#333333"
+            },
+            "gm_text": {
+                "x": 712,
+                "y": 412,
+                "w": 85,
+                "h": 4,
+                "size": 5.5,
+                "align": "center",
+                "color": "#333333"
+            },
+            "sheet_label": {
+                "x": 204,
+                "y": 402,
+                "w": 110,
+                "h": 4.5,
+                "size": 6.5,
+                "align": "left",
+                "color": "#1B1B1B"
+            }
+        },
+        "corner_positions": [
+            [20, 20.0, 58, "left"],
+            [742, 20.0, 58, "right"],
+            [20, 376.1, 58, "left"],
+            [742, 376.1, 58, "right"]
+        ]
+    }"##
+
 /// Detailed 240 x 320 mm crop-sheet geometry.
 pub fn detail_geometry() -> JValue {
     jparse_trusted(DETAIL_GEOMETRY_JSON)
@@ -541,6 +666,151 @@ pub fn detail_geometry() -> JValue {
 /// Full 480 x 640 mm press-sheet geometry.
 pub fn full_geometry() -> JValue {
     jparse_trusted(FULL_GEOMETRY_JSON)
+}
+
+/// County overview geometry derived from `frame_size_km` and `scale`.
+/// The collar stays fixed-size and right/centre anchored; the frame is centred
+/// on a page at least 400 mm wide so small and large counties both lay out
+/// without collar collisions.
+pub fn county_geometry(cfg: JValue) -> JValue {
+    let fw_km: f64 = 78.0
+    let fh_km: f64 = 35.0
+    match obj_get(cfg, "frame_size_km") {
+        Option.Some(v) => match as_arr_opt(v) {
+            Option.Some(a) => if a.len() >= 2u64 {
+                match as_f64_opt(a[0u64].clone()) {
+                    Option.Some(x) => if x > 0.0 { fw_km = x },
+                    Option.None => {},
+                }
+                match as_f64_opt(a[1u64].clone()) {
+                    Option.Some(y) => if y > 0.0 { fh_km = y },
+                    Option.None => {},
+                }
+            },
+            Option.None => {},
+        },
+        Option.None => {},
+    }
+    let scale: f64 = match obj_get(cfg, "scale") {
+        Option.Some(v) => match as_f64_opt(v) {
+            Option.Some(x) => if x > 0.0 { x } else { 100000.0 },
+            Option.None => 100000.0,
+        },
+        Option.None => 100000.0,
+    }
+    let fw_mm: f64 = fw_km * 1000000.0 / scale
+    let fh_mm: f64 = fh_km * 1000000.0 / scale
+    let page_w: f64 = std.f64.max(400.0, fw_mm + 40.0)
+    let fx: f64 = (page_w - fw_mm) / 2.0
+    let fb: f64 = 25.0 + fh_mm
+    let page_h: f64 = fb + 55.0
+    let geom: JValue = jparse_trusted(COUNTY_GEOMETRY_JSON)
+
+    let page: JValue = obj_get_or(geom.clone(), "page", JValue.Null)
+    page = obj_set(page, "width", JValue.Float(page_w))
+    page = obj_set(page, "height", JValue.Float(page_h))
+    let orient: str = if page_w >= page_h { "landscape" } else { "portrait" }
+    page = obj_set(page, "orientation", jstr(orient))
+    geom = obj_set(geom, "page", page)
+
+    let frame: JValue = obj_get_or(geom.clone(), "frame", JValue.Null)
+    frame = obj_set(frame, "x", JValue.Float(fx))
+    frame = obj_set(frame, "y", JValue.Float(25.0))
+    frame = obj_set(frame, "w", JValue.Float(fw_mm))
+    frame = obj_set(frame, "h", JValue.Float(fh_mm))
+    geom = obj_set(geom, "frame", frame)
+
+    let fgeo: Vec<JValue> = Vec.new()
+    fgeo.push(JValue.Float(fx))
+    fgeo.push(JValue.Float(25.0))
+    fgeo.push(JValue.Float(fw_mm))
+    fgeo.push(JValue.Float(fh_mm))
+    geom = obj_set(geom, "frame_geo", jarr(fgeo))
+
+    let fcenter: Vec<JValue> = Vec.new()
+    fcenter.push(JValue.Float(fx + fw_mm / 2.0))
+    fcenter.push(JValue.Float(25.0 + fh_mm / 2.0))
+    geom = obj_set(geom, "frame_center", jarr(fcenter))
+
+    let neat: JValue = obj_get_or(geom.clone(), "neataline", JValue.Null)
+    neat = obj_set(neat, "x", JValue.Float(fx))
+    neat = obj_set(neat, "y", JValue.Float(25.0))
+    neat = obj_set(neat, "w", JValue.Float(fw_mm))
+    neat = obj_set(neat, "h", JValue.Float(fh_mm))
+    geom = obj_set(geom, "neataline", neat)
+
+    let legend: JValue = obj_get_or(geom.clone(), "legend", JValue.Null)
+    legend = obj_set(legend, "y", JValue.Float(fb + 6.0))
+    geom = obj_set(geom, "legend", legend)
+
+    let sbar: JValue = obj_get_or(geom.clone(), "scale_bar", JValue.Null)
+    sbar = obj_set(sbar, "y", JValue.Float(fb + 25.0))
+    geom = obj_set(geom, "scale_bar", sbar)
+
+    let gbox: JValue = obj_get_or(geom.clone(), "grid_box", JValue.Null)
+    gbox = obj_set(gbox, "y", JValue.Float(fb + 6.0))
+    geom = obj_set(geom, "grid_box", gbox)
+
+    let dbox: JValue = obj_get_or(geom.clone(), "decl_box", JValue.Null)
+    dbox = obj_set(dbox, "x", JValue.Float(page_w - 68.0))
+    dbox = obj_set(dbox, "y", JValue.Float(fb + 5.0))
+    geom = obj_set(geom, "decl_box", dbox)
+
+    let credit: JValue = obj_get_or(geom.clone(), "credit", JValue.Null)
+    credit = obj_set(credit, "y", JValue.Float(fb + 51.0))
+    credit = obj_set(credit, "w", JValue.Float(page_w - 40.0))
+    geom = obj_set(geom, "credit", credit)
+
+    let dnotice: JValue = obj_get_or(geom.clone(), "dem_notice", JValue.Null)
+    dnotice = obj_set(dnotice, "x", JValue.Float(page_w - 280.0))
+    dnotice = obj_set(dnotice, "y", JValue.Float(fb + 46.0))
+    geom = obj_set(geom, "dem_notice", dnotice)
+
+    let bbox: JValue = obj_get_or(geom.clone(), "brand_box", JValue.Null)
+    bbox = obj_set(bbox, "x", JValue.Float(page_w - 136.0))
+    bbox = obj_set(bbox, "y", JValue.Float(fb + 41.0))
+    geom = obj_set(geom, "brand_box", bbox)
+
+    geom = obj_set(geom, "title_w", JValue.Float(page_w - 32.0))
+
+    let sub: JValue = obj_get_or(geom.clone(), "subtitle", JValue.Null)
+    sub = obj_set(sub, "w", JValue.Float(page_w - 40.0))
+    geom = obj_set(geom, "subtitle", sub)
+
+    let notes: JValue = obj_get_or(geom.clone(), "notes", JValue.Null)
+    let cnote: JValue = obj_get_or(notes.clone(), "contour_note", JValue.Null)
+    cnote = obj_set(cnote, "y", JValue.Float(fb + 6.0))
+    notes = obj_set(notes, "contour_note", cnote)
+    let unote: JValue = obj_get_or(notes.clone(), "utm_note", JValue.Null)
+    unote = obj_set(unote, "y", JValue.Float(fb + 13.0))
+    notes = obj_set(notes, "utm_note", unote)
+    let vnote: JValue = obj_get_or(notes.clone(), "vertical_note", JValue.Null)
+    vnote = obj_set(vnote, "y", JValue.Float(fb + 19.0))
+    notes = obj_set(notes, "vertical_note", vnote)
+    let gmt: JValue = obj_get_or(notes.clone(), "gm_text", JValue.Null)
+    gmt = obj_set(gmt, "x", JValue.Float(page_w - 108.0))
+    gmt = obj_set(gmt, "y", JValue.Float(fb + 36.0))
+    notes = obj_set(notes, "gm_text", gmt)
+    let slabel: JValue = obj_get_or(notes.clone(), "sheet_label", JValue.Null)
+    slabel = obj_set(slabel, "y", JValue.Float(fb + 27.0))
+    notes = obj_set(notes, "sheet_label", slabel)
+    geom = obj_set(geom, "notes", notes)
+
+    let corners: Vec<JValue> = Vec.new()
+    let c1: Vec<JValue> = Vec.new()
+    c1.push(JValue.Float(fx)); c1.push(JValue.Float(20.0)); c1.push(JValue.Int(58i64)); c1.push(jstr("left"));
+    corners.push(jarr(c1))
+    let c2: Vec<JValue> = Vec.new()
+    c2.push(JValue.Float(fx + fw_mm - 58.0)); c2.push(JValue.Float(20.0)); c2.push(JValue.Int(58i64)); c2.push(jstr("right"));
+    corners.push(jarr(c2))
+    let c3: Vec<JValue> = Vec.new()
+    c3.push(JValue.Float(fx)); c3.push(JValue.Float(fb + 1.1)); c3.push(JValue.Int(58i64)); c3.push(jstr("left"));
+    corners.push(jarr(c3))
+    let c4: Vec<JValue> = Vec.new()
+    c4.push(JValue.Float(fx + fw_mm - 58.0)); c4.push(JValue.Float(fb + 1.1)); c4.push(JValue.Int(58i64)); c4.push(jstr("right"));
+    corners.push(jarr(c4))
+    geom = obj_set(geom, "corner_positions", jarr(corners))
+    geom
 }
 
 const SIDEBAR_DEFAULTS_JSON: str = r##"{
@@ -617,7 +887,11 @@ pub fn geometry_for(cfg: JValue) -> JValue {
         },
         Option.None => "detail",
     }
-    let base: JValue = if profile == "full" { full_geometry() } else { detail_geometry() }
+    let base: JValue = if profile == "full" {
+        full_geometry()
+    } else {
+        if profile == "county" { county_geometry(cfg.clone()) } else { detail_geometry() }
+    }
     match obj_get(cfg, "sidebar") {
         Option.Some(side) => if truthy(side) {
             apply_sidebar(base, side)

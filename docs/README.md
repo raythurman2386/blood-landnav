@@ -55,6 +55,7 @@ only; features not present in the source are not documented as available.
 - [`tools/terrio-parity/README.md`](../tools/terrio-parity/README.md) — 45 terrio 0.15.0 reference cases, tolerances and harness
 - [`tools/verify/README.md`](../tools/verify/README.md) — `landnav-verify` parity gate
 - [`tools/map-run/README.md`](../tools/map-run/README.md) — repeatable map-level acceptance harness
+- [`tools/county-map/README.md`](../tools/county-map/README.md) — county sheet planner/validator for the Blood `county` profile
 - [`parity/README.md`](../parity/README.md) — geodetic parity/stress/PROJ/declination-SVG/build-command harness and read-only `landnav-maps` parity gates
 - [`bench/README.md`](../bench/README.md) — geodetic matrix and map-pipeline speed comparisons
 - [`AGENTS.md`](../AGENTS.md) — concise operating rules for future agents

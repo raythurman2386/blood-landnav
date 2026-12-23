@@ -523,11 +523,28 @@ fn check_prototype(cfg: JValue, slug: str) -> () fails { BuildError } {
 fn check_sheet_profile(cfg: JValue, slug: str) -> () fails { BuildError } {
     let profile: JValue = obj_get_or(cfg, "sheet_profile", JValue.Null)
     let ok: bool = match as_str_opt(profile) {
-        Option.Some(p) => p == "detail" || p == "full",
+        Option.Some(p) => p == "detail" || p == "full" || p == "county",
         Option.None => false,
     }
     if !ok {
-        fail_msg("$slug: sheet_profile ${py_repr(profile)} not one of ('detail', 'full')")?
+        fail_msg("$slug: sheet_profile ${py_repr(profile)} not one of ('detail', 'full', 'county')")?
+    }
+    let is_county: bool = match as_str_opt(profile.clone()) { Option.Some(p) => p == "county", Option.None => false }
+    if is_county {
+        let ok_size: bool = match obj_get(cfg.clone(), "frame_size_km") {
+            Option.Some(v) => match as_arr_opt(v) {
+                Option.Some(a) => if a.len() == 2u64 {
+                    let x_ok: bool = match as_f64_opt(a[0u64].clone()) { Option.Some(x) => x > 0.0, Option.None => false }
+                    let y_ok: bool = match as_f64_opt(a[1u64].clone()) { Option.Some(y) => y > 0.0, Option.None => false }
+                    x_ok && y_ok
+                } else { false },
+                Option.None => false,
+            },
+            Option.None => false,
+        }
+        if !ok_size {
+            fail_msg("$slug: county sheet_profile requires frame_size_km [width_km, height_km] with two positive numbers")?
+        }
     }
     ()
 }

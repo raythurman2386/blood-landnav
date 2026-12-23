@@ -162,6 +162,39 @@ priv fn err_of(cfg: JValue) -> str {
     }
 }
 
+test "county geometry derives page/frame from frame_size_km" {
+    let g: JValue = geometry_for(jparse_trusted(r##"{"sheet_profile":"county","frame_size_km":[78,35],"scale":100000}"##))
+    let page: JValue = obj_get_or(g, "page", jnull())
+    assert py_repr(obj_get_or(page, "width", jnull())) == "820.0"
+    assert py_repr(obj_get_or(page, "height", jnull())) == "430.0"
+    let frame: JValue = obj_get_or(g, "frame", jnull())
+    assert py_repr(obj_get_or(frame, "x", jnull())) == "20.0"
+    assert py_repr(obj_get_or(frame, "w", jnull())) == "780.0"
+    assert py_repr(obj_get_or(frame, "h", jnull())) == "350.0"
+
+    let small: JValue = geometry_for(jparse_trusted(r##"{"sheet_profile":"county","frame_size_km":[17,14],"scale":100000}"##))
+    let sp: JValue = obj_get_or(small, "page", jnull())
+    assert py_repr(obj_get_or(sp, "width", jnull())) == "400.0"
+    assert py_repr(obj_get_or(sp, "height", jnull())) == "220.0"
+    let sf: JValue = obj_get_or(small, "frame", jnull())
+    assert py_repr(obj_get_or(sf, "x", jnull())) == "115.0"
+    assert py_repr(obj_get_or(sf, "w", jnull())) == "170.0"
+    let credit: JValue = obj_get_or(small, "credit", jnull())
+    assert py_repr(obj_get_or(credit, "w", jnull())) == "360.0"
+    let decl: JValue = obj_get_or(small, "decl_box", jnull())
+    assert py_repr(obj_get_or(decl, "x", jnull())) == "332.0"
+
+    let tall: JValue = geometry_for(jparse_trusted(r##"{"sheet_profile":"county","frame_size_km":[20,70],"scale":100000}"##))
+    let tp: JValue = obj_get_or(tall, "page", jnull())
+    assert py_str(obj_get_or(tp, "orientation", jnull())) == "portrait"
+    assert py_repr(obj_get_or(tp, "width", jnull())) == "400.0"
+    assert py_repr(obj_get_or(tp, "height", jnull())) == "780.0"
+    let tf: JValue = obj_get_or(tall, "frame", jnull())
+    assert py_repr(obj_get_or(tf, "x", jnull())) == "100.0"
+    assert py_repr(obj_get_or(tf, "w", jnull())) == "200.0"
+    assert py_repr(obj_get_or(tf, "h", jnull())) == "700.0"
+}
+
 test "config load applies defaults, slug and extends order" {
     let cfg: JValue = valid_cfg()?
     assert py_str(obj_get_or(cfg, "slug", jnull())) == "demo"
@@ -249,7 +282,12 @@ test "config validation checks match config.rs" {
     assert err_of(c).contains("storefront.public must be true or false")
 
     let c: JValue = obj_set(base, "sheet_profile", jstr("poster"))
-    assert err_of(c).contains("sheet_profile 'poster' not one of ('detail', 'full')")
+    assert err_of(c).contains("sheet_profile 'poster' not one of ('detail', 'full', 'county')")
+
+    let c: JValue = obj_set(valid_cfg()?, "sheet_profile", jstr("county"))
+    assert err_of(c).contains("frame_size_km")
+    let c: JValue = obj_set(obj_set(valid_cfg()?, "sheet_profile", jstr("county")), "frame_size_km", jparse_trusted("[0, 35]"))
+    assert err_of(c).contains("frame_size_km")
 
     let side: str = "{\"width\":88,\"gap\":12,\"legend_height\":46,\"title\":\"NOTES\",\"sections\":[{\"heading\":\"H\"}]}"
     let c: JValue = obj_set(obj_set(base, "sheet_profile", jstr("full")), "sidebar", jparse_trusted(side))

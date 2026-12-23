@@ -136,6 +136,6 @@ tile listings.
   BigTIFF/multi-band, PackBits/JPEG compression.
 
 ```sh
-blood test .          # workspace: 248 tests
+blood test .          # workspace: 249 tests
 blood lint landnav-raster
 ```

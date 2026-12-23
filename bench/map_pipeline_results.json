@@ -1,297 +1,3107 @@
 {
-  "schema": "blood-landnav-map-pipeline-speed/v1",
-  "trials": 3,
-  "inputs": "cached OSM/DEM inputs copied from landnav-maps/data/<data_area>; no downloads",
-  "notes": [
-    "Python/Rust totals = prep + build + rustgis-cli layout.export (100 dpi).",
-    "Blood overlap = landnav-kit geo audit helpers + six terrain modes on the geographic DEM; no prep/contours/cartography/export.",
-    "Rust science/terrain/viewshed are standalone official analyses for context; they warp to the frame CRS and emit different products from Blood's geographic-DEM terrain modes.",
-    "Python build calls rustgis-cli map.convertPosition for cartographic projections; Rust computes them in-process."
+  "schema": "blood-landnav-clean-full-pipeline-benchmark/v1",
+  "generated_at_utc": "2026-12-23T14:15:12.885305+00:00",
+  "slug": "rapa_nui",
+  "process": [
+    "declination",
+    "prep",
+    "build",
+    "render_300dpi"
   ],
-  "slugs": {
-    "rapa_nui": {
-      "config": "/mnt/development/landnav-maps/areas/rapa_nui.json",
-      "data_area": "rapa_nui",
-      "dem_cells": null,
-      "timings": {
+  "trials": 6,
+  "warmup": 1,
+  "dpi": 300,
+  "inputs": {
+    "raw_source_files": [
+      {
+        "name": "S28W110.hgt",
+        "bytes": 25934402,
+        "sha256": "7e10797eeece87451b2bfdbeaa0dd6cd88abc1547a155fc2315d5a8a5f3c39c5"
+      },
+      {
+        "name": "S28W110.hgt.gz",
+        "bytes": 5268112,
+        "sha256": "a29e49db9577636f7409d532d4807c5b3ccc015749c0115eedb3d0a7217fdf88"
+      },
+      {
+        "name": "osm_api_-109.257000_-27.071200_-109.235000_-27.047000.xml",
+        "bytes": 391,
+        "sha256": "96109c77c5f1a45df148d1ab2b3c24712734aeb75b8ffc25be767b72d6709a77"
+      },
+      {
+        "name": "osm_api_-109.257000_-27.095400_-109.235000_-27.071200.xml",
+        "bytes": 496263,
+        "sha256": "c683b87021382ed5b83ed98d172eeece3188af4aee97990e1ed7a12d9af1eb58"
+      },
+      {
+        "name": "osm_api_-109.257000_-27.119600_-109.235000_-27.095400.xml",
+        "bytes": 348986,
+        "sha256": "339eccb0bdd02b256beecbf928a17cf7700acae981278ed687c315483f1472cd"
+      },
+      {
+        "name": "osm_api_-109.257000_-27.143800_-109.235000_-27.119600.xml",
+        "bytes": 563222,
+        "sha256": "c2ab4147b63deedea4a9a47c24dfd9b89cc09760848c6c42820dd934ba15e6cd"
+      },
+      {
+        "name": "osm_api_-109.257000_-27.168000_-109.235000_-27.143800.xml",
+        "bytes": 391,
+        "sha256": "f6d8da34e103bb7b1c4d77ad022aad0037b84ff1e41fdf5f2e4afd8e802b7fa6"
+      },
+      {
+        "name": "osm_api_-109.279000_-27.071200_-109.257000_-27.047000.xml",
+        "bytes": 391,
+        "sha256": "4e4f90bc7bdbb925f828f2f232cd13cf773df5cdff0cb483bf30ac37e97dee76"
+      },
+      {
+        "name": "osm_api_-109.279000_-27.095400_-109.257000_-27.071200.xml",
+        "bytes": 495137,
+        "sha256": "5314614a4585bf0960bebe431219222d6e6d5a41d6cef97c18a6dac73fbce608"
+      },
+      {
+        "name": "osm_api_-109.279000_-27.119600_-109.257000_-27.095400.xml",
+        "bytes": 320190,
+        "sha256": "f408191cef4d1872b43568f52eba7909383488b2a2f5bf74fdf740676dac6a12"
+      },
+      {
+        "name": "osm_api_-109.279000_-27.143800_-109.257000_-27.119600.xml",
+        "bytes": 795551,
+        "sha256": "c2089f678e56a5de238c5df64a0e48988fd201c2bedc56a86cf687b63f1beef2"
+      },
+      {
+        "name": "osm_api_-109.279000_-27.168000_-109.257000_-27.143800.xml",
+        "bytes": 391,
+        "sha256": "17ed4549dbaf7f767abbf18cdbf8d5252d884faa0d133c7cddf9ee3b278e261f"
+      },
+      {
+        "name": "osm_api_-109.301000_-27.071200_-109.279000_-27.047000.xml",
+        "bytes": 391,
+        "sha256": "a364d98f8ef83c09200de0d66f511314eef31f12c2f2b323eb52e7989c27c71d"
+      },
+      {
+        "name": "osm_api_-109.301000_-27.095400_-109.279000_-27.071200.xml",
+        "bytes": 615687,
+        "sha256": "e94ebf903619a5d66e543ff301c400395ddd38e460c44584b96bb0dfa2b8a49b"
+      },
+      {
+        "name": "osm_api_-109.301000_-27.119600_-109.279000_-27.095400.xml",
+        "bytes": 192459,
+        "sha256": "b6e2147873fce3147ce96727322d2b614e2a4583bdf2017527b0b03658646459"
+      },
+      {
+        "name": "osm_api_-109.301000_-27.143800_-109.279000_-27.119600.xml",
+        "bytes": 1106535,
+        "sha256": "857b7933d6c09230d52fe2a668cdd940465fec6680e43a0ee0bda16615c25ecf"
+      },
+      {
+        "name": "osm_api_-109.301000_-27.168000_-109.279000_-27.143800.xml",
+        "bytes": 391,
+        "sha256": "6dcacf6298eb4d65d362047b39801fb9f77a8212c95602ebffc31a8eef5c57f4"
+      },
+      {
+        "name": "osm_api_-109.323000_-27.071200_-109.301000_-27.047000.xml",
+        "bytes": 276997,
+        "sha256": "9f0d423cf3da64bddcac29a093d1b620c5f86478840c76ea2faf5ae8e9d0c940"
+      },
+      {
+        "name": "osm_api_-109.323000_-27.095400_-109.301000_-27.071200.xml",
+        "bytes": 1022587,
+        "sha256": "0249482204261c3fa7b334599a76db58dcbc7410ea84c450ac069652569e4d5f"
+      },
+      {
+        "name": "osm_api_-109.323000_-27.119600_-109.301000_-27.095400.xml",
+        "bytes": 291722,
+        "sha256": "12d0f2ee6c803df2ea41cb57c186fd8ff8c6649a22ebb39432ff2300ffeac204"
+      },
+      {
+        "name": "osm_api_-109.323000_-27.143800_-109.301000_-27.119600.xml",
+        "bytes": 711814,
+        "sha256": "d5fde0bfceec224293570c6ca53cf6e67ea98f7000a920c84d792060320728fc"
+      },
+      {
+        "name": "osm_api_-109.323000_-27.168000_-109.301000_-27.143800.xml",
+        "bytes": 391,
+        "sha256": "552e98879771beb07e8798026505d122dd1f98ce3caa99a2cc84fbcc2d7aeb37"
+      },
+      {
+        "name": "osm_api_-109.345000_-27.071200_-109.323000_-27.047000.xml",
+        "bytes": 632624,
+        "sha256": "7a43d018c990eabf2721e7d711c3813c954c101d023fddc6de3857291bcb2345"
+      },
+      {
+        "name": "osm_api_-109.345000_-27.095400_-109.323000_-27.071200.xml",
+        "bytes": 1082904,
+        "sha256": "7218b6ecf0981f32dcb51eb3578f02eaf1f21a66dc78baa86245e0ba7e4894ed"
+      },
+      {
+        "name": "osm_api_-109.345000_-27.119600_-109.323000_-27.095400.xml",
+        "bytes": 278095,
+        "sha256": "b91b7493b5d154c01f285731fd473296988c701db7d0e427e2118fd05b37bfc4"
+      },
+      {
+        "name": "osm_api_-109.345000_-27.143800_-109.323000_-27.119600.xml",
+        "bytes": 808939,
+        "sha256": "9acaa53ac2e121d5c70e396ddfbcfc52007b82d7ebd7b70c3afb37a1277b6ea9"
+      },
+      {
+        "name": "osm_api_-109.345000_-27.168000_-109.323000_-27.143800.xml",
+        "bytes": 863952,
+        "sha256": "63e1d62b57164fccc7427c99d07195ec404bce69dd97687a720f344e4cfdbbde"
+      }
+    ],
+    "raw_file_count": 27,
+    "raw_total_bytes": 42108915,
+    "landnav_maps": "/mnt/development/landnav-maps",
+    "prepared_data_seeded": false,
+    "network": "none (local raw caches only)"
+  },
+  "environment": {
+    "hostname": "minis",
+    "platform": "Linux-7.3.9-300.fc45.x86_64-x86_64-with-glibc2.44",
+    "python": "3.13.18",
+    "python_executable": "/home/raymondthurman/.local/bin/python3",
+    "cpu_model": "AMD Ryzen 5 7640HS w/ Radeon 760M Graphics",
+    "cpu_count": 12,
+    "memory_total_kb": 63539972,
+    "kernel": "7.3.9-300.fc45.x86_64",
+    "landnav_bin": {
+      "path": "/mnt/development/landnav-maps/target/release/landnav",
+      "sha256": "0b5417345e6e156fe5dd7bf21de7d64f8546e6a680281b27f9371069c53725a6"
+    },
+    "landnav_kit": {
+      "path": "/tmp/opencode/bin/landnav-kit",
+      "sha256": "23cec66db9ca1b28c736c0094ad646d4b6c1c66d30dd281cb70291dda5a39ef0"
+    },
+    "rustgis_cli": "/home/raymondthurman/.local/bin/rustgis-cli",
+    "magick": "Version: ImageMagick 7.1.2-38 Q16-HDRI x86_64 25643 https://imagemagick.org",
+    "gnu_time": "time (GNU Time) 1.9",
+    "landnav_maps_git": {
+      "path": "/mnt/development/landnav-maps",
+      "head": "e62ad3800208",
+      "dirty": false,
+      "status": ""
+    },
+    "blood_git": {
+      "path": "/mnt/development/blood-landnav",
+      "head": "b11c7718e361",
+      "dirty": true,
+      "status": "M bench/map_pipeline.py\n M packages/landnav-build/config.blood\n M packages/landnav-build/defaults.blood\n M packages/landnav-build/landnav_build_tests.blood\n?? media/\n?? tools/county-map/"
+    },
+    "notes": [
+      "SOURCE_DATE_EPOCH=1700000000 set for all pipelines to make ImageMagick PNG date chunks deterministic; declination pixels are unaffected.",
+      "PYTHONDONTWRITEBYTECODE=1 and fresh checkout per pipeline per trial; raw source caches only, no network.",
+      "Peak RSS and CPU user/sys are reported by GNU /usr/bin/time for each top-level stage command."
+    ]
+  },
+  "methodology": {
+    "scratch_checkout": "fresh copy per pipeline per trial (areas, .py scripts, raw data only)",
+    "order": "six pipeline-order permutations cycled across trials; discarded warmup round",
+    "timing": "wall clock per stage; GNU /usr/bin/time peak RSS and user/sys CPU",
+    "total": "sum of declination + prep + build + render wall times per trial",
+    "canonical_comparison": "final PNG and declination SVG/PNG pixel content plus audit against landnav-maps",
+    "source_date_epoch": "1700000000 for deterministic ImageMagick PNG metadata"
+  },
+  "canonical_reference": {
+    "project": "/mnt/development/landnav-maps/projects/rapa_nui_landnav.rgis",
+    "project_semantic_sha256": "37b60f00759f2c076ca31aacf87fababf1e43257d712695e7db0d372c7027648",
+    "map_png_sha256": "1dc0e97b2385f186d85cf5e6cbfeb6c6deb48dc39ebaa47f46fa90a3ad6a002d",
+    "declination": {
+      "svg": {
+        "bytes": 2683,
+        "sha256": "fc02ba149c0b6e3b641d5bf1a24c9bb10ec9aaa4463956ef2141025364990a2c",
+        "content_sha256": "fc02ba149c0b6e3b641d5bf1a24c9bb10ec9aaa4463956ef2141025364990a2c"
+      },
+      "png": {
+        "bytes": 46329,
+        "sha256": "9cdc97ec2eb58babfb0650994a21969db858cd70b6afa9b2c9a30fcfcd5373bc",
+        "content_sha256": "c6d41de661943a38208c2e0b4130f74c2baa58cc6571d5296f60307f2541dd21"
+      }
+    },
+    "vector_files": 16
+  },
+  "trials_records": [
+    {
+      "trial": 1,
+      "order": [
+        "python",
+        "rust",
+        "blood"
+      ],
+      "pipelines": {
         "python": {
+          "pipeline": "python",
+          "stages": {
+            "declination": {
+              "wall_s": 0.095968,
+              "maxrss_kb": 48932,
+              "user_s": 0.06,
+              "sys_s": 0.02,
+              "cpu_s": 0.08,
+              "stdout_tail": "/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial1-python/scripts/declination_rapa_nui.svg -> /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial1-python/scripts/declination_rapa_nui.png (46179 bytes)\n",
+              "stderr_tail": ""
+            },
+            "prep": {
+              "wall_s": 7.96728,
+              "maxrss_kb": 50768,
+              "user_s": 0.38,
+              "sys_s": 0.07,
+              "cpu_s": 0.45,
+              "stdout_tail": "ack)\nosm api: 21953 nodes, 727 ways\nosm api cache lines: 221 elements\nosm api cache water: 5 elements\nosm api cache veg: 35 elements\nosm api cache buildings: 54 elements\nosm api cache places: 33 elements\nosm api cache peaks: 1 elements\nosm api cache sites: 213 elements\nroads_major: 0 features\nroads_local: 52 features\ntrails: 131 features\nstreams: 38 features\nrailway: 0 features\nforest: 35 features\nwater: 5 features\nbuildings: 54 features\nplaces: 33 features\npeaks: 1 features\nsites: 213 features\n",
+              "stderr_tail": ""
+            },
+            "build": {
+              "wall_s": 5.199099,
+              "maxrss_kb": 95236,
+              "user_s": 2.9,
+              "sys_s": 1.48,
+              "cpu_s": 4.38,
+              "stdout_tail": " 44\n}\n{\n  \"element\": 45\n}\n{\n  \"element\": 46\n}\n{\n  \"element\": 47\n}\n{\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial1-python/projects/rapa_nui_landnav.rgis\",\n  \"stripped\": 0\n}\nrustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial1-python/projects/rapa_nui_landnav.rgis\nrustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial1-python/projects/rapa_nui_landnav.rgis\n\nsaved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial1-python/projects/rapa_nui_landnav.rgis\n",
+              "stderr_tail": ""
+            },
+            "render": {
+              "wall_s": 0.630414,
+              "maxrss_kb": 241352,
+              "user_s": 1.4,
+              "sys_s": 0.13,
+              "cpu_s": 1.53,
+              "stdout_tail": "{\n  \"bytes\": 1203375,\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial1-python/maps/rapa_nui_full.png\"\n}\n",
+              "stderr_tail": "rustgis-cli: Opened rapa_nui_landnav\nrustgis-cli: Exported /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial1-python/maps/rapa_nui_full.png\n"
+            }
+          },
+          "declination": {
+            "svg": {
+              "bytes": 2683,
+              "sha256": "fc02ba149c0b6e3b641d5bf1a24c9bb10ec9aaa4463956ef2141025364990a2c"
+            },
+            "png": {
+              "width": 760,
+              "height": 600,
+              "bytes": 46179,
+              "sha256": "ba52ccce66e9fcc0d525c6787554eead365e1e979b307dd154e11087630bef47",
+              "content_sha256": "c6d41de661943a38208c2e0b4130f74c2baa58cc6571d5296f60307f2541dd21"
+            }
+          },
           "prep": {
-            "median_s": 0.2020098889915971,
-            "min_s": 0.19614697300130501,
-            "raw_s": [
-              0.2193193550046999,
-              0.19614697300130501,
-              0.2020098889915971
+            "missing_layers": [],
+            "vector_files": 16,
+            "vector_digest": "42f218b9a38a124abab8015744cc6209ad5c857710a5cebaa89efbe8a5a52bfe",
+            "vectors_match_repo": true,
+            "dem": {
+              "bytes": 73135
+            },
+            "contours_gpkg": [
+              "contours100.gpkg",
+              "contours20.gpkg"
             ]
           },
           "build": {
-            "median_s": 5.204610001994297,
-            "min_s": 5.198904920005589,
-            "raw_s": [
-              5.233126089995494,
-              5.198904920005589,
-              5.204610001994297
-            ]
+            "project_bytes": 1429677,
+            "project_sha256": "5153f7230b285baa3810bda9c50df7c250bb1a1ae5448a3ae115ef1272c574c1",
+            "project_semantic_sha256": "37b60f00759f2c076ca31aacf87fababf1e43257d712695e7db0d372c7027648",
+            "project_matches_repo_semantic": true,
+            "commands": 119,
+            "commands_sha256": "e006a2cd725a5c9b5c1bbb8b3babf15a8238991cceca6adc2492af4e087516b8",
+            "commands_match_fixture": true
           },
-          "export": {
-            "median_s": 0.24380869200103916,
-            "min_s": 0.2425545550067909,
-            "raw_s": [
-              0.24383975999080576,
-              0.24380869200103916,
-              0.2425545550067909
-            ]
+          "audit": {
+            "ok": true,
+            "wall_s": 0.023681,
+            "last_line": "  PASS  imprint (public)  [RAVENWOOD SOFTWARE  \u2022  SOPER, OK  \u2022  RAVENWOODSOFTWARE.DEV]"
           },
-          "total": {
-            "median_s": 5.649174445992685,
-            "min_s": 5.638860585007933,
-            "raw_s": [
-              5.696285204991,
-              5.638860585007933,
-              5.649174445992685
-            ]
+          "render": {
+            "png": {
+              "width": 2834,
+              "height": 3779,
+              "bytes": 1203375,
+              "sha256": "1dc0e97b2385f186d85cf5e6cbfeb6c6deb48dc39ebaa47f46fa90a3ad6a002d",
+              "content_sha256": "21025a140984459f659109fe4631232d8e16c6bf1913f9dab931061299cb1e10"
+            },
+            "matches_repo_png": true
+          },
+          "totals": {
+            "total_s": 13.892761,
+            "stage_s": {
+              "declination": 0.095968,
+              "prep": 7.96728,
+              "build": 5.199099,
+              "render": 0.630414
+            },
+            "peak_rss_kb": 241352,
+            "cpu_s": 6.44
           }
         },
         "rust": {
+          "pipeline": "rust",
+          "stages": {
+            "declination": {
+              "wall_s": 0.061394,
+              "maxrss_kb": 48592,
+              "user_s": 0.04,
+              "sys_s": 0.02,
+              "cpu_s": 0.06,
+              "stdout_tail": "/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial1-rust/scripts/declination_rapa_nui.svg -> /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial1-rust/scripts/declination_rapa_nui.png (46179 bytes)\n",
+              "stderr_tail": ""
+            },
+            "prep": {
+              "wall_s": 7.69217,
+              "maxrss_kb": 61188,
+              "user_s": 0.18,
+              "sys_s": 0.03,
+              "cpu_s": 0.21,
+              "stdout_tail": "ack)\nosm api: 21953 nodes, 727 ways\nosm api cache lines: 221 elements\nosm api cache water: 5 elements\nosm api cache veg: 35 elements\nosm api cache buildings: 54 elements\nosm api cache places: 33 elements\nosm api cache peaks: 1 elements\nosm api cache sites: 213 elements\nroads_major: 0 features\nroads_local: 52 features\ntrails: 131 features\nstreams: 38 features\nrailway: 0 features\nforest: 35 features\nwater: 5 features\nbuildings: 54 features\nplaces: 33 features\npeaks: 1 features\nsites: 213 features\n",
+              "stderr_tail": ""
+            },
+            "build": {
+              "wall_s": 0.25306,
+              "maxrss_kb": 94524,
+              "user_s": 0.16,
+              "sys_s": 0.06,
+              "cpu_s": 0.22,
+              "stdout_tail": "lement\": 44\n}\n{\n  \"element\": 45\n}\n{\n  \"element\": 46\n}\n{\n  \"element\": 47\n}\n{\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial1-rust/projects/rapa_nui_landnav.rgis\",\n  \"stripped\": 0\n}\nrustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial1-rust/projects/rapa_nui_landnav.rgis\nrustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial1-rust/projects/rapa_nui_landnav.rgis\n\nsaved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial1-rust/projects/rapa_nui_landnav.rgis\n",
+              "stderr_tail": ""
+            },
+            "render": {
+              "wall_s": 0.652408,
+              "maxrss_kb": 241344,
+              "user_s": 1.38,
+              "sys_s": 0.14,
+              "cpu_s": 1.52,
+              "stdout_tail": "{\n  \"bytes\": 1203375,\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial1-rust/maps/rapa_nui_full.png\"\n}\n",
+              "stderr_tail": "rustgis-cli: Opened rapa_nui_landnav\nrustgis-cli: Exported /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial1-rust/maps/rapa_nui_full.png\n"
+            }
+          },
+          "declination": {
+            "svg": {
+              "bytes": 2683,
+              "sha256": "fc02ba149c0b6e3b641d5bf1a24c9bb10ec9aaa4463956ef2141025364990a2c"
+            },
+            "png": {
+              "width": 760,
+              "height": 600,
+              "bytes": 46179,
+              "sha256": "ba52ccce66e9fcc0d525c6787554eead365e1e979b307dd154e11087630bef47",
+              "content_sha256": "c6d41de661943a38208c2e0b4130f74c2baa58cc6571d5296f60307f2541dd21"
+            }
+          },
           "prep": {
-            "median_s": 0.049383971010684036,
-            "min_s": 0.04846210598770995,
-            "raw_s": [
-              0.053638277007848956,
-              0.049383971010684036,
-              0.04846210598770995
+            "missing_layers": [],
+            "vector_files": 16,
+            "vector_digest": "42f218b9a38a124abab8015744cc6209ad5c857710a5cebaa89efbe8a5a52bfe",
+            "vectors_match_repo": true,
+            "dem": {
+              "bytes": 73050
+            },
+            "contours_gpkg": [
+              "contours100.gpkg",
+              "contours20.gpkg"
             ]
           },
           "build": {
-            "median_s": 0.24758617699262686,
-            "min_s": 0.24747971800388768,
-            "raw_s": [
-              0.24747971800388768,
-              0.2522141640074551,
-              0.24758617699262686
-            ]
+            "project_bytes": 1429677,
+            "project_sha256": "5153f7230b285baa3810bda9c50df7c250bb1a1ae5448a3ae115ef1272c574c1",
+            "project_semantic_sha256": "37b60f00759f2c076ca31aacf87fababf1e43257d712695e7db0d372c7027648",
+            "project_matches_repo_semantic": true,
+            "commands": 119,
+            "commands_sha256": "e006a2cd725a5c9b5c1bbb8b3babf15a8238991cceca6adc2492af4e087516b8",
+            "commands_match_fixture": true
           },
-          "export": {
-            "median_s": 0.2436920540058054,
-            "min_s": 0.24194770101166796,
-            "raw_s": [
-              0.24194770101166796,
-              0.2436920540058054,
-              0.24414883799909148
-            ]
+          "audit": {
+            "ok": true,
+            "wall_s": 0.022521,
+            "last_line": "  PASS  imprint (public)  [RAVENWOOD SOFTWARE  \u2022  SOPER, OK  \u2022  RAVENWOODSOFTWARE.DEV]"
           },
-          "total": {
-            "median_s": 0.5430656960234046,
-            "min_s": 0.5401971209794283,
-            "raw_s": [
-              0.5430656960234046,
-              0.5452901890239445,
-              0.5401971209794283
-            ]
+          "render": {
+            "png": {
+              "width": 2834,
+              "height": 3779,
+              "bytes": 1203375,
+              "sha256": "1dc0e97b2385f186d85cf5e6cbfeb6c6deb48dc39ebaa47f46fa90a3ad6a002d",
+              "content_sha256": "21025a140984459f659109fe4631232d8e16c6bf1913f9dab931061299cb1e10"
+            },
+            "matches_repo_png": true
+          },
+          "totals": {
+            "total_s": 8.659032,
+            "stage_s": {
+              "declination": 0.061394,
+              "prep": 7.69217,
+              "build": 0.25306,
+              "render": 0.652408
+            },
+            "peak_rss_kb": 241344,
+            "cpu_s": 2.01
           }
         },
         "blood": {
-          "geodetic": {
-            "median_s": 0.012666439972235821,
-            "min_s": 0.011697599009494297,
-            "raw_s": [
-              0.012666439972235821,
-              0.011697599009494297,
-              0.013250131014501676
+          "pipeline": "blood",
+          "stages": {
+            "declination": {
+              "wall_s": 0.059399,
+              "maxrss_kb": 49064,
+              "user_s": 0.03,
+              "sys_s": 0.02,
+              "cpu_s": 0.05,
+              "stdout_tail": "/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial1-blood/scripts/declination_rapa_nui.svg -> /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial1-blood/scripts/declination_rapa_nui.png (46179 bytes)\n",
+              "stderr_tail": ""
+            },
+            "prep": {
+              "wall_s": 7.727086,
+              "maxrss_kb": 189980,
+              "user_s": 0.11,
+              "sys_s": 0.12,
+              "cpu_s": 0.23,
+              "stdout_tail": "osm api: fetching tiled OSM data (Overpass fallback)\nosm api: 21953 nodes, 727 ways\nosm api cache lines: 221 elements\nosm api cache water: 5 elements\nosm api cache veg: 35 elements\nosm api cache buildings: 54 elements\nosm api cache places: 33 elements\nosm api cache peaks: 1 elements\nosm api cache sites: 213 elements\nprep rapa_nui: done -> /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial1-blood/data/rapa_nui\n",
+              "stderr_tail": ""
+            },
+            "build": {
+              "wall_s": 0.242552,
+              "maxrss_kb": 95380,
+              "user_s": 0.15,
+              "sys_s": 0.06,
+              "cpu_s": 0.21,
+              "stdout_tail": "33\n}\n{\n  \"element\": 34\n}\n{\n  \"element\": 35\n}\n{\n  \"element\": 36\n}\n{\n  \"element\": 37\n}\n{\n  \"element\": 38\n}\n{\n  \"element\": 39\n}\n{\n  \"element\": 40\n}\n{\n  \"element\": 41\n}\n{\n  \"element\": 42\n}\n{\n  \"element\": 43\n}\n{\n  \"element\": 44\n}\n{\n  \"element\": 45\n}\n{\n  \"element\": 46\n}\n{\n  \"element\": 47\n}\n{\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial1-blood/projects/rapa_nui_landnav.rgis\",\n  \"stripped\": 0\n}\nsaved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial1-blood/projects/rapa_nui_landnav.rgis\n",
+              "stderr_tail": "rustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial1-blood/projects/rapa_nui_landnav.rgis\nrustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial1-blood/projects/rapa_nui_landnav.rgis\n\n"
+            },
+            "render": {
+              "wall_s": 0.628806,
+              "maxrss_kb": 241876,
+              "user_s": 1.38,
+              "sys_s": 0.13,
+              "cpu_s": 1.51,
+              "stdout_tail": "{\n  \"bytes\": 1203375,\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial1-blood/maps/rapa_nui_full.png\"\n}\n",
+              "stderr_tail": "rustgis-cli: Opened rapa_nui_landnav\nrustgis-cli: Exported /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial1-blood/maps/rapa_nui_full.png\n"
+            }
+          },
+          "declination": {
+            "svg": {
+              "bytes": 2683,
+              "sha256": "fc02ba149c0b6e3b641d5bf1a24c9bb10ec9aaa4463956ef2141025364990a2c"
+            },
+            "png": {
+              "width": 760,
+              "height": 600,
+              "bytes": 46179,
+              "sha256": "ba52ccce66e9fcc0d525c6787554eead365e1e979b307dd154e11087630bef47",
+              "content_sha256": "c6d41de661943a38208c2e0b4130f74c2baa58cc6571d5296f60307f2541dd21"
+            }
+          },
+          "prep": {
+            "missing_layers": [],
+            "vector_files": 16,
+            "vector_digest": "42f218b9a38a124abab8015744cc6209ad5c857710a5cebaa89efbe8a5a52bfe",
+            "vectors_match_repo": true,
+            "dem": {
+              "bytes": 71383
+            },
+            "contours_gpkg": [
+              "contours100.gpkg",
+              "contours20.gpkg"
             ]
           },
-          "terrain": {
-            "median_s": 0.05961663798370864,
-            "min_s": 0.056382839975412935,
-            "raw_s": [
-              0.056382839975412935,
-              0.05961663798370864,
-              0.06569855500129052
+          "build": {
+            "project_bytes": 1429677,
+            "project_sha256": "5153f7230b285baa3810bda9c50df7c250bb1a1ae5448a3ae115ef1272c574c1",
+            "project_semantic_sha256": "37b60f00759f2c076ca31aacf87fababf1e43257d712695e7db0d372c7027648",
+            "project_matches_repo_semantic": true,
+            "commands": 119,
+            "commands_sha256": "e006a2cd725a5c9b5c1bbb8b3babf15a8238991cceca6adc2492af4e087516b8",
+            "commands_match_fixture": true
+          },
+          "audit": {
+            "ok": true,
+            "wall_s": 0.022357,
+            "last_line": "  PASS  imprint (public)  [RAVENWOOD SOFTWARE  \u2022  SOPER, OK  \u2022  RAVENWOODSOFTWARE.DEV]"
+          },
+          "render": {
+            "png": {
+              "width": 2834,
+              "height": 3779,
+              "bytes": 1203375,
+              "sha256": "1dc0e97b2385f186d85cf5e6cbfeb6c6deb48dc39ebaa47f46fa90a3ad6a002d",
+              "content_sha256": "21025a140984459f659109fe4631232d8e16c6bf1913f9dab931061299cb1e10"
+            },
+            "matches_repo_png": true
+          },
+          "totals": {
+            "total_s": 8.657843,
+            "stage_s": {
+              "declination": 0.059399,
+              "prep": 7.727086,
+              "build": 0.242552,
+              "render": 0.628806
+            },
+            "peak_rss_kb": 241876,
+            "cpu_s": 2.0
+          }
+        }
+      },
+      "checks": {
+        "declination_svg_equal": true,
+        "declination_png_content_equal": true,
+        "declination_svg_matches_repo": true,
+        "declination_png_content_matches_repo": true,
+        "prep_vectors_equal": true,
+        "prep_vectors_match_repo": true,
+        "prep_layers_present": true,
+        "commands_equal": true,
+        "commands_match_fixture": true,
+        "project_semantic_equal": true,
+        "project_semantic_matches_repo": true,
+        "project_bytes_equal": true,
+        "render_png_equal": true,
+        "render_png_matches_repo": true,
+        "audits_pass": true
+      },
+      "ok": true
+    },
+    {
+      "trial": 2,
+      "order": [
+        "python",
+        "blood",
+        "rust"
+      ],
+      "pipelines": {
+        "python": {
+          "pipeline": "python",
+          "stages": {
+            "declination": {
+              "wall_s": 0.096392,
+              "maxrss_kb": 49128,
+              "user_s": 0.06,
+              "sys_s": 0.02,
+              "cpu_s": 0.08,
+              "stdout_tail": "/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial2-python/scripts/declination_rapa_nui.svg -> /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial2-python/scripts/declination_rapa_nui.png (46179 bytes)\n",
+              "stderr_tail": ""
+            },
+            "prep": {
+              "wall_s": 7.99122,
+              "maxrss_kb": 50680,
+              "user_s": 0.41,
+              "sys_s": 0.07,
+              "cpu_s": 0.48,
+              "stdout_tail": "ack)\nosm api: 21953 nodes, 727 ways\nosm api cache lines: 221 elements\nosm api cache water: 5 elements\nosm api cache veg: 35 elements\nosm api cache buildings: 54 elements\nosm api cache places: 33 elements\nosm api cache peaks: 1 elements\nosm api cache sites: 213 elements\nroads_major: 0 features\nroads_local: 52 features\ntrails: 131 features\nstreams: 38 features\nrailway: 0 features\nforest: 35 features\nwater: 5 features\nbuildings: 54 features\nplaces: 33 features\npeaks: 1 features\nsites: 213 features\n",
+              "stderr_tail": ""
+            },
+            "build": {
+              "wall_s": 5.233275,
+              "maxrss_kb": 94848,
+              "user_s": 2.83,
+              "sys_s": 1.58,
+              "cpu_s": 4.41,
+              "stdout_tail": " 44\n}\n{\n  \"element\": 45\n}\n{\n  \"element\": 46\n}\n{\n  \"element\": 47\n}\n{\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial2-python/projects/rapa_nui_landnav.rgis\",\n  \"stripped\": 0\n}\nrustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial2-python/projects/rapa_nui_landnav.rgis\nrustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial2-python/projects/rapa_nui_landnav.rgis\n\nsaved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial2-python/projects/rapa_nui_landnav.rgis\n",
+              "stderr_tail": ""
+            },
+            "render": {
+              "wall_s": 0.631107,
+              "maxrss_kb": 241624,
+              "user_s": 1.4,
+              "sys_s": 0.14,
+              "cpu_s": 1.54,
+              "stdout_tail": "{\n  \"bytes\": 1203375,\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial2-python/maps/rapa_nui_full.png\"\n}\n",
+              "stderr_tail": "rustgis-cli: Opened rapa_nui_landnav\nrustgis-cli: Exported /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial2-python/maps/rapa_nui_full.png\n"
+            }
+          },
+          "declination": {
+            "svg": {
+              "bytes": 2683,
+              "sha256": "fc02ba149c0b6e3b641d5bf1a24c9bb10ec9aaa4463956ef2141025364990a2c"
+            },
+            "png": {
+              "width": 760,
+              "height": 600,
+              "bytes": 46179,
+              "sha256": "ba52ccce66e9fcc0d525c6787554eead365e1e979b307dd154e11087630bef47",
+              "content_sha256": "c6d41de661943a38208c2e0b4130f74c2baa58cc6571d5296f60307f2541dd21"
+            }
+          },
+          "prep": {
+            "missing_layers": [],
+            "vector_files": 16,
+            "vector_digest": "42f218b9a38a124abab8015744cc6209ad5c857710a5cebaa89efbe8a5a52bfe",
+            "vectors_match_repo": true,
+            "dem": {
+              "bytes": 73135
+            },
+            "contours_gpkg": [
+              "contours100.gpkg",
+              "contours20.gpkg"
             ]
           },
-          "overlap_total": {
-            "median_s": 0.07131423699320294,
-            "min_s": 0.06904927994764876,
-            "raw_s": [
-              0.06904927994764876,
-              0.07131423699320294,
-              0.07894868601579219
+          "build": {
+            "project_bytes": 1429677,
+            "project_sha256": "5153f7230b285baa3810bda9c50df7c250bb1a1ae5448a3ae115ef1272c574c1",
+            "project_semantic_sha256": "37b60f00759f2c076ca31aacf87fababf1e43257d712695e7db0d372c7027648",
+            "project_matches_repo_semantic": true,
+            "commands": 119,
+            "commands_sha256": "e006a2cd725a5c9b5c1bbb8b3babf15a8238991cceca6adc2492af4e087516b8",
+            "commands_match_fixture": true
+          },
+          "audit": {
+            "ok": true,
+            "wall_s": 0.022977,
+            "last_line": "  PASS  imprint (public)  [RAVENWOOD SOFTWARE  \u2022  SOPER, OK  \u2022  RAVENWOODSOFTWARE.DEV]"
+          },
+          "render": {
+            "png": {
+              "width": 2834,
+              "height": 3779,
+              "bytes": 1203375,
+              "sha256": "1dc0e97b2385f186d85cf5e6cbfeb6c6deb48dc39ebaa47f46fa90a3ad6a002d",
+              "content_sha256": "21025a140984459f659109fe4631232d8e16c6bf1913f9dab931061299cb1e10"
+            },
+            "matches_repo_png": true
+          },
+          "totals": {
+            "total_s": 13.951994,
+            "stage_s": {
+              "declination": 0.096392,
+              "prep": 7.99122,
+              "build": 5.233275,
+              "render": 0.631107
+            },
+            "peak_rss_kb": 241624,
+            "cpu_s": 6.51
+          }
+        },
+        "blood": {
+          "pipeline": "blood",
+          "stages": {
+            "declination": {
+              "wall_s": 0.061066,
+              "maxrss_kb": 49076,
+              "user_s": 0.04,
+              "sys_s": 0.02,
+              "cpu_s": 0.06,
+              "stdout_tail": "/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial2-blood/scripts/declination_rapa_nui.svg -> /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial2-blood/scripts/declination_rapa_nui.png (46179 bytes)\n",
+              "stderr_tail": ""
+            },
+            "prep": {
+              "wall_s": 7.72492,
+              "maxrss_kb": 189912,
+              "user_s": 0.11,
+              "sys_s": 0.12,
+              "cpu_s": 0.23,
+              "stdout_tail": "osm api: fetching tiled OSM data (Overpass fallback)\nosm api: 21953 nodes, 727 ways\nosm api cache lines: 221 elements\nosm api cache water: 5 elements\nosm api cache veg: 35 elements\nosm api cache buildings: 54 elements\nosm api cache places: 33 elements\nosm api cache peaks: 1 elements\nosm api cache sites: 213 elements\nprep rapa_nui: done -> /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial2-blood/data/rapa_nui\n",
+              "stderr_tail": ""
+            },
+            "build": {
+              "wall_s": 0.250879,
+              "maxrss_kb": 95892,
+              "user_s": 0.16,
+              "sys_s": 0.06,
+              "cpu_s": 0.22,
+              "stdout_tail": "33\n}\n{\n  \"element\": 34\n}\n{\n  \"element\": 35\n}\n{\n  \"element\": 36\n}\n{\n  \"element\": 37\n}\n{\n  \"element\": 38\n}\n{\n  \"element\": 39\n}\n{\n  \"element\": 40\n}\n{\n  \"element\": 41\n}\n{\n  \"element\": 42\n}\n{\n  \"element\": 43\n}\n{\n  \"element\": 44\n}\n{\n  \"element\": 45\n}\n{\n  \"element\": 46\n}\n{\n  \"element\": 47\n}\n{\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial2-blood/projects/rapa_nui_landnav.rgis\",\n  \"stripped\": 0\n}\nsaved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial2-blood/projects/rapa_nui_landnav.rgis\n",
+              "stderr_tail": "rustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial2-blood/projects/rapa_nui_landnav.rgis\nrustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial2-blood/projects/rapa_nui_landnav.rgis\n\n"
+            },
+            "render": {
+              "wall_s": 0.636164,
+              "maxrss_kb": 242196,
+              "user_s": 1.38,
+              "sys_s": 0.13,
+              "cpu_s": 1.51,
+              "stdout_tail": "{\n  \"bytes\": 1203375,\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial2-blood/maps/rapa_nui_full.png\"\n}\n",
+              "stderr_tail": "rustgis-cli: Opened rapa_nui_landnav\nrustgis-cli: Exported /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial2-blood/maps/rapa_nui_full.png\n"
+            }
+          },
+          "declination": {
+            "svg": {
+              "bytes": 2683,
+              "sha256": "fc02ba149c0b6e3b641d5bf1a24c9bb10ec9aaa4463956ef2141025364990a2c"
+            },
+            "png": {
+              "width": 760,
+              "height": 600,
+              "bytes": 46179,
+              "sha256": "ba52ccce66e9fcc0d525c6787554eead365e1e979b307dd154e11087630bef47",
+              "content_sha256": "c6d41de661943a38208c2e0b4130f74c2baa58cc6571d5296f60307f2541dd21"
+            }
+          },
+          "prep": {
+            "missing_layers": [],
+            "vector_files": 16,
+            "vector_digest": "42f218b9a38a124abab8015744cc6209ad5c857710a5cebaa89efbe8a5a52bfe",
+            "vectors_match_repo": true,
+            "dem": {
+              "bytes": 71383
+            },
+            "contours_gpkg": [
+              "contours100.gpkg",
+              "contours20.gpkg"
+            ]
+          },
+          "build": {
+            "project_bytes": 1429677,
+            "project_sha256": "5153f7230b285baa3810bda9c50df7c250bb1a1ae5448a3ae115ef1272c574c1",
+            "project_semantic_sha256": "37b60f00759f2c076ca31aacf87fababf1e43257d712695e7db0d372c7027648",
+            "project_matches_repo_semantic": true,
+            "commands": 119,
+            "commands_sha256": "e006a2cd725a5c9b5c1bbb8b3babf15a8238991cceca6adc2492af4e087516b8",
+            "commands_match_fixture": true
+          },
+          "audit": {
+            "ok": true,
+            "wall_s": 0.023677,
+            "last_line": "  PASS  imprint (public)  [RAVENWOOD SOFTWARE  \u2022  SOPER, OK  \u2022  RAVENWOODSOFTWARE.DEV]"
+          },
+          "render": {
+            "png": {
+              "width": 2834,
+              "height": 3779,
+              "bytes": 1203375,
+              "sha256": "1dc0e97b2385f186d85cf5e6cbfeb6c6deb48dc39ebaa47f46fa90a3ad6a002d",
+              "content_sha256": "21025a140984459f659109fe4631232d8e16c6bf1913f9dab931061299cb1e10"
+            },
+            "matches_repo_png": true
+          },
+          "totals": {
+            "total_s": 8.673029,
+            "stage_s": {
+              "declination": 0.061066,
+              "prep": 7.72492,
+              "build": 0.250879,
+              "render": 0.636164
+            },
+            "peak_rss_kb": 242196,
+            "cpu_s": 2.02
+          }
+        },
+        "rust": {
+          "pipeline": "rust",
+          "stages": {
+            "declination": {
+              "wall_s": 0.062218,
+              "maxrss_kb": 49092,
+              "user_s": 0.03,
+              "sys_s": 0.02,
+              "cpu_s": 0.05,
+              "stdout_tail": "/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial2-rust/scripts/declination_rapa_nui.svg -> /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial2-rust/scripts/declination_rapa_nui.png (46179 bytes)\n",
+              "stderr_tail": ""
+            },
+            "prep": {
+              "wall_s": 7.702946,
+              "maxrss_kb": 61088,
+              "user_s": 0.19,
+              "sys_s": 0.02,
+              "cpu_s": 0.21,
+              "stdout_tail": "ack)\nosm api: 21953 nodes, 727 ways\nosm api cache lines: 221 elements\nosm api cache water: 5 elements\nosm api cache veg: 35 elements\nosm api cache buildings: 54 elements\nosm api cache places: 33 elements\nosm api cache peaks: 1 elements\nosm api cache sites: 213 elements\nroads_major: 0 features\nroads_local: 52 features\ntrails: 131 features\nstreams: 38 features\nrailway: 0 features\nforest: 35 features\nwater: 5 features\nbuildings: 54 features\nplaces: 33 features\npeaks: 1 features\nsites: 213 features\n",
+              "stderr_tail": ""
+            },
+            "build": {
+              "wall_s": 0.271066,
+              "maxrss_kb": 94500,
+              "user_s": 0.18,
+              "sys_s": 0.06,
+              "cpu_s": 0.24,
+              "stdout_tail": "lement\": 44\n}\n{\n  \"element\": 45\n}\n{\n  \"element\": 46\n}\n{\n  \"element\": 47\n}\n{\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial2-rust/projects/rapa_nui_landnav.rgis\",\n  \"stripped\": 0\n}\nrustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial2-rust/projects/rapa_nui_landnav.rgis\nrustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial2-rust/projects/rapa_nui_landnav.rgis\n\nsaved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial2-rust/projects/rapa_nui_landnav.rgis\n",
+              "stderr_tail": ""
+            },
+            "render": {
+              "wall_s": 0.674089,
+              "maxrss_kb": 242080,
+              "user_s": 1.5,
+              "sys_s": 0.14,
+              "cpu_s": 1.64,
+              "stdout_tail": "{\n  \"bytes\": 1203375,\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial2-rust/maps/rapa_nui_full.png\"\n}\n",
+              "stderr_tail": "rustgis-cli: Opened rapa_nui_landnav\nrustgis-cli: Exported /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial2-rust/maps/rapa_nui_full.png\n"
+            }
+          },
+          "declination": {
+            "svg": {
+              "bytes": 2683,
+              "sha256": "fc02ba149c0b6e3b641d5bf1a24c9bb10ec9aaa4463956ef2141025364990a2c"
+            },
+            "png": {
+              "width": 760,
+              "height": 600,
+              "bytes": 46179,
+              "sha256": "ba52ccce66e9fcc0d525c6787554eead365e1e979b307dd154e11087630bef47",
+              "content_sha256": "c6d41de661943a38208c2e0b4130f74c2baa58cc6571d5296f60307f2541dd21"
+            }
+          },
+          "prep": {
+            "missing_layers": [],
+            "vector_files": 16,
+            "vector_digest": "42f218b9a38a124abab8015744cc6209ad5c857710a5cebaa89efbe8a5a52bfe",
+            "vectors_match_repo": true,
+            "dem": {
+              "bytes": 73050
+            },
+            "contours_gpkg": [
+              "contours100.gpkg",
+              "contours20.gpkg"
+            ]
+          },
+          "build": {
+            "project_bytes": 1429677,
+            "project_sha256": "5153f7230b285baa3810bda9c50df7c250bb1a1ae5448a3ae115ef1272c574c1",
+            "project_semantic_sha256": "37b60f00759f2c076ca31aacf87fababf1e43257d712695e7db0d372c7027648",
+            "project_matches_repo_semantic": true,
+            "commands": 119,
+            "commands_sha256": "e006a2cd725a5c9b5c1bbb8b3babf15a8238991cceca6adc2492af4e087516b8",
+            "commands_match_fixture": true
+          },
+          "audit": {
+            "ok": true,
+            "wall_s": 0.023859,
+            "last_line": "  PASS  imprint (public)  [RAVENWOOD SOFTWARE  \u2022  SOPER, OK  \u2022  RAVENWOODSOFTWARE.DEV]"
+          },
+          "render": {
+            "png": {
+              "width": 2834,
+              "height": 3779,
+              "bytes": 1203375,
+              "sha256": "1dc0e97b2385f186d85cf5e6cbfeb6c6deb48dc39ebaa47f46fa90a3ad6a002d",
+              "content_sha256": "21025a140984459f659109fe4631232d8e16c6bf1913f9dab931061299cb1e10"
+            },
+            "matches_repo_png": true
+          },
+          "totals": {
+            "total_s": 8.710319,
+            "stage_s": {
+              "declination": 0.062218,
+              "prep": 7.702946,
+              "build": 0.271066,
+              "render": 0.674089
+            },
+            "peak_rss_kb": 242080,
+            "cpu_s": 2.14
+          }
+        }
+      },
+      "checks": {
+        "declination_svg_equal": true,
+        "declination_png_content_equal": true,
+        "declination_svg_matches_repo": true,
+        "declination_png_content_matches_repo": true,
+        "prep_vectors_equal": true,
+        "prep_vectors_match_repo": true,
+        "prep_layers_present": true,
+        "commands_equal": true,
+        "commands_match_fixture": true,
+        "project_semantic_equal": true,
+        "project_semantic_matches_repo": true,
+        "project_bytes_equal": true,
+        "render_png_equal": true,
+        "render_png_matches_repo": true,
+        "audits_pass": true
+      },
+      "ok": true
+    },
+    {
+      "trial": 3,
+      "order": [
+        "rust",
+        "python",
+        "blood"
+      ],
+      "pipelines": {
+        "rust": {
+          "pipeline": "rust",
+          "stages": {
+            "declination": {
+              "wall_s": 0.06158,
+              "maxrss_kb": 49024,
+              "user_s": 0.04,
+              "sys_s": 0.02,
+              "cpu_s": 0.06,
+              "stdout_tail": "/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial3-rust/scripts/declination_rapa_nui.svg -> /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial3-rust/scripts/declination_rapa_nui.png (46179 bytes)\n",
+              "stderr_tail": ""
+            },
+            "prep": {
+              "wall_s": 7.695087,
+              "maxrss_kb": 60228,
+              "user_s": 0.19,
+              "sys_s": 0.01,
+              "cpu_s": 0.2,
+              "stdout_tail": "ack)\nosm api: 21953 nodes, 727 ways\nosm api cache lines: 221 elements\nosm api cache water: 5 elements\nosm api cache veg: 35 elements\nosm api cache buildings: 54 elements\nosm api cache places: 33 elements\nosm api cache peaks: 1 elements\nosm api cache sites: 213 elements\nroads_major: 0 features\nroads_local: 52 features\ntrails: 131 features\nstreams: 38 features\nrailway: 0 features\nforest: 35 features\nwater: 5 features\nbuildings: 54 features\nplaces: 33 features\npeaks: 1 features\nsites: 213 features\n",
+              "stderr_tail": ""
+            },
+            "build": {
+              "wall_s": 0.259295,
+              "maxrss_kb": 95924,
+              "user_s": 0.15,
+              "sys_s": 0.08,
+              "cpu_s": 0.23,
+              "stdout_tail": "lement\": 44\n}\n{\n  \"element\": 45\n}\n{\n  \"element\": 46\n}\n{\n  \"element\": 47\n}\n{\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial3-rust/projects/rapa_nui_landnav.rgis\",\n  \"stripped\": 0\n}\nrustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial3-rust/projects/rapa_nui_landnav.rgis\nrustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial3-rust/projects/rapa_nui_landnav.rgis\n\nsaved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial3-rust/projects/rapa_nui_landnav.rgis\n",
+              "stderr_tail": ""
+            },
+            "render": {
+              "wall_s": 0.635076,
+              "maxrss_kb": 242120,
+              "user_s": 1.39,
+              "sys_s": 0.13,
+              "cpu_s": 1.52,
+              "stdout_tail": "{\n  \"bytes\": 1203375,\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial3-rust/maps/rapa_nui_full.png\"\n}\n",
+              "stderr_tail": "rustgis-cli: Opened rapa_nui_landnav\nrustgis-cli: Exported /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial3-rust/maps/rapa_nui_full.png\n"
+            }
+          },
+          "declination": {
+            "svg": {
+              "bytes": 2683,
+              "sha256": "fc02ba149c0b6e3b641d5bf1a24c9bb10ec9aaa4463956ef2141025364990a2c"
+            },
+            "png": {
+              "width": 760,
+              "height": 600,
+              "bytes": 46179,
+              "sha256": "ba52ccce66e9fcc0d525c6787554eead365e1e979b307dd154e11087630bef47",
+              "content_sha256": "c6d41de661943a38208c2e0b4130f74c2baa58cc6571d5296f60307f2541dd21"
+            }
+          },
+          "prep": {
+            "missing_layers": [],
+            "vector_files": 16,
+            "vector_digest": "42f218b9a38a124abab8015744cc6209ad5c857710a5cebaa89efbe8a5a52bfe",
+            "vectors_match_repo": true,
+            "dem": {
+              "bytes": 73050
+            },
+            "contours_gpkg": [
+              "contours100.gpkg",
+              "contours20.gpkg"
+            ]
+          },
+          "build": {
+            "project_bytes": 1429677,
+            "project_sha256": "5153f7230b285baa3810bda9c50df7c250bb1a1ae5448a3ae115ef1272c574c1",
+            "project_semantic_sha256": "37b60f00759f2c076ca31aacf87fababf1e43257d712695e7db0d372c7027648",
+            "project_matches_repo_semantic": true,
+            "commands": 119,
+            "commands_sha256": "e006a2cd725a5c9b5c1bbb8b3babf15a8238991cceca6adc2492af4e087516b8",
+            "commands_match_fixture": true
+          },
+          "audit": {
+            "ok": true,
+            "wall_s": 0.023199,
+            "last_line": "  PASS  imprint (public)  [RAVENWOOD SOFTWARE  \u2022  SOPER, OK  \u2022  RAVENWOODSOFTWARE.DEV]"
+          },
+          "render": {
+            "png": {
+              "width": 2834,
+              "height": 3779,
+              "bytes": 1203375,
+              "sha256": "1dc0e97b2385f186d85cf5e6cbfeb6c6deb48dc39ebaa47f46fa90a3ad6a002d",
+              "content_sha256": "21025a140984459f659109fe4631232d8e16c6bf1913f9dab931061299cb1e10"
+            },
+            "matches_repo_png": true
+          },
+          "totals": {
+            "total_s": 8.651038,
+            "stage_s": {
+              "declination": 0.06158,
+              "prep": 7.695087,
+              "build": 0.259295,
+              "render": 0.635076
+            },
+            "peak_rss_kb": 242120,
+            "cpu_s": 2.01
+          }
+        },
+        "python": {
+          "pipeline": "python",
+          "stages": {
+            "declination": {
+              "wall_s": 0.095827,
+              "maxrss_kb": 49316,
+              "user_s": 0.06,
+              "sys_s": 0.02,
+              "cpu_s": 0.08,
+              "stdout_tail": "/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial3-python/scripts/declination_rapa_nui.svg -> /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial3-python/scripts/declination_rapa_nui.png (46179 bytes)\n",
+              "stderr_tail": ""
+            },
+            "prep": {
+              "wall_s": 7.973297,
+              "maxrss_kb": 50436,
+              "user_s": 0.39,
+              "sys_s": 0.06,
+              "cpu_s": 0.45,
+              "stdout_tail": "ack)\nosm api: 21953 nodes, 727 ways\nosm api cache lines: 221 elements\nosm api cache water: 5 elements\nosm api cache veg: 35 elements\nosm api cache buildings: 54 elements\nosm api cache places: 33 elements\nosm api cache peaks: 1 elements\nosm api cache sites: 213 elements\nroads_major: 0 features\nroads_local: 52 features\ntrails: 131 features\nstreams: 38 features\nrailway: 0 features\nforest: 35 features\nwater: 5 features\nbuildings: 54 features\nplaces: 33 features\npeaks: 1 features\nsites: 213 features\n",
+              "stderr_tail": ""
+            },
+            "build": {
+              "wall_s": 5.208225,
+              "maxrss_kb": 94864,
+              "user_s": 2.85,
+              "sys_s": 1.51,
+              "cpu_s": 4.36,
+              "stdout_tail": " 44\n}\n{\n  \"element\": 45\n}\n{\n  \"element\": 46\n}\n{\n  \"element\": 47\n}\n{\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial3-python/projects/rapa_nui_landnav.rgis\",\n  \"stripped\": 0\n}\nrustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial3-python/projects/rapa_nui_landnav.rgis\nrustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial3-python/projects/rapa_nui_landnav.rgis\n\nsaved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial3-python/projects/rapa_nui_landnav.rgis\n",
+              "stderr_tail": ""
+            },
+            "render": {
+              "wall_s": 0.62618,
+              "maxrss_kb": 242252,
+              "user_s": 1.4,
+              "sys_s": 0.14,
+              "cpu_s": 1.54,
+              "stdout_tail": "{\n  \"bytes\": 1203375,\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial3-python/maps/rapa_nui_full.png\"\n}\n",
+              "stderr_tail": "rustgis-cli: Opened rapa_nui_landnav\nrustgis-cli: Exported /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial3-python/maps/rapa_nui_full.png\n"
+            }
+          },
+          "declination": {
+            "svg": {
+              "bytes": 2683,
+              "sha256": "fc02ba149c0b6e3b641d5bf1a24c9bb10ec9aaa4463956ef2141025364990a2c"
+            },
+            "png": {
+              "width": 760,
+              "height": 600,
+              "bytes": 46179,
+              "sha256": "ba52ccce66e9fcc0d525c6787554eead365e1e979b307dd154e11087630bef47",
+              "content_sha256": "c6d41de661943a38208c2e0b4130f74c2baa58cc6571d5296f60307f2541dd21"
+            }
+          },
+          "prep": {
+            "missing_layers": [],
+            "vector_files": 16,
+            "vector_digest": "42f218b9a38a124abab8015744cc6209ad5c857710a5cebaa89efbe8a5a52bfe",
+            "vectors_match_repo": true,
+            "dem": {
+              "bytes": 73135
+            },
+            "contours_gpkg": [
+              "contours100.gpkg",
+              "contours20.gpkg"
+            ]
+          },
+          "build": {
+            "project_bytes": 1429677,
+            "project_sha256": "5153f7230b285baa3810bda9c50df7c250bb1a1ae5448a3ae115ef1272c574c1",
+            "project_semantic_sha256": "37b60f00759f2c076ca31aacf87fababf1e43257d712695e7db0d372c7027648",
+            "project_matches_repo_semantic": true,
+            "commands": 119,
+            "commands_sha256": "e006a2cd725a5c9b5c1bbb8b3babf15a8238991cceca6adc2492af4e087516b8",
+            "commands_match_fixture": true
+          },
+          "audit": {
+            "ok": true,
+            "wall_s": 0.022482,
+            "last_line": "  PASS  imprint (public)  [RAVENWOOD SOFTWARE  \u2022  SOPER, OK  \u2022  RAVENWOODSOFTWARE.DEV]"
+          },
+          "render": {
+            "png": {
+              "width": 2834,
+              "height": 3779,
+              "bytes": 1203375,
+              "sha256": "1dc0e97b2385f186d85cf5e6cbfeb6c6deb48dc39ebaa47f46fa90a3ad6a002d",
+              "content_sha256": "21025a140984459f659109fe4631232d8e16c6bf1913f9dab931061299cb1e10"
+            },
+            "matches_repo_png": true
+          },
+          "totals": {
+            "total_s": 13.903529,
+            "stage_s": {
+              "declination": 0.095827,
+              "prep": 7.973297,
+              "build": 5.208225,
+              "render": 0.62618
+            },
+            "peak_rss_kb": 242252,
+            "cpu_s": 6.43
+          }
+        },
+        "blood": {
+          "pipeline": "blood",
+          "stages": {
+            "declination": {
+              "wall_s": 0.060171,
+              "maxrss_kb": 48904,
+              "user_s": 0.04,
+              "sys_s": 0.02,
+              "cpu_s": 0.06,
+              "stdout_tail": "/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial3-blood/scripts/declination_rapa_nui.svg -> /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial3-blood/scripts/declination_rapa_nui.png (46179 bytes)\n",
+              "stderr_tail": ""
+            },
+            "prep": {
+              "wall_s": 7.727598,
+              "maxrss_kb": 189916,
+              "user_s": 0.12,
+              "sys_s": 0.12,
+              "cpu_s": 0.24,
+              "stdout_tail": "osm api: fetching tiled OSM data (Overpass fallback)\nosm api: 21953 nodes, 727 ways\nosm api cache lines: 221 elements\nosm api cache water: 5 elements\nosm api cache veg: 35 elements\nosm api cache buildings: 54 elements\nosm api cache places: 33 elements\nosm api cache peaks: 1 elements\nosm api cache sites: 213 elements\nprep rapa_nui: done -> /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial3-blood/data/rapa_nui\n",
+              "stderr_tail": ""
+            },
+            "build": {
+              "wall_s": 0.242367,
+              "maxrss_kb": 95136,
+              "user_s": 0.14,
+              "sys_s": 0.08,
+              "cpu_s": 0.22,
+              "stdout_tail": "33\n}\n{\n  \"element\": 34\n}\n{\n  \"element\": 35\n}\n{\n  \"element\": 36\n}\n{\n  \"element\": 37\n}\n{\n  \"element\": 38\n}\n{\n  \"element\": 39\n}\n{\n  \"element\": 40\n}\n{\n  \"element\": 41\n}\n{\n  \"element\": 42\n}\n{\n  \"element\": 43\n}\n{\n  \"element\": 44\n}\n{\n  \"element\": 45\n}\n{\n  \"element\": 46\n}\n{\n  \"element\": 47\n}\n{\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial3-blood/projects/rapa_nui_landnav.rgis\",\n  \"stripped\": 0\n}\nsaved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial3-blood/projects/rapa_nui_landnav.rgis\n",
+              "stderr_tail": "rustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial3-blood/projects/rapa_nui_landnav.rgis\nrustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial3-blood/projects/rapa_nui_landnav.rgis\n\n"
+            },
+            "render": {
+              "wall_s": 0.624291,
+              "maxrss_kb": 242120,
+              "user_s": 1.38,
+              "sys_s": 0.13,
+              "cpu_s": 1.51,
+              "stdout_tail": "{\n  \"bytes\": 1203375,\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial3-blood/maps/rapa_nui_full.png\"\n}\n",
+              "stderr_tail": "rustgis-cli: Opened rapa_nui_landnav\nrustgis-cli: Exported /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial3-blood/maps/rapa_nui_full.png\n"
+            }
+          },
+          "declination": {
+            "svg": {
+              "bytes": 2683,
+              "sha256": "fc02ba149c0b6e3b641d5bf1a24c9bb10ec9aaa4463956ef2141025364990a2c"
+            },
+            "png": {
+              "width": 760,
+              "height": 600,
+              "bytes": 46179,
+              "sha256": "ba52ccce66e9fcc0d525c6787554eead365e1e979b307dd154e11087630bef47",
+              "content_sha256": "c6d41de661943a38208c2e0b4130f74c2baa58cc6571d5296f60307f2541dd21"
+            }
+          },
+          "prep": {
+            "missing_layers": [],
+            "vector_files": 16,
+            "vector_digest": "42f218b9a38a124abab8015744cc6209ad5c857710a5cebaa89efbe8a5a52bfe",
+            "vectors_match_repo": true,
+            "dem": {
+              "bytes": 71383
+            },
+            "contours_gpkg": [
+              "contours100.gpkg",
+              "contours20.gpkg"
+            ]
+          },
+          "build": {
+            "project_bytes": 1429677,
+            "project_sha256": "5153f7230b285baa3810bda9c50df7c250bb1a1ae5448a3ae115ef1272c574c1",
+            "project_semantic_sha256": "37b60f00759f2c076ca31aacf87fababf1e43257d712695e7db0d372c7027648",
+            "project_matches_repo_semantic": true,
+            "commands": 119,
+            "commands_sha256": "e006a2cd725a5c9b5c1bbb8b3babf15a8238991cceca6adc2492af4e087516b8",
+            "commands_match_fixture": true
+          },
+          "audit": {
+            "ok": true,
+            "wall_s": 0.0228,
+            "last_line": "  PASS  imprint (public)  [RAVENWOOD SOFTWARE  \u2022  SOPER, OK  \u2022  RAVENWOODSOFTWARE.DEV]"
+          },
+          "render": {
+            "png": {
+              "width": 2834,
+              "height": 3779,
+              "bytes": 1203375,
+              "sha256": "1dc0e97b2385f186d85cf5e6cbfeb6c6deb48dc39ebaa47f46fa90a3ad6a002d",
+              "content_sha256": "21025a140984459f659109fe4631232d8e16c6bf1913f9dab931061299cb1e10"
+            },
+            "matches_repo_png": true
+          },
+          "totals": {
+            "total_s": 8.654427,
+            "stage_s": {
+              "declination": 0.060171,
+              "prep": 7.727598,
+              "build": 0.242367,
+              "render": 0.624291
+            },
+            "peak_rss_kb": 242120,
+            "cpu_s": 2.03
+          }
+        }
+      },
+      "checks": {
+        "declination_svg_equal": true,
+        "declination_png_content_equal": true,
+        "declination_svg_matches_repo": true,
+        "declination_png_content_matches_repo": true,
+        "prep_vectors_equal": true,
+        "prep_vectors_match_repo": true,
+        "prep_layers_present": true,
+        "commands_equal": true,
+        "commands_match_fixture": true,
+        "project_semantic_equal": true,
+        "project_semantic_matches_repo": true,
+        "project_bytes_equal": true,
+        "render_png_equal": true,
+        "render_png_matches_repo": true,
+        "audits_pass": true
+      },
+      "ok": true
+    },
+    {
+      "trial": 4,
+      "order": [
+        "rust",
+        "blood",
+        "python"
+      ],
+      "pipelines": {
+        "rust": {
+          "pipeline": "rust",
+          "stages": {
+            "declination": {
+              "wall_s": 0.063686,
+              "maxrss_kb": 49140,
+              "user_s": 0.04,
+              "sys_s": 0.01,
+              "cpu_s": 0.05,
+              "stdout_tail": "/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial4-rust/scripts/declination_rapa_nui.svg -> /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial4-rust/scripts/declination_rapa_nui.png (46179 bytes)\n",
+              "stderr_tail": ""
+            },
+            "prep": {
+              "wall_s": 7.691519,
+              "maxrss_kb": 60356,
+              "user_s": 0.18,
+              "sys_s": 0.02,
+              "cpu_s": 0.2,
+              "stdout_tail": "ack)\nosm api: 21953 nodes, 727 ways\nosm api cache lines: 221 elements\nosm api cache water: 5 elements\nosm api cache veg: 35 elements\nosm api cache buildings: 54 elements\nosm api cache places: 33 elements\nosm api cache peaks: 1 elements\nosm api cache sites: 213 elements\nroads_major: 0 features\nroads_local: 52 features\ntrails: 131 features\nstreams: 38 features\nrailway: 0 features\nforest: 35 features\nwater: 5 features\nbuildings: 54 features\nplaces: 33 features\npeaks: 1 features\nsites: 213 features\n",
+              "stderr_tail": ""
+            },
+            "build": {
+              "wall_s": 0.256295,
+              "maxrss_kb": 94924,
+              "user_s": 0.15,
+              "sys_s": 0.07,
+              "cpu_s": 0.22,
+              "stdout_tail": "lement\": 44\n}\n{\n  \"element\": 45\n}\n{\n  \"element\": 46\n}\n{\n  \"element\": 47\n}\n{\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial4-rust/projects/rapa_nui_landnav.rgis\",\n  \"stripped\": 0\n}\nrustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial4-rust/projects/rapa_nui_landnav.rgis\nrustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial4-rust/projects/rapa_nui_landnav.rgis\n\nsaved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial4-rust/projects/rapa_nui_landnav.rgis\n",
+              "stderr_tail": ""
+            },
+            "render": {
+              "wall_s": 0.629595,
+              "maxrss_kb": 242256,
+              "user_s": 1.38,
+              "sys_s": 0.14,
+              "cpu_s": 1.52,
+              "stdout_tail": "{\n  \"bytes\": 1203375,\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial4-rust/maps/rapa_nui_full.png\"\n}\n",
+              "stderr_tail": "rustgis-cli: Opened rapa_nui_landnav\nrustgis-cli: Exported /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial4-rust/maps/rapa_nui_full.png\n"
+            }
+          },
+          "declination": {
+            "svg": {
+              "bytes": 2683,
+              "sha256": "fc02ba149c0b6e3b641d5bf1a24c9bb10ec9aaa4463956ef2141025364990a2c"
+            },
+            "png": {
+              "width": 760,
+              "height": 600,
+              "bytes": 46179,
+              "sha256": "ba52ccce66e9fcc0d525c6787554eead365e1e979b307dd154e11087630bef47",
+              "content_sha256": "c6d41de661943a38208c2e0b4130f74c2baa58cc6571d5296f60307f2541dd21"
+            }
+          },
+          "prep": {
+            "missing_layers": [],
+            "vector_files": 16,
+            "vector_digest": "42f218b9a38a124abab8015744cc6209ad5c857710a5cebaa89efbe8a5a52bfe",
+            "vectors_match_repo": true,
+            "dem": {
+              "bytes": 73050
+            },
+            "contours_gpkg": [
+              "contours100.gpkg",
+              "contours20.gpkg"
+            ]
+          },
+          "build": {
+            "project_bytes": 1429677,
+            "project_sha256": "5153f7230b285baa3810bda9c50df7c250bb1a1ae5448a3ae115ef1272c574c1",
+            "project_semantic_sha256": "37b60f00759f2c076ca31aacf87fababf1e43257d712695e7db0d372c7027648",
+            "project_matches_repo_semantic": true,
+            "commands": 119,
+            "commands_sha256": "e006a2cd725a5c9b5c1bbb8b3babf15a8238991cceca6adc2492af4e087516b8",
+            "commands_match_fixture": true
+          },
+          "audit": {
+            "ok": true,
+            "wall_s": 0.023173,
+            "last_line": "  PASS  imprint (public)  [RAVENWOOD SOFTWARE  \u2022  SOPER, OK  \u2022  RAVENWOODSOFTWARE.DEV]"
+          },
+          "render": {
+            "png": {
+              "width": 2834,
+              "height": 3779,
+              "bytes": 1203375,
+              "sha256": "1dc0e97b2385f186d85cf5e6cbfeb6c6deb48dc39ebaa47f46fa90a3ad6a002d",
+              "content_sha256": "21025a140984459f659109fe4631232d8e16c6bf1913f9dab931061299cb1e10"
+            },
+            "matches_repo_png": true
+          },
+          "totals": {
+            "total_s": 8.641095,
+            "stage_s": {
+              "declination": 0.063686,
+              "prep": 7.691519,
+              "build": 0.256295,
+              "render": 0.629595
+            },
+            "peak_rss_kb": 242256,
+            "cpu_s": 1.99
+          }
+        },
+        "blood": {
+          "pipeline": "blood",
+          "stages": {
+            "declination": {
+              "wall_s": 0.061803,
+              "maxrss_kb": 49060,
+              "user_s": 0.04,
+              "sys_s": 0.02,
+              "cpu_s": 0.06,
+              "stdout_tail": "/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial4-blood/scripts/declination_rapa_nui.svg -> /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial4-blood/scripts/declination_rapa_nui.png (46179 bytes)\n",
+              "stderr_tail": ""
+            },
+            "prep": {
+              "wall_s": 7.725225,
+              "maxrss_kb": 190108,
+              "user_s": 0.12,
+              "sys_s": 0.12,
+              "cpu_s": 0.24,
+              "stdout_tail": "osm api: fetching tiled OSM data (Overpass fallback)\nosm api: 21953 nodes, 727 ways\nosm api cache lines: 221 elements\nosm api cache water: 5 elements\nosm api cache veg: 35 elements\nosm api cache buildings: 54 elements\nosm api cache places: 33 elements\nosm api cache peaks: 1 elements\nosm api cache sites: 213 elements\nprep rapa_nui: done -> /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial4-blood/data/rapa_nui\n",
+              "stderr_tail": ""
+            },
+            "build": {
+              "wall_s": 0.244829,
+              "maxrss_kb": 94736,
+              "user_s": 0.15,
+              "sys_s": 0.06,
+              "cpu_s": 0.21,
+              "stdout_tail": "33\n}\n{\n  \"element\": 34\n}\n{\n  \"element\": 35\n}\n{\n  \"element\": 36\n}\n{\n  \"element\": 37\n}\n{\n  \"element\": 38\n}\n{\n  \"element\": 39\n}\n{\n  \"element\": 40\n}\n{\n  \"element\": 41\n}\n{\n  \"element\": 42\n}\n{\n  \"element\": 43\n}\n{\n  \"element\": 44\n}\n{\n  \"element\": 45\n}\n{\n  \"element\": 46\n}\n{\n  \"element\": 47\n}\n{\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial4-blood/projects/rapa_nui_landnav.rgis\",\n  \"stripped\": 0\n}\nsaved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial4-blood/projects/rapa_nui_landnav.rgis\n",
+              "stderr_tail": "rustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial4-blood/projects/rapa_nui_landnav.rgis\nrustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial4-blood/projects/rapa_nui_landnav.rgis\n\n"
+            },
+            "render": {
+              "wall_s": 0.632827,
+              "maxrss_kb": 241336,
+              "user_s": 1.38,
+              "sys_s": 0.14,
+              "cpu_s": 1.52,
+              "stdout_tail": "{\n  \"bytes\": 1203375,\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial4-blood/maps/rapa_nui_full.png\"\n}\n",
+              "stderr_tail": "rustgis-cli: Opened rapa_nui_landnav\nrustgis-cli: Exported /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial4-blood/maps/rapa_nui_full.png\n"
+            }
+          },
+          "declination": {
+            "svg": {
+              "bytes": 2683,
+              "sha256": "fc02ba149c0b6e3b641d5bf1a24c9bb10ec9aaa4463956ef2141025364990a2c"
+            },
+            "png": {
+              "width": 760,
+              "height": 600,
+              "bytes": 46179,
+              "sha256": "ba52ccce66e9fcc0d525c6787554eead365e1e979b307dd154e11087630bef47",
+              "content_sha256": "c6d41de661943a38208c2e0b4130f74c2baa58cc6571d5296f60307f2541dd21"
+            }
+          },
+          "prep": {
+            "missing_layers": [],
+            "vector_files": 16,
+            "vector_digest": "42f218b9a38a124abab8015744cc6209ad5c857710a5cebaa89efbe8a5a52bfe",
+            "vectors_match_repo": true,
+            "dem": {
+              "bytes": 71383
+            },
+            "contours_gpkg": [
+              "contours100.gpkg",
+              "contours20.gpkg"
+            ]
+          },
+          "build": {
+            "project_bytes": 1429677,
+            "project_sha256": "5153f7230b285baa3810bda9c50df7c250bb1a1ae5448a3ae115ef1272c574c1",
+            "project_semantic_sha256": "37b60f00759f2c076ca31aacf87fababf1e43257d712695e7db0d372c7027648",
+            "project_matches_repo_semantic": true,
+            "commands": 119,
+            "commands_sha256": "e006a2cd725a5c9b5c1bbb8b3babf15a8238991cceca6adc2492af4e087516b8",
+            "commands_match_fixture": true
+          },
+          "audit": {
+            "ok": true,
+            "wall_s": 0.024443,
+            "last_line": "  PASS  imprint (public)  [RAVENWOOD SOFTWARE  \u2022  SOPER, OK  \u2022  RAVENWOODSOFTWARE.DEV]"
+          },
+          "render": {
+            "png": {
+              "width": 2834,
+              "height": 3779,
+              "bytes": 1203375,
+              "sha256": "1dc0e97b2385f186d85cf5e6cbfeb6c6deb48dc39ebaa47f46fa90a3ad6a002d",
+              "content_sha256": "21025a140984459f659109fe4631232d8e16c6bf1913f9dab931061299cb1e10"
+            },
+            "matches_repo_png": true
+          },
+          "totals": {
+            "total_s": 8.664684,
+            "stage_s": {
+              "declination": 0.061803,
+              "prep": 7.725225,
+              "build": 0.244829,
+              "render": 0.632827
+            },
+            "peak_rss_kb": 241336,
+            "cpu_s": 2.03
+          }
+        },
+        "python": {
+          "pipeline": "python",
+          "stages": {
+            "declination": {
+              "wall_s": 0.0942,
+              "maxrss_kb": 49136,
+              "user_s": 0.06,
+              "sys_s": 0.02,
+              "cpu_s": 0.08,
+              "stdout_tail": "/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial4-python/scripts/declination_rapa_nui.svg -> /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial4-python/scripts/declination_rapa_nui.png (46179 bytes)\n",
+              "stderr_tail": ""
+            },
+            "prep": {
+              "wall_s": 7.97299,
+              "maxrss_kb": 50448,
+              "user_s": 0.38,
+              "sys_s": 0.07,
+              "cpu_s": 0.45,
+              "stdout_tail": "ack)\nosm api: 21953 nodes, 727 ways\nosm api cache lines: 221 elements\nosm api cache water: 5 elements\nosm api cache veg: 35 elements\nosm api cache buildings: 54 elements\nosm api cache places: 33 elements\nosm api cache peaks: 1 elements\nosm api cache sites: 213 elements\nroads_major: 0 features\nroads_local: 52 features\ntrails: 131 features\nstreams: 38 features\nrailway: 0 features\nforest: 35 features\nwater: 5 features\nbuildings: 54 features\nplaces: 33 features\npeaks: 1 features\nsites: 213 features\n",
+              "stderr_tail": ""
+            },
+            "build": {
+              "wall_s": 5.191668,
+              "maxrss_kb": 94912,
+              "user_s": 2.85,
+              "sys_s": 1.52,
+              "cpu_s": 4.37,
+              "stdout_tail": " 44\n}\n{\n  \"element\": 45\n}\n{\n  \"element\": 46\n}\n{\n  \"element\": 47\n}\n{\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial4-python/projects/rapa_nui_landnav.rgis\",\n  \"stripped\": 0\n}\nrustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial4-python/projects/rapa_nui_landnav.rgis\nrustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial4-python/projects/rapa_nui_landnav.rgis\n\nsaved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial4-python/projects/rapa_nui_landnav.rgis\n",
+              "stderr_tail": ""
+            },
+            "render": {
+              "wall_s": 0.625709,
+              "maxrss_kb": 242024,
+              "user_s": 1.38,
+              "sys_s": 0.15,
+              "cpu_s": 1.53,
+              "stdout_tail": "{\n  \"bytes\": 1203375,\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial4-python/maps/rapa_nui_full.png\"\n}\n",
+              "stderr_tail": "rustgis-cli: Opened rapa_nui_landnav\nrustgis-cli: Exported /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial4-python/maps/rapa_nui_full.png\n"
+            }
+          },
+          "declination": {
+            "svg": {
+              "bytes": 2683,
+              "sha256": "fc02ba149c0b6e3b641d5bf1a24c9bb10ec9aaa4463956ef2141025364990a2c"
+            },
+            "png": {
+              "width": 760,
+              "height": 600,
+              "bytes": 46179,
+              "sha256": "ba52ccce66e9fcc0d525c6787554eead365e1e979b307dd154e11087630bef47",
+              "content_sha256": "c6d41de661943a38208c2e0b4130f74c2baa58cc6571d5296f60307f2541dd21"
+            }
+          },
+          "prep": {
+            "missing_layers": [],
+            "vector_files": 16,
+            "vector_digest": "42f218b9a38a124abab8015744cc6209ad5c857710a5cebaa89efbe8a5a52bfe",
+            "vectors_match_repo": true,
+            "dem": {
+              "bytes": 73135
+            },
+            "contours_gpkg": [
+              "contours100.gpkg",
+              "contours20.gpkg"
+            ]
+          },
+          "build": {
+            "project_bytes": 1429677,
+            "project_sha256": "5153f7230b285baa3810bda9c50df7c250bb1a1ae5448a3ae115ef1272c574c1",
+            "project_semantic_sha256": "37b60f00759f2c076ca31aacf87fababf1e43257d712695e7db0d372c7027648",
+            "project_matches_repo_semantic": true,
+            "commands": 119,
+            "commands_sha256": "e006a2cd725a5c9b5c1bbb8b3babf15a8238991cceca6adc2492af4e087516b8",
+            "commands_match_fixture": true
+          },
+          "audit": {
+            "ok": true,
+            "wall_s": 0.023984,
+            "last_line": "  PASS  imprint (public)  [RAVENWOOD SOFTWARE  \u2022  SOPER, OK  \u2022  RAVENWOODSOFTWARE.DEV]"
+          },
+          "render": {
+            "png": {
+              "width": 2834,
+              "height": 3779,
+              "bytes": 1203375,
+              "sha256": "1dc0e97b2385f186d85cf5e6cbfeb6c6deb48dc39ebaa47f46fa90a3ad6a002d",
+              "content_sha256": "21025a140984459f659109fe4631232d8e16c6bf1913f9dab931061299cb1e10"
+            },
+            "matches_repo_png": true
+          },
+          "totals": {
+            "total_s": 13.884567,
+            "stage_s": {
+              "declination": 0.0942,
+              "prep": 7.97299,
+              "build": 5.191668,
+              "render": 0.625709
+            },
+            "peak_rss_kb": 242024,
+            "cpu_s": 6.43
+          }
+        }
+      },
+      "checks": {
+        "declination_svg_equal": true,
+        "declination_png_content_equal": true,
+        "declination_svg_matches_repo": true,
+        "declination_png_content_matches_repo": true,
+        "prep_vectors_equal": true,
+        "prep_vectors_match_repo": true,
+        "prep_layers_present": true,
+        "commands_equal": true,
+        "commands_match_fixture": true,
+        "project_semantic_equal": true,
+        "project_semantic_matches_repo": true,
+        "project_bytes_equal": true,
+        "render_png_equal": true,
+        "render_png_matches_repo": true,
+        "audits_pass": true
+      },
+      "ok": true
+    },
+    {
+      "trial": 5,
+      "order": [
+        "blood",
+        "python",
+        "rust"
+      ],
+      "pipelines": {
+        "blood": {
+          "pipeline": "blood",
+          "stages": {
+            "declination": {
+              "wall_s": 0.062645,
+              "maxrss_kb": 49012,
+              "user_s": 0.04,
+              "sys_s": 0.02,
+              "cpu_s": 0.06,
+              "stdout_tail": "/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial5-blood/scripts/declination_rapa_nui.svg -> /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial5-blood/scripts/declination_rapa_nui.png (46179 bytes)\n",
+              "stderr_tail": ""
+            },
+            "prep": {
+              "wall_s": 7.728649,
+              "maxrss_kb": 189980,
+              "user_s": 0.11,
+              "sys_s": 0.12,
+              "cpu_s": 0.23,
+              "stdout_tail": "osm api: fetching tiled OSM data (Overpass fallback)\nosm api: 21953 nodes, 727 ways\nosm api cache lines: 221 elements\nosm api cache water: 5 elements\nosm api cache veg: 35 elements\nosm api cache buildings: 54 elements\nosm api cache places: 33 elements\nosm api cache peaks: 1 elements\nosm api cache sites: 213 elements\nprep rapa_nui: done -> /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial5-blood/data/rapa_nui\n",
+              "stderr_tail": ""
+            },
+            "build": {
+              "wall_s": 0.242297,
+              "maxrss_kb": 95040,
+              "user_s": 0.14,
+              "sys_s": 0.07,
+              "cpu_s": 0.21,
+              "stdout_tail": "33\n}\n{\n  \"element\": 34\n}\n{\n  \"element\": 35\n}\n{\n  \"element\": 36\n}\n{\n  \"element\": 37\n}\n{\n  \"element\": 38\n}\n{\n  \"element\": 39\n}\n{\n  \"element\": 40\n}\n{\n  \"element\": 41\n}\n{\n  \"element\": 42\n}\n{\n  \"element\": 43\n}\n{\n  \"element\": 44\n}\n{\n  \"element\": 45\n}\n{\n  \"element\": 46\n}\n{\n  \"element\": 47\n}\n{\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial5-blood/projects/rapa_nui_landnav.rgis\",\n  \"stripped\": 0\n}\nsaved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial5-blood/projects/rapa_nui_landnav.rgis\n",
+              "stderr_tail": "rustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial5-blood/projects/rapa_nui_landnav.rgis\nrustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial5-blood/projects/rapa_nui_landnav.rgis\n\n"
+            },
+            "render": {
+              "wall_s": 0.623278,
+              "maxrss_kb": 241860,
+              "user_s": 1.4,
+              "sys_s": 0.12,
+              "cpu_s": 1.52,
+              "stdout_tail": "{\n  \"bytes\": 1203375,\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial5-blood/maps/rapa_nui_full.png\"\n}\n",
+              "stderr_tail": "rustgis-cli: Opened rapa_nui_landnav\nrustgis-cli: Exported /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial5-blood/maps/rapa_nui_full.png\n"
+            }
+          },
+          "declination": {
+            "svg": {
+              "bytes": 2683,
+              "sha256": "fc02ba149c0b6e3b641d5bf1a24c9bb10ec9aaa4463956ef2141025364990a2c"
+            },
+            "png": {
+              "width": 760,
+              "height": 600,
+              "bytes": 46179,
+              "sha256": "ba52ccce66e9fcc0d525c6787554eead365e1e979b307dd154e11087630bef47",
+              "content_sha256": "c6d41de661943a38208c2e0b4130f74c2baa58cc6571d5296f60307f2541dd21"
+            }
+          },
+          "prep": {
+            "missing_layers": [],
+            "vector_files": 16,
+            "vector_digest": "42f218b9a38a124abab8015744cc6209ad5c857710a5cebaa89efbe8a5a52bfe",
+            "vectors_match_repo": true,
+            "dem": {
+              "bytes": 71383
+            },
+            "contours_gpkg": [
+              "contours100.gpkg",
+              "contours20.gpkg"
+            ]
+          },
+          "build": {
+            "project_bytes": 1429677,
+            "project_sha256": "5153f7230b285baa3810bda9c50df7c250bb1a1ae5448a3ae115ef1272c574c1",
+            "project_semantic_sha256": "37b60f00759f2c076ca31aacf87fababf1e43257d712695e7db0d372c7027648",
+            "project_matches_repo_semantic": true,
+            "commands": 119,
+            "commands_sha256": "e006a2cd725a5c9b5c1bbb8b3babf15a8238991cceca6adc2492af4e087516b8",
+            "commands_match_fixture": true
+          },
+          "audit": {
+            "ok": true,
+            "wall_s": 0.023114,
+            "last_line": "  PASS  imprint (public)  [RAVENWOOD SOFTWARE  \u2022  SOPER, OK  \u2022  RAVENWOODSOFTWARE.DEV]"
+          },
+          "render": {
+            "png": {
+              "width": 2834,
+              "height": 3779,
+              "bytes": 1203375,
+              "sha256": "1dc0e97b2385f186d85cf5e6cbfeb6c6deb48dc39ebaa47f46fa90a3ad6a002d",
+              "content_sha256": "21025a140984459f659109fe4631232d8e16c6bf1913f9dab931061299cb1e10"
+            },
+            "matches_repo_png": true
+          },
+          "totals": {
+            "total_s": 8.656869,
+            "stage_s": {
+              "declination": 0.062645,
+              "prep": 7.728649,
+              "build": 0.242297,
+              "render": 0.623278
+            },
+            "peak_rss_kb": 241860,
+            "cpu_s": 2.02
+          }
+        },
+        "python": {
+          "pipeline": "python",
+          "stages": {
+            "declination": {
+              "wall_s": 0.094169,
+              "maxrss_kb": 49292,
+              "user_s": 0.06,
+              "sys_s": 0.03,
+              "cpu_s": 0.09,
+              "stdout_tail": "/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial5-python/scripts/declination_rapa_nui.svg -> /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial5-python/scripts/declination_rapa_nui.png (46179 bytes)\n",
+              "stderr_tail": ""
+            },
+            "prep": {
+              "wall_s": 7.971094,
+              "maxrss_kb": 50196,
+              "user_s": 0.38,
+              "sys_s": 0.08,
+              "cpu_s": 0.46,
+              "stdout_tail": "ack)\nosm api: 21953 nodes, 727 ways\nosm api cache lines: 221 elements\nosm api cache water: 5 elements\nosm api cache veg: 35 elements\nosm api cache buildings: 54 elements\nosm api cache places: 33 elements\nosm api cache peaks: 1 elements\nosm api cache sites: 213 elements\nroads_major: 0 features\nroads_local: 52 features\ntrails: 131 features\nstreams: 38 features\nrailway: 0 features\nforest: 35 features\nwater: 5 features\nbuildings: 54 features\nplaces: 33 features\npeaks: 1 features\nsites: 213 features\n",
+              "stderr_tail": ""
+            },
+            "build": {
+              "wall_s": 5.210014,
+              "maxrss_kb": 94864,
+              "user_s": 2.93,
+              "sys_s": 1.48,
+              "cpu_s": 4.41,
+              "stdout_tail": " 44\n}\n{\n  \"element\": 45\n}\n{\n  \"element\": 46\n}\n{\n  \"element\": 47\n}\n{\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial5-python/projects/rapa_nui_landnav.rgis\",\n  \"stripped\": 0\n}\nrustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial5-python/projects/rapa_nui_landnav.rgis\nrustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial5-python/projects/rapa_nui_landnav.rgis\n\nsaved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial5-python/projects/rapa_nui_landnav.rgis\n",
+              "stderr_tail": ""
+            },
+            "render": {
+              "wall_s": 0.640212,
+              "maxrss_kb": 242620,
+              "user_s": 1.41,
+              "sys_s": 0.14,
+              "cpu_s": 1.55,
+              "stdout_tail": "{\n  \"bytes\": 1203375,\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial5-python/maps/rapa_nui_full.png\"\n}\n",
+              "stderr_tail": "rustgis-cli: Opened rapa_nui_landnav\nrustgis-cli: Exported /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial5-python/maps/rapa_nui_full.png\n"
+            }
+          },
+          "declination": {
+            "svg": {
+              "bytes": 2683,
+              "sha256": "fc02ba149c0b6e3b641d5bf1a24c9bb10ec9aaa4463956ef2141025364990a2c"
+            },
+            "png": {
+              "width": 760,
+              "height": 600,
+              "bytes": 46179,
+              "sha256": "ba52ccce66e9fcc0d525c6787554eead365e1e979b307dd154e11087630bef47",
+              "content_sha256": "c6d41de661943a38208c2e0b4130f74c2baa58cc6571d5296f60307f2541dd21"
+            }
+          },
+          "prep": {
+            "missing_layers": [],
+            "vector_files": 16,
+            "vector_digest": "42f218b9a38a124abab8015744cc6209ad5c857710a5cebaa89efbe8a5a52bfe",
+            "vectors_match_repo": true,
+            "dem": {
+              "bytes": 73135
+            },
+            "contours_gpkg": [
+              "contours100.gpkg",
+              "contours20.gpkg"
+            ]
+          },
+          "build": {
+            "project_bytes": 1429677,
+            "project_sha256": "5153f7230b285baa3810bda9c50df7c250bb1a1ae5448a3ae115ef1272c574c1",
+            "project_semantic_sha256": "37b60f00759f2c076ca31aacf87fababf1e43257d712695e7db0d372c7027648",
+            "project_matches_repo_semantic": true,
+            "commands": 119,
+            "commands_sha256": "e006a2cd725a5c9b5c1bbb8b3babf15a8238991cceca6adc2492af4e087516b8",
+            "commands_match_fixture": true
+          },
+          "audit": {
+            "ok": true,
+            "wall_s": 0.022627,
+            "last_line": "  PASS  imprint (public)  [RAVENWOOD SOFTWARE  \u2022  SOPER, OK  \u2022  RAVENWOODSOFTWARE.DEV]"
+          },
+          "render": {
+            "png": {
+              "width": 2834,
+              "height": 3779,
+              "bytes": 1203375,
+              "sha256": "1dc0e97b2385f186d85cf5e6cbfeb6c6deb48dc39ebaa47f46fa90a3ad6a002d",
+              "content_sha256": "21025a140984459f659109fe4631232d8e16c6bf1913f9dab931061299cb1e10"
+            },
+            "matches_repo_png": true
+          },
+          "totals": {
+            "total_s": 13.915489,
+            "stage_s": {
+              "declination": 0.094169,
+              "prep": 7.971094,
+              "build": 5.210014,
+              "render": 0.640212
+            },
+            "peak_rss_kb": 242620,
+            "cpu_s": 6.51
+          }
+        },
+        "rust": {
+          "pipeline": "rust",
+          "stages": {
+            "declination": {
+              "wall_s": 0.05963,
+              "maxrss_kb": 49020,
+              "user_s": 0.03,
+              "sys_s": 0.02,
+              "cpu_s": 0.05,
+              "stdout_tail": "/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial5-rust/scripts/declination_rapa_nui.svg -> /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial5-rust/scripts/declination_rapa_nui.png (46179 bytes)\n",
+              "stderr_tail": ""
+            },
+            "prep": {
+              "wall_s": 7.691683,
+              "maxrss_kb": 59976,
+              "user_s": 0.18,
+              "sys_s": 0.02,
+              "cpu_s": 0.2,
+              "stdout_tail": "ack)\nosm api: 21953 nodes, 727 ways\nosm api cache lines: 221 elements\nosm api cache water: 5 elements\nosm api cache veg: 35 elements\nosm api cache buildings: 54 elements\nosm api cache places: 33 elements\nosm api cache peaks: 1 elements\nosm api cache sites: 213 elements\nroads_major: 0 features\nroads_local: 52 features\ntrails: 131 features\nstreams: 38 features\nrailway: 0 features\nforest: 35 features\nwater: 5 features\nbuildings: 54 features\nplaces: 33 features\npeaks: 1 features\nsites: 213 features\n",
+              "stderr_tail": ""
+            },
+            "build": {
+              "wall_s": 0.254934,
+              "maxrss_kb": 95024,
+              "user_s": 0.16,
+              "sys_s": 0.07,
+              "cpu_s": 0.23,
+              "stdout_tail": "lement\": 44\n}\n{\n  \"element\": 45\n}\n{\n  \"element\": 46\n}\n{\n  \"element\": 47\n}\n{\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial5-rust/projects/rapa_nui_landnav.rgis\",\n  \"stripped\": 0\n}\nrustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial5-rust/projects/rapa_nui_landnav.rgis\nrustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial5-rust/projects/rapa_nui_landnav.rgis\n\nsaved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial5-rust/projects/rapa_nui_landnav.rgis\n",
+              "stderr_tail": ""
+            },
+            "render": {
+              "wall_s": 0.628327,
+              "maxrss_kb": 241816,
+              "user_s": 1.39,
+              "sys_s": 0.13,
+              "cpu_s": 1.52,
+              "stdout_tail": "{\n  \"bytes\": 1203375,\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial5-rust/maps/rapa_nui_full.png\"\n}\n",
+              "stderr_tail": "rustgis-cli: Opened rapa_nui_landnav\nrustgis-cli: Exported /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial5-rust/maps/rapa_nui_full.png\n"
+            }
+          },
+          "declination": {
+            "svg": {
+              "bytes": 2683,
+              "sha256": "fc02ba149c0b6e3b641d5bf1a24c9bb10ec9aaa4463956ef2141025364990a2c"
+            },
+            "png": {
+              "width": 760,
+              "height": 600,
+              "bytes": 46179,
+              "sha256": "ba52ccce66e9fcc0d525c6787554eead365e1e979b307dd154e11087630bef47",
+              "content_sha256": "c6d41de661943a38208c2e0b4130f74c2baa58cc6571d5296f60307f2541dd21"
+            }
+          },
+          "prep": {
+            "missing_layers": [],
+            "vector_files": 16,
+            "vector_digest": "42f218b9a38a124abab8015744cc6209ad5c857710a5cebaa89efbe8a5a52bfe",
+            "vectors_match_repo": true,
+            "dem": {
+              "bytes": 73050
+            },
+            "contours_gpkg": [
+              "contours100.gpkg",
+              "contours20.gpkg"
+            ]
+          },
+          "build": {
+            "project_bytes": 1429677,
+            "project_sha256": "5153f7230b285baa3810bda9c50df7c250bb1a1ae5448a3ae115ef1272c574c1",
+            "project_semantic_sha256": "37b60f00759f2c076ca31aacf87fababf1e43257d712695e7db0d372c7027648",
+            "project_matches_repo_semantic": true,
+            "commands": 119,
+            "commands_sha256": "e006a2cd725a5c9b5c1bbb8b3babf15a8238991cceca6adc2492af4e087516b8",
+            "commands_match_fixture": true
+          },
+          "audit": {
+            "ok": true,
+            "wall_s": 0.02424,
+            "last_line": "  PASS  imprint (public)  [RAVENWOOD SOFTWARE  \u2022  SOPER, OK  \u2022  RAVENWOODSOFTWARE.DEV]"
+          },
+          "render": {
+            "png": {
+              "width": 2834,
+              "height": 3779,
+              "bytes": 1203375,
+              "sha256": "1dc0e97b2385f186d85cf5e6cbfeb6c6deb48dc39ebaa47f46fa90a3ad6a002d",
+              "content_sha256": "21025a140984459f659109fe4631232d8e16c6bf1913f9dab931061299cb1e10"
+            },
+            "matches_repo_png": true
+          },
+          "totals": {
+            "total_s": 8.634574,
+            "stage_s": {
+              "declination": 0.05963,
+              "prep": 7.691683,
+              "build": 0.254934,
+              "render": 0.628327
+            },
+            "peak_rss_kb": 241816,
+            "cpu_s": 2.0
+          }
+        }
+      },
+      "checks": {
+        "declination_svg_equal": true,
+        "declination_png_content_equal": true,
+        "declination_svg_matches_repo": true,
+        "declination_png_content_matches_repo": true,
+        "prep_vectors_equal": true,
+        "prep_vectors_match_repo": true,
+        "prep_layers_present": true,
+        "commands_equal": true,
+        "commands_match_fixture": true,
+        "project_semantic_equal": true,
+        "project_semantic_matches_repo": true,
+        "project_bytes_equal": true,
+        "render_png_equal": true,
+        "render_png_matches_repo": true,
+        "audits_pass": true
+      },
+      "ok": true
+    },
+    {
+      "trial": 6,
+      "order": [
+        "blood",
+        "rust",
+        "python"
+      ],
+      "pipelines": {
+        "blood": {
+          "pipeline": "blood",
+          "stages": {
+            "declination": {
+              "wall_s": 0.058872,
+              "maxrss_kb": 48956,
+              "user_s": 0.04,
+              "sys_s": 0.02,
+              "cpu_s": 0.06,
+              "stdout_tail": "/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial6-blood/scripts/declination_rapa_nui.svg -> /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial6-blood/scripts/declination_rapa_nui.png (46179 bytes)\n",
+              "stderr_tail": ""
+            },
+            "prep": {
+              "wall_s": 7.727375,
+              "maxrss_kb": 189980,
+              "user_s": 0.12,
+              "sys_s": 0.11,
+              "cpu_s": 0.23,
+              "stdout_tail": "osm api: fetching tiled OSM data (Overpass fallback)\nosm api: 21953 nodes, 727 ways\nosm api cache lines: 221 elements\nosm api cache water: 5 elements\nosm api cache veg: 35 elements\nosm api cache buildings: 54 elements\nosm api cache places: 33 elements\nosm api cache peaks: 1 elements\nosm api cache sites: 213 elements\nprep rapa_nui: done -> /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial6-blood/data/rapa_nui\n",
+              "stderr_tail": ""
+            },
+            "build": {
+              "wall_s": 0.245895,
+              "maxrss_kb": 94704,
+              "user_s": 0.15,
+              "sys_s": 0.07,
+              "cpu_s": 0.22,
+              "stdout_tail": "33\n}\n{\n  \"element\": 34\n}\n{\n  \"element\": 35\n}\n{\n  \"element\": 36\n}\n{\n  \"element\": 37\n}\n{\n  \"element\": 38\n}\n{\n  \"element\": 39\n}\n{\n  \"element\": 40\n}\n{\n  \"element\": 41\n}\n{\n  \"element\": 42\n}\n{\n  \"element\": 43\n}\n{\n  \"element\": 44\n}\n{\n  \"element\": 45\n}\n{\n  \"element\": 46\n}\n{\n  \"element\": 47\n}\n{\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial6-blood/projects/rapa_nui_landnav.rgis\",\n  \"stripped\": 0\n}\nsaved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial6-blood/projects/rapa_nui_landnav.rgis\n",
+              "stderr_tail": "rustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial6-blood/projects/rapa_nui_landnav.rgis\nrustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial6-blood/projects/rapa_nui_landnav.rgis\n\n"
+            },
+            "render": {
+              "wall_s": 0.632703,
+              "maxrss_kb": 242704,
+              "user_s": 1.4,
+              "sys_s": 0.13,
+              "cpu_s": 1.53,
+              "stdout_tail": "{\n  \"bytes\": 1203375,\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial6-blood/maps/rapa_nui_full.png\"\n}\n",
+              "stderr_tail": "rustgis-cli: Opened rapa_nui_landnav\nrustgis-cli: Exported /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial6-blood/maps/rapa_nui_full.png\n"
+            }
+          },
+          "declination": {
+            "svg": {
+              "bytes": 2683,
+              "sha256": "fc02ba149c0b6e3b641d5bf1a24c9bb10ec9aaa4463956ef2141025364990a2c"
+            },
+            "png": {
+              "width": 760,
+              "height": 600,
+              "bytes": 46179,
+              "sha256": "ba52ccce66e9fcc0d525c6787554eead365e1e979b307dd154e11087630bef47",
+              "content_sha256": "c6d41de661943a38208c2e0b4130f74c2baa58cc6571d5296f60307f2541dd21"
+            }
+          },
+          "prep": {
+            "missing_layers": [],
+            "vector_files": 16,
+            "vector_digest": "42f218b9a38a124abab8015744cc6209ad5c857710a5cebaa89efbe8a5a52bfe",
+            "vectors_match_repo": true,
+            "dem": {
+              "bytes": 71383
+            },
+            "contours_gpkg": [
+              "contours100.gpkg",
+              "contours20.gpkg"
+            ]
+          },
+          "build": {
+            "project_bytes": 1429677,
+            "project_sha256": "5153f7230b285baa3810bda9c50df7c250bb1a1ae5448a3ae115ef1272c574c1",
+            "project_semantic_sha256": "37b60f00759f2c076ca31aacf87fababf1e43257d712695e7db0d372c7027648",
+            "project_matches_repo_semantic": true,
+            "commands": 119,
+            "commands_sha256": "e006a2cd725a5c9b5c1bbb8b3babf15a8238991cceca6adc2492af4e087516b8",
+            "commands_match_fixture": true
+          },
+          "audit": {
+            "ok": true,
+            "wall_s": 0.023471,
+            "last_line": "  PASS  imprint (public)  [RAVENWOOD SOFTWARE  \u2022  SOPER, OK  \u2022  RAVENWOODSOFTWARE.DEV]"
+          },
+          "render": {
+            "png": {
+              "width": 2834,
+              "height": 3779,
+              "bytes": 1203375,
+              "sha256": "1dc0e97b2385f186d85cf5e6cbfeb6c6deb48dc39ebaa47f46fa90a3ad6a002d",
+              "content_sha256": "21025a140984459f659109fe4631232d8e16c6bf1913f9dab931061299cb1e10"
+            },
+            "matches_repo_png": true
+          },
+          "totals": {
+            "total_s": 8.664845,
+            "stage_s": {
+              "declination": 0.058872,
+              "prep": 7.727375,
+              "build": 0.245895,
+              "render": 0.632703
+            },
+            "peak_rss_kb": 242704,
+            "cpu_s": 2.04
+          }
+        },
+        "rust": {
+          "pipeline": "rust",
+          "stages": {
+            "declination": {
+              "wall_s": 0.061254,
+              "maxrss_kb": 49124,
+              "user_s": 0.04,
+              "sys_s": 0.02,
+              "cpu_s": 0.06,
+              "stdout_tail": "/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial6-rust/scripts/declination_rapa_nui.svg -> /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial6-rust/scripts/declination_rapa_nui.png (46179 bytes)\n",
+              "stderr_tail": ""
+            },
+            "prep": {
+              "wall_s": 7.680763,
+              "maxrss_kb": 61632,
+              "user_s": 0.16,
+              "sys_s": 0.03,
+              "cpu_s": 0.19,
+              "stdout_tail": "ack)\nosm api: 21953 nodes, 727 ways\nosm api cache lines: 221 elements\nosm api cache water: 5 elements\nosm api cache veg: 35 elements\nosm api cache buildings: 54 elements\nosm api cache places: 33 elements\nosm api cache peaks: 1 elements\nosm api cache sites: 213 elements\nroads_major: 0 features\nroads_local: 52 features\ntrails: 131 features\nstreams: 38 features\nrailway: 0 features\nforest: 35 features\nwater: 5 features\nbuildings: 54 features\nplaces: 33 features\npeaks: 1 features\nsites: 213 features\n",
+              "stderr_tail": ""
+            },
+            "build": {
+              "wall_s": 0.260695,
+              "maxrss_kb": 94476,
+              "user_s": 0.17,
+              "sys_s": 0.06,
+              "cpu_s": 0.23,
+              "stdout_tail": "lement\": 44\n}\n{\n  \"element\": 45\n}\n{\n  \"element\": 46\n}\n{\n  \"element\": 47\n}\n{\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial6-rust/projects/rapa_nui_landnav.rgis\",\n  \"stripped\": 0\n}\nrustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial6-rust/projects/rapa_nui_landnav.rgis\nrustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial6-rust/projects/rapa_nui_landnav.rgis\n\nsaved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial6-rust/projects/rapa_nui_landnav.rgis\n",
+              "stderr_tail": ""
+            },
+            "render": {
+              "wall_s": 0.662353,
+              "maxrss_kb": 241616,
+              "user_s": 1.53,
+              "sys_s": 0.14,
+              "cpu_s": 1.67,
+              "stdout_tail": "{\n  \"bytes\": 1203375,\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial6-rust/maps/rapa_nui_full.png\"\n}\n",
+              "stderr_tail": "rustgis-cli: Opened rapa_nui_landnav\nrustgis-cli: Exported /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial6-rust/maps/rapa_nui_full.png\n"
+            }
+          },
+          "declination": {
+            "svg": {
+              "bytes": 2683,
+              "sha256": "fc02ba149c0b6e3b641d5bf1a24c9bb10ec9aaa4463956ef2141025364990a2c"
+            },
+            "png": {
+              "width": 760,
+              "height": 600,
+              "bytes": 46179,
+              "sha256": "ba52ccce66e9fcc0d525c6787554eead365e1e979b307dd154e11087630bef47",
+              "content_sha256": "c6d41de661943a38208c2e0b4130f74c2baa58cc6571d5296f60307f2541dd21"
+            }
+          },
+          "prep": {
+            "missing_layers": [],
+            "vector_files": 16,
+            "vector_digest": "42f218b9a38a124abab8015744cc6209ad5c857710a5cebaa89efbe8a5a52bfe",
+            "vectors_match_repo": true,
+            "dem": {
+              "bytes": 73050
+            },
+            "contours_gpkg": [
+              "contours100.gpkg",
+              "contours20.gpkg"
+            ]
+          },
+          "build": {
+            "project_bytes": 1429677,
+            "project_sha256": "5153f7230b285baa3810bda9c50df7c250bb1a1ae5448a3ae115ef1272c574c1",
+            "project_semantic_sha256": "37b60f00759f2c076ca31aacf87fababf1e43257d712695e7db0d372c7027648",
+            "project_matches_repo_semantic": true,
+            "commands": 119,
+            "commands_sha256": "e006a2cd725a5c9b5c1bbb8b3babf15a8238991cceca6adc2492af4e087516b8",
+            "commands_match_fixture": true
+          },
+          "audit": {
+            "ok": true,
+            "wall_s": 0.025905,
+            "last_line": "  PASS  imprint (public)  [RAVENWOOD SOFTWARE  \u2022  SOPER, OK  \u2022  RAVENWOODSOFTWARE.DEV]"
+          },
+          "render": {
+            "png": {
+              "width": 2834,
+              "height": 3779,
+              "bytes": 1203375,
+              "sha256": "1dc0e97b2385f186d85cf5e6cbfeb6c6deb48dc39ebaa47f46fa90a3ad6a002d",
+              "content_sha256": "21025a140984459f659109fe4631232d8e16c6bf1913f9dab931061299cb1e10"
+            },
+            "matches_repo_png": true
+          },
+          "totals": {
+            "total_s": 8.665065,
+            "stage_s": {
+              "declination": 0.061254,
+              "prep": 7.680763,
+              "build": 0.260695,
+              "render": 0.662353
+            },
+            "peak_rss_kb": 241616,
+            "cpu_s": 2.15
+          }
+        },
+        "python": {
+          "pipeline": "python",
+          "stages": {
+            "declination": {
+              "wall_s": 0.096598,
+              "maxrss_kb": 49172,
+              "user_s": 0.06,
+              "sys_s": 0.02,
+              "cpu_s": 0.08,
+              "stdout_tail": "/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial6-python/scripts/declination_rapa_nui.svg -> /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial6-python/scripts/declination_rapa_nui.png (46179 bytes)\n",
+              "stderr_tail": ""
+            },
+            "prep": {
+              "wall_s": 7.997637,
+              "maxrss_kb": 50388,
+              "user_s": 0.4,
+              "sys_s": 0.08,
+              "cpu_s": 0.48,
+              "stdout_tail": "ack)\nosm api: 21953 nodes, 727 ways\nosm api cache lines: 221 elements\nosm api cache water: 5 elements\nosm api cache veg: 35 elements\nosm api cache buildings: 54 elements\nosm api cache places: 33 elements\nosm api cache peaks: 1 elements\nosm api cache sites: 213 elements\nroads_major: 0 features\nroads_local: 52 features\ntrails: 131 features\nstreams: 38 features\nrailway: 0 features\nforest: 35 features\nwater: 5 features\nbuildings: 54 features\nplaces: 33 features\npeaks: 1 features\nsites: 213 features\n",
+              "stderr_tail": ""
+            },
+            "build": {
+              "wall_s": 5.222564,
+              "maxrss_kb": 94864,
+              "user_s": 2.9,
+              "sys_s": 1.57,
+              "cpu_s": 4.47,
+              "stdout_tail": " 44\n}\n{\n  \"element\": 45\n}\n{\n  \"element\": 46\n}\n{\n  \"element\": 47\n}\n{\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial6-python/projects/rapa_nui_landnav.rgis\",\n  \"stripped\": 0\n}\nrustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial6-python/projects/rapa_nui_landnav.rgis\nrustgis-cli: Saved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial6-python/projects/rapa_nui_landnav.rgis\n\nsaved /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial6-python/projects/rapa_nui_landnav.rgis\n",
+              "stderr_tail": ""
+            },
+            "render": {
+              "wall_s": 0.645746,
+              "maxrss_kb": 242352,
+              "user_s": 1.44,
+              "sys_s": 0.13,
+              "cpu_s": 1.57,
+              "stdout_tail": "{\n  \"bytes\": 1203375,\n  \"path\": \"/tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial6-python/maps/rapa_nui_full.png\"\n}\n",
+              "stderr_tail": "rustgis-cli: Opened rapa_nui_landnav\nrustgis-cli: Exported /tmp/opencode/clean-bench-rapa_nui-60zzbc61/trial6-python/maps/rapa_nui_full.png\n"
+            }
+          },
+          "declination": {
+            "svg": {
+              "bytes": 2683,
+              "sha256": "fc02ba149c0b6e3b641d5bf1a24c9bb10ec9aaa4463956ef2141025364990a2c"
+            },
+            "png": {
+              "width": 760,
+              "height": 600,
+              "bytes": 46179,
+              "sha256": "ba52ccce66e9fcc0d525c6787554eead365e1e979b307dd154e11087630bef47",
+              "content_sha256": "c6d41de661943a38208c2e0b4130f74c2baa58cc6571d5296f60307f2541dd21"
+            }
+          },
+          "prep": {
+            "missing_layers": [],
+            "vector_files": 16,
+            "vector_digest": "42f218b9a38a124abab8015744cc6209ad5c857710a5cebaa89efbe8a5a52bfe",
+            "vectors_match_repo": true,
+            "dem": {
+              "bytes": 73135
+            },
+            "contours_gpkg": [
+              "contours100.gpkg",
+              "contours20.gpkg"
+            ]
+          },
+          "build": {
+            "project_bytes": 1429677,
+            "project_sha256": "5153f7230b285baa3810bda9c50df7c250bb1a1ae5448a3ae115ef1272c574c1",
+            "project_semantic_sha256": "37b60f00759f2c076ca31aacf87fababf1e43257d712695e7db0d372c7027648",
+            "project_matches_repo_semantic": true,
+            "commands": 119,
+            "commands_sha256": "e006a2cd725a5c9b5c1bbb8b3babf15a8238991cceca6adc2492af4e087516b8",
+            "commands_match_fixture": true
+          },
+          "audit": {
+            "ok": true,
+            "wall_s": 0.022951,
+            "last_line": "  PASS  imprint (public)  [RAVENWOOD SOFTWARE  \u2022  SOPER, OK  \u2022  RAVENWOODSOFTWARE.DEV]"
+          },
+          "render": {
+            "png": {
+              "width": 2834,
+              "height": 3779,
+              "bytes": 1203375,
+              "sha256": "1dc0e97b2385f186d85cf5e6cbfeb6c6deb48dc39ebaa47f46fa90a3ad6a002d",
+              "content_sha256": "21025a140984459f659109fe4631232d8e16c6bf1913f9dab931061299cb1e10"
+            },
+            "matches_repo_png": true
+          },
+          "totals": {
+            "total_s": 13.962545,
+            "stage_s": {
+              "declination": 0.096598,
+              "prep": 7.997637,
+              "build": 5.222564,
+              "render": 0.645746
+            },
+            "peak_rss_kb": 242352,
+            "cpu_s": 6.6
+          }
+        }
+      },
+      "checks": {
+        "declination_svg_equal": true,
+        "declination_png_content_equal": true,
+        "declination_svg_matches_repo": true,
+        "declination_png_content_matches_repo": true,
+        "prep_vectors_equal": true,
+        "prep_vectors_match_repo": true,
+        "prep_layers_present": true,
+        "commands_equal": true,
+        "commands_match_fixture": true,
+        "project_semantic_equal": true,
+        "project_semantic_matches_repo": true,
+        "project_bytes_equal": true,
+        "render_png_equal": true,
+        "render_png_matches_repo": true,
+        "audits_pass": true
+      },
+      "ok": true
+    }
+  ],
+  "summary": {
+    "pipelines": {
+      "python": {
+        "declination": {
+          "wall_s": {
+            "median": 0.095897,
+            "mean": 0.095526,
+            "min": 0.094169,
+            "max": 0.096598,
+            "stdev": 0.001076,
+            "sum": 0.573154,
+            "raw": [
+              0.095968,
+              0.096392,
+              0.095827,
+              0.0942,
+              0.094169,
+              0.096598
+            ]
+          },
+          "maxrss_kb": {
+            "median": 49154.0,
+            "mean": 49162.666667,
+            "min": 48932.0,
+            "max": 49316.0,
+            "stdev": 138.163189,
+            "sum": 294976.0,
+            "raw": [
+              48932.0,
+              49128.0,
+              49316.0,
+              49136.0,
+              49292.0,
+              49172.0
+            ]
+          },
+          "cpu_s": {
+            "median": 0.08,
+            "mean": 0.081667,
+            "min": 0.08,
+            "max": 0.09,
+            "stdev": 0.004082,
+            "sum": 0.49,
+            "raw": [
+              0.08,
+              0.08,
+              0.08,
+              0.08,
+              0.09,
+              0.08
             ]
           }
         },
-        "rust_analyses": {
-          "geo": {
-            "median_s": 0.003942032999475487,
-            "min_s": 0.0037240750098135322,
-            "raw_s": [
-              0.003942032999475487,
-              0.00398172800487373,
-              0.0037240750098135322
+        "prep": {
+          "wall_s": {
+            "median": 7.973143,
+            "mean": 7.97892,
+            "min": 7.96728,
+            "max": 7.997637,
+            "stdev": 0.01237,
+            "sum": 47.873518,
+            "raw": [
+              7.96728,
+              7.99122,
+              7.973297,
+              7.97299,
+              7.971094,
+              7.997637
             ]
           },
-          "science": {
-            "median_s": 0.0535023429983994,
-            "min_s": 0.05186101399885956,
-            "raw_s": [
-              0.0535023429983994,
-              0.05186101399885956,
-              0.053967773987096734
+          "maxrss_kb": {
+            "median": 50442.0,
+            "mean": 50486.0,
+            "min": 50196.0,
+            "max": 50768.0,
+            "stdev": 207.271802,
+            "sum": 302916.0,
+            "raw": [
+              50768.0,
+              50680.0,
+              50436.0,
+              50448.0,
+              50196.0,
+              50388.0
             ]
           },
-          "terrain": null,
-          "viewshed": null
+          "cpu_s": {
+            "median": 0.455,
+            "mean": 0.461667,
+            "min": 0.45,
+            "max": 0.48,
+            "stdev": 0.01472,
+            "sum": 2.77,
+            "raw": [
+              0.45,
+              0.48,
+              0.45,
+              0.45,
+              0.46,
+              0.48
+            ]
+          }
+        },
+        "build": {
+          "wall_s": {
+            "median": 5.209119,
+            "mean": 5.210807,
+            "min": 5.191668,
+            "max": 5.233275,
+            "stdev": 0.01519,
+            "sum": 31.264845,
+            "raw": [
+              5.199099,
+              5.233275,
+              5.208225,
+              5.191668,
+              5.210014,
+              5.222564
+            ]
+          },
+          "maxrss_kb": {
+            "median": 94864.0,
+            "mean": 94931.333333,
+            "min": 94848.0,
+            "max": 95236.0,
+            "stdev": 150.825285,
+            "sum": 569588.0,
+            "raw": [
+              95236.0,
+              94848.0,
+              94864.0,
+              94912.0,
+              94864.0,
+              94864.0
+            ]
+          },
+          "cpu_s": {
+            "median": 4.395,
+            "mean": 4.4,
+            "min": 4.36,
+            "max": 4.47,
+            "stdev": 0.04,
+            "sum": 26.4,
+            "raw": [
+              4.38,
+              4.41,
+              4.36,
+              4.37,
+              4.41,
+              4.47
+            ]
+          }
+        },
+        "render": {
+          "wall_s": {
+            "median": 0.630761,
+            "mean": 0.633228,
+            "min": 0.625709,
+            "max": 0.645746,
+            "stdev": 0.008051,
+            "sum": 3.799368,
+            "raw": [
+              0.630414,
+              0.631107,
+              0.62618,
+              0.625709,
+              0.640212,
+              0.645746
+            ]
+          },
+          "maxrss_kb": {
+            "median": 242138.0,
+            "mean": 242037.333333,
+            "min": 241352.0,
+            "max": 242620.0,
+            "stdev": 474.405171,
+            "sum": 1452224.0,
+            "raw": [
+              241352.0,
+              241624.0,
+              242252.0,
+              242024.0,
+              242620.0,
+              242352.0
+            ]
+          },
+          "cpu_s": {
+            "median": 1.54,
+            "mean": 1.543333,
+            "min": 1.53,
+            "max": 1.57,
+            "stdev": 0.015055,
+            "sum": 9.26,
+            "raw": [
+              1.53,
+              1.54,
+              1.54,
+              1.53,
+              1.55,
+              1.57
+            ]
+          }
+        },
+        "total": {
+          "wall_s": {
+            "median": 13.909509,
+            "mean": 13.918481,
+            "min": 13.884567,
+            "max": 13.962545,
+            "stdev": 0.031965,
+            "sum": 83.510885,
+            "raw": [
+              13.892761,
+              13.951994,
+              13.903529,
+              13.884567,
+              13.915489,
+              13.962545
+            ]
+          },
+          "cpu_s": {
+            "median": 6.475,
+            "mean": 6.486667,
+            "min": 6.43,
+            "max": 6.6,
+            "stdev": 0.067132,
+            "sum": 38.92,
+            "raw": [
+              6.44,
+              6.51,
+              6.43,
+              6.43,
+              6.51,
+              6.6
+            ]
+          },
+          "peak_rss_kb": {
+            "median": 242138.0,
+            "mean": 242037.333333,
+            "min": 241352.0,
+            "max": 242620.0,
+            "stdev": 474.405171,
+            "sum": 1452224.0,
+            "raw": [
+              241352.0,
+              241624.0,
+              242252.0,
+              242024.0,
+              242620.0,
+              242352.0
+            ]
+          }
+        }
+      },
+      "rust": {
+        "declination": {
+          "wall_s": {
+            "median": 0.061487,
+            "mean": 0.061627,
+            "min": 0.05963,
+            "max": 0.063686,
+            "stdev": 0.001325,
+            "sum": 0.369762,
+            "raw": [
+              0.061394,
+              0.062218,
+              0.06158,
+              0.063686,
+              0.05963,
+              0.061254
+            ]
+          },
+          "maxrss_kb": {
+            "median": 49058.0,
+            "mean": 48998.666667,
+            "min": 48592.0,
+            "max": 49140.0,
+            "stdev": 205.362768,
+            "sum": 293992.0,
+            "raw": [
+              48592.0,
+              49092.0,
+              49024.0,
+              49140.0,
+              49020.0,
+              49124.0
+            ]
+          },
+          "cpu_s": {
+            "median": 0.055,
+            "mean": 0.055,
+            "min": 0.05,
+            "max": 0.06,
+            "stdev": 0.005477,
+            "sum": 0.33,
+            "raw": [
+              0.06,
+              0.05,
+              0.06,
+              0.05,
+              0.05,
+              0.06
+            ]
+          }
+        },
+        "prep": {
+          "wall_s": {
+            "median": 7.691927,
+            "mean": 7.692361,
+            "min": 7.680763,
+            "max": 7.702946,
+            "stdev": 0.007144,
+            "sum": 46.154168,
+            "raw": [
+              7.69217,
+              7.702946,
+              7.695087,
+              7.691519,
+              7.691683,
+              7.680763
+            ]
+          },
+          "maxrss_kb": {
+            "median": 60722.0,
+            "mean": 60744.666667,
+            "min": 59976.0,
+            "max": 61632.0,
+            "stdev": 649.713373,
+            "sum": 364468.0,
+            "raw": [
+              61188.0,
+              61088.0,
+              60228.0,
+              60356.0,
+              59976.0,
+              61632.0
+            ]
+          },
+          "cpu_s": {
+            "median": 0.2,
+            "mean": 0.201667,
+            "min": 0.19,
+            "max": 0.21,
+            "stdev": 0.007528,
+            "sum": 1.21,
+            "raw": [
+              0.21,
+              0.21,
+              0.2,
+              0.2,
+              0.2,
+              0.19
+            ]
+          }
+        },
+        "build": {
+          "wall_s": {
+            "median": 0.257795,
+            "mean": 0.259224,
+            "min": 0.25306,
+            "max": 0.271066,
+            "stdev": 0.00644,
+            "sum": 1.555345,
+            "raw": [
+              0.25306,
+              0.271066,
+              0.259295,
+              0.256295,
+              0.254934,
+              0.260695
+            ]
+          },
+          "maxrss_kb": {
+            "median": 94724.0,
+            "mean": 94895.333333,
+            "min": 94476.0,
+            "max": 95924.0,
+            "stdev": 555.976498,
+            "sum": 569372.0,
+            "raw": [
+              94524.0,
+              94500.0,
+              95924.0,
+              94924.0,
+              95024.0,
+              94476.0
+            ]
+          },
+          "cpu_s": {
+            "median": 0.23,
+            "mean": 0.228333,
+            "min": 0.22,
+            "max": 0.24,
+            "stdev": 0.007528,
+            "sum": 1.37,
+            "raw": [
+              0.22,
+              0.24,
+              0.23,
+              0.22,
+              0.23,
+              0.23
+            ]
+          }
+        },
+        "render": {
+          "wall_s": {
+            "median": 0.643742,
+            "mean": 0.646975,
+            "min": 0.628327,
+            "max": 0.674089,
+            "stdev": 0.018934,
+            "sum": 3.881848,
+            "raw": [
+              0.652408,
+              0.674089,
+              0.635076,
+              0.629595,
+              0.628327,
+              0.662353
+            ]
+          },
+          "maxrss_kb": {
+            "median": 241948.0,
+            "mean": 241872.0,
+            "min": 241344.0,
+            "max": 242256.0,
+            "stdev": 346.317773,
+            "sum": 1451232.0,
+            "raw": [
+              241344.0,
+              242080.0,
+              242120.0,
+              242256.0,
+              241816.0,
+              241616.0
+            ]
+          },
+          "cpu_s": {
+            "median": 1.52,
+            "mean": 1.565,
+            "min": 1.52,
+            "max": 1.67,
+            "stdev": 0.070356,
+            "sum": 9.39,
+            "raw": [
+              1.52,
+              1.64,
+              1.52,
+              1.52,
+              1.52,
+              1.67
+            ]
+          }
+        },
+        "total": {
+          "wall_s": {
+            "median": 8.655035,
+            "mean": 8.660187,
+            "min": 8.634574,
+            "max": 8.710319,
+            "stdev": 0.026991,
+            "sum": 51.961123,
+            "raw": [
+              8.659032,
+              8.710319,
+              8.651038,
+              8.641095,
+              8.634574,
+              8.665065
+            ]
+          },
+          "cpu_s": {
+            "median": 2.01,
+            "mean": 2.05,
+            "min": 1.99,
+            "max": 2.15,
+            "stdev": 0.074027,
+            "sum": 12.3,
+            "raw": [
+              2.01,
+              2.14,
+              2.01,
+              1.99,
+              2.0,
+              2.15
+            ]
+          },
+          "peak_rss_kb": {
+            "median": 241948.0,
+            "mean": 241872.0,
+            "min": 241344.0,
+            "max": 242256.0,
+            "stdev": 346.317773,
+            "sum": 1451232.0,
+            "raw": [
+              241344.0,
+              242080.0,
+              242120.0,
+              242256.0,
+              241816.0,
+              241616.0
+            ]
+          }
+        }
+      },
+      "blood": {
+        "declination": {
+          "wall_s": {
+            "median": 0.060619,
+            "mean": 0.060659,
+            "min": 0.058872,
+            "max": 0.062645,
+            "stdev": 0.001445,
+            "sum": 0.363956,
+            "raw": [
+              0.059399,
+              0.061066,
+              0.060171,
+              0.061803,
+              0.062645,
+              0.058872
+            ]
+          },
+          "maxrss_kb": {
+            "median": 49036.0,
+            "mean": 49012.0,
+            "min": 48904.0,
+            "max": 49076.0,
+            "stdev": 69.143329,
+            "sum": 294072.0,
+            "raw": [
+              49064.0,
+              49076.0,
+              48904.0,
+              49060.0,
+              49012.0,
+              48956.0
+            ]
+          },
+          "cpu_s": {
+            "median": 0.06,
+            "mean": 0.058333,
+            "min": 0.05,
+            "max": 0.06,
+            "stdev": 0.004082,
+            "sum": 0.35,
+            "raw": [
+              0.05,
+              0.06,
+              0.06,
+              0.06,
+              0.06,
+              0.06
+            ]
+          }
+        },
+        "prep": {
+          "wall_s": {
+            "median": 7.727231,
+            "mean": 7.726809,
+            "min": 7.72492,
+            "max": 7.728649,
+            "stdev": 0.001448,
+            "sum": 46.360853,
+            "raw": [
+              7.727086,
+              7.72492,
+              7.727598,
+              7.725225,
+              7.728649,
+              7.727375
+            ]
+          },
+          "maxrss_kb": {
+            "median": 189980.0,
+            "mean": 189979.333333,
+            "min": 189912.0,
+            "max": 190108.0,
+            "stdev": 70.85384,
+            "sum": 1139876.0,
+            "raw": [
+              189980.0,
+              189912.0,
+              189916.0,
+              190108.0,
+              189980.0,
+              189980.0
+            ]
+          },
+          "cpu_s": {
+            "median": 0.23,
+            "mean": 0.233333,
+            "min": 0.23,
+            "max": 0.24,
+            "stdev": 0.005164,
+            "sum": 1.4,
+            "raw": [
+              0.23,
+              0.23,
+              0.24,
+              0.24,
+              0.23,
+              0.23
+            ]
+          }
+        },
+        "build": {
+          "wall_s": {
+            "median": 0.24369,
+            "mean": 0.244803,
+            "min": 0.242297,
+            "max": 0.250879,
+            "stdev": 0.003328,
+            "sum": 1.468819,
+            "raw": [
+              0.242552,
+              0.250879,
+              0.242367,
+              0.244829,
+              0.242297,
+              0.245895
+            ]
+          },
+          "maxrss_kb": {
+            "median": 95088.0,
+            "mean": 95148.0,
+            "min": 94704.0,
+            "max": 95892.0,
+            "stdev": 444.082875,
+            "sum": 570888.0,
+            "raw": [
+              95380.0,
+              95892.0,
+              95136.0,
+              94736.0,
+              95040.0,
+              94704.0
+            ]
+          },
+          "cpu_s": {
+            "median": 0.215,
+            "mean": 0.215,
+            "min": 0.21,
+            "max": 0.22,
+            "stdev": 0.005477,
+            "sum": 1.29,
+            "raw": [
+              0.21,
+              0.22,
+              0.22,
+              0.21,
+              0.21,
+              0.22
+            ]
+          }
+        },
+        "render": {
+          "wall_s": {
+            "median": 0.630754,
+            "mean": 0.629678,
+            "min": 0.623278,
+            "max": 0.636164,
+            "stdev": 0.005136,
+            "sum": 3.778069,
+            "raw": [
+              0.628806,
+              0.636164,
+              0.624291,
+              0.632827,
+              0.623278,
+              0.632703
+            ]
+          },
+          "maxrss_kb": {
+            "median": 241998.0,
+            "mean": 242015.333333,
+            "min": 241336.0,
+            "max": 242704.0,
+            "stdev": 452.303733,
+            "sum": 1452092.0,
+            "raw": [
+              241876.0,
+              242196.0,
+              242120.0,
+              241336.0,
+              241860.0,
+              242704.0
+            ]
+          },
+          "cpu_s": {
+            "median": 1.515,
+            "mean": 1.516667,
+            "min": 1.51,
+            "max": 1.53,
+            "stdev": 0.008165,
+            "sum": 9.1,
+            "raw": [
+              1.51,
+              1.51,
+              1.51,
+              1.52,
+              1.52,
+              1.53
+            ]
+          }
+        },
+        "total": {
+          "wall_s": {
+            "median": 8.661264,
+            "mean": 8.66195,
+            "min": 8.654427,
+            "max": 8.673029,
+            "stdev": 0.006898,
+            "sum": 51.971697,
+            "raw": [
+              8.657843,
+              8.673029,
+              8.654427,
+              8.664684,
+              8.656869,
+              8.664845
+            ]
+          },
+          "cpu_s": {
+            "median": 2.025,
+            "mean": 2.023333,
+            "min": 2.0,
+            "max": 2.04,
+            "stdev": 0.013663,
+            "sum": 12.14,
+            "raw": [
+              2.0,
+              2.02,
+              2.03,
+              2.03,
+              2.02,
+              2.04
+            ]
+          },
+          "peak_rss_kb": {
+            "median": 241998.0,
+            "mean": 242015.333333,
+            "min": 241336.0,
+            "max": 242704.0,
+            "stdev": 452.303733,
+            "sum": 1452092.0,
+            "raw": [
+              241876.0,
+              242196.0,
+              242120.0,
+              241336.0,
+              241860.0,
+              242704.0
+            ]
+          }
         }
       }
     },
-    "stone_mountain": {
-      "config": "/mnt/development/landnav-maps/areas/stone_mountain.json",
-      "data_area": "stone_mountain",
-      "dem_cells": null,
-      "timings": {
-        "python": {
-          "prep": {
-            "median_s": 8.549511981997057,
-            "min_s": 8.478209305001656,
-            "raw_s": [
-              8.912791478011059,
-              8.549511981997057,
-              8.478209305001656
-            ]
-          },
-          "build": {
-            "median_s": 5.888007021989324,
-            "min_s": 5.880774315999588,
-            "raw_s": [
-              5.880774315999588,
-              5.900744844999281,
-              5.888007021989324
-            ]
-          },
-          "export": {
-            "median_s": 0.5024710369907552,
-            "min_s": 0.500761158997193,
-            "raw_s": [
-              0.500761158997193,
-              0.5024710369907552,
-              0.5186538720008684
-            ]
-          },
-          "total": {
-            "median_s": 14.952727863987093,
-            "min_s": 14.884870198991848,
-            "raw_s": [
-              15.29432695300784,
-              14.952727863987093,
-              14.884870198991848
-            ]
-          }
-        },
-        "rust": {
-          "prep": {
-            "median_s": 4.185859404999064,
-            "min_s": 3.7932025490008527,
-            "raw_s": [
-              3.7932025490008527,
-              4.820140177995199,
-              4.185859404999064
-            ]
-          },
-          "build": {
-            "median_s": 0.7171515170048224,
-            "min_s": 0.7099584840034368,
-            "raw_s": [
-              0.7498279669962358,
-              0.7171515170048224,
-              0.7099584840034368
-            ]
-          },
-          "export": {
-            "median_s": 0.5004245799937053,
-            "min_s": 0.4977037009957712,
-            "raw_s": [
-              0.5004245799937053,
-              0.5038408389955293,
-              0.4977037009957712
-            ]
-          },
-          "total": {
-            "median_s": 5.393521589998272,
-            "min_s": 5.043455095990794,
-            "raw_s": [
-              5.043455095990794,
-              6.041132533995551,
-              5.393521589998272
-            ]
-          }
-        },
-        "blood": {
-          "geodetic": {
-            "median_s": 0.012610399979166687,
-            "min_s": 0.010203752972302027,
-            "raw_s": [
-              0.010203752972302027,
-              0.013051928995992057,
-              0.012610399979166687
-            ]
-          },
-          "terrain": {
-            "median_s": 0.9789489730028436,
-            "min_s": 0.9710832529963227,
-            "raw_s": [
-              0.9874003370059654,
-              0.9789489730028436,
-              0.9710832529963227
-            ]
-          },
-          "overlap_total": {
-            "median_s": 0.9920009019988356,
-            "min_s": 0.9836936529754894,
-            "raw_s": [
-              0.9976040899782674,
-              0.9920009019988356,
-              0.9836936529754894
-            ]
-          }
-        },
-        "rust_analyses": {
-          "geo": {
-            "median_s": 0.0035630340134957805,
-            "min_s": 0.0034347629989497364,
-            "raw_s": [
-              0.013126478006597608,
-              0.0035630340134957805,
-              0.0034347629989497364
-            ]
-          },
-          "science": {
-            "median_s": 0.5650944239896489,
-            "min_s": 0.5604262529959669,
-            "raw_s": [
-              0.5652240759955021,
-              0.5650944239896489,
-              0.5604262529959669
-            ]
-          },
-          "terrain": {
-            "median_s": 0.14271086400549393,
-            "min_s": 0.14064803600194864,
-            "raw_s": [
-              0.14271086400549393,
-              0.1427191089896951,
-              0.14064803600194864
-            ]
-          },
-          "viewshed": {
-            "median_s": 0.10133433299779426,
-            "min_s": 0.0996608729910804,
-            "raw_s": [
-              0.10199233300227206,
-              0.10133433299779426,
-              0.0996608729910804
-            ]
-          }
-        }
+    "speedups": {
+      "median": {
+        "python/rust": 1.607,
+        "python/blood": 1.606,
+        "rust/blood": 0.999
+      },
+      "sum": {
+        "python/rust": 1.607,
+        "python/blood": 1.607,
+        "rust/blood": 1.0
       }
+    },
+    "equivalence": {
+      "all_trials_ok": true,
+      "checks_by_trial": [
+        {
+          "declination_svg_equal": true,
+          "declination_png_content_equal": true,
+          "declination_svg_matches_repo": true,
+          "declination_png_content_matches_repo": true,
+          "prep_vectors_equal": true,
+          "prep_vectors_match_repo": true,
+          "prep_layers_present": true,
+          "commands_equal": true,
+          "commands_match_fixture": true,
+          "project_semantic_equal": true,
+          "project_semantic_matches_repo": true,
+          "project_bytes_equal": true,
+          "render_png_equal": true,
+          "render_png_matches_repo": true,
+          "audits_pass": true
+        },
+        {
+          "declination_svg_equal": true,
+          "declination_png_content_equal": true,
+          "declination_svg_matches_repo": true,
+          "declination_png_content_matches_repo": true,
+          "prep_vectors_equal": true,
+          "prep_vectors_match_repo": true,
+          "prep_layers_present": true,
+          "commands_equal": true,
+          "commands_match_fixture": true,
+          "project_semantic_equal": true,
+          "project_semantic_matches_repo": true,
+          "project_bytes_equal": true,
+          "render_png_equal": true,
+          "render_png_matches_repo": true,
+          "audits_pass": true
+        },
+        {
+          "declination_svg_equal": true,
+          "declination_png_content_equal": true,
+          "declination_svg_matches_repo": true,
+          "declination_png_content_matches_repo": true,
+          "prep_vectors_equal": true,
+          "prep_vectors_match_repo": true,
+          "prep_layers_present": true,
+          "commands_equal": true,
+          "commands_match_fixture": true,
+          "project_semantic_equal": true,
+          "project_semantic_matches_repo": true,
+          "project_bytes_equal": true,
+          "render_png_equal": true,
+          "render_png_matches_repo": true,
+          "audits_pass": true
+        },
+        {
+          "declination_svg_equal": true,
+          "declination_png_content_equal": true,
+          "declination_svg_matches_repo": true,
+          "declination_png_content_matches_repo": true,
+          "prep_vectors_equal": true,
+          "prep_vectors_match_repo": true,
+          "prep_layers_present": true,
+          "commands_equal": true,
+          "commands_match_fixture": true,
+          "project_semantic_equal": true,
+          "project_semantic_matches_repo": true,
+          "project_bytes_equal": true,
+          "render_png_equal": true,
+          "render_png_matches_repo": true,
+          "audits_pass": true
+        },
+        {
+          "declination_svg_equal": true,
+          "declination_png_content_equal": true,
+          "declination_svg_matches_repo": true,
+          "declination_png_content_matches_repo": true,
+          "prep_vectors_equal": true,
+          "prep_vectors_match_repo": true,
+          "prep_layers_present": true,
+          "commands_equal": true,
+          "commands_match_fixture": true,
+          "project_semantic_equal": true,
+          "project_semantic_matches_repo": true,
+          "project_bytes_equal": true,
+          "render_png_equal": true,
+          "render_png_matches_repo": true,
+          "audits_pass": true
+        },
+        {
+          "declination_svg_equal": true,
+          "declination_png_content_equal": true,
+          "declination_svg_matches_repo": true,
+          "declination_png_content_matches_repo": true,
+          "prep_vectors_equal": true,
+          "prep_vectors_match_repo": true,
+          "prep_layers_present": true,
+          "commands_equal": true,
+          "commands_match_fixture": true,
+          "project_semantic_equal": true,
+          "project_semantic_matches_repo": true,
+          "project_bytes_equal": true,
+          "render_png_equal": true,
+          "render_png_matches_repo": true,
+          "audits_pass": true
+        }
+      ]
     }
   }
 }

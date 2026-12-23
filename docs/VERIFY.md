@@ -99,6 +99,6 @@ stream (`<DATA>`, `<SCRIPTS>`, `<PROJECT>` placeholders) to stdout or `--out`.
   `projects/`-dir output it is byte-identical to official and synthetic paths are tested.
 
 ```sh
-blood test .               # workspace: 248 tests (this package: 12)
+blood test .               # workspace: 249 tests (this package: 12)
 blood lint landnav-verify  # note: verify_all.sh lint loop omits landnav-verify/landnav-export; CI omits landnav-export
 ```

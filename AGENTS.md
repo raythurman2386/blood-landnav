@@ -1,7 +1,7 @@
 # AGENTS.md — Blood LandNav Field Kit
 
 Workspace project (`workspace.blood`) with a pure-Blood geospatial kernel, native CLI host,
-C-ABI WASM adapters, parity fixtures, and an offline browser demo. Current tree: **248
+C-ABI WASM adapters, parity fixtures, and an offline browser demo. Current tree: **249
 workspace tests**, all lints clean, `tools/verify_all.sh` passing.
 
 ## First rules
@@ -48,7 +48,7 @@ Blood 0.0.19 source/docs: `/tmp/opencode/blood-src` (`docs/guide/`, `blood guide
 ```sh
 blood pkg fetch
 blood check
-blood test .          # 248 tests across all members (some cached)
+blood test .          # 249 tests across all members (some cached)
 blood lint landnav-geo
 blood lint landnav-geo.wasm
 blood lint landnav-raster
@@ -127,7 +127,7 @@ smoke; it has no `landnav-maps` checkout.
   numeric nodata treated as elevation; pure output never cropped.
 - **`packages/landnav-build`**: pure build command-stream port (`json.blood`,
   `config.blood`, `defaults.blood`, `dem.blood`, `cartography.blood`, `stream.blood`,
-  `build.blood`, tests 10). `python3 parity/build_commands.py --all-configs` pins 29/29
+  `build.blood`, tests 11). Adds the Blood-only `county` sheet profile (`frame_size_km`, `scale`-derived page/frame/collar/page-orientation geometry). `python3 parity/build_commands.py --all-configs` pins 29/29
   fixtures and 33/33 area configs exact against official binary; see
   `docs/BUILD_COMMANDS.md`. Package has no I/O; host non-dry-run `build` invokes
   `rustgis-cli` and portabilizes the saved project. Per-area label specs can opt into
@@ -256,6 +256,14 @@ smoke; it has no `landnav-maps` checkout.
   map run. `three_way.py` compares legacy Python, pure Rust and Blood/RustGIS build command
   streams, saved projects, official verify-pipeline, timings and optional rendered PNGs in
   scratch dirs (requires `rustgis-cli`; manual, not in `verify_all.sh`).
+- **`tools/county-map/`**: `plan_county.py` plans and validates county-sized sheets for the Blood
+  `county` profile (pure-Python WGS 84/UTM math, half-km frame alignment, coverage margin, prep
+  bbox, corner DMS/MGRS/convergence/G-M checks, safe DPI for the RustGIS 8192 px frame limit,
+  rendered PNG blank-column/row check; Pillow required for PNG validation). `write-config` queries
+  BGS WMM at an explicit `--date`; atlas planning is planning-only. Tests:
+  `python3 -m unittest discover -s tools/county-map -p 'test_*.py' -v` (5 tests; the Choctaw
+  regression case is skipped when the adjacent personal fixture is absent). Manual, not in
+  `verify_all.sh`.
 - **`parity/`**: geodetic fixtures/harness (`run_parity.js` 4,050 checks, `stress.js`,
   `accuracy_proj.js` PROJ 9.9.1, `declination_svg.js` 28/28, `build_commands.py`, `refresh.sh`)
   plus `tools/verify_all.sh` maps gates (`contours.py`, `osm.py`, `prep.py`, `analyses.py`,
@@ -266,8 +274,9 @@ smoke; it has no `landnav-maps` checkout.
   default; it is not wired into `verify_all.sh`/CI.
 - **`bench/`**: `full.js` four-backend geodetic matrix (`results.json`; historical artifact
   sizes predate WMM/SVG — current WASM is 186,930 B); `map_pipeline.py` +
-  `map_pipeline_results.json` compare legacy Python, canonical Rust and current Blood
-  computation overlap.
+  `map_pipeline_results.json` are the clean full-pipeline benchmark (declination -> prep ->
+  build -> 300 DPI render) comparing legacy Python, canonical Rust and Blood on
+  `rapa_nui` from raw source caches (6 rotated trials; all outputs equivalent).
 
 ## Documentation
 
@@ -318,7 +327,7 @@ smoke; it has no `landnav-maps` checkout.
   `dem.rs` (8 KiB) and terrio default (64 KiB) budgets; direct 455 MB single-stream fetch hit
   the 300 s curl timeout at ~1.3 MB/s; raw tiles remain uncommitted and `parity/live_dem.py`
   validates on demand (skips by default).
-- Workspace: `blood check`, `blood test .` (**248/248**), all package lints, native CLI +
+- Workspace: `blood check`, `blood test .` (**249/249**), all package lints, native CLI +
   both WASM builds, strict demo smoke, CLI/WASM terrio parity and
   `tools/verify_all.sh` pass end to end on this environment (including optional maps gates;
   full default run ~4 minutes local (231 s measured); `LANDNAV_VERIFY_SKIP_SLOW=1` skips QA parity and the

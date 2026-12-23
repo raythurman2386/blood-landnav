@@ -149,6 +149,6 @@ Options and semantics (verified in `args.blood`/`prep_run.blood`):
   [`TERRAIN.md`](TERRAIN.md)).
 
 ```sh
-blood test .               # workspace: 248 tests (this package: 5)
+blood test .               # workspace: 249 tests (this package: 5)
 blood lint landnav-prep    # 0 findings
 ```

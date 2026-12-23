@@ -10,7 +10,7 @@ harness details.
 
 ## Test suite
 
-`blood test .` at the workspace root currently reports **248** tests passed, 0 failed. Breakdown
+`blood test .` at the workspace root currently reports **249** tests passed, 0 failed. Breakdown
 by workspace member/package:
 
 | Package | Test files | Count |
@@ -19,7 +19,7 @@ by workspace member/package:
 | `landnav-raster` | `landnav_raster_tests`, `prep_tests`, `property_tests` | 30 |
 | `landnav-terrain` | `dem_tests`, `dem_property_tests`, `science_tests`, `warp_tests` | 25 |
 | `landnav-viewshed` | `viewshed_tests`, `viewshed_parity_tests` | 12 |
-| `landnav-build` | `landnav_build_tests` | 10 |
+| `landnav-build` | `landnav_build_tests` | 11 |
 | `landnav-vector` | `contour_tests`, `polygonize_tests`, `gpkg_tests` | 24 |
 | `landnav-osm` | `landnav_osm_tests` | 12 |
 | `landnav-hydro` | `landnav_hydro_tests` | 8 |
@@ -31,10 +31,10 @@ by workspace member/package:
 | `landnav-ingest` | `landnav_ingest_tests` | 7 |
 | `landnav-kit` | `kit_tests`, `prep_tests`, `osm_cli_tests`, `prepare_cli_tests`, `data_cli_tests`, `geo_audit_tests` | 32 |
 | `landnav-kit-wasm` | `landnav_kit_wasm_tests` | 4 |
-| **Total** | | **248** |
+| **Total** | | **249** |
 
 Blood may execute a subset fresh and report the rest cached depending on the store; the
-reported pass count is 248/248. Lints for all 17 package names (including `landnav-geo.wasm`,
+reported pass count is 249/249. Lints for all 17 package names (including `landnav-geo.wasm`,
 `landnav-prep`, `landnav-export`, `landnav-qa` and `landnav-ingest`) report 0 findings.
 `blood check` is clean; both CI and `tools/verify_all.sh` lint all 17 targets.
 
@@ -42,7 +42,7 @@ reported pass count is 248/248. Lints for all 17 package names (including `landn
 
 | Gate | Command | Current result / evidence |
 |---|---|---|
-| Workspace check/tests | `blood check`; `blood test .` | clean; 248/248 pass |
+| Workspace check/tests | `blood check`; `blood test .` | clean; 249/249 pass |
 | Package lints | `blood lint <17 package names>` | 0 findings; both CI and `tools/verify_all.sh` lint all 17 targets |
 | Native/WASM builds | see [`DEVELOPMENT.md`](DEVELOPMENT.md) | CLI builds; `landnav_geo.wasm` 186,930 B, 28 `lg_*` exports, 0 imports; `demo/landnav_kit.wasm` 341,599 B, 10 `lk_*` exports, 0 imports |
 | Terrio CLI parity | `python3 tools/terrio-parity/compare.py run --cmd "<kit> {subcommand} {args} {input} {output}" ...` | **45/45** cases pass; 7 inputs; includes 4 viewshed cases (`--md 120` crop), 10 aspect fixtures bit-identical |
@@ -206,11 +206,15 @@ the manual `tools/map-run` acceptance harness or the `bench/*` drivers.
   [`GEODETIC.md`](GEODETIC.md#benchmark). The `bench/results.json` artifact sizes (e.g. WASM
   114,620 B) were recorded before WMM/declination-SVG were added; the current
   `landnav_geo.wasm` is 186,930 B (see `GEODETIC.md`).
-- Map-pipeline comparison (`bench/map_pipeline.py`,
-  `bench/map_pipeline_results.json`): legacy Python prep+build+export 5.649 s vs canonical
-  Rust 0.543 s on `rapa_nui` (10.4x), and 14.953 s vs 5.394 s on `stone_mountain` (2.8x).
-  Current Blood overlapping compute (geodetic helpers + six terrain modes, no cartography):
-  0.071 s / 0.992 s. Full stage tables and caveats are in
-  [`bench/README.md`](../bench/README.md).
+- Clean full-pipeline comparison (`bench/map_pipeline.py`, `bench/map_pipeline_results.json`):
+  `declination -> prep -> build -> 300 DPI render` from raw source caches on `rapa_nui`
+  (27 files, 42.1 MB), 1 discarded warm-up + 6 rotated trials, fresh isolated checkout per
+  pipeline per trial, no network. Medians: legacy Python 13.910 s, canonical Rust 8.655 s,
+  Blood 8.661 s (Python/Rust and Python/Blood 1.61x; Rust/Blood 0.999x). Prep dominates
+  (~7.7 s each); build is Python 5.21 s vs Rust 0.258 s / Blood 0.244 s. All 6/6 trials
+  passed equivalence checks (declination SVG/PNG pixel content, identical prepared vector
+  caches, all 119 normalized commands vs golden fixture, project semantics/bytes, final PNG
+  byte-identical to `landnav-maps/maps/rapa_nui_full.png`, and `verify-pipeline` audits).
+  Full stage tables, RSS/CPU and caveats are in [`bench/README.md`](../bench/README.md).
 - Benchmarks are machine/Node-version dependent; reproduce with the drivers rather than
   treating numbers as guarantees.

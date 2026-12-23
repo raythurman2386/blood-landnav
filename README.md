@@ -34,7 +34,7 @@ WASM.
 ## Packages
 
 Workspace members (`workspace.blood`) and their committed test counts (`blood test .`:
-**248 tests** total):
+**249 tests** total):
 
 | Package | Path | Tests | What it does |
 |---|---|---:|---|
@@ -43,7 +43,7 @@ Workspace members (`workspace.blood`) and their committed test counts (`blood te
 | `landnav-raster` | [`packages/landnav-raster`](packages/landnav-raster) | 30 | Raster model + classic single-band GeoTIFF reader/writer (Deflate/LZW, predictor 1/2/3, PixelIsPoint, official `BLOCKYSIZE` multi-strip DEFLATE), clamp-sea/feet/translate, SRTM HGT, offline DEM source planning, VRT/mosaic, GDAL-compatible NAD83/WGS84/UTM warp |
 | `landnav-terrain` | [`packages/landnav-terrain`](packages/landnav-terrain) | 25 | Hillshade, slope, aspect (+ `aspect_f32`), TRI, TPI, roughness matching terrio 0.15.0 / GDAL 3.12; official science pack (Float32 hillshade/curvature/TPI r5, SPI/CTI, fill depth, depressions/stats); DemGrid warp/resample |
 | `landnav-viewshed` | [`packages/landnav-viewshed`](packages/landnav-viewshed) | 12 | Single-observer NORMAL/DEM/GROUND and cumulative viewsheds using GDAL's Wang edge recurrence; own `DemGrid` contract |
-| `landnav-build` | [`packages/landnav-build`](packages/landnav-build) | 10 | Pure port of the `landnav-maps` build command stream: ordered JSON/Python formatting, config/extends validation, defaults, cartography surround, `emit_project`/`emit_layout`, normalization |
+| `landnav-build` | [`packages/landnav-build`](packages/landnav-build) | 11 | Pure port of the `landnav-maps` build command stream: ordered JSON/Python formatting, config/extends validation, defaults, cartography surround, detail/full/county sheet geometry, `emit_project`/`emit_layout`, normalization |
 | `landnav-vector` | [`packages/landnav-vector`](packages/landnav-vector) | 24 | Exact terrio/GDAL contour tracing, 4/8-connected polygonize, compact GeoJSON, pure SQLite 3 / GeoPackage writer for contour lines with R-tree extension, shadow tables and triggers |
 | `landnav-osm` | [`packages/landnav-osm`](packages/landnav-osm) | 12 | Pure OSM XML parser, ordered JSON DOM, cache/Overpass/core-API planning, XML merge/cache building, military filter, exact GeoJSON vectorization |
 | `landnav-hydro` | [`packages/landnav-hydro`](packages/landnav-hydro) | 8 | Hydrology prototype on projected DEMs: Priority-Flood/D8/accumulation, Strahler streams, sliver-merge watersheds, TWI/HAND, GeoJSON/stats outputs |
@@ -62,6 +62,7 @@ Supporting tree:
 - [`demo/`](demo/README.md) — no-build fully offline browser Field Kit (drag/drop GeoTIFF, terrain/viewshed rendering, GeoTIFF download)
 - [`tools/terrio-parity/`](tools/terrio-parity/README.md) — 45 offline terrio 0.15.0 reference cases + Python-stdlib oracle/comparison harness
 - [`tools/map-run/`](tools/map-run/README.md) — read-only map-level acceptance harness (`run_map.py`) and three-way Python/Rust/Blood build comparison (`three_way.py`)
+- [`tools/county-map/`](tools/county-map/README.md) — county sheet planner/validator for the Blood `county` profile (UTM frame alignment, coverage margin, safe DPI, blank-column render check)
 - [`tools/verify/`](tools/verify/README.md) — `landnav-verify` parity gate
 - [`parity/`](parity/README.md) — geodetic parity/stress/PROJ/declination-SVG, build-command and `landnav-maps` contour/OSM/prep/analyses/export/QA/geo-audit/declination/materialize/ArcGIS/census/live-prep parity gates plus optional on-demand `parity/live_dem.py` USGS validation
 - [`bench/`](bench/README.md) — four-backend geodetic benchmark and map-pipeline speed comparison
@@ -96,7 +97,7 @@ export HOME=/tmp/opencode/blood-home
 cd /mnt/development/blood-landnav
 blood pkg fetch
 blood check
-blood test .               # 248 tests across all workspace members
+blood test .               # 249 tests across all workspace members
 sh tools/verify_all.sh     # full local validation chain (see below)
 ```
 
@@ -273,7 +274,7 @@ boundary, tests, parity status and limitations:
 ```sh
 # Workspace
 blood check
-blood test .                                  # 248/248 tests
+blood test .                                  # 249/249 tests
 blood lint landnav-geo                        # and the other package lint targets; see AGENTS.md
 sh tools/verify_all.sh                        # full local chain incl. optional maps gates
 
@@ -321,7 +322,7 @@ python3 tools/check_docs_links.py             # relative Markdown links
 
 ### Verified evidence (current tree)
 
-- **Tests**: `blood test .` passes **248/248** (breakdown in
+- **Tests**: `blood test .` passes **249/249** (breakdown in
   [`docs/PARITY.md`](docs/PARITY.md#test-suite)); all package lints report 0 findings (see
   [`docs/PARITY.md`](docs/PARITY.md) for the current lint-target/CI script state).
 - **Terrio terrain/viewshed parity**: **45/45** deterministic cases pass strict mode through
@@ -398,11 +399,15 @@ python3 tools/check_docs_links.py             # relative Markdown links
 
 ### Benchmarks
 
-Map-making speed comparison (`bench/map_pipeline.py`, cached inputs, 3 trials): legacy Python
-`prep+build+export` is **5.649 s** on `rapa_nui` vs canonical Rust **0.543 s** (10.4x faster),
-and **14.953 s** vs **5.394 s** on `stone_mountain` (2.8x faster). Current Blood overlapping
-compute (geodetic helpers + six terrain modes, no cartography) is **0.071 s** / **0.992 s**;
-full tables and caveats in [`bench/README.md`](bench/README.md) and
+Clean full-pipeline comparison (`bench/map_pipeline.py`, `rapa_nui`, 1 warm-up + 6
+rotated trials, raw source caches only, no network, same process
+`declination -> prep -> build -> 300 DPI render`): medians legacy Python **13.910 s**,
+canonical Rust **8.655 s**, Blood **8.661 s** (Python/Rust and Python/Blood **1.61×**;
+Rust/Blood ~1.0×). Prep dominates (~7.7 s each); build is Python 5.21 s vs Rust 0.258 s /
+Blood 0.244 s; all 6/6 trials produced identical 119-command streams, byte-identical final
+PNG (`1dc0e97b…` = committed `maps/rapa_nui_full.png`), exact declination artwork, identical
+vector caches and passing audits. Full tables, memory/RSS, environment hashes and raw trials
+in [`bench/README.md`](bench/README.md) and
 [`bench/map_pipeline_results.json`](bench/map_pipeline_results.json).
 
 The four-backend geodetic benchmark (`bench/full.js`, results in `bench/results.json`) is

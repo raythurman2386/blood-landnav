@@ -78,6 +78,25 @@ Omit `Local Roads` from `labels` (while keeping the layer in `layers`) to draw t
 grid without 20k+ residential street-name labels. Existing area configs and all 29 golden
 fixtures are unaffected unless they opt into these keys.
 
+## County sheet profile (Blood extension)
+
+`sheet_profile: "county"` adds a Blood-only county overview layout. It requires
+`frame_size_km: [width_km, height_km]` and reads `scale` (defaults to 1:100,000 sizing
+when provided in the config) to derive:
+
+- page width = `max(400 mm, frame_width_mm + 40 mm)` and height = `frame_height_mm + 80 mm`
+  (25 mm top collar + 55 mm bottom collar);
+- page orientation (`landscape` when width >= height, otherwise `portrait`);
+- centered frame, neatline and corner positions; right-anchored declination diagram,
+  G-M text, brand and terrain notice; full-width credit line; bottom-left legend, scale
+  bar, grid box and notes reflowed from the frame bottom.
+
+The canonical `landnav-maps` Python and Rust tools accept only `detail` and `full`; a
+county config is not portable to those pipelines. Use
+[`tools/county-map/plan_county.py`](../tools/county-map/plan_county.py) to compute an
+aligned county frame, write a config, and validate a rendered sheet (including the
+RustGIS 8192-pixel frame-width limit and blank-column check).
+
 ## Verification
 
 ```sh

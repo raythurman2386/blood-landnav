@@ -6,6 +6,28 @@ current working tree by area.
 
 ## Unreleased
 
+### County sheet profile, county planner and full-pipeline benchmark
+
+- Added the Blood-only `county` sheet profile in `landnav-build`
+  (`config.blood`, `defaults.blood`): requires positive `frame_size_km`
+  `[width_km, height_km]`, derives page/frame/collar/corner positions and
+  portrait/landscape orientation from `scale`, and is covered by the county geometry
+  test (11 `landnav-build` tests; workspace 249). Canonical `landnav-maps` Python/Rust
+  validation still accepts only `detail`/`full`.
+- Added `tools/county-map/plan_county.py` + tests + README: pure-Python WGS 84 UTM
+  planner/validator with half-km frame alignment, boundary coverage margins, prep bbox,
+  corner DMS/MGRS/convergence/G-M checks, safe DPI for the RustGIS 8192-pixel map-frame
+  limit, and a rendered-PNG blank-column/row check (requires Pillow; missing Pillow or
+  `--dpi` now fails validation instead of skipping). `write-config` pins the BGS WMM
+  query with `--date` (default January 1 of the current year) and supports `--zone`/`--south`.
+- Rewrote `bench/map_pipeline.py` and refreshed `bench/map_pipeline_results.json` +
+  `bench/README.md`: clean `declination -> prep -> build -> 300 DPI render` comparison
+  of legacy Python, canonical Rust and Blood from raw `rapa_nui` source caches (27 files,
+  42.1 MB, no network), 1 warm-up + 6 rotated trials, fresh isolated checkouts, GNU time
+  RSS/CPU, deterministic `SOURCE_DATE_EPOCH`, and full output equivalence/audit checks.
+  Medians: Python 13.910 s, Rust 8.655 s, Blood 8.661 s (1.61x speedup; build 5.21 s vs
+  0.258 s / 0.244 s); all 6/6 trials equivalent, final PNG matches committed map.
+
 ### Data ingestion, audit, live prep and parity gates
 
 - Added pure `landnav-ingest` (`caps: []`): `materialize.blood` (embedded project layers →
