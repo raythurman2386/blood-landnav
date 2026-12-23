@@ -1,0 +1,399 @@
+//! Pure-Blood raster polygonization matching terrio 0.15.0 / GDAL 3.13 `gdal_polygonize`.
+//!
+//! Regions of equal valid pixel values are labeled with a union-find, boundary edges on the
+//! pixel-corner grid are traced with GDAL's turn rule (4- or 8-connectedness), and rings are
+//! classified into simple exteriors (counter-clockwise) and holes (clockwise).
+
+namespace landnav_vector
+
+priv const EDGE_NONE: u32 = 0xffff_ffffu32
+priv const DIR_E: u8 = 1u8
+priv const DIR_N: u8 = 2u8
+priv const DIR_W: u8 = 4u8
+priv const DIR_S: u8 = 8u8
+
+@derive(Copy, Eq)
+priv struct GridVtx {
+    c: u64
+    r: u64
+}
+
+priv fn uf_find(mut parent: Vec<u32>, a: u32) -> u32 {
+    let x = a
+    while parent[x.to_u64()] != x {
+        let p = parent[x.to_u64()]
+        let gp = parent[p.to_u64()]
+        parent[x.to_u64()] = gp
+        x = gp
+    }
+    x
+}
+
+priv fn label_at(labels: Vec<u32>, cols: u64, rows: u64, rr: i64, cc: i64) -> u32 {
+    if rr < 0i64 || cc < 0i64 { return EDGE_NONE }
+    let r = rr.to_u64()
+    let c = cc.to_u64()
+    if r >= rows || c >= cols { return EDGE_NONE }
+    labels[r * cols + c]
+}
+
+priv fn bounded_label(labels: Vec<u32>, cols: u64, rows: u64, col: u64, row: u64, dir: u8) -> u32 {
+    let c = col.to_i64()
+    let r = row.to_i64()
+    if dir == DIR_S { label_at(labels, cols, rows, r, c) }
+    else if dir == DIR_E { label_at(labels, cols, rows, r - 1i64, c) }
+    else if dir == DIR_N { label_at(labels, cols, rows, r - 1i64, c - 1i64) }
+    else { label_at(labels, cols, rows, r, c - 1i64) }
+}
+
+priv fn dir_left(d: u8) -> u8 {
+    if d == DIR_S { DIR_E }
+    else if d == DIR_E { DIR_N }
+    else if d == DIR_N { DIR_W }
+    else { DIR_S }
+}
+
+priv fn dir_right(d: u8) -> u8 {
+    if d == DIR_S { DIR_W }
+    else if d == DIR_W { DIR_N }
+    else if d == DIR_N { DIR_E }
+    else { DIR_S }
+}
+
+priv fn turn_left(d: u8) -> u8 { dir_left(d) }
+priv fn turn_right(d: u8) -> u8 { dir_right(d) }
+
+priv fn lowest_dir(e: u8) -> u8 {
+    if (e & 1u8) != 0u8 { return DIR_E }
+    if (e & 2u8) != 0u8 { return DIR_N }
+    if (e & 4u8) != 0u8 { return DIR_W }
+    DIR_S
+}
+
+priv fn pop4(x: u8) -> u64 {
+    let n: u64 = 0u64
+    if (x & 1u8) != 0u8 { n += 1u64 }
+    if (x & 2u8) != 0u8 { n += 1u64 }
+    if (x & 4u8) != 0u8 { n += 1u64 }
+    if (x & 8u8) != 0u8 { n += 1u64 }
+    n
+}
+
+priv fn signed_area(r: [Vec2]) -> f64 {
+    if r.len() == 0u64 { return 0.0 }
+    let ox = r[0].x
+    let oy = r[0].y
+    let sum: f64 = 0.0
+    let i: u64 = 0u64
+    while i + 1u64 < r.len() {
+        let x0 = r[i].x - ox
+        let y0 = r[i].y - oy
+        let x1 = r[i + 1u64].x - ox
+        let y1 = r[i + 1u64].y - oy
+        sum = sum + (x0 * y1 - x1 * y0)
+        i += 1u64
+    }
+    sum
+}
+
+priv fn split_at_repeats(ring: Vec<GridVtx>) -> Vec<Vec<GridVtx>> {
+    let out: Vec<Vec<GridVtx>> = Vec.new<Vec<GridVtx>>()
+    let stack: Vec<GridVtx> = Vec.with_capacity<GridVtx>(ring.len())
+    let i: u64 = 0u64
+    while i < ring.len() {
+        let v = ring[i]
+        let found: i64 = -1i64
+        let p: u64 = 0u64
+        while p < stack.len() {
+            if stack[p].c == v.c && stack[p].r == v.r {
+                found = p.to_i64()
+                break
+            }
+            p += 1u64
+        }
+        if found >= 0i64 {
+            let start = found.to_u64()
+            let sub: Vec<GridVtx> = Vec.with_capacity<GridVtx>(stack.len() - start)
+            while stack.len() > start {
+                match stack.try_pop() {
+                    .Some(u) => sub.push(u),
+                    .None => {},
+                }
+            }
+            // Rust drain(p..) preserves order; reverse the popped tail into original order.
+            sub.reverse()
+            out.push(move sub)
+        }
+        stack.push(v)
+        i += 1u64
+    }
+    out.push(move stack)
+    out
+}
+
+/// Polygonize a single-band raster into polygon features matching terrio/GDAL.
+pub fn polygonize_raster(r: landnav_raster.Raster, opts: PolygonizeOptions) -> PolygonLayer fails { VectorError } {
+    let field = opts.field_name.clone()
+    if field.trim().is_empty() { fail VectorError.BadOptions }
+    let cols = r.cols
+    let rows = r.rows
+    let values = landnav_raster.Raster.values_f64(r)
+    if cols * rows != values.len() { fail VectorError.BadOptions }
+    let nodata: Option<f64> = if opts.ignore_nodata { .None } else { r.nodata }
+    let is_float = match landnav_raster.Raster.data_type(r) {
+        .F32 | .F64 => true,
+        _ => false,
+    }
+
+    let labels: Vec<u32> = Vec.filled<u32>(cols * rows, EDGE_NONE)
+    let parent: Vec<u32> = Vec.new<u32>()
+    let row: u64 = 0u64
+    while row < rows {
+        let col: u64 = 0u64
+        while col < cols {
+            let i = row * cols + col
+            let v = values[i]
+            let ok = !std.f64.is_nan(v)
+            if ok {
+                match nodata {
+                    .Some(nd) => if v == nd { ok = false },
+                    .None => {},
+                }
+            }
+            if ok {
+                let n_left: u64 = if col > 0u64 { i - 1u64 } else { 0xffff_ffff_ffff_ffffu64 }
+                let n_up: u64 = if row > 0u64 { i - cols } else { 0xffff_ffff_ffff_ffffu64 }
+                let n_ul: u64 = if row > 0u64 && opts.connectedness8 && col > 0u64 { i - cols - 1u64 } else { 0xffff_ffff_ffff_ffffu64 }
+                let n_ur: u64 = if row > 0u64 && opts.connectedness8 && col + 1u64 < cols { i - cols + 1u64 } else { 0xffff_ffff_ffff_ffffu64 }
+                let nb: [u64; 4] = [n_left, n_up, n_ul, n_ur]
+                let label = EDGE_NONE
+                let k: u64 = 0u64
+                while k < 4u64 {
+                    let j = nb[k]
+                    if j != 0xffff_ffff_ffff_ffffu64 && labels[j] != EDGE_NONE && values[j] == v {
+                        let lj = uf_find(mut parent, labels[j])
+                        if label == EDGE_NONE {
+                            label = lj
+                        } else if lj != label {
+                            let (a, b) = if label < lj { (label, lj) } else { (lj, label) }
+                            parent[b.to_u64()] = a
+                            label = a
+                        }
+                    }
+                    k += 1u64
+                }
+                if label == EDGE_NONE {
+                    label = parent.len().to_u32()
+                    parent.push(label)
+                }
+                labels[i] = label
+            }
+            col += 1u64
+        }
+        row += 1u64
+    }
+
+    let numbers: Vec<u32> = Vec.filled<u32>(parent.len(), EDGE_NONE)
+    let count: u32 = 0u32
+    let i: u64 = 0u64
+    while i < labels.len() {
+        let l = labels[i]
+        if l != EDGE_NONE {
+            let root = uf_find(mut parent, l).to_u64()
+            if numbers[root] == EDGE_NONE {
+                numbers[root] = count
+                count += 1u32
+            }
+            labels[i] = numbers[root]
+        }
+        i += 1u64
+    }
+    let value_of: Vec<f64> = Vec.filled<f64>(count.to_u64(), std.f64.NAN)
+    i = 0u64
+    while i < labels.len() {
+        let l = labels[i]
+        if l != EDGE_NONE {
+            let lu = l.to_u64()
+            if std.f64.is_nan(value_of[lu]) { value_of[lu] = values[i] }
+        }
+        i += 1u64
+    }
+
+    let vcols = cols + 1u64
+    let edges: Vec<u8> = Vec.filled<u8>(vcols * (rows + 1u64), 0u8)
+    row = 0u64
+    while row < rows {
+        let col: u64 = 0u64
+        while col < cols {
+            let l = labels[row * cols + col]
+            if l != EDGE_NONE {
+                let ri = row.to_i64()
+                let ci = col.to_i64()
+                if label_at(labels, cols, rows, ri - 1i64, ci) != l {
+                    edges[row * vcols + col + 1u64] |= DIR_W
+                }
+                if label_at(labels, cols, rows, ri + 1i64, ci) != l {
+                    edges[(row + 1u64) * vcols + col] |= DIR_E
+                }
+                if label_at(labels, cols, rows, ri, ci - 1i64) != l {
+                    edges[row * vcols + col] |= DIR_S
+                }
+                if label_at(labels, cols, rows, ri, ci + 1i64) != l {
+                    edges[(row + 1u64) * vcols + col + 1u64] |= DIR_N
+                }
+            }
+            col += 1u64
+        }
+        row += 1u64
+    }
+
+    let rings: Vec<Vec<Vec<Vec2>>> = Vec.with_capacity<Vec<Vec<Vec2>>>(count.to_u64())
+    let ci0: u64 = 0u64
+    while ci0 < count.to_u64() {
+        rings.push(Vec.new<Vec<Vec2>>())
+        ci0 += 1u64
+    }
+
+    let det = r.transform.dx * r.transform.dy - r.transform.rx * r.transform.ry
+    let v0: u64 = 0u64
+    while v0 < edges.len() {
+        while edges[v0] != 0u8 {
+            let col0 = v0 % vcols
+            let row0 = v0 / vcols
+            let dir0 = lowest_dir(edges[v0])
+            let label = bounded_label(labels, cols, rows, col0, row0, dir0)
+            edges[v0] &= (0xffu8 ^ dir0)
+            let ring: Vec<GridVtx> = Vec.new<GridVtx>()
+            ring.push(GridVtx { c: col0, r: row0 })
+            let col = col0
+            let row = row0
+            let dir = dir0
+            let tracing = true
+            while tracing {
+                if dir == DIR_E { col += 1u64 }
+                else if dir == DIR_W { col -= 1u64 }
+                else if dir == DIR_N { row -= 1u64 }
+                else { row += 1u64 }
+                let v = row * vcols + col
+                let at_start = col == col0 && row == row0
+                let out: u8 = 0u8
+                if ((edges[v] & DIR_E) != 0u8 && bounded_label(labels, cols, rows, col, row, DIR_E) == label) || (at_start && DIR_E == dir0) { out |= DIR_E }
+                if ((edges[v] & DIR_N) != 0u8 && bounded_label(labels, cols, rows, col, row, DIR_N) == label) || (at_start && DIR_N == dir0) { out |= DIR_N }
+                if ((edges[v] & DIR_W) != 0u8 && bounded_label(labels, cols, rows, col, row, DIR_W) == label) || (at_start && DIR_W == dir0) { out |= DIR_W }
+                if ((edges[v] & DIR_S) != 0u8 && bounded_label(labels, cols, rows, col, row, DIR_S) == label) || (at_start && DIR_S == dir0) { out |= DIR_S }
+                let nout = pop4(out)
+                if nout == 0u64 { break }
+                let next: u8 = if nout == 1u64 {
+                    out
+                } else if opts.connectedness8 {
+                    turn_right(dir)
+                } else {
+                    turn_left(dir)
+                }
+                if at_start && next == dir0 { break }
+                if next != dir {
+                    ring.push(GridVtx { c: col, r: row })
+                }
+                edges[v] &= (0xffu8 ^ next)
+                dir = next
+            }
+            let parts: Vec<Vec<GridVtx>> = Vec.new<Vec<GridVtx>>()
+            if opts.connectedness8 {
+                parts.push(ring)
+            } else {
+                let split = split_at_repeats(ring)
+                let si: u64 = 0u64
+                while si < split.len() {
+                    parts.push(split[si].clone())
+                    si += 1u64
+                }
+            }
+            let pi: u64 = 0u64
+            while pi < parts.len() {
+                let part = parts[pi].clone()
+                let start_skip = false
+                if part.len() > 2u64 {
+                    let a = part[part.len() - 1u64]
+                    let b = part[0]
+                    let c = part[1]
+                    if (a.c == b.c && b.c == c.c) || (a.r == b.r && b.r == c.r) {
+                        start_skip = true
+                    }
+                }
+                let coords: Vec<Vec2> = Vec.with_capacity<Vec2>(part.len() + 1u64)
+                let k: u64 = if start_skip { 1u64 } else { 0u64 }
+                while k < part.len() {
+                    let vx = part[k]
+                    let cf = vx.c.to_f64()
+                    let rf = vx.r.to_f64()
+                    let gx = r.transform.x0 + cf * r.transform.dx + rf * r.transform.rx
+                    let gy = r.transform.y0 + cf * r.transform.ry + rf * r.transform.dy
+                    coords.push(Vec2 { x: gx, y: gy })
+                    k += 1u64
+                }
+                if coords.len() > 0u64 {
+                    coords.push(coords[0])
+                }
+                if det > 0.0 {
+                    coords.reverse()
+                }
+                rings[label.to_u64()].push(move coords)
+                pi += 1u64
+            }
+        }
+        v0 += 1u64
+    }
+
+    let features: Vec<PolygonFeature> = Vec.with_capacity<PolygonFeature>(count.to_u64())
+    let label_i: u64 = 0u64
+    while label_i < count.to_u64() {
+        let reg = std.mem.take(mut rings[label_i])
+        let ext: Vec<Vec2> = Vec.new<Vec2>()
+        let has_ext = false
+        let holes: Vec<Vec<Vec2>> = Vec.new<Vec<Vec2>>()
+        let ri: u64 = 0u64
+        while ri < reg.len() {
+            let ring = std.mem.take(mut reg[ri])
+            let area = signed_area(ring.view_of())
+            if area > 0.0 && (!has_ext || signed_area(ext.view_of()) < area) {
+                if has_ext {
+                    ext.reverse()
+                    holes.push(move ext)
+                }
+                ext = move ring
+                has_ext = true
+            } else {
+                if area > 0.0 { ring.reverse() }
+                holes.push(move ring)
+            }
+            ri += 1u64
+        }
+        if has_ext {
+            if signed_area(ext.view_of()) < 0.0 { ext.reverse() }
+            let hi: u64 = 0u64
+            while hi < holes.len() {
+                if signed_area(holes[hi].view_of()) > 0.0 {
+                    holes[hi].reverse()
+                }
+                hi += 1u64
+            }
+            let raw = value_of[label_i]
+            let value = if is_float { raw } else { raw.to_i64().to_f64() }
+            features.push(PolygonFeature {
+                label: label_i,
+                value: value,
+                is_integer: !is_float,
+                exterior: move ext,
+                holes: move holes,
+            })
+        }
+        label_i += 1u64
+    }
+
+    PolygonLayer {
+        field_name: field,
+        layer_name: opts.layer_name.clone(),
+        epsg: r.epsg,
+        features: move features,
+    }
+}

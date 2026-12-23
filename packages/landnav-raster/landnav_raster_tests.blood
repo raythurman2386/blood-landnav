@@ -369,3 +369,59 @@ test "nan nodata round-trips" {
     assert p.epsg == .Some(4326u32)
     assert std.f64.is_nan(p.sample(9u64, 9u64))
 }
+test "PixelIsPoint GeoKey shifts tiepoint to pixel corners" {
+    let base = Raster {
+        cols: 2u64, rows: 2u64, data: RasterData.U8([1u8, 2, 3, 4]),
+        nodata: .None, epsg: .Some(4326u32),
+        transform: GeoTransform { x0: -10.0, dx: 0.25, rx: 0.0, y0: 20.0, ry: 0.0, dy: -0.25 },
+    }
+    let bytes = write_geotiff(base)
+    let pat: [u8; 8] = [0x00u8, 0x08, 0x00, 0x00, 0x01, 0x00, 0xe6, 0x10]
+    let at: u64 = 0u64
+    let found = false
+    while at + 8u64 <= bytes.len() {
+        let ok = true
+        let j: u64 = 0u64
+        while j < 8u64 {
+            if bytes[at + j] != pat[j] { ok = false; break }
+            j += 1u64
+        }
+        if ok { found = true; break }
+        at += 1u64
+    }
+    assert found
+    // Replace key 2048=4326 with key 1025=2 (RasterPixelIsPoint).
+    bytes[at] = 0x01u8
+    bytes[at + 1u64] = 0x04u8
+    bytes[at + 6u64] = 0x02u8
+    bytes[at + 7u64] = 0x00u8
+    let r = parse_geotiff(bytes.view_of())?
+    assert r.transform == GeoTransform { x0: -10.125, dx: 0.25, rx: 0.0, y0: 20.125, ry: 0.0, dy: -0.25 }
+    // Rotated ModelTransformation PixelIsPoint shifts by half of both axes.
+    let rot = Raster {
+        cols: 2u64, rows: 2u64, data: RasterData.U8([1u8, 2, 3, 4]),
+        nodata: .None, epsg: .Some(4326u32),
+        transform: GeoTransform { x0: 100.0, dx: 2.0, rx: 0.5, y0: 200.0, ry: -0.25, dy: -2.0 },
+    }
+    let rb = write_geotiff(rot)
+    // writer emits ModelTransformation for rotated; locate geokey pattern again
+    let at2: u64 = 0u64
+    let found2 = false
+    while at2 + 8u64 <= rb.len() {
+        let ok = true
+        let j: u64 = 0u64
+        while j < 8u64 {
+            if rb[at2 + j] != pat[j] { ok = false; break }
+            j += 1u64
+        }
+        if ok { found2 = true; break }
+        at2 += 1u64
+    }
+    assert found2
+    rb[at2] = 0x01u8
+    rb[at2 + 1u64] = 0x04u8
+    rb[at2 + 6u64] = 0x02u8
+    rb[at2 + 7u64] = 0x00u8
+    let rr = parse_geotiff(rb.view_of())?
+    assert rr.transform == GeoTransform { x0: 100.0 - (2.0 * 0.5 + 0.5 * 0.5), dx: 2.0, rx: 0.5, y0: 200.0 - (-0.25 * 0.5 + -2.0 * 0.5), ry: -0.25, dy: -2.0 }
+}

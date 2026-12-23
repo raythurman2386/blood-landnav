@@ -1,0 +1,302 @@
+//! GeoPackage (`.gpkg`) writer for contour line layers.
+//!
+//! Produces a pure-SQLite GPKG container with the required GeoPackage metadata tables,
+//! `gpkg_ogr_contents`, `gpkg_extensions` (empty: no RTree index), matching OGR/terrio schema,
+//! WKB `LineString` geometry blobs with XY envelopes and feature rows (`fid`, `geom`, `ID`, `ELEV`).
+
+namespace landnav_vector
+
+priv const WGS84_WKT: str = "GEOGCS[\"WGS 84\",DATUM[\"WGS_1984\",SPHEROID[\"WGS 84\",6378137,298.257223563,AUTHORITY[\"EPSG\",\"7030\"]],AUTHORITY[\"EPSG\",\"6326\"]],PRIMEM[\"Greenwich\",0,AUTHORITY[\"EPSG\",\"8901\"]],UNIT[\"degree\",0.0174532925199433,AUTHORITY[\"EPSG\",\"9122\"]],AXIS[\"Latitude\",NORTH],AXIS[\"Longitude\",EAST],AUTHORITY[\"EPSG\",\"4326\"]]"
+priv const WGS84_DESC: str = "longitude/latitude coordinates in decimal degrees on the WGS 84 spheroid"
+
+priv const SQL_SPATIAL_REF_SYS: str = "CREATE TABLE gpkg_spatial_ref_sys (srs_name TEXT NOT NULL,srs_id INTEGER NOT NULL PRIMARY KEY,organization TEXT NOT NULL,organization_coordsys_id INTEGER NOT NULL,definition  TEXT NOT NULL,description TEXT)"
+priv const SQL_CONTENTS: str = "CREATE TABLE gpkg_contents (table_name TEXT NOT NULL PRIMARY KEY,data_type TEXT NOT NULL,identifier TEXT UNIQUE,description TEXT DEFAULT '',last_change DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),min_x DOUBLE, min_y DOUBLE,max_x DOUBLE, max_y DOUBLE,srs_id INTEGER,CONSTRAINT fk_gc_r_srs_id FOREIGN KEY (srs_id) REFERENCES gpkg_spatial_ref_sys(srs_id))"
+priv const SQL_OGR_CONTENTS: str = "CREATE TABLE gpkg_ogr_contents(table_name TEXT NOT NULL PRIMARY KEY,feature_count INTEGER DEFAULT NULL)"
+priv const SQL_GEOMETRY_COLUMNS: str = "CREATE TABLE gpkg_geometry_columns (table_name TEXT NOT NULL,column_name TEXT NOT NULL,geometry_type_name TEXT NOT NULL,srs_id INTEGER NOT NULL,z TINYINT NOT NULL,m TINYINT NOT NULL,CONSTRAINT pk_geom_cols PRIMARY KEY (table_name, column_name),CONSTRAINT uk_gc_table_name UNIQUE (table_name),CONSTRAINT fk_gc_tn FOREIGN KEY (table_name) REFERENCES gpkg_contents(table_name),CONSTRAINT fk_gc_srs FOREIGN KEY (srs_id) REFERENCES gpkg_spatial_ref_sys (srs_id))"
+priv const SQL_TILE_MATRIX_SET: str = "CREATE TABLE gpkg_tile_matrix_set (table_name TEXT NOT NULL PRIMARY KEY,srs_id INTEGER NOT NULL,min_x DOUBLE NOT NULL,min_y DOUBLE NOT NULL,max_x DOUBLE NOT NULL,max_y DOUBLE NOT NULL,CONSTRAINT fk_gtms_table_name FOREIGN KEY (table_name) REFERENCES gpkg_contents(table_name),CONSTRAINT fk_gtms_srs FOREIGN KEY (srs_id) REFERENCES gpkg_spatial_ref_sys (srs_id))"
+priv const SQL_TILE_MATRIX: str = "CREATE TABLE gpkg_tile_matrix (table_name TEXT NOT NULL,zoom_level INTEGER NOT NULL,matrix_width INTEGER NOT NULL,matrix_height INTEGER NOT NULL,tile_width INTEGER NOT NULL,tile_height INTEGER NOT NULL,pixel_x_size DOUBLE NOT NULL,pixel_y_size DOUBLE NOT NULL,CONSTRAINT pk_ttm PRIMARY KEY (table_name, zoom_level),CONSTRAINT fk_tmm_table_name FOREIGN KEY (table_name) REFERENCES gpkg_contents(table_name))"
+priv const SQL_EXTENSIONS: str = "CREATE TABLE gpkg_extensions (table_name TEXT,column_name TEXT,extension_name TEXT NOT NULL,definition TEXT NOT NULL,scope TEXT NOT NULL,CONSTRAINT ge_tce UNIQUE (table_name, column_name, extension_name))"
+priv const SQL_SEQUENCE: str = "CREATE TABLE sqlite_sequence(name,seq)"
+
+priv fn push_f64_le(mut out: Vec<u8>, v: f64) {
+    out.push_u64_le(std.f64.to_bits(v))
+}
+
+priv fn make_line_geometry(coords: [Vec2]) -> Vec<u8> {
+    let n = coords.len()
+    let minx = 0.0
+    let maxx = 0.0
+    let miny = 0.0
+    let maxy = 0.0
+    if n > 0u64 {
+        minx = coords[0].x
+        maxx = coords[0].x
+        miny = coords[0].y
+        maxy = coords[0].y
+        let i: u64 = 1u64
+        while i < n {
+            let x = coords[i].x
+            let y = coords[i].y
+            if x < minx { minx = x }
+            if x > maxx { maxx = x }
+            if y < miny { miny = y }
+            if y > maxy { maxy = y }
+            i += 1u64
+        }
+    }
+    let out: Vec<u8> = Vec.with_capacity<u8>(40u64 + 1u64 + 4u64 + 4u64 + 16u64 * n)
+    out.push_byte(0x47u8) // GP
+    out.push_byte(0x50u8)
+    out.push_byte(0x00u8) // version
+    out.push_byte(0x03u8) // little-endian + XY envelope
+    out.push_u32_le(4326u32) // replaced by caller via srs? see below
+    push_f64_le(mut out, minx)
+    push_f64_le(mut out, maxx)
+    push_f64_le(mut out, miny)
+    push_f64_le(mut out, maxy)
+    // WKB LineString
+    out.push_byte(0x01u8)
+    out.push_u32_le(2u32)
+    out.push_u32_le(n.to_u32())
+    let j: u64 = 0u64
+    while j < n {
+        push_f64_le(mut out, coords[j].x)
+        push_f64_le(mut out, coords[j].y)
+        j += 1u64
+    }
+    out
+}
+
+priv fn make_line_geometry_srs(coords: [Vec2], srs_id: u32) -> Vec<u8> {
+    let g = make_line_geometry(coords)
+    g.put_u32_le(4u64, srs_id)
+    g
+}
+
+priv fn sv_int(v: i64) -> SqlValue { SqlValue.Int(v) }
+priv fn sv_text(s: str) -> SqlValue { SqlValue.Text(s.clone()) }
+priv fn sv_blob(move b: Vec<u8>) -> SqlValue { SqlValue.Blob(b) }
+priv fn sv_float(v: f64) -> SqlValue { SqlValue.Float(v) }
+
+priv fn table_srs(code: u32) -> SqlTable {
+    let rows: Vec<Vec<SqlValue>> = Vec.with_capacity<Vec<SqlValue>>(4u64)
+    let rowids: Vec<i64> = Vec.with_capacity<i64>(4u64)
+
+    let r0: Vec<SqlValue> = Vec.with_capacity<SqlValue>(6u64)
+    r0.push(sv_text("Undefined Cartesian SRS"))
+    r0.push(SqlValue.Null)
+    r0.push(sv_text("NONE"))
+    r0.push(sv_int(-1i64))
+    r0.push(sv_text("undefined"))
+    r0.push(sv_text("undefined Cartesian coordinate reference system"))
+    rows.push(move r0)
+    rowids.push(-1i64)
+
+    let r1: Vec<SqlValue> = Vec.with_capacity<SqlValue>(6u64)
+    r1.push(sv_text("Undefined geographic SRS"))
+    r1.push(SqlValue.Null)
+    r1.push(sv_text("NONE"))
+    r1.push(sv_int(0i64))
+    r1.push(sv_text("undefined"))
+    r1.push(sv_text("undefined geographic coordinate reference system"))
+    rows.push(move r1)
+    rowids.push(0i64)
+
+    let r2: Vec<SqlValue> = Vec.with_capacity<SqlValue>(6u64)
+    r2.push(sv_text("WGS 84 geodetic"))
+    r2.push(SqlValue.Null)
+    r2.push(sv_text("EPSG"))
+    r2.push(sv_int(4326i64))
+    r2.push(sv_text(WGS84_WKT))
+    r2.push(sv_text(WGS84_DESC))
+    rows.push(move r2)
+    rowids.push(4326i64)
+
+    if code != 4326u32 {
+        let sname = "EPSG:"
+        sname.push_u64(code.to_u64())
+        let definition = "LOCAL_CS[\""
+        definition.push(sname)
+        definition.push("\"]")
+        let r3: Vec<SqlValue> = Vec.with_capacity<SqlValue>(6u64)
+        r3.push(sv_text(sname))
+        r3.push(SqlValue.Null)
+        r3.push(sv_text("EPSG"))
+        r3.push(sv_int(code.to_i64()))
+        r3.push(sv_text(definition))
+        r3.push(sv_text("EPSG coordinate reference system"))
+        rows.push(move r3)
+        rowids.push(code.to_i64())
+    }
+
+    let idxs: Vec<SqlIndex> = Vec.new<SqlIndex>()
+    SqlTable { name: "gpkg_spatial_ref_sys", create_sql: SQL_SPATIAL_REF_SYS, rowids: rowids, rows: rows, indexes: idxs }
+}
+
+priv fn empty_index(name: str) -> SqlIndex {
+    SqlIndex { name: name.clone(), records: Vec.new<Vec<SqlValue>>() }
+}
+
+pub fn contour_layer_gpkg(layer: ContourLayer) -> Vec<u8> fails { VectorError } {
+    let srs_id: u32 = match layer.epsg {
+        .Some(c) => c,
+        .None => 4326u32,
+    }
+    let layer_name = layer.layer_name.clone()
+    let n_features = layer.features.len()
+
+    let tables: Vec<SqlTable> = Vec.with_capacity<SqlTable>(9u64)
+
+    // 1. gpkg_spatial_ref_sys
+    tables.push(table_srs(srs_id))
+
+    // 2. gpkg_contents + 2 autoindexes
+    let c_row: Vec<SqlValue> = Vec.with_capacity<SqlValue>(10u64)
+    c_row.push(sv_text(layer_name))
+    c_row.push(sv_text("features"))
+    c_row.push(sv_text(layer_name))
+    c_row.push(sv_text(""))
+    c_row.push(sv_text("2026-01-01T00:00:00.000Z"))
+    if layer.has_bounds {
+        c_row.push(sv_float(layer.min_x))
+        c_row.push(sv_float(layer.min_y))
+        c_row.push(sv_float(layer.max_x))
+        c_row.push(sv_float(layer.max_y))
+    } else {
+        c_row.push(SqlValue.Null)
+        c_row.push(SqlValue.Null)
+        c_row.push(SqlValue.Null)
+        c_row.push(SqlValue.Null)
+    }
+    c_row.push(sv_int(srs_id.to_i64()))
+    let c_rows: Vec<Vec<SqlValue>> = Vec.with_capacity<Vec<SqlValue>>(1u64)
+    c_rows.push(move c_row)
+    let c_rowids: Vec<i64> = Vec.with_capacity<i64>(1u64)
+    c_rowids.push(1i64)
+    let c_idx1_rec: Vec<SqlValue> = Vec.with_capacity<SqlValue>(2u64)
+    c_idx1_rec.push(sv_text(layer_name))
+    c_idx1_rec.push(sv_int(1i64))
+    let c_idx1_recs: Vec<Vec<SqlValue>> = Vec.with_capacity<Vec<SqlValue>>(1u64)
+    c_idx1_recs.push(move c_idx1_rec)
+    let c_idx2_rec: Vec<SqlValue> = Vec.with_capacity<SqlValue>(2u64)
+    c_idx2_rec.push(sv_text(layer_name))
+    c_idx2_rec.push(sv_int(1i64))
+    let c_idx2_recs: Vec<Vec<SqlValue>> = Vec.with_capacity<Vec<SqlValue>>(1u64)
+    c_idx2_recs.push(move c_idx2_rec)
+    let c_idxs: Vec<SqlIndex> = Vec.with_capacity<SqlIndex>(2u64)
+    c_idxs.push(SqlIndex { name: "sqlite_autoindex_gpkg_contents_1", records: move c_idx1_recs })
+    c_idxs.push(SqlIndex { name: "sqlite_autoindex_gpkg_contents_2", records: move c_idx2_recs })
+    tables.push(SqlTable { name: "gpkg_contents", create_sql: SQL_CONTENTS, rowids: c_rowids, rows: c_rows, indexes: c_idxs })
+
+    // 3. gpkg_ogr_contents + autoindex
+    let o_row: Vec<SqlValue> = Vec.with_capacity<SqlValue>(2u64)
+    o_row.push(sv_text(layer_name))
+    o_row.push(sv_int(n_features.to_i64()))
+    let o_rows: Vec<Vec<SqlValue>> = Vec.with_capacity<Vec<SqlValue>>(1u64)
+    o_rows.push(move o_row)
+    let o_rowids: Vec<i64> = Vec.with_capacity<i64>(1u64)
+    o_rowids.push(1i64)
+    let o_idx_rec: Vec<SqlValue> = Vec.with_capacity<SqlValue>(2u64)
+    o_idx_rec.push(sv_text(layer_name))
+    o_idx_rec.push(sv_int(1i64))
+    let o_idx_recs: Vec<Vec<SqlValue>> = Vec.with_capacity<Vec<SqlValue>>(1u64)
+    o_idx_recs.push(move o_idx_rec)
+    let o_idxs: Vec<SqlIndex> = Vec.with_capacity<SqlIndex>(1u64)
+    o_idxs.push(SqlIndex { name: "sqlite_autoindex_gpkg_ogr_contents_1", records: move o_idx_recs })
+    tables.push(SqlTable { name: "gpkg_ogr_contents", create_sql: SQL_OGR_CONTENTS, rowids: o_rowids, rows: o_rows, indexes: o_idxs })
+
+    // 4. gpkg_geometry_columns + 2 autoindexes
+    let g_row: Vec<SqlValue> = Vec.with_capacity<SqlValue>(6u64)
+    g_row.push(sv_text(layer_name))
+    g_row.push(sv_text("geom"))
+    g_row.push(sv_text("LINESTRING"))
+    g_row.push(sv_int(srs_id.to_i64()))
+    g_row.push(sv_int(0i64))
+    g_row.push(sv_int(0i64))
+    let g_rows: Vec<Vec<SqlValue>> = Vec.with_capacity<Vec<SqlValue>>(1u64)
+    g_rows.push(move g_row)
+    let g_rowids: Vec<i64> = Vec.with_capacity<i64>(1u64)
+    g_rowids.push(1i64)
+    let g_idx1_rec: Vec<SqlValue> = Vec.with_capacity<SqlValue>(3u64)
+    g_idx1_rec.push(sv_text(layer_name))
+    g_idx1_rec.push(sv_text("geom"))
+    g_idx1_rec.push(sv_int(1i64))
+    let g_idx1_recs: Vec<Vec<SqlValue>> = Vec.with_capacity<Vec<SqlValue>>(1u64)
+    g_idx1_recs.push(move g_idx1_rec)
+    let g_idx2_rec: Vec<SqlValue> = Vec.with_capacity<SqlValue>(2u64)
+    g_idx2_rec.push(sv_text(layer_name))
+    g_idx2_rec.push(sv_int(1i64))
+    let g_idx2_recs: Vec<Vec<SqlValue>> = Vec.with_capacity<Vec<SqlValue>>(1u64)
+    g_idx2_recs.push(move g_idx2_rec)
+    let g_idxs: Vec<SqlIndex> = Vec.with_capacity<SqlIndex>(2u64)
+    g_idxs.push(SqlIndex { name: "sqlite_autoindex_gpkg_geometry_columns_1", records: move g_idx1_recs })
+    g_idxs.push(SqlIndex { name: "sqlite_autoindex_gpkg_geometry_columns_2", records: move g_idx2_recs })
+    tables.push(SqlTable { name: "gpkg_geometry_columns", create_sql: SQL_GEOMETRY_COLUMNS, rowids: g_rowids, rows: g_rows, indexes: g_idxs })
+
+    // 5. gpkg_tile_matrix_set (empty) + autoindex
+    let tms_idxs: Vec<SqlIndex> = Vec.with_capacity<SqlIndex>(1u64)
+    tms_idxs.push(empty_index("sqlite_autoindex_gpkg_tile_matrix_set_1"))
+    tables.push(SqlTable {
+        name: "gpkg_tile_matrix_set", create_sql: SQL_TILE_MATRIX_SET,
+        rowids: Vec.new<i64>(), rows: Vec.new<Vec<SqlValue>>(), indexes: move tms_idxs,
+    })
+
+    // 6. gpkg_tile_matrix (empty) + autoindex
+    let tm_idxs: Vec<SqlIndex> = Vec.with_capacity<SqlIndex>(1u64)
+    tm_idxs.push(empty_index("sqlite_autoindex_gpkg_tile_matrix_1"))
+    tables.push(SqlTable {
+        name: "gpkg_tile_matrix", create_sql: SQL_TILE_MATRIX,
+        rowids: Vec.new<i64>(), rows: Vec.new<Vec<SqlValue>>(), indexes: move tm_idxs,
+    })
+
+    // 7. feature table
+    let create_sql = "CREATE TABLE \""
+    create_sql.push(layer_name)
+    create_sql.push("\" ( \"fid\" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, \"geom\" LINESTRING, \"ID\" MEDIUMINT, \"ELEV\" REAL)")
+    let f_rows: Vec<Vec<SqlValue>> = Vec.with_capacity<Vec<SqlValue>>(n_features)
+    let f_rowids: Vec<i64> = Vec.with_capacity<i64>(n_features)
+    let fi: u64 = 0u64
+    while fi < n_features {
+        let feat = layer.features[fi]
+        let geom = make_line_geometry_srs(feat.coords.view_of(), srs_id)
+        let row: Vec<SqlValue> = Vec.with_capacity<SqlValue>(4u64)
+        row.push(SqlValue.Null)
+        row.push(sv_blob(move geom))
+        row.push(sv_int(feat.id))
+        row.push(sv_float(feat.elev))
+        f_rows.push(move row)
+        f_rowids.push(fi.to_i64() + 1i64)
+        fi += 1u64
+    }
+    let f_idxs: Vec<SqlIndex> = Vec.new<SqlIndex>()
+    tables.push(SqlTable { name: layer_name.clone(), create_sql: move create_sql, rowids: f_rowids, rows: f_rows, indexes: f_idxs })
+
+    // 8. sqlite_sequence
+    let seq_rows: Vec<Vec<SqlValue>> = Vec.with_capacity<Vec<SqlValue>>(1u64)
+    let seq_rowids: Vec<i64> = Vec.with_capacity<i64>(1u64)
+    if n_features > 0u64 {
+        let r: Vec<SqlValue> = Vec.with_capacity<SqlValue>(2u64)
+        r.push(sv_text(layer_name))
+        r.push(sv_int(n_features.to_i64()))
+        seq_rows.push(move r)
+        seq_rowids.push(1i64)
+    }
+    let seq_idxs: Vec<SqlIndex> = Vec.new<SqlIndex>()
+    tables.push(SqlTable { name: "sqlite_sequence", create_sql: SQL_SEQUENCE, rowids: seq_rowids, rows: seq_rows, indexes: seq_idxs })
+
+    // 9. gpkg_extensions (empty) + autoindex
+    let ext_idxs: Vec<SqlIndex> = Vec.with_capacity<SqlIndex>(1u64)
+    ext_idxs.push(empty_index("sqlite_autoindex_gpkg_extensions_1"))
+    tables.push(SqlTable {
+        name: "gpkg_extensions", create_sql: SQL_EXTENSIONS,
+        rowids: Vec.new<i64>(), rows: Vec.new<Vec<SqlValue>>(), indexes: move ext_idxs,
+    })
+
+    write_sqlite(mut tables, 10400u32, 1196444487u32)?
+}
+
+/// Contour a raster and return a complete GeoPackage file's bytes.
+pub fn contour_gpkg(r: landnav_raster.Raster, opts: ContourOptions) -> Vec<u8> fails { VectorError } {
+    let layer = contour_raster(r, opts)?
+    contour_layer_gpkg(layer)?
+}

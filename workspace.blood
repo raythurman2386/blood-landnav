@@ -7,6 +7,7 @@ Workspace {
         "packages/landnav-terrain",
         "packages/landnav-build",
         "packages/landnav-viewshed",
+        "packages/landnav-vector",
         "packages/landnav-kit",
         "packages/landnav-kit-wasm",
     ]

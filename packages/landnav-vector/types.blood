@@ -1,0 +1,113 @@
+/// Shared vector value types for contour lines and GeoPackage output.
+namespace landnav_vector
+
+/// A 2D coordinate in the raster's CRS.
+@derive(Copy, Eq, Show)
+pub struct Vec2 {
+    pub x: f64
+    pub y: f64
+}
+
+/// One contour line feature: sequential ID (starting at 0), elevation, and vertices.
+@derive(Eq, Show)
+pub struct LineFeature {
+    pub id: i64
+    pub elev: f64
+    pub coords: Vec<Vec2>
+}
+
+/// A layer of contour lines plus the spatial reference and bounds needed for GeoPackage output.
+@derive(Eq, Show)
+pub struct ContourLayer {
+    pub layer_name: str
+    pub field_name: str
+    pub epsg: Option<u32>
+    pub features: Vec<LineFeature>
+    pub has_bounds: bool
+    pub min_x: f64
+    pub min_y: f64
+    pub max_x: f64
+    pub max_y: f64
+}
+
+/// Why a vector operation was refused.
+@derive(Copy, Eq, Show)
+pub enum VectorError {
+    BadOptions
+    TooManyLevels
+    UnsupportedGeometry
+    SqliteTooLarge
+    EmptyGeometry
+}
+
+/// Human-readable explanation for a [[VectorError]].
+pub fn VectorError.message(e: VectorError) -> str {
+    match e {
+        .BadOptions => "invalid vector options",
+        .TooManyLevels => "too many or unrepresentable contour levels",
+        .UnsupportedGeometry => "unsupported geometry",
+        .SqliteTooLarge => "value too large for the SQLite writer",
+        .EmptyGeometry => "empty geometry",
+    }
+}
+
+/// Options for [[contour_lines]] (the line subset of terrio's `ContourOptions`).
+pub struct ContourOptions {
+    pub interval: Option<f64>
+    pub offset: f64
+    pub levels: Vec<f64>
+    pub field_name: str
+    pub layer_name: str
+    pub nodata: Option<f64>
+    pub ignore_nodata: bool
+}
+
+/// Default contour options: no interval/levels, offset 0, `ELEV`, layer `contour`.
+pub fn ContourOptions.default() -> ContourOptions {
+    ContourOptions {
+        interval: .None,
+        offset: 0.0,
+        levels: Vec.new<f64>(),
+        field_name: "ELEV",
+        layer_name: "contour",
+        nodata: .None,
+        ignore_nodata: false,
+    }
+}
+
+/// A polygonized raster region: polygon exterior and holes in the raster CRS (closed rings).
+@derive(Eq, Show)
+pub struct PolygonFeature {
+    pub label: u64
+    pub value: f64
+    pub is_integer: bool
+    pub exterior: Vec<Vec2>
+    pub holes: Vec<Vec<Vec2>>
+}
+
+/// A layer of polygonized regions.
+@derive(Eq, Show)
+pub struct PolygonLayer {
+    pub field_name: str
+    pub layer_name: str
+    pub epsg: Option<u32>,
+    pub features: Vec<PolygonFeature>
+}
+
+/// Options for [[polygonize_raster]] (the defaults match terrio/GDAL `gdal_polygonize`).
+pub struct PolygonizeOptions {
+    pub field_name: str
+    pub layer_name: str
+    pub connectedness8: bool,
+    pub ignore_nodata: bool,
+}
+
+/// Default polygonize options: field `DN`, layer `polygonized`, 4-connected, honour nodata.
+pub fn PolygonizeOptions.default() -> PolygonizeOptions {
+    PolygonizeOptions {
+        field_name: "DN",
+        layer_name: "polygonized",
+        connectedness8: false,
+        ignore_nodata: false,
+    }
+}

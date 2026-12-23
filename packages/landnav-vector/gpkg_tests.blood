@@ -1,0 +1,185 @@
+/// Pure-Blood tests for the SQLite record encoder and GeoPackage container writer.
+namespace landnav_vector
+
+priv fn bytes_eq_str(data: [u8], want: str) -> bool {
+    let b = std.bytes.of_str(want)
+    if data.len() < b.len() { return false }
+    let i: u64 = 0u64
+    while i < b.len() {
+        if data[i] != b[i] { return false }
+        i += 1u64
+    }
+    true
+}
+
+priv fn find_seq(data: [u8], needle: [u8]) -> bool {
+    if needle.len() == 0u64 || data.len() < needle.len() { return false }
+    let last = data.len() - needle.len()
+    let start: u64 = 0u64
+    while start <= last {
+        let ok = true
+        let j: u64 = 0u64
+        while j < needle.len() {
+            if data[start + j] != needle[j] {
+                ok = false
+                break
+            }
+            j += 1u64
+        }
+        if ok { return true }
+        start += 1u64
+    }
+    false
+}
+
+priv fn bytes_of(vals: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity<u8>(vals.len())
+    let i: u64 = 0u64
+    while i < vals.len() {
+        out.push(vals[i])
+        i += 1u64
+    }
+    out
+}
+
+test "sqlite varints and records encode exactly" {
+    let v0: Vec<u8> = []
+    push_varint(mut v0, 0u64)
+    assert v0.len() == 1u64 && v0[0] == 0u8
+    let v127: Vec<u8> = []
+    push_varint(mut v127, 127u64)
+    assert v127.len() == 1u64 && v127[0] == 0x7fu8
+    let v128: Vec<u8> = []
+    push_varint(mut v128, 128u64)
+    assert v128.len() == 2u64 && v128[0] == 0x81u8 && v128[1] == 0x00u8
+    let vbig: Vec<u8> = []
+    push_varint(mut vbig, 0x123456789abcdef0u64)
+    // SQLite big-endian 9-byte varint: first 8 bytes 7-bit groups of v>>8, last byte v&0xff.
+    assert vbig.len() == 9u64 && vbig[0] == 0x89u8 && vbig[1] == 0x8du8 && vbig[2] == 0x8au8
+    assert vbig[3] == 0xe7u8 && vbig[4] == 0xc4u8 && vbig[5] == 0xeau8 && vbig[6] == 0xf9u8
+    assert vbig[7] == 0xdeu8 && vbig[8] == 0xf0u8
+
+    // Record [NULL, 0, 20.0]: header size 4, types 0,8,7; float64 is big-endian in SQLite records.
+    let vals: Vec<SqlValue> = [SqlValue.Null, SqlValue.Int(0i64), SqlValue.Float(20.0)]
+    let rec = encode_record(vals)
+    let want: Vec<u8> = bytes_of([4u8, 0u8, 8u8, 7u8, 0x40u8, 0x34u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8])
+    assert rec.len() == want.len()
+    let i: u64 = 0u64
+    while i < want.len() { assert rec[i] == want[i]; i += 1u64 }
+
+    // Record [1, -2]: integer constant 1 (type 9) and 1-byte signed integer (type 1, 0xfe).
+    let vals2: Vec<SqlValue> = [SqlValue.Int(1i64), SqlValue.Int(-2i64)]
+    let rec2 = encode_record(vals2)
+    let want2: Vec<u8> = bytes_of([3u8, 9u8, 1u8, 0xfeu8])
+    assert rec2.len() == want2.len()
+    i = 0u64
+    while i < want2.len() { assert rec2[i] == want2[i]; i += 1u64 }
+}
+
+priv fn sample_layer(has_bounds: bool, pts: u64) -> ContourLayer {
+    let coords: Vec<Vec2> = Vec.with_capacity<Vec2>(pts)
+    let i: u64 = 0u64
+    while i < pts {
+        coords.push(Vec2 { x: -109.0 + i.to_f64() * 0.001, y: -27.0 - i.to_f64() * 0.001 })
+        i += 1u64
+    }
+    let feats: Vec<LineFeature> = Vec.with_capacity<LineFeature>(1u64)
+    if pts > 0u64 {
+        feats.push(LineFeature { id: 0i64, elev: 20.0, coords: move coords })
+    }
+    let span: f64 = if pts > 0u64 { (pts - 1u64).to_f64() * 0.001 } else { 0.0 }
+    ContourLayer {
+        layer_name: "contour", field_name: "ELEV", epsg: .Some(4326u32),
+        features: move feats, has_bounds: has_bounds,
+        min_x: -109.0, min_y: -27.0 - span,
+        max_x: -109.0 + span, max_y: -27.0,
+    }
+}
+
+test "GeoPackage container structure and metadata tables" {
+    let layer = sample_layer(true, 3u64)
+    let bytes = contour_layer_gpkg(layer)?
+    assert bytes.len() >= 8192u64 && bytes.len() % 4096u64 == 0u64
+    let pages = (bytes.len() / 4096u64).to_u32()
+    assert bytes_eq_str(bytes, "SQLite format 3\u{0}")
+    assert std.bytes.load_u16_be(bytes, 16u64) == 4096u16
+    assert std.bytes.load_u32_be(bytes, 28u64) == pages
+    assert std.bytes.load_u32_be(bytes, 40u64) == 1u32
+    assert std.bytes.load_u32_be(bytes, 44u64) == 4u32
+    assert std.bytes.load_u32_be(bytes, 56u64) == 1u32
+    assert std.bytes.load_u32_be(bytes, 60u64) == 10400u32
+    assert std.bytes.load_u32_be(bytes, 68u64) == 1196444487u32
+    let view = bytes.view_of()
+    assert find_seq(view, std.bytes.of_str("CREATE TABLE \"contour\" ( \"fid\" INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, \"geom\" LINESTRING, \"ID\" MEDIUMINT, \"ELEV\" REAL)"))
+    assert find_seq(view, std.bytes.of_str("gpkg_spatial_ref_sys"))
+    assert find_seq(view, std.bytes.of_str("gpkg_contents"))
+    assert find_seq(view, std.bytes.of_str("gpkg_ogr_contents"))
+    assert find_seq(view, std.bytes.of_str("gpkg_geometry_columns"))
+    assert find_seq(view, std.bytes.of_str("gpkg_tile_matrix_set"))
+    assert find_seq(view, std.bytes.of_str("gpkg_tile_matrix"))
+    assert find_seq(view, std.bytes.of_str("gpkg_extensions"))
+    assert find_seq(view, std.bytes.of_str("sqlite_sequence"))
+    assert find_seq(view, std.bytes.of_str("sqlite_autoindex_gpkg_contents_1"))
+    assert find_seq(view, std.bytes.of_str("WGS 84 geodetic"))
+    assert find_seq(view, std.bytes.of_str("LINESTRING"))
+    assert find_seq(view, std.bytes.of_str("features"))
+    // GPKG binary geometry header: GP, version 0, flags 0x03 (little + XY envelope), srs 4326 LE.
+    assert find_seq(view, bytes_of([0x47u8, 0x50u8, 0x00u8, 0x03u8, 0xe6u8, 0x10u8, 0x00u8, 0x00u8]))
+    // Must be deterministic.
+    let again = contour_layer_gpkg(sample_layer(true, 3u64))?
+    assert again.len() == bytes.len()
+    let i: u64 = 0u64
+    while i < bytes.len() {
+        if again[i] != bytes[i] { assert false }
+        i += 1u64
+    }
+}
+
+test "GeoPackage empty layer and large overflow geometry" {
+    let empty = sample_layer(false, 0u64)
+    // Remove the feature for an empty layer while keeping valid schema output.
+    let mut_empty = empty
+    mut_empty.features.clear()
+    let b = contour_layer_gpkg(mut_empty)?
+    assert b.len() >= 8192u64 && b.len() % 4096u64 == 0u64
+    assert std.bytes.load_u32_be(b.view_of(), 28u64) == (b.len() / 4096u64).to_u32()
+    assert find_seq(b.view_of(), std.bytes.of_str("gpkg_geometry_columns"))
+
+    // 600 vertices (~9.6 KiB WKB) exercises the SQLite overflow-page path.
+    let big = sample_layer(true, 600u64)
+    let bb = contour_layer_gpkg(big)?
+    assert bb.len() % 4096u64 == 0u64
+    assert bb.len() > 8192u64 + 4096u64
+    assert std.bytes.load_u32_be(bb.view_of(), 28u64) == (bb.len() / 4096u64).to_u32()
+    assert find_seq(bb.view_of(), bytes_of([0x47u8, 0x50u8, 0x00u8, 0x03u8, 0xe6u8, 0x10u8, 0x00u8, 0x00u8]))
+}
+
+test "contour_gpkg from raster produces a SQLite GeoPackage" {
+    let vals: Vec<i16> = [0i16, 10, 20, 30, 40, 0, 10, 20, 30, 40, 0, 10, 20, 30, 40, 0, 10, 20, 30, 40]
+    let r = landnav_raster.Raster {
+        cols: 5u64, rows: 4u64,
+        data: landnav_raster.RasterData.I16(move vals),
+        nodata: .None, epsg: .Some(4326u32),
+        transform: landnav_raster.GeoTransform { x0: 100.0, dx: 2.0, rx: 0.0, y0: 200.0, ry: 0.0, dy: -3.0 },
+    }
+    let opts = ContourOptions { interval: .None, offset: 0.0, levels: [5.0f64, 15.0, 35.0], field_name: "ELEV", layer_name: "contour", nodata: .None, ignore_nodata: false }
+    let gpkg = contour_gpkg(r, opts)?
+    assert gpkg.len() % 4096u64 == 0u64
+    assert bytes_eq_str(gpkg.view_of(), "SQLite format 3\u{0}")
+    let count: u64 = 0u64
+    // count occurrences of the GPKG geometry header magic (one per feature)
+    let data = gpkg.view_of()
+    let pat: Vec<u8> = bytes_of([0x47u8, 0x50u8, 0x00u8, 0x03u8, 0xe6u8, 0x10u8, 0x00u8, 0x00u8])
+    let i: u64 = 0u64
+    while i + 8u64 <= data.len() {
+        let ok = true
+        let j: u64 = 0u64
+        while j < 8u64 {
+            if data[i + j] != pat[j] { ok = false; break }
+            j += 1u64
+        }
+        if ok { count += 1u64 }
+        i += 1u64
+    }
+    assert count == 3u64
+}

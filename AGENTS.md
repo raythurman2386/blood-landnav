@@ -7,7 +7,7 @@ C-ABI WASM adapters, parity fixtures, and an offline browser demo.
 
 - Preserve the capability boundary:
   - `landnav-geo` (root), `packages/landnav-raster`, `packages/landnav-terrain`,
-    `packages/landnav-viewshed`, `packages/landnav-build`: `caps: []`, no FFI, no
+    `packages/landnav-viewshed`, `packages/landnav-build`, `packages/landnav-vector`: `caps: []`, no FFI, no
     runtime deps; `verify` is test-only.
   - `packages/landnav-kit`: native host with `[.Fs, .Stdio, .Env]`; keep parsing/conversion
     helpers pure and tested.
@@ -34,13 +34,14 @@ Blood 0.0.19 source/docs: `/tmp/opencode/blood-src` (`docs/guide/`, `blood guide
 ```sh
 blood pkg fetch
 blood check
-blood test .          # 106 tests across all members (some cached)
+blood test .          # 138 tests across all members (some cached)
 blood lint landnav-geo
 blood lint landnav-geo.wasm
 blood lint landnav-raster
 blood lint landnav-terrain
 blood lint landnav-viewshed
 blood lint landnav-build
+blood lint landnav-vector
 blood lint landnav_kit
 blood lint landnav-kit-wasm
 ```
@@ -71,6 +72,7 @@ sh tools/verify_all.sh   # full local validation chain
   `build.blood`, tests). `python3 parity/build_commands.py --all-configs` pins 29/29
   fixtures and all 33 area configs byte-exact against `landnav-maps`; see
   `docs/BUILD_COMMANDS.md`.
+- **`packages/landnav-vector`**: exact contour tracing + polygonize + GeoJSON + pure SQLite/GeoPackage writer; `contour_tests.blood`, `gpkg_tests.blood`, `polygonize_tests.blood`. 58/58 committed contour GPKGs match feature/coordinate/geometry blobs exactly.
 - **`packages/landnav-kit`**: `args.blood`, `transform.blood`, `report.blood`, `main.blood`,
   `kit_tests.blood`. CLI host only. `build <slug> --root DIR --dry-run --cmds-out FILE`
   wires `landnav-build` (no `.rgis` save). `viewshed --md` crop and geographic scale

@@ -331,9 +331,46 @@ priv fn decode_tiles(
     }
 }
 
+/// True when GeoKey 1025 (GTRasterTypeGeoKey) says RasterPixelIsPoint (2).
+priv fn parse_pixel_is_point(
+    bytes: [u8], little: bool, entries_start: u64, entry_count: u64,
+) -> bool fails { RasterError } {
+    let tr = match find_tag(bytes, little, entries_start, entry_count, 34735u16)? {
+        .Some(t) => t,
+        .None => return false,
+    }
+    if tr.typ != 3u16 { fail RasterError.BadTag }
+    let n = tr.count.to_u64()
+    if n < 4u64 { fail RasterError.BadTag }
+    let num_keys = tag_uint(bytes, little, tr, 3u64)?
+    if num_keys > (n - 4u64) / 4u64 { fail RasterError.BadTag }
+    let k: u64 = 0u64
+    while k < num_keys {
+        let at = 4u64 + k * 4u64
+        let key = tag_uint(bytes, little, tr, at)?
+        let loc = tag_uint(bytes, little, tr, at + 1u64)?
+        let cnt = tag_uint(bytes, little, tr, at + 2u64)?
+        let val = tag_uint(bytes, little, tr, at + 3u64)?
+        if key == 1025u64 && loc == 0u64 && cnt >= 1u64 && val == 2u64 {
+            return true
+        }
+        k += 1u64
+    }
+    false
+}
+
+/// Shift a PixelIsPoint tie point to pixel corners by half a pixel, as GDAL/terrio do.
+priv fn point_to_corner(gt: GeoTransform, is_point: bool) -> GeoTransform {
+    if !is_point { return gt }
+    let x0 = gt.x0 - (gt.dx * 0.5 + gt.rx * 0.5)
+    let y0 = gt.y0 - (gt.ry * 0.5 + gt.dy * 0.5)
+    GeoTransform { x0, dx: gt.dx, rx: gt.rx, y0, ry: gt.ry, dy: gt.dy }
+}
+
 priv fn parse_transform(
     bytes: [u8], little: bool, entries_start: u64, entry_count: u64,
 ) -> GeoTransform fails { RasterError } {
+    let is_point = parse_pixel_is_point(bytes, little, entries_start, entry_count)?
     match find_tag(bytes, little, entries_start, entry_count, 34264u16)? {
         .Some(tr) => {
             if tr.typ != 12u16 && tr.typ != 11u16 { fail RasterError.BadTag }
@@ -344,7 +381,7 @@ priv fn parse_transform(
             let m4 = tag_double(bytes, little, tr, 4u64)?
             let m5 = tag_double(bytes, little, tr, 5u64)?
             let m7 = tag_double(bytes, little, tr, 7u64)?
-            return GeoTransform { x0: m3, dx: m0, rx: m1, y0: m7, ry: m4, dy: m5 }
+            return point_to_corner(GeoTransform { x0: m3, dx: m0, rx: m1, y0: m7, ry: m4, dy: m5 }, is_point)
         },
         .None => (),
     }
@@ -375,7 +412,7 @@ priv fn parse_transform(
         x0 = tx - ti * dx
         y0 = ty - tj * dy
     }
-    GeoTransform { x0, dx, rx: 0.0, y0, ry: 0.0, dy }
+    point_to_corner(GeoTransform { x0, dx, rx: 0.0, y0, ry: 0.0, dy }, is_point)
 }
 
 priv fn parse_epsg(

@@ -1,0 +1,99 @@
+/// Pinned polygonize/GeoJSON tests (expected from terrio 0.15.0 / GDAL 3.13 polygonize).
+namespace landnav_vector
+
+priv fn pbit_eq(a: f64, b: f64) -> bool {
+    std.f64.to_bits(a) == std.f64.to_bits(b)
+}
+
+priv fn poly_u8_raster(cols: u64, rows: u64, vals: [u8], nodata: Option<f64>, t: landnav_raster.GeoTransform) -> landnav_raster.Raster {
+    let v: Vec<u8> = Vec.with_capacity<u8>(vals.len())
+    let i: u64 = 0u64
+    while i < vals.len() { v.push(vals[i]); i += 1u64 }
+    landnav_raster.Raster {
+        cols, rows,
+        data: landnav_raster.RasterData.U8(move v),
+        nodata, epsg: .Some(4326u32), transform: t,
+    }
+}
+
+priv fn pcheck_ring(got: [Vec2], want: [Vec2]) {
+    assert got.len() == want.len()
+    let i: u64 = 0u64
+    while i < want.len() {
+        assert pbit_eq(got[i].x, want[i].x) && pbit_eq(got[i].y, want[i].y)
+        i += 1u64
+    }
+}
+
+priv fn pcheck_poly(layer: PolygonLayer, idx: u64, value: f64, ext: [Vec2], holes: u64) {
+    let f = layer.features[idx]
+    assert pbit_eq(f.value, value) && f.is_integer
+    assert f.holes.len() == holes
+    pcheck_ring(f.exterior.view_of(), ext)
+}
+
+priv fn pcheck_hole(layer: PolygonLayer, idx: u64, h: u64, want: [Vec2]) {
+    pcheck_ring(layer.features[idx].holes[h].view_of(), want)
+}
+
+priv fn pcheck_poly_values(layer: PolygonLayer, vals: [f64]) {
+    assert layer.features.len() == vals.len()
+    let i: u64 = 0u64
+    while i < vals.len() {
+        assert pbit_eq(layer.features[i].value, vals[i])
+        i += 1u64
+    }
+}
+
+test "polygonize 4-connected regions with holes nodata" {
+    let r = poly_u8_raster(4u64, 4u64, [1u8,1,1,1, 1,2,2,1, 1,2,0,1, 1,1,1,1], .Some(0.0), landnav_raster.GeoTransform { x0: 100.0, dx: 10.0, rx: 0.0, y0: 240.0, ry: 0.0, dy: -10.0 })
+    let layer = polygonize_raster(r, PolygonizeOptions { field_name: "DN", layer_name: "poly4_four", connectedness8: false, ignore_nodata: false })?
+    assert layer.features.len() == 2u64
+    pcheck_poly(layer, 0u64, 1.0, [Vec2 { x: 100.0, y: 240.0 }, Vec2 { x: 100.0, y: 200.0 }, Vec2 { x: 140.0, y: 200.0 }, Vec2 { x: 140.0, y: 240.0 }, Vec2 { x: 100.0, y: 240.0 }], 1u64)
+    pcheck_hole(layer, 0u64, 0u64, [Vec2 { x: 110.0, y: 230.0 }, Vec2 { x: 130.0, y: 230.0 }, Vec2 { x: 130.0, y: 210.0 }, Vec2 { x: 110.0, y: 210.0 }, Vec2 { x: 110.0, y: 230.0 }])
+    pcheck_poly(layer, 1u64, 2.0, [Vec2 { x: 110.0, y: 230.0 }, Vec2 { x: 110.0, y: 210.0 }, Vec2 { x: 120.0, y: 210.0 }, Vec2 { x: 120.0, y: 220.0 }, Vec2 { x: 130.0, y: 220.0 }, Vec2 { x: 130.0, y: 230.0 }, Vec2 { x: 110.0, y: 230.0 }], 0u64)
+}
+test "polygonize 8-connected regions with holes nodata" {
+    let r = poly_u8_raster(4u64, 4u64, [1u8,1,1,1, 1,2,2,1, 1,2,0,1, 1,1,1,1], .Some(0.0), landnav_raster.GeoTransform { x0: 100.0, dx: 10.0, rx: 0.0, y0: 240.0, ry: 0.0, dy: -10.0 })
+    let layer = polygonize_raster(r, PolygonizeOptions { field_name: "DN", layer_name: "poly4_eight", connectedness8: true, ignore_nodata: false })?
+    assert layer.features.len() == 2u64
+    pcheck_poly(layer, 0u64, 1.0, [Vec2 { x: 100.0, y: 240.0 }, Vec2 { x: 100.0, y: 200.0 }, Vec2 { x: 140.0, y: 200.0 }, Vec2 { x: 140.0, y: 240.0 }, Vec2 { x: 100.0, y: 240.0 }], 1u64)
+    pcheck_hole(layer, 0u64, 0u64, [Vec2 { x: 110.0, y: 230.0 }, Vec2 { x: 130.0, y: 230.0 }, Vec2 { x: 130.0, y: 210.0 }, Vec2 { x: 110.0, y: 210.0 }, Vec2 { x: 110.0, y: 230.0 }])
+    pcheck_poly(layer, 1u64, 2.0, [Vec2 { x: 110.0, y: 230.0 }, Vec2 { x: 110.0, y: 210.0 }, Vec2 { x: 120.0, y: 210.0 }, Vec2 { x: 120.0, y: 220.0 }, Vec2 { x: 130.0, y: 220.0 }, Vec2 { x: 130.0, y: 230.0 }, Vec2 { x: 110.0, y: 230.0 }], 0u64)
+}
+test "polygonize diagonal 4-connected splits" {
+    let r = poly_u8_raster(3u64, 3u64, [5u8,0,5, 0,5,0, 5,0,5], .None, landnav_raster.GeoTransform { x0: 0.0, dx: 10.0, rx: 0.0, y0: 30.0, ry: 0.0, dy: -10.0 })
+    let layer = polygonize_raster(r, PolygonizeOptions { field_name: "DN", layer_name: "diag3_four", connectedness8: false, ignore_nodata: false })?
+    assert layer.features.len() == 9u64
+    pcheck_poly_values(layer, [5.0, 0.0, 5.0, 0.0, 5.0, 0.0, 5.0, 0.0, 5.0])
+}
+test "polygonize diagonal 8-connected joins and forms hole" {
+    let r = poly_u8_raster(3u64, 3u64, [5u8,0,5, 0,5,0, 5,0,5], .None, landnav_raster.GeoTransform { x0: 0.0, dx: 10.0, rx: 0.0, y0: 30.0, ry: 0.0, dy: -10.0 })
+    let layer = polygonize_raster(r, PolygonizeOptions { field_name: "DN", layer_name: "diag3_eight", connectedness8: true, ignore_nodata: false })?
+    assert layer.features.len() == 2u64
+    pcheck_poly(layer, 0u64, 5.0, [Vec2 { x: 0.0, y: 30.0 }, Vec2 { x: 0.0, y: 20.0 }, Vec2 { x: 10.0, y: 20.0 }, Vec2 { x: 10.0, y: 10.0 }, Vec2 { x: 0.0, y: 10.0 }, Vec2 { x: 0.0, y: 0.0 }, Vec2 { x: 10.0, y: 0.0 }, Vec2 { x: 10.0, y: 10.0 }, Vec2 { x: 20.0, y: 10.0 }, Vec2 { x: 20.0, y: 0.0 }, Vec2 { x: 30.0, y: 0.0 }, Vec2 { x: 30.0, y: 10.0 }, Vec2 { x: 20.0, y: 10.0 }, Vec2 { x: 20.0, y: 20.0 }, Vec2 { x: 30.0, y: 20.0 }, Vec2 { x: 30.0, y: 30.0 }, Vec2 { x: 20.0, y: 30.0 }, Vec2 { x: 20.0, y: 20.0 }, Vec2 { x: 10.0, y: 20.0 }, Vec2 { x: 10.0, y: 30.0 }, Vec2 { x: 0.0, y: 30.0 }], 0u64)
+    pcheck_poly(layer, 1u64, 0.0, [Vec2 { x: 10.0, y: 30.0 }, Vec2 { x: 10.0, y: 20.0 }, Vec2 { x: 0.0, y: 20.0 }, Vec2 { x: 0.0, y: 10.0 }, Vec2 { x: 10.0, y: 10.0 }, Vec2 { x: 10.0, y: 0.0 }, Vec2 { x: 20.0, y: 0.0 }, Vec2 { x: 20.0, y: 10.0 }, Vec2 { x: 30.0, y: 10.0 }, Vec2 { x: 30.0, y: 20.0 }, Vec2 { x: 20.0, y: 20.0 }, Vec2 { x: 20.0, y: 30.0 }, Vec2 { x: 10.0, y: 30.0 }], 1u64)
+    pcheck_hole(layer, 1u64, 0u64, [Vec2 { x: 10.0, y: 20.0 }, Vec2 { x: 20.0, y: 20.0 }, Vec2 { x: 20.0, y: 10.0 }, Vec2 { x: 10.0, y: 10.0 }, Vec2 { x: 10.0, y: 20.0 }])
+}
+
+test "polygonize ignore_nodata and GeoJSON formatting" {
+    let r = poly_u8_raster(4u64, 4u64, [1u8,1,1,1, 1,2,2,1, 1,2,0,1, 1,1,1,1], .Some(0.0), landnav_raster.GeoTransform { x0: 100.0, dx: 10.0, rx: 0.0, y0: 240.0, ry: 0.0, dy: -10.0 })
+    let opts = PolygonizeOptions { field_name: "DN", layer_name: "poly4_eight", connectedness8: true, ignore_nodata: true }
+    let layer = polygonize_raster(r, opts)?
+    assert layer.features.len() == 3u64
+    let opts2 = PolygonizeOptions { field_name: "DN", layer_name: "poly4_eight", connectedness8: true, ignore_nodata: false }
+    let layer2 = polygonize_raster(r, opts2)?
+    let text = polygon_layer_geojson(layer2)
+    assert text == "{\"type\":\"FeatureCollection\",\"name\":\"poly4_eight\",\"features\":[\n{\"type\":\"Feature\",\"properties\":{\"DN\":1},\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[[100.0,240.0],[100.0,200.0],[140.0,200.0],[140.0,240.0],[100.0,240.0]],[[110.0,230.0],[130.0,230.0],[130.0,210.0],[110.0,210.0],[110.0,230.0]]]}},\n{\"type\":\"Feature\",\"properties\":{\"DN\":2},\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[[110.0,230.0],[110.0,210.0],[120.0,210.0],[120.0,220.0],[130.0,220.0],[130.0,230.0],[110.0,230.0]]]}}]}\n"
+}
+
+test "polygonize degenerate and raster checks" {
+    let r = poly_u8_raster(2u64, 2u64, [7u8,7,7,7], .None, landnav_raster.GeoTransform { x0: 0.0, dx: 1.0, rx: 0.0, y0: 0.0, ry: 0.0, dy: -1.0 })
+    let layer = polygonize_raster(r, PolygonizeOptions.default())?
+    assert layer.features.len() == 1u64 && layer.features[0].exterior.len() == 5u64
+    assert pbit_eq(layer.features[0].value, 7.0)
+    let empty_layer = PolygonLayer { field_name: "DN", layer_name: "empty", epsg: .Some(4326u32), features: Vec.new<PolygonFeature>() }
+    let gj = polygon_layer_geojson(empty_layer)
+    assert gj == "{\"type\":\"FeatureCollection\",\"name\":\"empty\",\"features\":[\n]}\n"
+}
+

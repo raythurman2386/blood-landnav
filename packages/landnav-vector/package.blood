@@ -1,0 +1,13 @@
+/// `landnav-vector`: pure-Blood contour extraction, GeoPackage writer and vector helpers
+/// matching terrio/GDAL semantics used by `landnav-maps`. No I/O, no FFI, `caps: []`.
+Package {
+    name: "landnav-vector"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    deps: [
+        Dep { name: "landnav-raster", source: .Path { path: "../landnav-raster" } }
+        Dep { name: "landnav-terrain", source: .Path { path: "../landnav-terrain" } }
+    ]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

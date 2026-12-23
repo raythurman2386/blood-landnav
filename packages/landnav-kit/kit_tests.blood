@@ -474,3 +474,33 @@ test "geo wmm helpers match landnav audit spans" {
     assert parse_failure(["geo", "wmm", "0", "0"])
     assert parse_failure(["geo", "wmm-date", "0", "0", "2026", "13", "1"])
 }
+test "contours parser accepts interval, levels and index options" {
+    match parse_command([
+        "contours", "in.tif", "--interval", "20", "--index-levels", "100,200,300",
+        "--index-out", "idx.gpkg", "--out", "out.gpkg", "--field", "ELEV", "--layer", "contour",
+    ])? {
+        .Contours(spec) => {
+            assert spec.input_path == "in.tif" && spec.output_path == "out.gpkg"
+            assert spec.interval is .Some(_) && (spec.interval ?? 0.0) == 20.0
+            assert spec.levels.len() == 0u64
+            assert spec.index_levels.len() == 3u64 && spec.index_levels[2] == 300.0
+            assert spec.index_output_path == "idx.gpkg"
+            assert spec.field_name == "ELEV" && spec.layer_name == "contour"
+        },
+        _ => assert false,
+    }
+    match parse_command(["contours", "in.tif", "--levels", "5.5,10", "--out", "out.gpkg", "--ignore-nodata"])? {
+        .Contours(spec) => {
+            assert spec.levels.len() == 2u64 && spec.levels[0] == 5.5 && spec.levels[1] == 10.0
+            assert spec.interval is .None && spec.ignore_nodata
+        },
+        _ => assert false,
+    }
+    assert parse_failure(["contours", "in.tif", "--interval", "20"])
+    assert parse_failure(["contours", "in.tif", "--out", "out.gpkg"])
+    assert parse_failure(["contours", "in.tif", "--interval", "0", "--out", "out.gpkg"])
+    assert parse_failure(["contours", "in.tif", "--levels", "1,,2", "--out", "out.gpkg"])
+    assert parse_failure(["contours", "in.tif", "--levels", "1", "--out", "out.gpkg", "--index-levels", "2"])
+    assert parse_failure(["contours", "in.tif", "--levels", "1", "--out", "out.gpkg", "--nodata", "0", "--ignore-nodata"])
+    assert parse_failure(["contours", "in.tif", "--levels", "1", "--out", "out.gpkg", "--bogus"])
+}

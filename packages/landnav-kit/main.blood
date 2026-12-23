@@ -194,6 +194,42 @@ priv fn execute(cmd: Command) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.E
             write_raster(spec.output_path, out)?
             0u8
         },
+        .Contours(spec) => {
+            let r = read_raster(spec.input_path)?
+            let opts = landnav_vector.ContourOptions {
+                interval: spec.interval,
+                offset: 0.0,
+                levels: spec.levels.clone(),
+                field_name: spec.field_name.clone(),
+                layer_name: spec.layer_name.clone(),
+                nodata: spec.nodata,
+                ignore_nodata: spec.ignore_nodata,
+            }
+            let bytes = try {
+                landnav_vector.contour_gpkg(r, opts)?
+            } catch {
+                e => fail KitError { message: "contours: ${landnav_vector.VectorError.message(e)}" },
+            }
+            std.sys.Fs.write(spec.output_path, bytes)?
+            if spec.index_output_path.len() > 0u64 {
+                let opts2 = landnav_vector.ContourOptions {
+                    interval: .None,
+                    offset: 0.0,
+                    levels: spec.index_levels.clone(),
+                    field_name: spec.field_name.clone(),
+                    layer_name: spec.layer_name.clone(),
+                    nodata: spec.nodata,
+                    ignore_nodata: spec.ignore_nodata,
+                }
+                let bytes2 = try {
+                    landnav_vector.contour_gpkg(r, opts2)?
+                } catch {
+                    e => fail KitError { message: "contours index: ${landnav_vector.VectorError.message(e)}" },
+                }
+                std.sys.Fs.write(spec.index_output_path, bytes2)?
+            }
+            0u8
+        },
         .Info(path) => {
             let r = read_raster(path)?
             write_line(info_json(r))?

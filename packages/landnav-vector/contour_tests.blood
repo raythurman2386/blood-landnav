@@ -1,0 +1,242 @@
+/// Pinned synthetic DEM contour tests (expected coordinates from terrio 0.15.0 / GDAL 3.13).
+namespace landnav_vector
+
+priv fn bit_eq(a: f64, b: f64) -> bool {
+    std.f64.to_bits(a) == std.f64.to_bits(b)
+}
+
+priv fn i16_raster(cols: u64, rows: u64, vals: [i16], nodata: Option<f64>, t: landnav_raster.GeoTransform) -> landnav_raster.Raster {
+    let v: Vec<i16> = Vec.with_capacity<i16>(vals.len())
+    let i: u64 = 0u64
+    while i < vals.len() {
+        v.push(vals[i])
+        i += 1u64
+    }
+    landnav_raster.Raster {
+        cols, rows,
+        data: landnav_raster.RasterData.I16(move v),
+        nodata, epsg: .Some(4326u32), transform: t,
+    }
+}
+
+priv fn f32_raster(cols: u64, rows: u64, vals: [f32], nodata: Option<f64>, t: landnav_raster.GeoTransform) -> landnav_raster.Raster {
+    let v: Vec<f32> = Vec.with_capacity<f32>(vals.len())
+    let i: u64 = 0u64
+    while i < vals.len() {
+        v.push(vals[i])
+        i += 1u64
+    }
+    landnav_raster.Raster {
+        cols, rows,
+        data: landnav_raster.RasterData.F32(move v),
+        nodata, epsg: .Some(4326u32), transform: t,
+    }
+}
+
+priv fn fixed_opts(levels: [f64]) -> ContourOptions {
+    let v: Vec<f64> = Vec.with_capacity<f64>(levels.len())
+    let i: u64 = 0u64
+    while i < levels.len() { v.push(levels[i]); i += 1u64 }
+    ContourOptions { interval: .None, offset: 0.0, levels: move v, field_name: "ELEV", layer_name: "contour", nodata: .None, ignore_nodata: false }
+}
+
+priv fn interval_opts(iv: f64) -> ContourOptions {
+    ContourOptions { interval: .Some(iv), offset: 0.0, levels: Vec.new<f64>(), field_name: "ELEV", layer_name: "contour", nodata: .None, ignore_nodata: false }
+}
+
+priv fn check_feature(layer: ContourLayer, idx: u64, id: i64, elev: f64, want: [Vec2]) {
+    let f = layer.features[idx]
+    assert f.id == id && bit_eq(f.elev, elev)
+    assert f.coords.len() == want.len()
+    let i: u64 = 0u64
+    while i < want.len() {
+        assert bit_eq(f.coords[i].x, want[i].x) && bit_eq(f.coords[i].y, want[i].y)
+        i += 1u64
+    }
+}
+
+priv fn check_features_summary(layer: ContourLayer, elevs: [f64]) {
+    assert layer.features.len() == elevs.len()
+    let i: u64 = 0u64
+    while i < elevs.len() {
+        assert layer.features[i].id == i.to_i64()
+        assert bit_eq(layer.features[i].elev, elevs[i])
+        i += 1u64
+    }
+}
+
+test "contour plane fixed levels 5,15,35 exact" {
+    let r = i16_raster(5u64, 4u64, [0i16,10,20,30,40, 0,10,20,30,40, 0,10,20,30,40, 0,10,20,30,40], .None, landnav_raster.GeoTransform { x0: 100.0, dx: 2.0, rx: 0.0, y0: 200.0, ry: 0.0, dy: -3.0 })
+    let layer = contour_raster(r, fixed_opts([5.0, 15.0, 35.0]))?
+    assert layer.features.len() == 3u64
+    let total: u64 = 0u64
+    let i: u64 = 0u64
+    while i < layer.features.len() { total += layer.features[i].coords.len(); i += 1u64 }
+    assert total == 18u64
+    assert layer.has_bounds
+    assert bit_eq(layer.min_x, 101.99999980000004) && bit_eq(layer.min_y, 188.0) && bit_eq(layer.max_x, 107.99999980000004) && bit_eq(layer.max_y, 200.0)
+    check_feature(layer, 0u64, 0i64, 5.0, [Vec2 { x: 101.99999980000004, y: 188.0 }, Vec2 { x: 101.99999980000004, y: 189.5 }, Vec2 { x: 101.99999980000004, y: 192.5 }, Vec2 { x: 101.99999980000004, y: 195.5 }, Vec2 { x: 101.99999980000004, y: 198.5 }, Vec2 { x: 101.99999980000004, y: 200.0 }])
+    check_feature(layer, 1u64, 1i64, 15.0, [Vec2 { x: 103.99999980000004, y: 188.0 }, Vec2 { x: 103.99999980000004, y: 189.5 }, Vec2 { x: 103.99999980000004, y: 192.5 }, Vec2 { x: 103.99999980000004, y: 195.5 }, Vec2 { x: 103.99999980000004, y: 198.5 }, Vec2 { x: 103.99999980000004, y: 200.0 }])
+    check_feature(layer, 2u64, 2i64, 35.0, [Vec2 { x: 107.99999980000004, y: 188.0 }, Vec2 { x: 107.99999980000004, y: 189.5 }, Vec2 { x: 107.99999980000004, y: 192.5 }, Vec2 { x: 107.99999980000004, y: 195.5 }, Vec2 { x: 107.99999980000004, y: 198.5 }, Vec2 { x: 107.99999980000004, y: 200.0 }])
+}
+test "contour plane interval 20 levels and order" {
+    let r = i16_raster(5u64, 4u64, [0i16,10,20,30,40, 0,10,20,30,40, 0,10,20,30,40, 0,10,20,30,40], .None, landnav_raster.GeoTransform { x0: 100.0, dx: 2.0, rx: 0.0, y0: 200.0, ry: 0.0, dy: -3.0 })
+    let layer = contour_raster(r, interval_opts(20.0))?
+    assert layer.features.len() == 2u64
+    let total: u64 = 0u64
+    let i: u64 = 0u64
+    while i < layer.features.len() { total += layer.features[i].coords.len(); i += 1u64 }
+    assert total == 12u64
+    assert layer.has_bounds
+    assert bit_eq(layer.min_x, 104.99999980000004) && bit_eq(layer.min_y, 188.0) && bit_eq(layer.max_x, 108.99999980000004) && bit_eq(layer.max_y, 200.0)
+    check_feature(layer, 0u64, 0i64, 20.0, [Vec2 { x: 104.99999980000004, y: 188.0 }, Vec2 { x: 104.99999980000004, y: 189.5 }, Vec2 { x: 104.99999980000004, y: 192.5 }, Vec2 { x: 104.99999980000004, y: 195.5 }, Vec2 { x: 104.99999980000004, y: 198.5 }, Vec2 { x: 104.99999980000004, y: 200.0 }])
+    check_feature(layer, 1u64, 1i64, 40.0, [Vec2 { x: 108.99999980000004, y: 188.0 }, Vec2 { x: 108.99999980000004, y: 189.5 }, Vec2 { x: 108.99999980000004, y: 192.5 }, Vec2 { x: 108.99999980000004, y: 195.5 }, Vec2 { x: 108.99999980000004, y: 198.5 }, Vec2 { x: 108.99999980000004, y: 200.0 }])
+}
+test "contour peak with nodata hole subdivision exact" {
+    let r = i16_raster(6u64, 6u64, [0i16,0,0,0,0,0, 0,2,4,6,4,2, 0,4,8,10,8,4, 0,6,10,-32768,10,6, 0,4,8,10,8,4, 0,2,4,6,4,2], .Some(-32768.0), landnav_raster.GeoTransform { x0: 10.0, dx: 1.0, rx: 0.0, y0: 60.0, ry: 0.0, dy: -1.0 })
+    let layer = contour_raster(r, fixed_opts([1.0, 4.0, 8.0]))?
+    assert layer.features.len() == 4u64
+    let total: u64 = 0u64
+    let i: u64 = 0u64
+    while i < layer.features.len() { total += layer.features[i].coords.len(); i += 1u64 }
+    assert total == 43u64
+    assert layer.has_bounds
+    assert bit_eq(layer.min_x, 10.666666666666666) && bit_eq(layer.min_y, 54.0) && bit_eq(layer.max_x, 16.0) && bit_eq(layer.max_y, 59.333333333333336)
+    check_feature(layer, 0u64, 0i64, 8.0, [Vec2 { x: 14.500000249999875, y: 55.5 }, Vec2 { x: 14.5, y: 55.49999975000013 }, Vec2 { x: 13.5, y: 54.99999975000013 }, Vec2 { x: 12.5, y: 55.49999975000013 }, Vec2 { x: 12.499999750000125, y: 55.5 }, Vec2 { x: 11.999999750000125, y: 56.5 }, Vec2 { x: 12.499999750000125, y: 57.5 }, Vec2 { x: 12.5, y: 57.50000024999987 }, Vec2 { x: 13.5, y: 58.00000024999987 }, Vec2 { x: 14.5, y: 57.50000024999987 }, Vec2 { x: 14.500000249999875, y: 57.5 }, Vec2 { x: 15.000000249999875, y: 56.5 }, Vec2 { x: 14.500000249999875, y: 55.5 }])
+    check_feature(layer, 1u64, 1i64, 1.0, [Vec2 { x: 10.9999995000005, y: 54.0 }, Vec2 { x: 10.9999995000005, y: 54.5 }, Vec2 { x: 10.75, y: 55.5 }, Vec2 { x: 10.666666666666666, y: 56.5 }, Vec2 { x: 10.75, y: 57.5 }, Vec2 { x: 10.9999995000005, y: 58.5 }, Vec2 { x: 11.5, y: 59.0000004999995 }, Vec2 { x: 12.5, y: 59.25 }, Vec2 { x: 13.5, y: 59.333333333333336 }, Vec2 { x: 14.5, y: 59.25 }, Vec2 { x: 15.5, y: 59.0000004999995 }, Vec2 { x: 16.0, y: 59.0000004999995 }])
+    check_feature(layer, 2u64, 2i64, 4.0, [Vec2 { x: 12.499999500000499, y: 54.0 }, Vec2 { x: 12.499999500000499, y: 54.5 }, Vec2 { x: 11.5, y: 55.4999995000005 }, Vec2 { x: 11.499999750000125, y: 55.5 }, Vec2 { x: 11.166666666666666, y: 56.5 }, Vec2 { x: 11.499999750000125, y: 57.5 }, Vec2 { x: 11.5, y: 57.5000004999995 }, Vec2 { x: 12.499999500000499, y: 58.5 }, Vec2 { x: 12.5, y: 58.50000024999987 }, Vec2 { x: 13.5, y: 58.833333333333336 }, Vec2 { x: 14.5, y: 58.50000024999987 }, Vec2 { x: 14.500000499999501, y: 58.5 }, Vec2 { x: 15.5, y: 57.5000004999995 }, Vec2 { x: 16.0, y: 57.5000004999995 }])
+    check_feature(layer, 3u64, 3i64, 4.0, [Vec2 { x: 16.0, y: 55.4999995000005 }, Vec2 { x: 15.5, y: 55.4999995000005 }, Vec2 { x: 14.500000499999501, y: 54.5 }, Vec2 { x: 14.500000499999501, y: 54.0 }])
+}
+test "contour peak interval 3 exact" {
+    let r = i16_raster(6u64, 6u64, [0i16,0,0,0,0,0, 0,2,4,6,4,2, 0,4,8,10,8,4, 0,6,10,-32768,10,6, 0,4,8,10,8,4, 0,2,4,6,4,2], .Some(-32768.0), landnav_raster.GeoTransform { x0: 10.0, dx: 1.0, rx: 0.0, y0: 60.0, ry: 0.0, dy: -1.0 })
+    let layer = contour_raster(r, interval_opts(3.0))?
+    assert layer.features.len() == 5u64
+    let total: u64 = 0u64
+    let i: u64 = 0u64
+    while i < layer.features.len() { total += layer.features[i].coords.len(); i += 1u64 }
+    assert total == 53u64
+    assert layer.has_bounds
+    assert bit_eq(layer.min_x, 10.999999833333389) && bit_eq(layer.min_y, 54.0) && bit_eq(layer.max_x, 16.0) && bit_eq(layer.max_y, 59.00000016666661)
+    check_features_summary(layer, [9.0, 3.0, 3.0, 6.0, 6.0])
+    check_feature(layer, 0u64, 0i64, 9.0, [Vec2 { x: 14.0000004999995, y: 55.5 }, Vec2 { x: 13.5, y: 55.25 }, Vec2 { x: 12.9999995000005, y: 55.5 }, Vec2 { x: 12.5, y: 55.9999995000005 }, Vec2 { x: 12.25, y: 56.5 }, Vec2 { x: 12.5, y: 57.0000004999995 }, Vec2 { x: 12.9999995000005, y: 57.5 }, Vec2 { x: 13.5, y: 57.75 }, Vec2 { x: 14.0000004999995, y: 57.5 }, Vec2 { x: 14.5, y: 57.0000004999995 }, Vec2 { x: 14.75, y: 56.5 }, Vec2 { x: 14.5, y: 55.9999995000005 }, Vec2 { x: 14.0000004999995, y: 55.5 }])
+}
+test "contour saddle connectivity exact" {
+    let r = i16_raster(4u64, 4u64, [0i16,10,0,10, 10,0,10,0, 0,10,0,10, 10,0,10,0], .None, landnav_raster.GeoTransform { x0: 0.0, dx: 1.0, rx: 0.0, y0: 0.0, ry: 0.0, dy: -1.0 })
+    let layer = contour_raster(r, fixed_opts([5.0]))?
+    assert layer.features.len() == 6u64
+    let total: u64 = 0u64
+    let i: u64 = 0u64
+    while i < layer.features.len() { total += layer.features[i].coords.len(); i += 1u64 }
+    assert total == 36u64
+    assert layer.has_bounds
+    assert bit_eq(layer.min_x, 0.0) && bit_eq(layer.min_y, -4.0) && bit_eq(layer.max_x, 4.0) && bit_eq(layer.max_y, 0.0)
+    check_feature(layer, 0u64, 0i64, 5.0, [Vec2 { x: 4.0, y: -1.00000009999998 }, Vec2 { x: 3.5, y: -1.00000009999998 }, Vec2 { x: 2.99999990000002, y: -0.5 }, Vec2 { x: 2.99999990000002, y: 0.0 }])
+    check_feature(layer, 1u64, 1i64, 5.0, [Vec2 { x: 2.00000009999998, y: 0.0 }, Vec2 { x: 2.00000009999998, y: -0.5 }, Vec2 { x: 2.5, y: -0.9999999000000199 }, Vec2 { x: 3.0000000999999803, y: -1.5 }, Vec2 { x: 3.5, y: -1.99999990000002 }, Vec2 { x: 4.0, y: -1.99999990000002 }])
+    check_feature(layer, 2u64, 2i64, 5.0, [Vec2 { x: 4.0, y: -3.0000000999999803 }, Vec2 { x: 3.5, y: -3.0000000999999803 }, Vec2 { x: 2.99999990000002, y: -2.5 }, Vec2 { x: 2.5, y: -2.00000009999998 }, Vec2 { x: 1.99999990000002, y: -1.5 }, Vec2 { x: 1.5, y: -1.00000009999998 }, Vec2 { x: 0.9999999000000199, y: -0.5 }, Vec2 { x: 0.9999999000000199, y: 0.0 }])
+    check_feature(layer, 3u64, 3i64, 5.0, [Vec2 { x: 0.0, y: -0.9999999000000199 }, Vec2 { x: 0.5, y: -0.9999999000000199 }, Vec2 { x: 1.00000009999998, y: -1.5 }, Vec2 { x: 1.5, y: -1.99999990000002 }, Vec2 { x: 2.00000009999998, y: -2.5 }, Vec2 { x: 2.5, y: -2.99999990000002 }, Vec2 { x: 3.0000000999999803, y: -3.5 }, Vec2 { x: 3.0000000999999803, y: -4.0 }])
+    check_feature(layer, 4u64, 4i64, 5.0, [Vec2 { x: 1.99999990000002, y: -4.0 }, Vec2 { x: 1.99999990000002, y: -3.5 }, Vec2 { x: 1.5, y: -3.0000000999999803 }, Vec2 { x: 0.9999999000000199, y: -2.5 }, Vec2 { x: 0.5, y: -2.00000009999998 }, Vec2 { x: 0.0, y: -2.00000009999998 }])
+    check_feature(layer, 5u64, 5i64, 5.0, [Vec2 { x: 0.0, y: -2.99999990000002 }, Vec2 { x: 0.5, y: -2.99999990000002 }, Vec2 { x: 1.00000009999998, y: -3.5 }, Vec2 { x: 1.00000009999998, y: -4.0 }])
+}
+test "contour saddle multiple levels summary" {
+    let r = i16_raster(4u64, 4u64, [0i16,10,0,10, 10,0,10,0, 0,10,0,10, 10,0,10,0], .None, landnav_raster.GeoTransform { x0: 0.0, dx: 1.0, rx: 0.0, y0: 0.0, ry: 0.0, dy: -1.0 })
+    let layer = contour_raster(r, fixed_opts([0.0, 5.0, 10.0]))?
+    assert layer.features.len() == 12u64
+    let total: u64 = 0u64
+    let i: u64 = 0u64
+    while i < layer.features.len() { total += layer.features[i].coords.len(); i += 1u64 }
+    assert total == 72u64
+    assert layer.has_bounds
+    assert bit_eq(layer.min_x, 0.0) && bit_eq(layer.min_y, -4.0) && bit_eq(layer.max_x, 4.0) && bit_eq(layer.max_y, 0.0)
+    check_features_summary(layer, [5.0, 10.0, 5.0, 10.0, 5.0, 10.0, 5.0, 5.0, 5.0, 10.0, 10.0, 10.0])
+    check_feature(layer, 0u64, 0i64, 5.0, [Vec2 { x: 4.0, y: -1.00000009999998 }, Vec2 { x: 3.5, y: -1.00000009999998 }, Vec2 { x: 2.99999990000002, y: -0.5 }, Vec2 { x: 2.99999990000002, y: 0.0 }])
+}
+test "contour exact pixel level fudge exact" {
+    let r = i16_raster(4u64, 4u64, [0i16,1,2,3, 1,2,3,4, 2,3,4,5, 3,4,5,6], .None, landnav_raster.GeoTransform { x0: 0.0, dx: 1.0, rx: 0.0, y0: 0.0, ry: 0.0, dy: -1.0 })
+    let layer = contour_raster(r, fixed_opts([2.0, 3.0]))?
+    assert layer.features.len() == 2u64
+    let total: u64 = 0u64
+    let i: u64 = 0u64
+    while i < layer.features.len() { total += layer.features[i].coords.len(); i += 1u64 }
+    assert total == 14u64
+    assert layer.has_bounds
+    assert bit_eq(layer.min_x, 0.0) && bit_eq(layer.min_y, -3.4999990000019996) && bit_eq(layer.max_x, 3.4999990000019996) && bit_eq(layer.max_y, 0.0)
+    check_feature(layer, 0u64, 0i64, 2.0, [Vec2 { x: 0.0, y: -2.499999000002 }, Vec2 { x: 0.5, y: -2.499999000002 }, Vec2 { x: 1.499999000002, y: -1.5 }, Vec2 { x: 1.5, y: -1.499999000002 }, Vec2 { x: 2.499999000002, y: -0.5 }, Vec2 { x: 2.499999000002, y: 0.0 }])
+    check_feature(layer, 1u64, 1i64, 3.0, [Vec2 { x: 0.0, y: -3.4999990000019996 }, Vec2 { x: 0.5, y: -3.4999990000019996 }, Vec2 { x: 1.499999000002, y: -2.5 }, Vec2 { x: 1.5, y: -2.499999000002 }, Vec2 { x: 2.499999000002, y: -1.5 }, Vec2 { x: 2.5, y: -1.499999000002 }, Vec2 { x: 3.4999990000019996, y: -0.5 }, Vec2 { x: 3.4999990000019996, y: 0.0 }])
+}
+test "contour exact interval 1 summary" {
+    let r = i16_raster(4u64, 4u64, [0i16,1,2,3, 1,2,3,4, 2,3,4,5, 3,4,5,6], .None, landnav_raster.GeoTransform { x0: 0.0, dx: 1.0, rx: 0.0, y0: 0.0, ry: 0.0, dy: -1.0 })
+    let layer = contour_raster(r, interval_opts(1.0))?
+    assert layer.features.len() == 6u64
+    let total: u64 = 0u64
+    let i: u64 = 0u64
+    while i < layer.features.len() { total += layer.features[i].coords.len(); i += 1u64 }
+    assert total == 36u64
+    assert layer.has_bounds
+    assert bit_eq(layer.min_x, 0.0) && bit_eq(layer.min_y, -4.0) && bit_eq(layer.max_x, 4.0) && bit_eq(layer.max_y, 0.0)
+    check_features_summary(layer, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+    check_feature(layer, 0u64, 0i64, 1.0, [Vec2 { x: 0.0, y: -1.4999990000020003 }, Vec2 { x: 0.5, y: -1.4999990000020003 }, Vec2 { x: 1.499999000002, y: -0.5 }, Vec2 { x: 1.499999000002, y: 0.0 }])
+}
+test "contour flat levels produce no lines" {
+    let r = i16_raster(4u64, 4u64, [100i16,100,100,100, 100,100,100,100, 100,100,100,100, 100,100,100,100], .None, landnav_raster.GeoTransform { x0: 0.0, dx: 1.0, rx: 0.0, y0: 0.0, ry: 0.0, dy: -1.0 })
+    let layer = contour_raster(r, fixed_opts([100.0]))?
+    assert layer.features.len() == 0u64
+    let total: u64 = 0u64
+    let i: u64 = 0u64
+    while i < layer.features.len() { total += layer.features[i].coords.len(); i += 1u64 }
+    assert total == 0u64
+    assert !layer.has_bounds
+}
+test "contour flat interval produces no lines" {
+    let r = i16_raster(4u64, 4u64, [100i16,100,100,100, 100,100,100,100, 100,100,100,100, 100,100,100,100], .None, landnav_raster.GeoTransform { x0: 0.0, dx: 1.0, rx: 0.0, y0: 0.0, ry: 0.0, dy: -1.0 })
+    let layer = contour_raster(r, interval_opts(10.0))?
+    assert layer.features.len() == 0u64
+    let total: u64 = 0u64
+    let i: u64 = 0u64
+    while i < layer.features.len() { total += layer.features[i].coords.len(); i += 1u64 }
+    assert total == 0u64
+    assert !layer.has_bounds
+}
+
+test "contour rejects bad options and handles empty/dedup levels" {
+    let r = i16_raster(4u64, 4u64, [0i16,1,2,3, 1,2,3,4, 2,3,4,5, 3,4,5,6], .None, landnav_raster.GeoTransform { x0: 0.0, dx: 1.0, rx: 0.0, y0: 0.0, ry: 0.0, dy: -1.0 })
+    let bad1 = ContourOptions { interval: .None, offset: 0.0, levels: Vec.new<f64>(), field_name: "ELEV", layer_name: "contour", nodata: .None, ignore_nodata: false }
+    assert contour_error(r, bad1) is .Some(VectorError.BadOptions)
+    let bad2 = ContourOptions { interval: .None, offset: 0.0, levels: Vec.new<f64>(), field_name: "ID", layer_name: "contour", nodata: .None, ignore_nodata: false }
+    bad2.levels.push(2.0)
+    assert contour_error(r, bad2) is .Some(VectorError.BadOptions)
+    let bad3 = ContourOptions { interval: .Some(0.0), offset: 0.0, levels: Vec.new<f64>(), field_name: "ELEV", layer_name: "contour", nodata: .None, ignore_nodata: false }
+    assert contour_error(r, bad3) is .Some(VectorError.BadOptions)
+    let bad4 = ContourOptions { interval: .None, offset: 0.0, levels: [2.0f64, std.f64.NAN], field_name: "ELEV", layer_name: "contour", nodata: .None, ignore_nodata: false }
+    assert contour_error(r, bad4) is .Some(VectorError.BadOptions)
+    let bad5 = ContourOptions { interval: .None, offset: 0.0, levels: [2.0f64], field_name: "ELEV", layer_name: "contour", nodata: .Some(0.0), ignore_nodata: true }
+    assert contour_error(r, bad5) is .Some(VectorError.BadOptions)
+    // unsorted and duplicate fixed levels sort/dedup to a single level
+    let opts = ContourOptions { interval: .None, offset: 0.0, levels: [3.0f64, 2.0, 2.0, 3.0], field_name: "ELEV", layer_name: "contour", nodata: .None, ignore_nodata: false }
+    let layer = contour_raster(r, opts)?
+    let i: u64 = 0u64
+    while i < layer.features.len() {
+        assert bit_eq(layer.features[i].elev, 2.0) || bit_eq(layer.features[i].elev, 3.0)
+        i += 1u64
+    }
+    // level below range and above range produce nothing
+    let below = footint(contour_raster(r, fixed_opts([-100.0]))?)
+    assert below == 0u64
+    let above = footint(contour_raster(r, fixed_opts([1000.0]))?)
+    assert above == 0u64
+    // F32 nodata is compared at stored Float32 precision
+    let f32r = f32_raster(3u64, 3u64, [-9999.0f32,0.0,1.0, 0.0,1.0,2.0, 1.0,2.0,3.0], .Some(-9999.0), landnav_raster.GeoTransform { x0: 0.0, dx: 1.0, rx: 0.0, y0: 0.0, ry: 0.0, dy: -1.0 })
+    let mobile = contour_raster(f32r, fixed_opts([0.5]))?
+    assert mobile.features.len() > 0u64
+}
+
+priv fn contour_error(r: landnav_raster.Raster, opts: ContourOptions) -> Option<VectorError> {
+    try {
+        let _ = contour_raster(r, opts)?
+        Option.None
+    } catch {
+        e => .Some(e),
+    }
+}
+
+priv fn footint(l: ContourLayer) -> u64 { l.features.len() }
+

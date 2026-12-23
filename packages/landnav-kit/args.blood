@@ -126,6 +126,118 @@ pub fn ViewshedSpec.default() -> ViewshedSpec {
     }
 }
 
+/// Parsed `contours` request.
+pub struct ContoursSpec {
+    pub input_path: str
+    pub output_path: str
+    pub interval: Option<f64> = .None
+    pub levels: Vec<f64> = Vec.new<f64>()
+    pub index_levels: Vec<f64> = Vec.new<f64>()
+    pub index_output_path: str = ""
+    pub field_name: str = "ELEV"
+    pub layer_name: str = "contour"
+    pub nodata: Option<f64> = .None
+    pub ignore_nodata: bool = false
+}
+
+pub fn ContoursSpec.default() -> ContoursSpec {
+    ContoursSpec {
+        input_path: "",
+        output_path: "",
+        interval: .None,
+        levels: Vec.new<f64>(),
+        index_levels: Vec.new<f64>(),
+        index_output_path: "",
+        field_name: "ELEV",
+        layer_name: "contour",
+        nodata: .None,
+        ignore_nodata: false,
+    }
+}
+
+priv fn parse_number_list(flag: str, text: str) -> Vec<f64> fails { KitError } {
+    let out: Vec<f64> = Vec.new<f64>()
+    let parts = text.split(",")
+    let i: u64 = 0u64
+    while i < parts.len() {
+        let t = parts[i].trim()
+        if t.len() == 0u64 { fail KitError { message: "empty value in $flag list" } }
+        out.push(parse_f64_arg(flag, t)?)
+        i += 1u64
+    }
+    if out.len() == 0u64 { fail KitError { message: "$flag requires at least one level" } }
+    out
+}
+
+priv fn parse_contours(args: [str]) -> ContoursSpec fails { KitError } {
+    let spec = ContoursSpec.default()
+    let positionals: Vec<str> = Vec.new<str>()
+    let i: u64 = 1u64
+    while i < args.len() {
+        let tok = args[i]
+        if tok == "--interval" || tok == "-i" {
+            let v = next_value(args, i, tok)?
+            let iv = parse_f64_arg(tok, v)?
+            if iv <= 0.0 { fail KitError { message: "--interval must be positive" } }
+            spec.interval = .Some(iv)
+            i += 2u64
+        } else if tok == "--levels" || tok == "-fl" {
+            let v = next_value(args, i, tok)?
+            spec.levels = parse_number_list(tok, v)?
+            i += 2u64
+        } else if tok == "--index-levels" {
+            let v = next_value(args, i, tok)?
+            spec.index_levels = parse_number_list(tok, v)?
+            i += 2u64
+        } else if tok == "--out" || tok == "-o" {
+            let v = next_value(args, i, tok)?
+            spec.output_path = v
+            i += 2u64
+        } else if tok == "--index-out" {
+            let v = next_value(args, i, tok)?
+            spec.index_output_path = v
+            i += 2u64
+        } else if tok == "--field" || tok == "-a" {
+            let v = next_value(args, i, tok)?
+            spec.field_name = v
+            i += 2u64
+        } else if tok == "--layer" || tok == "--nln" {
+            let v = next_value(args, i, tok)?
+            spec.layer_name = v
+            i += 2u64
+        } else if tok == "--nodata" {
+            let v = next_value(args, i, tok)?
+            spec.nodata = .Some(parse_f64_arg(tok, v)?)
+            i += 2u64
+        } else if tok == "--ignore-nodata" {
+            spec.ignore_nodata = true
+            i += 1u64
+        } else if tok == "-h" || tok == "--help" {
+            fail KitError { message: "run 'landnav-kit --help' for usage" }
+        } else if tok.starts_with("-") {
+            fail KitError { message: "unknown contours option '$tok'" }
+        } else {
+            positionals.push(tok.clone())
+            i += 1u64
+        }
+    }
+    if positionals.len() != 1u64 {
+        fail KitError { message: "contours requires one INPUT raster path" }
+    }
+    spec.input_path = positionals[0].clone()
+    if spec.output_path.len() == 0u64 { fail KitError { message: "contours requires --out <file.gpkg>" } }
+    if spec.interval is .None && spec.levels.len() == 0u64 {
+        fail KitError { message: "contours requires --interval or --levels" }
+    }
+    if (spec.index_levels.len() > 0u64) != (spec.index_output_path.len() > 0u64) {
+        fail KitError { message: "--index-levels and --index-out must be given together" }
+    }
+    if spec.ignore_nodata && spec.nodata is .Some(_) {
+        fail KitError { message: "--nodata and --ignore-nodata cannot be combined" }
+    }
+    spec
+}
+
 /// Parsed `geo` subcommand.
 @derive(Eq, Show)
 pub enum GeoCommand {
@@ -167,6 +279,7 @@ pub enum Command {
     Version
     Dem(DemSpec)
     Viewshed(ViewshedSpec)
+    Contours(ContoursSpec)
     Info(str)
     Dump(str)
     Geo(GeoCommand)
@@ -448,6 +561,9 @@ pub fn parse_command(args: [str]) -> Command fails { KitError } {
     if first == "viewshed" {
         return Command.Viewshed(parse_viewshed(args)?)
     }
+    if first == "contours" {
+        return Command.Contours(parse_contours(args)?)
+    }
     if first == "info" {
         if args.len() != 2u64 {
             fail KitError { message: "info requires exactly one INPUT path" }
@@ -640,6 +756,8 @@ pub fn usage_text() -> str {
     s.push("Usage:\n")
     s.push("  landnav-kit dem <mode> [options] <input.tif> <output.tif>\n")
     s.push("  landnav-kit viewshed [options] <input.tif> <output.tif>\n")
+    s.push("  landnav-kit contours <input.tif> (--interval M | --levels A,B) --out <out.gpkg>\n")
+    s.push("      [--index-levels A,B --index-out <index.gpkg>] [--field ELEV] [--layer contour]\n")
     s.push("  landnav-kit info <input.tif>\n")
     s.push("  landnav-kit dump <input.tif>\n")
     s.push("  landnav-kit geo utm <lat> <lon>\n")

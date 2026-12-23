@@ -1,0 +1,109 @@
+//! Compact GeoJSON serialization for polygonized regions and contour lines.
+namespace landnav_vector
+
+priv fn push_json_number(mut out: str, v: f64) {
+    if !std.f64.is_finite(v) {
+        out.push("null")
+    } else if v == std.f64.floor(v) && std.f64.abs(v) < 1.0e15 {
+        if v == 0.0 && (std.f64.to_bits(v) & 0x8000_0000_0000_0000u64) != 0u64 {
+            out.push("-0.0")
+        } else {
+            out.push_i64(v.to_i64())
+            out.push(".0")
+        }
+    } else {
+        out.push_f64_shortest(v)
+    }
+}
+
+priv fn push_json_int(mut out: str, v: i64) {
+    out.push_i64(v)
+}
+
+priv fn push_escaped(mut out: str, s: str) {
+    out.push("\"")
+    let i: u64 = 0u64
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == 34u8 { out.push("\\\"") }
+        else if b == 92u8 { out.push("\\\\") }
+        else if b == 10u8 { out.push("\\n") }
+        else if b == 13u8 { out.push("\\r") }
+        else if b == 9u8 { out.push("\\t") }
+        else { out.push(s[i..i + 1u64]) }
+        i += 1u64
+    }
+    out.push("\"")
+}
+
+priv fn push_xy(mut out: str, p: Vec2) {
+    out.push("[")
+    push_json_number(mut out, p.x)
+    out.push(",")
+    push_json_number(mut out, p.y)
+    out.push("]")
+}
+
+priv fn push_ring(mut out: str, ring: [Vec2]) {
+    out.push("[")
+    let i: u64 = 0u64
+    while i < ring.len() {
+        if i > 0u64 { out.push(",") }
+        push_xy(mut out, ring[i])
+        i += 1u64
+    }
+    out.push("]")
+}
+
+/// Serialize a [[PolygonLayer]] as a compact GeoJSON FeatureCollection (one Polygon per region).
+pub fn polygon_layer_geojson(layer: PolygonLayer) -> str {
+    let out = "{\"type\":\"FeatureCollection\",\"name\":"
+    push_escaped(mut out, layer.layer_name)
+    out.push(",\"features\":[\n")
+    let i: u64 = 0u64
+    while i < layer.features.len() {
+        if i > 0u64 { out.push(",\n") }
+        let f = layer.features[i]
+        out.push("{\"type\":\"Feature\",\"properties\":{")
+        push_escaped(mut out, layer.field_name)
+        out.push(":")
+        if f.is_integer { push_json_int(mut out, f.value.to_i64()) }
+        else { push_json_number(mut out, f.value) }
+        out.push("},\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[")
+        push_ring(mut out, f.exterior.view_of())
+        let h: u64 = 0u64
+        while h < f.holes.len() {
+            out.push(",")
+            push_ring(mut out, f.holes[h].view_of())
+            h += 1u64
+        }
+        out.push("]}}")
+        i += 1u64
+    }
+    out.push("]}\n")
+    out
+}
+
+/// Serialize a [[ContourLayer]] as a compact GeoJSON FeatureCollection (LineString features).
+pub fn contour_layer_geojson(layer: ContourLayer) -> str {
+    let out = "{\"type\":\"FeatureCollection\",\"name\":"
+    push_escaped(mut out, layer.layer_name)
+    out.push(",\"features\":[\n")
+    let i: u64 = 0u64
+    while i < layer.features.len() {
+        if i > 0u64 { out.push(",\n") }
+        let f = layer.features[i]
+        out.push("{\"type\":\"Feature\",\"properties\":{\"ID\":")
+        out.push_i64(f.id)
+        out.push(",")
+        push_escaped(mut out, layer.field_name)
+        out.push(":")
+        push_json_number(mut out, f.elev)
+        out.push("},\"geometry\":{\"type\":\"LineString\",\"coordinates\":")
+        push_ring(mut out, f.coords.view_of())
+        out.push("}}")
+        i += 1u64
+    }
+    out.push("]}\n")
+    out
+}

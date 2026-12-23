@@ -1,0 +1,869 @@
+//! Marching-squares contour lines matching terrio 0.15.0 / GDAL 3.13 `gdal_contour`.
+//!
+//! Ports `terrio::ops::contour` line generation: interval/fixed level selection, GDAL's
+//! 1e-6 exact-level perturbation, nodata square subdivision, fixed saddle connectivity,
+//! segment merging order and per-row emission order.
+
+namespace landnav_vector
+
+@derive(Copy, Show)
+priv struct CPt {
+    x: f64
+    y: f64
+    v: f64
+}
+
+@derive(Copy, Eq, Hash)
+priv struct EndKey {
+    x: u64
+    y: u64
+}
+
+struct LineSlot {
+    alive: bool
+    merged: bool
+    points: std.VecDeque<Vec2>
+}
+
+struct DoneLine {
+    slot: u64
+    points: std.VecDeque<Vec2>
+}
+
+struct Merger {
+    slots: Vec<LineSlot>
+    fronts: Map<EndKey, Vec<u64>>
+    backs: Map<EndKey, Vec<u64>>
+}
+
+struct LineMerger {
+    mergers: Vec<Merger>
+    done: Vec<DoneLine>
+}
+
+priv fn cpt(x: f64, y: f64, v: f64) -> CPt {
+    CPt { x: x, y: y, v: v }
+}
+
+priv fn nan_value() -> f64 {
+    std.f64.from_bits(0x7ff8_0000_0000_0000u64)
+}
+
+priv fn pos_eq(a: Vec2, b: Vec2) -> bool {
+    a.x == b.x && a.y == b.y
+}
+
+priv fn end_key(p: Vec2) -> EndKey {
+    let xb: u64 = if p.x == 0.0 { 0u64 } else { std.f64.to_bits(p.x) }
+    let yb: u64 = if p.y == 0.0 { 0u64 } else { std.f64.to_bits(p.y) }
+    EndKey { x: xb, y: yb }
+}
+
+priv fn front_pt(d: std.VecDeque<Vec2>) -> Vec2 {
+    match d.front() {
+        .Some(p) => Vec2 { x: p.x, y: p.y },
+        .None => Vec2 { x: 0.0, y: 0.0 },
+    }
+}
+
+priv fn back_pt(d: std.VecDeque<Vec2>) -> Vec2 {
+    match d.back() {
+        .Some(p) => Vec2 { x: p.x, y: p.y },
+        .None => Vec2 { x: 0.0, y: 0.0 },
+    }
+}
+
+priv fn append_move(mut dst: std.VecDeque<Vec2>, mut src: std.VecDeque<Vec2>) {
+    while src.len() > 0u64 {
+        match src.pop_front() {
+            .Some(p) => dst.push_back(p),
+            .None => {},
+        }
+    }
+}
+
+priv fn append_reversed(mut dst: std.VecDeque<Vec2>, mut src: std.VecDeque<Vec2>) {
+    while src.len() > 0u64 {
+        match src.pop_back() {
+            .Some(p) => dst.push_back(p),
+            .None => {},
+        }
+    }
+}
+
+priv fn prepend_reversed(mut dst: std.VecDeque<Vec2>, mut src: std.VecDeque<Vec2>) {
+    while src.len() > 0u64 {
+        match src.pop_front() {
+            .Some(p) => dst.push_front(p),
+            .None => {},
+        }
+    }
+}
+
+priv fn min_in_map(m: Map<EndKey, Vec<u64>>, k: EndKey, after: Option<u64>) -> Option<u64> {
+    let best: Option<u64> = .None
+    match m.get_view(k) {
+        .Some(ids) => {
+            let j: u64 = 0u64
+            while j < ids.len() {
+                let id = ids[j]
+                let ok = match after {
+                    .Some(a) => id > a,
+                    .None => true,
+                }
+                if ok {
+                    match best {
+                        .Some(b) => if id < b { best = .Some(id) },
+                        .None => best = .Some(id),
+                    }
+                }
+                j += 1u64
+            }
+        },
+        .None => {},
+    }
+    best
+}
+
+priv fn remove_id(mut m: Map<EndKey, Vec<u64>>, k: EndKey, id: u64) {
+    match m.remove(k) {
+        .Some(ids) => {
+            let out: Vec<u64> = Vec.with_capacity<u64>(ids.len())
+            for x in ids {
+                if x != id { out.push(x) }
+            }
+            if out.len() > 0u64 { m.insert(k, move out) }
+        },
+        .None => {},
+    }
+}
+
+priv fn add_to_ids(mut m: Map<EndKey, Vec<u64>>, k: EndKey, id: u64) {
+    match m.remove(k) {
+        .Some(ids) => {
+            ids.push(id)
+            m.insert(k, move ids)
+        },
+        .None => {
+            let ids: Vec<u64> = Vec.with_capacity<u64>(1u64)
+            ids.push(id)
+            m.insert(k, move ids)
+        },
+    }
+}
+
+priv fn merger_new(num_levels: u64) -> Merger {
+    Merger {
+        slots: Vec.new<LineSlot>(),
+        fronts: Map.new<EndKey, Vec<u64>>(),
+        backs: Map.new<EndKey, Vec<u64>>(),
+    }
+}
+
+priv fn merger_index(mut m: Merger, id: u64) {
+    let f = front_pt(m.slots[id].points)
+    let b = back_pt(m.slots[id].points)
+    add_to_ids(mut m.fronts, end_key(f), id)
+    add_to_ids(mut m.backs, end_key(b), id)
+}
+
+priv fn merger_unindex(mut m: Merger, id: u64) {
+    let f = front_pt(m.slots[id].points)
+    let b = back_pt(m.slots[id].points)
+    remove_id(mut m.fronts, end_key(f), id)
+    remove_id(mut m.backs, end_key(b), id)
+}
+
+priv fn merger_first(
+    m: Merger, after: Option<u64>,
+    front: bool, p: Vec2,
+) -> Option<u64> {
+    if front {
+        min_in_map(m.fronts, end_key(p), after)
+    } else {
+        min_in_map(m.backs, end_key(p), after)
+    }
+}
+
+priv fn min_opt(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    match a {
+        .Some(x) => match b {
+            .Some(y) => .Some(if x < y { x } else { y }),
+            .None => .Some(x),
+        },
+        .None => b,
+    }
+}
+
+priv fn merger_first4(m: Merger, after: Option<u64>, pts: [(bool, Vec2); 4]) -> Option<u64> {
+    let best: Option<u64> = .None
+    let i: u64 = 0u64
+    while i < 4u64 {
+        let hit = merger_first(m, after, pts[i].0, pts[i].1)
+        best = min_opt(best, hit)
+        i += 1u64
+    }
+    best
+}
+
+/// Adds one oriented segment; returns a closed line when two ends meet.
+priv fn merger_add(mut m: Merger, start: Vec2, end: Vec2) -> Option<std.VecDeque<Vec2>> {
+    if pos_eq(start, end) { return .None }
+    let found = merger_first4(m, .None, [(false, end), (true, end), (false, start), (true, start)])
+    match found {
+        .None => {
+            let id = m.slots.len()
+            let dq = std.VecDeque.new<Vec2>()
+            dq.push_back(start)
+            dq.push_back(end)
+            m.slots.push(LineSlot { alive: true, merged: true, points: move dq })
+            merger_index(mut m, id)
+            .None
+        },
+        .Some(it) => {
+            merger_unindex(mut m, it)
+            m.slots[it].merged = true
+            let pb = back_pt(m.slots[it].points)
+            let pf = front_pt(m.slots[it].points)
+            if pos_eq(pb, end) {
+                m.slots[it].points.push_back(start)
+            } else if pos_eq(pf, end) {
+                m.slots[it].points.push_front(start)
+            } else if pos_eq(pb, start) {
+                m.slots[it].points.push_back(end)
+            } else {
+                m.slots[it].points.push_front(end)
+            }
+            let nfront = front_pt(m.slots[it].points)
+            let nback = back_pt(m.slots[it].points)
+            let other = merger_first4(m, .Some(it), [(true, nback), (false, nfront), (false, nback), (true, nfront)])
+            match other {
+                .None => {
+                    merger_index(mut m, it)
+                    .None
+                },
+                .Some(oth) => {
+                    merger_unindex(mut m, oth)
+                    let line = std.mem.take(mut m.slots[it].points)
+                    let next = std.mem.take(mut m.slots[oth].points)
+                    m.slots[it].alive = false
+                    m.slots[oth].alive = false
+                    let lb = back_pt(line)
+                    let lf = front_pt(line)
+                    let nf = front_pt(next)
+                    let nb = back_pt(next)
+                    let id: u64 = it
+                    let merged = std.VecDeque.new<Vec2>()
+                    if pos_eq(lb, nf) {
+                        let _ = line.pop_back()
+                        merged = line
+                        append_move(mut merged, mut next)
+                        id = it
+                    } else if pos_eq(nb, lf) {
+                        let _ = line.pop_front()
+                        merged = next
+                        append_move(mut merged, mut line)
+                        id = oth
+                    } else if pos_eq(lb, nb) {
+                        let _ = line.pop_back()
+                        merged = line
+                        append_reversed(mut merged, mut next)
+                        id = it
+                    } else {
+                        let _ = line.pop_front()
+                        merged = line
+                        prepend_reversed(mut merged, mut next)
+                        id = it
+                    }
+                    if pos_eq(front_pt(merged), back_pt(merged)) {
+                        .Some(merged)
+                    } else {
+                        m.slots[id] = LineSlot { alive: true, merged: true, points: move merged }
+                        merger_index(mut m, id)
+                        .None
+                    }
+                },
+            }
+        },
+    }
+}
+
+priv fn merger_take_unmerged(mut m: Merger) -> Vec<std.VecDeque<Vec2>> {
+    let out: Vec<std.VecDeque<Vec2>> = Vec.new<std.VecDeque<Vec2>>()
+    let n = m.slots.len()
+    let i: u64 = 0u64
+    while i < n {
+        if m.slots[i].alive {
+            let stale = !m.slots[i].merged
+            m.slots[i].merged = false
+            if stale {
+                merger_unindex(mut m, i)
+                let dq = std.mem.take(mut m.slots[i].points)
+                m.slots[i].alive = false
+                out.push(move dq)
+            }
+        }
+        i += 1u64
+    }
+    out
+}
+
+priv fn linemerger_new(levels: u64) -> LineMerger {
+    let ms: Vec<Merger> = Vec.with_capacity<Merger>(levels)
+    let i: u64 = 0u64
+    while i < levels {
+        ms.push(merger_new(levels))
+        i += 1u64
+    }
+    LineMerger { mergers: move ms, done: Vec.new<DoneLine>() }
+}
+
+priv fn linemerger_segment(mut lm: LineMerger, slot: u64, start: Vec2, end: Vec2) {
+    match merger_add(mut lm.mergers[slot], start, end) {
+        .Some(dq) => lm.done.push(DoneLine { slot: slot, points: move dq }),
+        .None => {},
+    }
+}
+
+priv fn linemerger_end_of_row(mut lm: LineMerger) {
+    let n = lm.mergers.len()
+    let s: u64 = 0u64
+    while s < n {
+        let lines = merger_take_unmerged(mut lm.mergers[s])
+        let li: u64 = 0u64
+        while li < lines.len() {
+            let dq = std.mem.take(mut lines[li])
+            lm.done.push(DoneLine { slot: s, points: move dq })
+            li += 1u64
+        }
+        s += 1u64
+    }
+}
+
+priv fn linemerger_finish(mut lm: LineMerger) {
+    let n = lm.mergers.len()
+    let s: u64 = 0u64
+    while s < n {
+        let slots_n = lm.mergers[s].slots.len()
+        let id: u64 = 0u64
+        while id < slots_n {
+            if lm.mergers[s].slots[id].alive {
+                lm.mergers[s].slots[id].alive = false
+                let dq = std.mem.take(mut lm.mergers[s].slots[id].points)
+                lm.done.push(DoneLine { slot: s, points: move dq })
+            }
+            id += 1u64
+        }
+        s += 1u64
+    }
+}
+
+priv fn fudge(value: f64, level: f64) -> f64 {
+    if std.f64.abs(level - value) < 1e-6 { value + 1e-6 } else { value }
+}
+
+priv fn midpoint(a: CPt, b: CPt) -> CPt {
+    let v: f64 = if std.f64.is_nan(a.v) {
+        b.v
+    } else if std.f64.is_nan(b.v) {
+        a.v
+    } else {
+        (a.v + b.v) * 0.5
+    }
+    CPt { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5, v: v }
+}
+
+priv fn level_range(levels: [f64], a: f64, b: f64) -> (u64, u64) {
+    let low: f64 = if a > b { b } else { a }
+    let high: f64 = if a > b { a } else { b }
+    let n = levels.len()
+    let first: u64 = 0u64
+    while first < n {
+        let l = levels[first]
+        if l < fudge(low, l) { first += 1u64 } else { break }
+    }
+    if low == high { return (first, first) }
+    let end: u64 = 0u64
+    while end < n {
+        let l = levels[end]
+        if l <= fudge(high, l) { end += 1u64 } else { break }
+    }
+    if end < first { end = first }
+    (first, end)
+}
+
+priv fn interpolate(p: [CPt; 4], edge: u64, level: f64, split: bool) -> Vec2 {
+    let a: CPt = p[0]
+    let b: CPt = p[0]
+    let horizontal: bool = if edge == 0u64 {
+        a = p[2]
+        b = p[0]
+        false
+    } else if edge == 1u64 {
+        a = p[2]
+        b = p[3]
+        true
+    } else if edge == 2u64 {
+        a = p[3]
+        b = p[1]
+        false
+    } else {
+        a = p[0]
+        b = p[1]
+        true
+    }
+    if split {
+        let mid = midpoint(a, b)
+        let fa = fudge(a.v, level)
+        let fm = fudge(mid.v, level)
+        if (fa < level && level < fm) || (fa > level && level > fm) {
+            b = mid
+        } else {
+            a = mid
+        }
+    }
+    let fa = fudge(a.v, level)
+    let ratio = (level - fa) / (fudge(b.v, level) - fa)
+    if horizontal {
+        Vec2 { x: a.x * (1.0 - ratio) + b.x * ratio, y: a.y }
+    } else {
+        Vec2 { x: a.x, y: a.y * (1.0 - ratio) + b.y * ratio }
+    }
+}
+
+priv fn process_square(p: [CPt; 4], split: bool, levels: [f64], mut sink: LineMerger) {
+    let nan0 = std.f64.is_nan(p[0].v)
+    let nan1 = std.f64.is_nan(p[1].v)
+    let nan2 = std.f64.is_nan(p[2].v)
+    let nan3 = std.f64.is_nan(p[3].v)
+    let n: u64 = (if nan0 { 1u64 } else { 0u64 })
+        + (if nan1 { 1u64 } else { 0u64 })
+        + (if nan2 { 1u64 } else { 0u64 })
+        + (if nan3 { 1u64 } else { 0u64 })
+    if n == 4u64 { return }
+    if n > 0u64 {
+        let sum: f64 = (if nan2 { 0.0 } else { p[2].v })
+            + (if nan0 { 0.0 } else { p[0].v })
+            + (if nan3 { 0.0 } else { p[3].v })
+            + (if nan1 { 0.0 } else { p[1].v })
+        let center = CPt {
+            x: (p[0].x + p[3].x) * 0.5,
+            y: (p[0].y + p[3].y) * 0.5,
+            v: sum / (4u64 - n).to_f64(),
+        }
+        let top = midpoint(p[0], p[1])
+        let left = midpoint(p[0], p[2])
+        let bottom = midpoint(p[2], p[3])
+        let right = midpoint(p[1], p[3])
+        if !nan0 {
+            process_square([p[0], top, left, center], true, levels, mut sink)
+        }
+        if !nan1 {
+            process_square([top, p[1], center, right], true, levels, mut sink)
+        }
+        if !nan2 {
+            process_square([left, center, p[2], bottom], true, levels, mut sink)
+        }
+        if !nan3 {
+            process_square([center, right, bottom, p[3]], true, levels, mut sink)
+        }
+        return
+    }
+    let low: f64 = p[0].v
+    if p[1].v < low { low = p[1].v }
+    if p[2].v < low { low = p[2].v }
+    if p[3].v < low { low = p[3].v }
+    let high: f64 = p[0].v
+    if p[1].v > high { high = p[1].v }
+    if p[2].v > high { high = p[2].v }
+    if p[3].v > high { high = p[3].v }
+    let (first, end) = level_range(levels, low, high)
+    let isplit = !split
+    let i: u64 = first
+    while i < end {
+        let level = levels[i]
+        let bits: u64 = (if level < fudge(p[0].v, level) { 1u64 } else { 0u64 })
+            | (if level < fudge(p[2].v, level) { 2u64 } else { 0u64 })
+            | (if level < fudge(p[3].v, level) { 4u64 } else { 0u64 })
+            | (if level < fudge(p[1].v, level) { 8u64 } else { 0u64 })
+        let a: u64 = 0u64
+        let b: u64 = 0u64
+        let two: bool = false
+        let a2: u64 = 0u64
+        let b2: u64 = 0u64
+        match bits {
+            0u64 | 15u64 => {},
+            1u64 => { a = 3u64; b = 0u64 },
+            2u64 => { a = 0u64; b = 1u64 },
+            4u64 => { a = 1u64; b = 2u64 },
+            8u64 => { a = 2u64; b = 3u64 },
+            3u64 => { a = 3u64; b = 1u64 },
+            6u64 => { a = 0u64; b = 2u64 },
+            12u64 => { a = 1u64; b = 3u64 },
+            9u64 => { a = 2u64; b = 0u64 },
+            14u64 => { a = 0u64; b = 3u64 },
+            13u64 => { a = 1u64; b = 0u64 },
+            11u64 => { a = 2u64; b = 1u64 },
+            7u64 => { a = 3u64; b = 2u64 },
+            5u64 | 10u64 => {
+                a = 0u64; b = 1u64; a2 = 2u64; b2 = 3u64; two = true
+            },
+            _ => {},
+        }
+        if bits != 0u64 && bits != 15u64 {
+            let s = interpolate(p, a, level, isplit)
+            let e = interpolate(p, b, level, isplit)
+            linemerger_segment(mut sink, i, s, e)
+            if two {
+                let s2 = interpolate(p, a2, level, isplit)
+                let e2 = interpolate(p, b2, level, isplit)
+                linemerger_segment(mut sink, i, s2, e2)
+            }
+        }
+        i += 1u64
+    }
+}
+
+priv fn f64_total_cmp(a: f64, b: f64) -> i64 {
+    let ab = std.f64.to_bits(a)
+    let bb = std.f64.to_bits(b)
+    let sign_mask: u64 = 0x8000_0000_0000_0000u64
+    let ka: u64 = if (ab & sign_mask) != 0u64 { ab ^ 0xffff_ffff_ffff_ffffu64 } else { ab ^ sign_mask }
+    let kb: u64 = if (bb & sign_mask) != 0u64 { bb ^ 0xffff_ffff_ffff_ffffu64 } else { bb ^ sign_mask }
+    if ka < kb { -1i64 } else if ka > kb { 1i64 } else { 0i64 }
+}
+
+priv fn sort_levels(mut v: Vec<f64>) {
+    let n = v.len()
+    let i: u64 = 1u64
+    while i < n {
+        let x = v[i]
+        let j: i64 = i.to_i64() - 1i64
+        while j >= 0i64 {
+            let jj = j.to_u64()
+            if f64_total_cmp(v[jj], x) > 0i64 {
+                v[jj + 1u64] = v[jj]
+                j -= 1i64
+            } else {
+                break
+            }
+        }
+        v[(j + 1i64).to_u64()] = x
+        i += 1u64
+    }
+}
+
+priv fn dedup_levels(v: Vec<f64>) -> Vec<f64> {
+    let out: Vec<f64> = Vec.with_capacity<f64>(v.len())
+    let i: u64 = 0u64
+    while i < v.len() {
+        let x = v[i]
+        let keep = true
+        if out.len() > 0u64 && out[out.len() - 1u64] == x { keep = false }
+        if keep { out.push(x) }
+        i += 1u64
+    }
+    out
+}
+
+priv fn stored_f32(v: f64) -> f64 {
+    let clamped: f64 = if std.f64.is_finite(v) {
+        std.f64.clamp(v, -3.4028234663852886e38, 3.4028234663852886e38)
+    } else {
+        v
+    }
+    clamped.to_f32().to_f64()
+}
+
+priv fn interval_levels(minimum: f64, maximum: f64, offset: f64, interval: f64) -> Vec<f64> fails { VectorError } {
+    let lo = minimum
+    let hi = maximum
+    if lo > hi {
+        let t = lo
+        lo = hi
+        hi = t
+    }
+    let out: Vec<f64> = Vec.new<f64>()
+    if lo == hi { return out }
+    let first = std.f64.ceil((lo - offset) / interval)
+    first = std.f64.ceil((fudge(lo, offset + first * interval) - offset) / interval)
+    let end = std.f64.floor((hi - offset) / interval) + 1.0
+    end = std.f64.floor((fudge(hi, offset + end * interval) - offset) / interval) + 1.0
+    if !std.f64.is_finite(first) || !std.f64.is_finite(end)
+        || std.f64.abs(first) > 9007199254740992.0
+        || std.f64.abs(end) > 9007199254740992.0
+        || end - first > 100000.0 {
+        fail VectorError.TooManyLevels
+    }
+    let count_f: f64 = if end - first > 0.0 { end - first } else { 0.0 }
+    let count = std.f64.floor(count_f).to_u64()
+    let i: u64 = 0u64
+    while i < count {
+        let v = offset + (first + i.to_f64()) * interval
+        if !std.f64.is_finite(v) { fail VectorError.TooManyLevels }
+        out.push(v)
+        i += 1u64
+    }
+    out
+}
+
+priv fn contour_from_values(
+    cols: u64,
+    rows: u64,
+    values: Vec<f64>,
+    is_f32: bool,
+    nodata: Option<f64>,
+    epsg: Option<u32>,
+    transform: landnav_raster.GeoTransform,
+    opts: ContourOptions,
+) -> ContourLayer fails { VectorError } {
+    let field = opts.field_name.clone()
+    if field.trim().is_empty() || std.text.eq_ignore_ascii_case(field, "ID") {
+        fail VectorError.BadOptions
+    }
+    if opts.ignore_nodata && opts.nodata is .Some(_) { fail VectorError.BadOptions }
+    if !std.f64.is_finite(opts.offset) { fail VectorError.BadOptions }
+    let li: u64 = 0u64
+    while li < opts.levels.len() {
+        if !std.f64.is_finite(opts.levels[li]) { fail VectorError.BadOptions }
+        li += 1u64
+    }
+    match opts.interval {
+        .Some(iv) => if !std.f64.is_finite(iv) || iv <= 0.0 { fail VectorError.BadOptions },
+        .None => {},
+    }
+    if opts.interval is .None && opts.levels.len() == 0u64 { fail VectorError.BadOptions }
+    if cols * rows != values.len() { fail VectorError.BadOptions }
+
+    let layer = ContourLayer {
+        layer_name: opts.layer_name.clone(),
+        field_name: field,
+        epsg: epsg,
+        features: Vec.new<LineFeature>(),
+        has_bounds: false,
+        min_x: 0.0,
+        min_y: 0.0,
+        max_x: 0.0,
+        max_y: 0.0,
+    }
+
+    let band_nd: Option<f64> = match nodata {
+        .Some(v) => .Some(if is_f32 { stored_f32(v) } else { v }),
+        .None => .None,
+    }
+    let contour_nd: Option<f64> = if opts.ignore_nodata {
+        .None
+    } else {
+        match opts.nodata {
+            .Some(v) => .Some(if is_f32 { stored_f32(v) } else { v }),
+            .None => band_nd,
+        }
+    }
+
+    let fixed: Vec<f64> = Vec.with_capacity<f64>(opts.levels.len())
+    li = 0u64
+    while li < opts.levels.len() {
+        fixed.push(opts.levels[li])
+        li += 1u64
+    }
+    sort_levels(mut fixed)
+    fixed = dedup_levels(fixed)
+
+    let needs_range = opts.interval is .Some(_)
+    let levels: Vec<f64> = Vec.with_capacity<f64>(fixed.len() + 64u64)
+    li = 0u64
+    while li < fixed.len() {
+        levels.push(fixed[li])
+        li += 1u64
+    }
+    if needs_range {
+        let minimum = std.f64.INFINITY
+        let maximum = std.f64.NEG_INFINITY
+        let idx: u64 = 0u64
+        while idx < values.len() {
+            let v = values[idx]
+            if std.f64.is_finite(v) {
+                let ok = true
+                match band_nd {
+                    .Some(nd) => if v == nd { ok = false },
+                    .None => {},
+                }
+                if ok {
+                    if v < minimum { minimum = v }
+                    if v > maximum { maximum = v }
+                }
+            }
+            idx += 1u64
+        }
+        if !(minimum <= maximum) {
+            return layer
+        }
+        match opts.interval {
+            .Some(iv) => {
+                let generated = interval_levels(minimum, maximum, opts.offset, iv)?
+                let gi: u64 = 0u64
+                while gi < generated.len() {
+                    levels.push(generated[gi])
+                    gi += 1u64
+                }
+            },
+            .None => {},
+        }
+    }
+    sort_levels(mut levels)
+    levels = dedup_levels(levels)
+    if levels.len() > 100000u64 { fail VectorError.TooManyLevels }
+    if levels.len() == 0u64 {
+        return layer
+    }
+    let n_levels = levels.len()
+
+    let nan = nan_value()
+    let previous: Vec<f64> = Vec.filled<f64>(cols + 2u64, nan)
+    let current: Vec<f64> = Vec.filled<f64>(cols + 2u64, nan)
+    let sink = linemerger_new(n_levels)
+    let row: u64 = 0u64
+    let feed_row: u64 = 0u64
+    while feed_row <= rows {
+        if feed_row < rows {
+            let start = feed_row * cols
+            let c: u64 = 0u64
+            while c < cols {
+                let v = values[start + c]
+                let ok = std.f64.is_finite(v)
+                if ok {
+                    match contour_nd {
+                        .Some(nd) => if v == nd { ok = false },
+                        .None => {},
+                    }
+                }
+                current[c + 1u64] = if ok { v } else { nan }
+                c += 1u64
+            }
+        } else {
+            let c: u64 = 0u64
+            while c < cols + 2u64 {
+                current[c] = nan
+                c += 1u64
+            }
+        }
+        let y: f64 = feed_row.to_f64() - 0.5
+        let i: u64 = 0u64
+        while i <= cols {
+            let x: f64 = i.to_f64() - 0.5
+            let sq: [CPt; 4] = [
+                cpt(x, y, previous[i]),
+                cpt(x + 1.0, y, previous[i + 1u64]),
+                cpt(x, y + 1.0, current[i]),
+                cpt(x + 1.0, y + 1.0, current[i + 1u64]),
+            ]
+            process_square(sq, false, levels.view_of(), mut sink)
+            i += 1u64
+        }
+        let old_prev = std.mem.replace(mut previous, move current)
+        current = old_prev
+        feed_row += 1u64
+        linemerger_end_of_row(mut sink)
+        // emit done features in order
+        let di: u64 = 0u64
+        while di < sink.done.len() {
+            let slot = sink.done[di].slot
+            let dq = std.mem.take(mut sink.done[di].points)
+            let level = levels[slot]
+            let id = layer.features.len().to_i64()
+            let coords: Vec<Vec2> = Vec.with_capacity<Vec2>(dq.len())
+            let k: u64 = 0u64
+            let dn = dq.len()
+            while k < dn {
+                match dq.get(k) {
+                    .Some(p) => coords.push(Vec2 { x: p.x, y: p.y }),
+                    .None => {},
+                }
+                k += 1u64
+            }
+            // transform pixel coordinates to CRS coordinates
+            let ci: u64 = 0u64
+            while ci < coords.len() {
+                let px = coords[ci].x
+                let py = coords[ci].y
+                let gx = transform.x0 + px * transform.dx + py * transform.rx
+                let gy = transform.y0 + px * transform.ry + py * transform.dy
+                coords[ci] = Vec2 { x: gx, y: gy }
+                if !layer.has_bounds {
+                    layer.min_x = gx
+                    layer.max_x = gx
+                    layer.min_y = gy
+                    layer.max_y = gy
+                    layer.has_bounds = true
+                } else {
+                    if gx < layer.min_x { layer.min_x = gx }
+                    if gx > layer.max_x { layer.max_x = gx }
+                    if gy < layer.min_y { layer.min_y = gy }
+                    if gy > layer.max_y { layer.max_y = gy }
+                }
+                ci += 1u64
+            }
+            layer.features.push(LineFeature { id: id, elev: level, coords: move coords })
+            di += 1u64
+        }
+        sink.done.clear()
+        row += 1u64
+    }
+    linemerger_finish(mut sink)
+    let di: u64 = 0u64
+    while di < sink.done.len() {
+        let slot = sink.done[di].slot
+        let dq = std.mem.take(mut sink.done[di].points)
+        let level = levels[slot]
+        let id = layer.features.len().to_i64()
+        let coords: Vec<Vec2> = Vec.with_capacity<Vec2>(dq.len())
+        let k: u64 = 0u64
+        let dn = dq.len()
+        while k < dn {
+            match dq.get(k) {
+                .Some(p) => coords.push(Vec2 { x: p.x, y: p.y }),
+                .None => {},
+            }
+            k += 1u64
+        }
+        let ci: u64 = 0u64
+        while ci < coords.len() {
+            let px = coords[ci].x
+            let py = coords[ci].y
+            let gx = transform.x0 + px * transform.dx + py * transform.rx
+            let gy = transform.y0 + px * transform.ry + py * transform.dy
+            coords[ci] = Vec2 { x: gx, y: gy }
+            if !layer.has_bounds {
+                layer.min_x = gx
+                layer.max_x = gx
+                layer.min_y = gy
+                layer.max_y = gy
+                layer.has_bounds = true
+            } else {
+                if gx < layer.min_x { layer.min_x = gx }
+                if gx > layer.max_x { layer.max_x = gx }
+                if gy < layer.min_y { layer.min_y = gy }
+                if gy > layer.max_y { layer.max_y = gy }
+            }
+            ci += 1u64
+        }
+        layer.features.push(LineFeature { id: id, elev: level, coords: move coords })
+        di += 1u64
+    }
+    layer
+}
+
+/// Contour a terrain [[landnav_terrain.DemGrid]] with an explicit raster transform and EPSG.
+pub fn contour_dem_grid(
+    g: landnav_terrain.DemGrid, transform: landnav_raster.GeoTransform,
+    epsg: Option<u32>, opts: ContourOptions,
+) -> ContourLayer fails { VectorError } {
+    contour_from_values(g.cols, g.rows, g.values, false, g.nodata, epsg, transform, opts)?
+}
+
+/// Contour a raster band into line features matching terrio/GDAL.
+pub fn contour_raster(r: landnav_raster.Raster, opts: ContourOptions) -> ContourLayer fails { VectorError } {
+    let is_f32 = landnav_raster.Raster.data_type(r) is .F32
+    let values = landnav_raster.Raster.values_f64(r)
+    contour_from_values(r.cols, r.rows, values, is_f32, r.nodata, r.epsg, r.transform, opts)?
+}
