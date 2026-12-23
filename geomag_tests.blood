@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
 /// Behavior and Rust-oracle parity tests for the WMM declination module.
 ///
 /// Pinned expected values were computed with `world_magnetic_model 1.2025.0`

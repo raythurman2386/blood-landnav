@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
 namespace landnav_raster
 
 priv const FIXTURE_DEFLATE_I16: [u8; 356] = [

@@ -1,0 +1,135 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
+namespace landnav_prep
+
+priv fn sample_cfg(extra: str) -> landnav_build.JValue {
+    let text = "{\"prep\":{\"bbox\":[-109.345,-27.168,-109.235,-27.047],\"dem\":{\"kind\":\"srtm\",\"url\":\"https://example/S28W110.hgt.gz\",\"sea\":\"clamp\"},\"units\":\"meters\",\"interval\":20,\"index_levels\":[100,200,300],\"osm\":\"core_api\"${extra}},\"layers\":[[\"Relief\",\"dem_wgs84.tif\"],[\"Intermediate Contours\",\"contours20.gpkg\"],[\"Index Contours\",\"contours100.gpkg\"]]}"
+    landnav_build.jparse_trusted(text)
+}
+
+test "parse prep options, contours and plan mask" {
+    let cfg = sample_cfg("")
+    let o = parse_options(cfg)?
+    assert o.bbox[0] == -109.345 && o.bbox[3] == -27.047
+    assert o.units == "meters" && !units_feet(o)
+    assert o.dem_legacy && o.dem_kind == .Some("srtm")
+    let (gz, hgt) = srtm_cache_names("https://example/path/S28W110.hgt.gz")
+    assert gz == "S28W110.hgt.gz" && hgt == "S28W110.hgt"
+    let cs = contour_settings(o)?
+    assert cs.interval == 20.0 && cs.index_levels.len() == 3u64
+    assert cs.intermediate_filename == "contours20.gpkg"
+    assert cs.index_filename == "contours100.gpkg"
+    let p = make_plan(cfg, .None, false)?
+    assert p.stages.dem && p.stages.contours && p.stages.osm
+    assert p.stages.hydro == false && p.stages.terrain == false
+    assert p.hydro is .None && p.contours is .Some(_)
+}
+
+test "stage filter and standalone analysis defaults" {
+    let cfg = sample_cfg(",\"hydro\":true,\"terrain\":{\"cliff_deg\":30},\"science\":true")
+    let p = make_plan(cfg, .Some("dem,contours"), false)?
+    assert p.stages.dem && p.stages.contours
+    assert !p.stages.osm && !p.stages.hydro && !p.stages.terrain && !p.science
+    let p2 = make_plan(cfg, .Some("hydro,terrain,viewshed"), false)?
+    assert !p2.stages.dem && !p2.stages.osm
+    assert p2.hydro is .Some(_) && p2.terrain is .Some(_) && p2.viewshed is .Some(_)
+    assert p2.viewshed is .Some(_)
+    let p3 = make_plan(cfg, .Some("science"), false)?
+    assert p3.science
+    let p4 = make_plan(cfg, .Some("dem"), true)?
+    assert !p4.science
+    let bad_only: bool = try {
+        let _ = parse_only(.Some("dem, bogus"))?
+        false
+    } catch {
+        PrepError { message } => message.contains("unknown prep stage"),
+    }
+    assert bad_only
+}
+
+test "invalid prep fields are refused like official" {
+    let bad = landnav_build.jparse_trusted("{\"layers\":[]}")
+    let ok: bool = try {
+        let _ = parse_options(bad)?
+        false
+    } catch {
+        PrepError { message } => message == "config missing prep",
+    }
+    assert ok
+    let cfg = sample_cfg("")
+    let o = parse_options(cfg)?
+    let o2 = o.clone()
+    o2.index_levels = .None
+    let failed: bool = try {
+        let _ = contour_settings(o2)?
+        false
+    } catch {
+        PrepError { message } => message == "prep.index_levels missing",
+    }
+    assert failed
+}
+
+test "offline DEM sea mode and source plan" {
+    let cfg = landnav_build.jparse_trusted("{\"prep\":{\"bbox\":[10.084,42.722,10.226,42.846],\"dem\":{\"kind\":\"copernicus\",\"sea\":\"clamp\"}},\"layers\":[]}")
+    let o = parse_options(cfg)?
+    assert sea_mode_for(o, .None)? == "clamp"
+    let list = "Copernicus_DSM_COG_10_N42_00_E010_00_DEM\n"
+    let plan = plan_dem_offline(o, .Some(list.clone()), .None)?
+    assert plan.kind == "copernicus" && plan.family == "copernicus"
+    assert plan.tiles.len() == 1u64
+    assert plan.vertical_datum == "EGM2008"
+    let txt = dem_source_json_for(o, .Some(list), .None)?
+    assert txt.contains("\"family\": \"copernicus\"")
+    assert txt.contains("\"sea\": \"clamp\"")
+    let auto = landnav_build.jparse_trusted("{\"prep\":{\"bbox\":[-84.214,33.74,-84.071,33.875],\"dem\":{\"kind\":\"auto\"}},\"layers\":[]}")
+    let oa = parse_options(auto)?
+    let p = plan_dem_offline(oa, .None, .None)?
+    assert p.kind == "usgs_auto" && p.sea == "keep"
+}
+
+test "hydro preparation warps and computes on a tiny DEM" {
+    // 31x31 geographic grid, 0.001 deg (~100 m), gentle eastward slope + channel.
+    let cfg = landnav_build.jparse_trusted("{\"crs\":\"EPSG:32617\",\"center\":{\"e\":500500,\"n\":4500500,\"lat\":40.0,\"lon\":-83.0},\"prep\":{\"hydro\":true,\"bbox\":[-83.02,39.99,-82.98,40.01]},\"layers\":[[\"Derived Streams\",\"hydro_streams.geojson\"],[\"Watersheds\",\"hydro_basins.geojson\"]]}")
+    let n = 31u64
+    let vals: Vec<f32> = Vec.with_capacity<f32>(n * n)
+    let r = 0u64
+    while r < n {
+        let c = 0u64
+        while c < n {
+            let dx = 0.5 - c.to_f64() / 30.0
+            let h = c.to_f64() * 0.02 + 100.0 - (dx * dx) * 40.0
+            vals.push(h.to_f32())
+            c += 1u64
+        }
+        r += 1u64
+    }
+    let src = landnav_raster.Raster {
+        cols: n,
+        rows: n,
+        data: landnav_raster.RasterData.F32(vals),
+        nodata: .None,
+        epsg: .Some(4326u32),
+        transform: landnav_raster.GeoTransform {
+            x0: -83.02,
+            dx: 0.04 / 30.0,
+            rx: 0.0,
+            y0: 40.01,
+            ry: 0.0,
+            dy: -0.02 / 30.0,
+        },
+        pixel_is_point: false,
+    }
+    let o = landnav_hydro.HydroOptions {
+        stream_threshold_km2: 0.02,
+        min_basin_km2: 0.05,
+        resolution_m: .None,
+    }
+    let res = prepare_hydro(cfg, src, o)?
+    assert res.cols > 0u64 && res.rows > 0u64
+    assert res.streams_filename == "hydro_streams.geojson"
+    assert res.streams_geojson.contains("FeatureCollection")
+    assert res.basins_geojson.contains("Watersheds")
+    assert res.stats_json.contains("\"stream_segments\"")
+}

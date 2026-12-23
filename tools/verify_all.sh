@@ -16,7 +16,7 @@ blood check
 echo "== blood test . =="
 blood test .
 echo "== lints =="
-for pkg in landnav-geo landnav-geo.wasm landnav-raster landnav-terrain landnav-viewshed landnav-build landnav-vector landnav-osm landnav-hydro landnav-analysis landnav_kit landnav-kit-wasm; do
+for pkg in landnav-geo landnav-geo.wasm landnav-raster landnav-terrain landnav-viewshed landnav-build landnav-vector landnav-osm landnav-hydro landnav-analysis landnav-verify landnav-export landnav-qa landnav-prep landnav_kit landnav-kit-wasm; do
   blood lint "$pkg"
 done
 

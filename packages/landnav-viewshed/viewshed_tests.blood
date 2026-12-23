@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
 /// Tests for `landnav-viewshed`: analytic terrain cases, validation, and
 /// property invariants against terrio/GDAL NORMAL semantics.
 namespace landnav_viewshed

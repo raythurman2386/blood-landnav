@@ -2,9 +2,9 @@
 
 Pure-Blood (`caps: []`, no FFI, no runtime dependencies) geodetic and land-navigation math for
 `landnav-maps`, compiled both natively and to freestanding `wasm32-unknown-unknown` for the
-offline **Field Check** engine.
+offline **Field Check** engine. Part of the [LandNav Field Kit documentation](README.md).
 
-First milestone of the Blood LandNav Field Kernel:
+Capabilities include:
 
 - WGS 84 latitude/longitude <-> UTM (Karney n^6 series) and UPS (polar stereographic)
 - UTM zone rules (Norway/Svalbard exceptions, UPS at high latitudes) and a legacy
@@ -14,9 +14,14 @@ First milestone of the Blood LandNav Field Kernel:
   `mgrs-convert 0.1.0` / NGA TM 8358.1 AA
 - DMS parse/format with 60-second / 60-minute rollover, corner-label parsing and the
   `map-core.js` `formatDMS` pair format
-- Grid convergence matching `landnav-maps/src/geo.rs`, G-M angle, mils rounding and collar text
+- Grid convergence matching `landnav-maps/src/geo.rs`, G-M angle, mils rounding, collar text
+  and the exact FM 3-25.26 declination-diagram SVG generator
+- WMM2020/WMM2025 declination at height 0 (calendar/ordinal dates and calendar-year spans)
+  matching `world_magnetic_model 1.2025.0`
 - Haversine distance, initial bearing, spherical polygon area (Chamberlain-Duquette) and
   polyline length matching `landnav-maps/web/js/map-core.js`
+- PROJ-compatible exact Transverse Mercator helpers (`proj_tmerc.blood`) used by
+  `landnav-analysis` for UTM ↔ WGS 84 reprojection
 
 The core package has no I/O and no FFI. A separate nested package, `wasm/` (`landnav-geo.wasm`),
 owns the `@export` C ABI because Blood 0.0.19 requires `ffi: Ffi { symbols: [...] }` to name
@@ -34,7 +39,7 @@ exported C symbols; keeping that declaration out of the core keeps the core stri
   blood pkg add ../blood-landnav --name landnav-geo
   ```
 - `landnav-maps` stays untouched until review; the additive viewer plan is in
-  [`docs/INTEGRATION_PLAN.md`](docs/INTEGRATION_PLAN.md).
+  [`INTEGRATION_PLAN.md`](INTEGRATION_PLAN.md).
 
 ## Public API
 
@@ -68,6 +73,8 @@ pub fn standard_zone(lat: f64, lon: f64) -> u8       // 0 = UPS
 pub fn central_meridian(zone: u8) -> f64
 pub fn utm_forward(lat: f64, lon: f64) -> Utm fails { GeoError }
 pub fn utm_inverse(u: Utm) -> LatLon fails { GeoError }
+pub fn utm_forward_zone(lat: f64, lon: f64, zone: u8, north: bool) -> (f64, f64) fails { GeoError }
+pub fn utm_inverse_fixed_zone(zone: u8, north: bool, easting: f64, northing: f64) -> LatLon fails { GeoError }
 pub fn utm_forward_js(lat: f64, lon: f64) -> Utm    // legacy map-core.js parity
 
 // MGRS (mgrs.blood + mgrs_parse.blood)
@@ -119,6 +126,15 @@ pub fn path_length_m(points: Vec<LatLon>) -> f64
 
 // Numeric helpers (constants.blood)
 pub fn round_tenth_abs(x: f64) -> f64
+
+// PROJ-compatible exact Transverse Mercator (proj_tmerc.blood; used by landnav-analysis)
+pub struct ProjTmerc { ... }
+pub struct UtmProj { ... }
+pub fn proj_tmerc_wgs84() -> ProjTmerc
+pub fn proj_tmerc_fwd(t: ProjTmerc, lam: f64, phi: f64) -> (f64, f64)
+pub fn proj_tmerc_inv(t: ProjTmerc, x: f64, y: f64) -> (f64, f64)
+pub fn proj_utm_forward(t: ProjTmerc, lat: f64, lon: f64, zone: u8, north: bool) -> (f64, f64)
+pub fn proj_utm_inverse(t: ProjTmerc, zone: u8, north: bool, easting: f64, northing: f64) -> (f64, f64)
 ```
 
 ### Example
@@ -211,13 +227,14 @@ export HOME=/tmp/opencode/blood-home
 blood build wasm --target wasm32-unknown-unknown --emit cdylib -o landnav_geo.wasm
 ```
 
-- Result: freestanding module, **114,620 bytes**, **zero imports**, 27 `lg_*` exported functions plus
-  `memory`, `__wasm_call_ctors`, `blood_alloc`, `blood_free`, `__blood_last_trap_ptr`.
+- Result: freestanding module, **186,930 bytes**, **zero imports**, 28 `lg_*` exported functions
+  (including `lg_declination_svg`) plus `memory`, `__wasm_call_ctors`, `blood_alloc`,
+  `blood_free`, `__blood_last_trap_ptr`. The JS glue is 12,100 bytes.
 - ABI: `f64` values pass/return directly as JS numbers; strings are written into a
   caller-owned `mut [u8]` buffer `(ptr, len)` and return the byte count (`<0` = invalid input
   or buffer too small); `mut [f64]` output buffers return a status code; `[f64]` slice inputs
   pass `(ptr, element_count)`. `i32`/`u32` parameters and returns are JS numbers.
-- JS glue: [`wasm/landnav_geo.js`](wasm/landnav_geo.js) (classic script, also CommonJS for
+- JS glue: [`../wasm/landnav_geo.js`](../wasm/landnav_geo.js) (classic script, also CommonJS for
   Node). It checks that the module has no imports, calls `__wasm_call_ctors()`, allocates
   scratch with `blood_alloc` (rebuilding views after calls because memory may grow), and
   exposes:
@@ -250,13 +267,13 @@ blood build wasm --target wasm32-unknown-unknown --emit cdylib -o landnav_geo.wa
   geo.destroy();
   ```
 - Spike evidence and the ABI/string-passing decision are documented in
-  [`docs/WASM_SPIKE.md`](docs/WASM_SPIKE.md).
+  [`WASM_SPIKE.md`](WASM_SPIKE.md).
 
 ## Validation
 
 ```sh
 blood check
-blood test .            # 33 tests: 13 behavior, 7 shrinking properties, 13 parity suites
+blood test .            # 40 tests: 14 behavior, 6 WMM/declination, 7 shrinking properties, 13 parity suites
 blood lint landnav-geo
 blood lint landnav-geo.wasm
 blood build wasm --target wasm32-unknown-unknown --emit cdylib -o landnav_geo.wasm
@@ -265,6 +282,7 @@ node parity/stress.js                                # deterministic randomized 
 node parity/stress.js --points 20000 --segments 5000 --polygons 1000 \
   --format 50000 --zone-cases 5000                   # larger sweep
 node parity/accuracy_proj.js                         # independent PROJ/cs2cs accuracy
+node parity/declination_svg.js                       # 28/28 exact SVG parity (skips without landnav-maps)
 node bench/full.js --out bench/results.json          # full 4-backend speed matrix
 ```
 
@@ -305,7 +323,7 @@ grid convergence max **5.155e-10 deg**, UTM forward max **4.773e-9 m**, UTM inve
 
 ### Parity harness and results
 
-Fixtures in [`parity/fixtures/`](parity/fixtures) are generated from (read-only)
+Fixtures in [`../parity/fixtures/`](../parity/fixtures) are generated from (read-only)
 `/mnt/development/landnav-maps`: 33 area configs (29 non-prototype including inherited
 `extends` configs), `target/release/landnav geo`, `web/js/map-core.js` evaluated in Node, and a
 small Rust oracle using `mgrs-convert 0.1.0` plus the `geo.rs` convergence recipe.
@@ -360,8 +378,8 @@ G-M.
 
 Full four-backend comparison (`node bench/full.js --out bench/results.json`; Node v26.15.1,
 linux/x64; 5,000 warmup iterations, 5 timed trials, median ns/op). Full table, raw trials,
-checksums, sizes and startup/load timings are in [`bench/README.md`](bench/README.md) and
-[`bench/results.json`](bench/results.json). Representative rows:
+checksums, sizes and startup/load timings are in [`../bench/README.md`](../bench/README.md) and
+[`../bench/results.json`](../bench/results.json). Representative rows:
 
 | Operation | Blood native | Blood WASM + glue | JS map-core | Rust native |
 |---|---:|---:|---:|---:|
@@ -375,9 +393,12 @@ checksums, sizes and startup/load timings are in [`bench/README.md`](bench/READM
 | `haversine_m` | 45.0 ns (22.2M/s) | 63.0 ns (15.9M/s) | 1286.7 ns (777k/s) | 29.1 ns (34.4M/s) |
 | `polygon_area_m2` | 63.6 ns (15.7M/s) | 182.3 ns (5.48M/s) | 2447.5 ns (409k/s) | 25.9 ns (38.5M/s) |
 
-Artifacts: Blood native executable 297,912 B (spawn median 1.75 ms), Blood WASM 114,620 B
-(first compile+instantiate 18.84 ms, cached median 0.24 ms), WASM glue 11,697 B, JS
-`map-core.js` 46,423 B, Rust native 459,928 B (spawn median 1.69 ms). Native Blood is ~2x
+Artifacts as recorded in `bench/results.json` (that run predates WMM/declination SVG; the
+current `landnav_geo.wasm` is 186,930 B with 28 `lg_*` exports): Blood native executable
+297,912 B (spawn median 1.75 ms), Blood WASM 114,620 B
+(first compile+instantiate 18.84 ms, cached median 0.24 ms), WASM glue 11,697 B (current
+`wasm/landnav_geo.js` is 12,100 B), JS `map-core.js` 46,423 B, Rust native 459,928 B (spawn
+median 1.69 ms). Native Blood is ~2x
 faster than `mgrs-convert` on canonical UTM/MGRS, ~40x faster than JS `latLonToUtm`, and
 WASM glue overhead dominates very fast operations (`gm_angle`, `parse_degrees`); WASM is
 still 2-20x faster than the JS helpers for the five operations map-core exposes. Numbers are
@@ -387,8 +408,10 @@ per-call Vec allocation).
 ## Known limitations
 
 - This document covers `landnav-geo` only; the wider workspace adds `landnav-raster`,
-  `landnav-terrain`, `landnav-viewshed`, `landnav-kit`, `landnav-kit-wasm` and the offline
-  `demo/` (see top-level [`README.md`](../README.md)).
+  `landnav-terrain`, `landnav-viewshed`, `landnav-build`, `landnav-vector`, `landnav-osm`,
+  `landnav-hydro`, `landnav-analysis`, `landnav-verify`, `landnav-kit`, `landnav-kit-wasm`
+  and the offline `demo/` (see top-level [`README.md`](../README.md) and the
+  [documentation index](README.md)).
 - MGRS covers lat/lon and UTM/UPS -> reference, parsing, canonical display and cell centers;
   there is no sub-cell offset/rectangle geometry API beyond the cell center. At precision 11
   (1 µm cells), a coordinate within ~2 nm of a cell boundary can differ by one last digit
@@ -405,4 +428,4 @@ per-call Vec allocation).
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [`../LICENSE`](../LICENSE).

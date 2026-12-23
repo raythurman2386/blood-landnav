@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
 //! Behavior, edge-case and terrio/GDAL cross-check tests for `landnav-terrain` DEM operations.
 namespace landnav_terrain
 

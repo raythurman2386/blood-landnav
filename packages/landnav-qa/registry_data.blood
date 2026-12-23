@@ -1,0 +1,322 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
+//! Embedded copy of the official `config/sources_registry.json` for partial-repo fallback.
+namespace landnav_qa
+
+pub const PACKAGED_REGISTRY_JSON: str = r##"
+{
+  "schema_version": 1,
+  "snapshot": "2026-12",
+  "description": "License-aware source provenance registry for landnav-maps. Every raster/vector source a sheet uses must be listed here so the publish gate can prove commercial usability and emit attribution. Inspired by the opengeos geospatial-data-catalogs pattern.",
+  "license_classes": [
+    "public_domain",
+    "attribution",
+    "share_alike",
+    "non_commercial",
+    "restricted",
+    "unknown"
+  ],
+  "blocking_license_classes": [
+    "non_commercial",
+    "restricted",
+    "unknown"
+  ],
+  "sources": [
+    {
+      "source_id": "usgs_3dep",
+      "title": "USGS 3D Elevation Program (3DEP) 1/3 arc-second DEM",
+      "provider": "U.S. Geological Survey (USGS)",
+      "license": "Public domain (USGS)",
+      "license_class": "public_domain",
+      "commercial_ok": true,
+      "attribution_text": "USGS 3DEP",
+      "url": "https://www.usgs.gov/3d-elevation-program",
+      "catalog_source": "USGS 3DEP / The National Map",
+      "notes": "U.S. Government work; public domain. 3DEP tiles are NAD83 horizontally and NAVD88 vertically; sheets warp to WGS 84 / EGM96-relative heights as needed.",
+      "categories": [
+        "elevation",
+        "dem",
+        "terrain"
+      ]
+    },
+    {
+      "source_id": "srtm",
+      "title": "NASA/USGS Shuttle Radar Topography Mission (SRTM) 1 arc-second",
+      "provider": "NASA / USGS",
+      "license": "Public domain (NASA/USGS)",
+      "license_class": "public_domain",
+      "commercial_ok": true,
+      "attribution_text": "NASA/USGS SRTM",
+      "url": "https://www.earthdata.nasa.gov/data/instruments/srtm",
+      "catalog_source": "NASA SRTM / AWS Terrain Tiles (Skadi)",
+      "notes": "Public-domain global 30 m elevation; horizontal WGS 84, vertical EGM96. Skadi tiles are served from the AWS elevation-tiles-prod bucket.",
+      "categories": [
+        "elevation",
+        "dem",
+        "terrain"
+      ]
+    },
+    {
+      "source_id": "copernicus_glo30",
+      "title": "Copernicus DEM GLO-30 (WorldDEM-30)",
+      "provider": "European Union / ESA / DLR e.V. / Airbus Defence and Space",
+      "license": "Copernicus GLO-30",
+      "license_class": "attribution",
+      "commercial_ok": true,
+      "attribution_text": "© DLR e.V. / Airbus DS — produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
+      "url": "https://dataspace.copernicus.eu/explore-data/data-collections/copernicus-contributing-missions/collections-description/COP-DEM",
+      "catalog_source": "Copernicus DEM GLO-30 Public",
+      "notes": "Free use under the Copernicus WorldDEM-30 licence with mandatory Art. 6(b) attribution notice and Art. 6(c) liability sentence; commercial reuse is permitted with attribution. Vertical datum EGM2008.",
+      "categories": [
+        "elevation",
+        "dem",
+        "terrain"
+      ]
+    },
+    {
+      "source_id": "openstreetmap",
+      "title": "OpenStreetMap vector data",
+      "provider": "OpenStreetMap contributors",
+      "license": "ODbL 1.0",
+      "license_class": "share_alike",
+      "commercial_ok": true,
+      "attribution_text": "© OpenStreetMap contributors (ODbL 1.0)",
+      "url": "https://www.openstreetmap.org/copyright",
+      "catalog_source": "OpenStreetMap",
+      "notes": "Open Database License 1.0: commercial use allowed with attribution and share-alike obligations for derivative databases. Credit required wherever the map appears.",
+      "categories": [
+        "vector",
+        "features",
+        "roads",
+        "buildings",
+        "water",
+        "poi"
+      ]
+    },
+    {
+      "source_id": "noaa_bgs_wmm2025",
+      "title": "NOAA/BGS World Magnetic Model 2025 (WMM2025)",
+      "provider": "NOAA National Centers for Environmental Information / British Geological Survey",
+      "license": "Public domain (NOAA/BGS)",
+      "license_class": "public_domain",
+      "commercial_ok": true,
+      "attribution_text": "NOAA/BGS World Magnetic Model 2025",
+      "url": "https://www.ncei.noaa.gov/products/world-magnetic-model",
+      "catalog_source": "NOAA NCEI WMM2025",
+      "notes": "Declination model coefficients and grid; public domain with attribution recommended. Used for every sheet's magnetic declination diagram and G-M angle.",
+      "categories": [
+        "declination",
+        "magnetic",
+        "geodesy"
+      ]
+    },
+    {
+      "source_id": "us_census_grid_2026",
+      "title": "U.S. Census Bureau 2026 Statistical Grid",
+      "provider": "U.S. Census Bureau",
+      "license": "Public domain (U.S. Census Bureau)",
+      "license_class": "public_domain",
+      "commercial_ok": true,
+      "attribution_text": "U.S. Census Bureau 2026 Statistical Grid",
+      "url": "https://www.census.gov/geographies/mapping-files/time-series/geo/tiger-line-file.html",
+      "catalog_source": "U.S. Census Bureau",
+      "notes": "U.S. Government statistical geography and housing counts; public domain. Used by thematic Census Housing overlays.",
+      "categories": [
+        "census",
+        "housing",
+        "statistical_grid",
+        "vector"
+      ]
+    },
+    {
+      "source_id": "nlcd_mrlc",
+      "title": "National Land Cover Database (NLCD) / MRLC",
+      "provider": "USGS / Multi-Resolution Land Characteristics Consortium (MRLC)",
+      "license": "Public domain (USGS)",
+      "license_class": "public_domain",
+      "commercial_ok": true,
+      "attribution_text": "USGS MRLC NLCD (public domain)",
+      "url": "https://www.mrlc.gov/",
+      "catalog_source": "USGS MRLC",
+      "notes": "Public-domain U.S. land cover raster; attribution customary. Default for a generic Land Cover layer unless ESA WorldCover is named.",
+      "categories": [
+        "land_cover",
+        "raster"
+      ]
+    },
+    {
+      "source_id": "usgs_historical_topo",
+      "title": "USGS Historical Topographic Map Collection",
+      "provider": "U.S. Geological Survey (USGS)",
+      "license": "Public domain (USGS)",
+      "license_class": "public_domain",
+      "commercial_ok": true,
+      "attribution_text": "USGS Historical Topographic Map Collection (public domain)",
+      "url": "https://www.usgs.gov/programs/national-geospatial-program/historical-topographic-map-collection",
+      "catalog_source": "USGS Historical Topographic Map Collection",
+      "notes": "Scanned/georeferenced historical USGS quadrangle maps; public domain.",
+      "categories": [
+        "historical",
+        "topographic",
+        "raster"
+      ]
+    },
+    {
+      "source_id": "gebco",
+      "title": "GEBCO Grid (General Bathymetric Chart of the Oceans)",
+      "provider": "GEBCO / IOC-UNESCO / IHO",
+      "license": "GEBCO Grid — free use with attribution",
+      "license_class": "attribution",
+      "commercial_ok": true,
+      "attribution_text": "GEBCO Grid (© GEBCO / IOC-UNESCO / IHO)",
+      "url": "https://www.gebco.net/",
+      "catalog_source": "GEBCO",
+      "notes": "Global bathymetry grid; free to use with required attribution. Used for Bathymetry layers.",
+      "categories": [
+        "bathymetry",
+        "ocean",
+        "elevation",
+        "raster"
+      ]
+    },
+    {
+      "source_id": "usfws_nwi",
+      "title": "USFWS National Wetlands Inventory (NWI)",
+      "provider": "U.S. Fish and Wildlife Service (USFWS)",
+      "license": "Public domain (USFWS)",
+      "license_class": "public_domain",
+      "commercial_ok": true,
+      "attribution_text": "USFWS National Wetlands Inventory (public domain)",
+      "url": "https://www.fws.gov/program/national-wetlands-inventory",
+      "catalog_source": "USFWS NWI",
+      "notes": "U.S. Government wetland mapping; public domain. Used for Wetlands layers.",
+      "categories": [
+        "wetlands",
+        "hydrography",
+        "vector"
+      ]
+    },
+    {
+      "source_id": "fema_nfhl",
+      "title": "FEMA National Flood Hazard Layer (NFHL)",
+      "provider": "Federal Emergency Management Agency (FEMA)",
+      "license": "Public domain (FEMA)",
+      "license_class": "public_domain",
+      "commercial_ok": true,
+      "attribution_text": "FEMA National Flood Hazard Layer (public domain)",
+      "url": "https://hazards.fema.gov/femaportal/wps/portal/NFHLWMS",
+      "catalog_source": "FEMA NFHL",
+      "notes": "U.S. Government flood hazard zones; public domain. Used for Flood Zones layers.",
+      "categories": [
+        "flood",
+        "hazards",
+        "vector"
+      ]
+    },
+    {
+      "source_id": "mtbs_wildfire",
+      "title": "Monitoring Trends in Burn Severity (MTBS)",
+      "provider": "USGS / USDA Forest Service",
+      "license": "Public domain (USGS/USFS)",
+      "license_class": "public_domain",
+      "commercial_ok": true,
+      "attribution_text": "MTBS wildfire history (USGS/USFS, public domain)",
+      "url": "https://www.mtbs.gov/",
+      "catalog_source": "MTBS",
+      "notes": "U.S. Government burn severity and wildfire perimeter history; public domain. Used for Wildfire History layers.",
+      "categories": [
+        "wildfire",
+        "hazards",
+        "raster",
+        "vector"
+      ]
+    },
+    {
+      "source_id": "usgs_faults",
+      "title": "USGS Quaternary Fault and Fold Database",
+      "provider": "U.S. Geological Survey (USGS)",
+      "license": "Public domain (USGS)",
+      "license_class": "public_domain",
+      "commercial_ok": true,
+      "attribution_text": "USGS Quaternary Fault and Fold Database (public domain)",
+      "url": "https://www.usgs.gov/programs/earthquake-hazards/faults",
+      "catalog_source": "USGS Quaternary Faults",
+      "notes": "U.S. Government fault traces; public domain. Used for Faults layers.",
+      "categories": [
+        "faults",
+        "geology",
+        "hazards",
+        "vector"
+      ]
+    },
+    {
+      "source_id": "esa_worldcover",
+      "title": "ESA WorldCover 10 m",
+      "provider": "European Space Agency (ESA) / VITO",
+      "license": "CC-BY-4.0",
+      "license_class": "attribution",
+      "commercial_ok": true,
+      "attribution_text": "ESA WorldCover 10 m (© ESA / VITO, CC-BY-4.0)",
+      "url": "https://esa-worldcover.org/",
+      "catalog_source": "ESA WorldCover",
+      "notes": "Creative Commons Attribution 4.0: commercial use allowed with credit. Used when a Land Cover layer names ESA/WorldCover.",
+      "categories": [
+        "land_cover",
+        "raster"
+      ]
+    },
+    {
+      "source_id": "overture_buildings",
+      "title": "Overture Maps Buildings",
+      "provider": "Overture Maps Foundation",
+      "license": "ODbL 1.0",
+      "license_class": "share_alike",
+      "commercial_ok": true,
+      "attribution_text": "© Overture Maps Foundation contributors (ODbL 1.0)",
+      "url": "https://overturemaps.org/",
+      "catalog_source": "Overture Maps",
+      "notes": "Open database under ODbL 1.0; commercial use allowed with attribution and share-alike. Some building records derive from OpenStreetMap, so keep OSM credit too.",
+      "categories": [
+        "buildings",
+        "vector"
+      ]
+    },
+    {
+      "source_id": "jrc_surface_water",
+      "title": "JRC Global Surface Water",
+      "provider": "European Commission Joint Research Centre (JRC)",
+      "license": "Copernicus JRC — attribution",
+      "license_class": "attribution",
+      "commercial_ok": true,
+      "attribution_text": "© European Commission JRC Global Surface Water",
+      "url": "https://global-surface-water.appspot.com/",
+      "catalog_source": "JRC Global Surface Water",
+      "notes": "Copernicus service dataset; free reuse with attribution. Used for surface-water occurrence/history layers.",
+      "categories": [
+        "surface_water",
+        "hydrography",
+        "raster"
+      ]
+    },
+    {
+      "source_id": "maxar_open_data",
+      "title": "Maxar Open Data Imagery",
+      "provider": "Maxar Technologies",
+      "license": "CC-BY-NC-4.0",
+      "license_class": "non_commercial",
+      "commercial_ok": false,
+      "attribution_text": "© Maxar Technologies (CC-BY-NC-4.0, non-commercial use only)",
+      "url": "https://www.maxar.com/open-data",
+      "catalog_source": "Maxar Open Data",
+      "notes": "BLOCKED example: CC-BY-NC-4.0 forbids commercial use, so the publish gate refuses any sheet using it. Use only for internal prototypes, never the storefront.",
+      "categories": [
+        "imagery",
+        "buildings",
+        "raster"
+      ]
+    }
+  ]
+}
+"##

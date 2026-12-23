@@ -2,7 +2,8 @@
 
 Status: **plan only**. No file under `/mnt/development/landnav-maps` has been modified. This
 proposal follows the constraints: additive, no build step, fully local/offline, existing viewer
-behavior preserved if WASM fails to load.
+behavior preserved if WASM fails to load. Part of the
+[LandNav Field Kit documentation](README.md).
 
 ## Assets to copy (2 new files)
 
@@ -10,7 +11,8 @@ behavior preserved if WASM fails to load.
   exposes `window.LandnavGeoWasm.create(...)`).
 - `landnav-maps/web/js/landnav_geo.wasm` <- build artifact from
   `blood build wasm --target wasm32-unknown-unknown --emit cdylib -o landnav_geo.wasm`
-  (114,620 bytes, zero imports).
+  (current build: 186,930 bytes, 28 `lg_*` exports, zero imports; the ABI and JS bridge are
+  unchanged from the original 114,620-byte spike module).
 
 Why `web/js/`: `scripts/export_web.py copy_viewer_assets()` copies `web/css`, `web/js` and
 `web/vendor` trees verbatim into `<bundle>/assets/...`, so no exporter change is required.

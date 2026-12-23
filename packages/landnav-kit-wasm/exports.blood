@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
 /// C-ABI / WebAssembly exports for the pure-Blood LandNav field kernel.
 ///
 /// Every export takes TIFF bytes as a `[u8]` slice and writes the resulting GeoTIFF into a

@@ -1,3 +1,11 @@
+// SPDX-FileCopyrightText: Copyright (c) 1998, 2001, 2002, Frank Warmerdam
+// SPDX-FileCopyrightText: Copyright (c) 2007-2015, Even Rouault <even dot rouault at spatialys.com>
+// SPDX-FileCopyrightText: Copyright (c) 2015, Faza Mahamood
+// SPDX-FileCopyrightText: Copyright (c) 2026 Qiusheng Wu and Terrio contributors
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Follows terrio 0.15.0 src/ops/translate.rs / GDAL 3.13.3 translate and VRT behavior.
+// See THIRD_PARTY_NOTICES.md.
 //! Pure raster operations for DEM preparation: sea clamp, linear scaling (feet),
 //! `gdal_translate -projwin` windowing and typed output construction.
 namespace landnav_raster

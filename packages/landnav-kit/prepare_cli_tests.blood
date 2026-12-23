@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
 //! Pure argument-parsing tests for the `prepare-*` CLI commands.
 namespace landnav_kit
 

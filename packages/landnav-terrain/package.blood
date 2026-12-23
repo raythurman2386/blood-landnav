@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
 /// `landnav-terrain`: pure-Blood DEM terrain analysis matching terrio/GDAL semantics
 /// used by `landnav-maps`. No I/O, no FFI, `caps: []`.
 Package {

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
 //! Host-side `prepare-terrain`, `prepare-viewshed` and `prepare-science` commands. Pure
 //! computation lives in `landnav-analysis`; this module owns config/DEM reads and file writes.
 namespace landnav_kit

@@ -1,0 +1,121 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
+//! Minimal deterministic ZIP writer matching Python zipfile's structure:
+//! fixed 2026-01-01 00:00:00 DOS timestamp, DEFLATE (method 8), Unix create_system=3,
+//! external_attr 0o644<<16, sorted/ordered member names and classic headers.
+//! Compressed payload bytes come from `std.compress.deflate` (valid RFC 1951) and
+//! may differ from zlib's encoder stream for the same member content.
+namespace landnav_export
+
+pub struct ZipInput {
+    pub name: str
+    pub data: Vec<u8>
+}
+
+pub fn zip_input(name: str, data: Vec<u8>) -> ZipInput {
+    ZipInput { name: name.clone(), data: data.clone() }
+}
+
+priv fn vpush_u16_le(mut out: Vec<u8>, v: u16) {
+    out.push((v & 255u16).to_u8())
+    out.push(((v >> 8u16) & 255u16).to_u8())
+}
+priv fn vpush_u32_le(mut out: Vec<u8>, v: u32) {
+    out.push((v & 255u32).to_u8())
+    out.push(((v >> 8u32) & 255u32).to_u8())
+    out.push(((v >> 16u32) & 255u32).to_u8())
+    out.push(((v >> 24u32) & 255u32).to_u8())
+}
+
+priv fn name_is_ascii(name: str) -> bool {
+    let i: u64 = 0u64
+    while i < name.len() {
+        if name.byte(i) >= 128u8 { return false }
+        i += 1u64
+    }
+    true
+}
+
+/// Serialize entries (in the supplied order) into a classic ZIP archive.
+pub fn zip_bytes(entries: Vec<ZipInput>) -> Vec<u8> {
+    let out: Vec<u8> = Vec.new<u8>()
+    let offsets: Vec<u32> = Vec.new<u32>()
+    let crcs: Vec<u32> = Vec.new<u32>()
+    let comp_sizes: Vec<u32> = Vec.new<u32>()
+    let raw_sizes: Vec<u32> = Vec.new<u32>()
+    let names: Vec<str> = Vec.new<str>()
+    let flags_arr: Vec<u16> = Vec.new<u16>()
+
+    let i: u64 = 0u64
+    while i < entries.len() {
+        let entry: ZipInput = entries[i]
+        let raw_len: u64 = entry.data.len()
+        let raw_view: [u8] = entry.data.view_of()
+        let crc: u32 = std.hash.crc32(raw_view)
+        let compressed: Vec<u8> = std.compress.deflate.deflate(raw_view)
+        let comp_len: u64 = compressed.len()
+        let flags: u16 = if name_is_ascii(entry.name) { 0u16 } else { 0x0800u16 }
+        let offset: u64 = out.len()
+        offsets.push(offset.to_u32())
+        crcs.push(crc)
+        comp_sizes.push(comp_len.to_u32())
+        raw_sizes.push(raw_len.to_u32())
+        names.push(entry.name.clone())
+        flags_arr.push(flags)
+
+        vpush_u32_le(mut out, 0x04034b50u32)
+        vpush_u16_le(mut out, 20u16)
+        vpush_u16_le(mut out, flags)
+        vpush_u16_le(mut out, 8u16)
+        vpush_u16_le(mut out, 0u16) // DOS time 00:00:00
+        vpush_u16_le(mut out, 23585u16) // DOS date 2026-01-01
+        vpush_u32_le(mut out, crc)
+        vpush_u32_le(mut out, comp_len.to_u32())
+        vpush_u32_le(mut out, raw_len.to_u32())
+        vpush_u16_le(mut out, entry.name.len().to_u16())
+        vpush_u16_le(mut out, 0u16)
+        let nb: [u8] = entry.name
+        out.push_bytes(nb)
+        out.push_bytes(compressed.view_of())
+        i += 1u64
+    }
+
+    let cd_start: u64 = out.len()
+    let j: u64 = 0u64
+    while j < entries.len() {
+        let name: str = names[j].clone()
+        vpush_u32_le(mut out, 0x02014b50u32)
+        vpush_u16_le(mut out, 0x0314u16) // create_system 3 (Unix), version 20
+        vpush_u16_le(mut out, 20u16)
+        vpush_u16_le(mut out, flags_arr[j])
+        vpush_u16_le(mut out, 8u16)
+        vpush_u16_le(mut out, 0u16)
+        vpush_u16_le(mut out, 23585u16)
+        vpush_u32_le(mut out, crcs[j])
+        vpush_u32_le(mut out, comp_sizes[j])
+        vpush_u32_le(mut out, raw_sizes[j])
+        vpush_u16_le(mut out, name.len().to_u16())
+        vpush_u16_le(mut out, 0u16) // extra len
+        vpush_u16_le(mut out, 0u16) // comment len
+        vpush_u16_le(mut out, 0u16) // disk start
+        vpush_u16_le(mut out, 0u16) // internal attrs
+        vpush_u32_le(mut out, 27525120u32) // 0o644 << 16
+        vpush_u32_le(mut out, offsets[j])
+        let nb2: [u8] = name
+        out.push_bytes(nb2)
+        j += 1u64
+    }
+    let cd_size: u64 = out.len() - cd_start
+    let count: u64 = entries.len()
+    vpush_u32_le(mut out, 0x06054b50u32)
+    vpush_u16_le(mut out, 0u16)
+    vpush_u16_le(mut out, 0u16)
+    vpush_u16_le(mut out, count.to_u16())
+    vpush_u16_le(mut out, count.to_u16())
+    vpush_u32_le(mut out, cd_size.to_u32())
+    vpush_u32_le(mut out, cd_start.to_u32())
+    vpush_u16_le(mut out, 0u16)
+    out
+}

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
 //! Compact GeoJSON serialization for polygonized regions and contour lines.
 namespace landnav_vector
 

@@ -1,0 +1,586 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
+//! Minimal pure-Blood SQLite 3 reader + GeoPackage metadata extraction for OSM QA.
+namespace landnav_qa
+
+pub enum SqlVal {
+    Null
+    Int(i64)
+    Float(f64)
+    Text(str)
+    Blob(Vec<u8>)
+}
+
+priv fn read_u16_be(data: [u8], at: u64) -> u16 {
+    ((data[at].to_u64() << 8u64) | data[at + 1u64].to_u64()).to_u16()
+}
+
+priv fn read_u32_be(data: [u8], at: u64) -> u32 {
+    ((data[at].to_u64() << 24u64) | (data[at + 1u64].to_u64() << 16u64)
+        | (data[at + 2u64].to_u64() << 8u64) | data[at + 3u64].to_u64()).to_u32()
+}
+
+priv fn read_u64_be(data: [u8], at: u64) -> u64 {
+    let v: u64 = 0u64
+    let i: u64 = 0u64
+    while i < 8u64 {
+        v = (v << 8u64) | data[at + i].to_u64()
+        i += 1u64
+    }
+    v
+}
+
+priv fn read_varint(data: [u8], at: u64) -> (u64, u64) fails { QaError } {
+    let v: u64 = 0u64
+    let i: u64 = 0u64
+    while i < 8u64 {
+        if at + i >= data.len() { fail QaError { message: "truncated SQLite varint" } }
+        let b: u8 = data[at + i]
+        v = (v << 7u64) | (b.to_u64() & 0x7fu64)
+        if b < 0x80u8 {
+            return (v, at + i + 1u64)
+        }
+        i += 1u64
+    }
+    if at + 8u64 >= data.len() { fail QaError { message: "truncated SQLite varint" } }
+    let b9: u8 = data[at + 8u64]
+    return ((v << 8u64) | b9.to_u64(), at + 9u64)
+}
+
+priv fn serial_len(st: u64) -> u64 {
+    if st == 0u64 || st == 8u64 || st == 9u64 { return 0u64 }
+    if st == 1u64 { return 1u64 }
+    if st == 2u64 { return 2u64 }
+    if st == 3u64 { return 3u64 }
+    if st == 4u64 { return 4u64 }
+    if st == 5u64 { return 6u64 }
+    if st == 6u64 || st == 7u64 { return 8u64 }
+    if st >= 12u64 {
+        if st % 2u64 == 0u64 { return (st - 12u64) / 2u64 }
+        return (st - 13u64) / 2u64
+    }
+    0u64
+}
+
+priv fn decode_record(payload: Vec<u8>) -> Vec<SqlVal> fails { QaError } {
+    let data: [u8] = payload
+    if data.len() == 0u64 { return Vec.new() }
+    let (hdr_size, pos) = read_varint(data, 0u64)?
+    if hdr_size > data.len() { fail QaError { message: "invalid SQLite record header" } }
+    let types: Vec<u64> = Vec.new()
+    while pos < hdr_size {
+        let (st, next) = read_varint(data, pos)?
+        types.push(st)
+        pos = next
+    }
+    let out: Vec<SqlVal> = Vec.new()
+    let body: u64 = hdr_size
+    let ti: u64 = 0u64
+    while ti < types.len() {
+        let st: u64 = types[ti]
+        let len: u64 = serial_len(st)
+        if body + len > data.len() { fail QaError { message: "truncated SQLite record value" } }
+        if st == 0u64 {
+            out.push(SqlVal.Null)
+        } else if st == 1u64 {
+            let u: u64 = data[body].to_u64()
+            let v: i64 = if u >= 128u64 { (u | 0xffff_ffff_ffff_ff00u64).to_i64() } else { u.to_i64() }
+            out.push(SqlVal.Int(v))
+        } else if st == 2u64 {
+            let u: u64 = read_u16_be(data, body).to_u64()
+            let v: i64 = if u >= 32768u64 { (u | 0xffff_ffff_ffff_0000u64).to_i64() } else { u.to_i64() }
+            out.push(SqlVal.Int(v))
+        } else if st == 3u64 {
+            let u: u64 = (data[body].to_u64() << 16u64) | (data[body + 1u64].to_u64() << 8u64) | data[body + 2u64].to_u64()
+            let v: i64 = if u >= 8388608u64 { (u | 0xffff_ffff_ff00_0000u64).to_i64() } else { u.to_i64() }
+            out.push(SqlVal.Int(v))
+        } else if st == 4u64 {
+            let u: u64 = read_u32_be(data, body).to_u64()
+            let v: i64 = if u >= 2147483648u64 { (u | 0xffff_ffff_0000_0000u64).to_i64() } else { u.to_i64() }
+            out.push(SqlVal.Int(v))
+        } else if st == 5u64 {
+            let u: u64 = (data[body].to_u64() << 40u64) | (data[body + 1u64].to_u64() << 32u64)
+                | (data[body + 2u64].to_u64() << 24u64) | (data[body + 3u64].to_u64() << 16u64)
+                | (data[body + 4u64].to_u64() << 8u64) | data[body + 5u64].to_u64()
+            let v: i64 = if u >= 140737488355328u64 { (u | 0xffff_0000_0000_0000u64).to_i64() } else { u.to_i64() }
+            out.push(SqlVal.Int(v))
+        } else if st == 6u64 {
+            let u: u64 = read_u64_be(data, body)
+            out.push(SqlVal.Int(u.to_i64()))
+        } else if st == 7u64 {
+            let u: u64 = read_u64_be(data, body)
+            out.push(SqlVal.Float(std.f64.from_bits(u)))
+        } else if st == 8u64 {
+            out.push(SqlVal.Int(0i64))
+        } else if st == 9u64 {
+            out.push(SqlVal.Int(1i64))
+        } else if st >= 12u64 && st % 2u64 == 0u64 {
+            let blob: Vec<u8> = Vec.with_capacity(len)
+            let bi: u64 = 0u64
+            while bi < len { blob.push(data[body + bi]); bi += 1u64 }
+            out.push(SqlVal.Blob(blob))
+        } else if st >= 13u64 {
+            let txt: str = std.text.from_utf8_lossy(data[body..body + len])
+            out.push(SqlVal.Text(txt))
+        } else {
+            out.push(SqlVal.Null)
+        }
+        body += len
+        ti += 1u64
+    }
+    out
+}
+
+priv fn payload_bytes(
+    data: [u8], page_size: u64, usable: u64, payload_start: u64, payload_size: u64,
+) -> Vec<u8> fails { QaError } {
+    let xmax: u64 = usable - 35u64
+    let mmax: u64 = ((usable - 12u64) * 32u64 / 255u64) - 23u64
+    let local: u64 = if payload_size <= xmax {
+        payload_size
+    } else {
+        let k: u64 = mmax + ((payload_size - mmax) % (usable - 4u64))
+        if k <= xmax { k } else { mmax }
+    }
+    if payload_start + local > data.len() { fail QaError { message: "truncated SQLite cell payload" } }
+    let out: Vec<u8> = Vec.with_capacity(payload_size)
+    let i: u64 = 0u64
+    while i < local {
+        out.push(data[payload_start + i])
+        i += 1u64
+    }
+    if local < payload_size {
+        if payload_start + local + 4u64 > data.len() { fail QaError { message: "missing SQLite overflow pointer" } }
+        let next_page: u64 = read_u32_be(data, payload_start + local).to_u64()
+        let remaining: u64 = payload_size - local
+        let guard: u64 = 0u64
+        while remaining > 0u64 {
+            if next_page == 0u64 || guard > 100000u64 { fail QaError { message: "bad SQLite overflow chain" } }
+            let off: u64 = (next_page - 1u64) * page_size
+            if off + usable > data.len() { fail QaError { message: "truncated SQLite overflow page" } }
+            let take: u64 = if remaining < usable - 4u64 { remaining } else { usable - 4u64 }
+            let j: u64 = 0u64
+            while j < take {
+                out.push(data[off + 4u64 + j])
+                j += 1u64
+            }
+            remaining -= take
+            next_page = read_u32_be(data, off).to_u64()
+            guard += 1u64
+        }
+    }
+    out
+}
+
+priv fn collect_records(
+    data: [u8], page_size: u64, usable: u64, page_no: u64,
+    mut out: Vec<Vec<SqlVal>>, mut depth: u64,
+) -> () fails { QaError } {
+    if depth > 64u64 { fail QaError { message: "SQLite btree too deep" } }
+    if page_no == 0u64 { fail QaError { message: "invalid SQLite page 0" } }
+    let page_off: u64 = (page_no - 1u64) * page_size
+    let hdr_off: u64 = if page_no == 1u64 { page_off + 100u64 } else { page_off }
+    if hdr_off + 8u64 > data.len() { fail QaError { message: "truncated SQLite page" } }
+    let ptype: u8 = data[hdr_off]
+    let ncells: u64 = read_u16_be(data, hdr_off + 3u64).to_u64()
+    if ptype == 13u8 {
+        let c: u64 = 0u64
+        while c < ncells {
+            if hdr_off + 8u64 + c * 2u64 + 2u64 > data.len() { fail QaError { message: "truncated SQLite cell pointer" } }
+            let cell_off: u64 = page_off + read_u16_be(data, hdr_off + 8u64 + c * 2u64).to_u64()
+            let (psize, at) = read_varint(data, cell_off)?
+            let (_rowid, at2) = read_varint(data, at)?
+            let payload: Vec<u8> = payload_bytes(data, page_size, usable, at2, psize)?
+            out.push(decode_record(payload)?)
+            c += 1u64
+        }
+    } else if ptype == 5u8 {
+        if hdr_off + 12u64 > data.len() { fail QaError { message: "truncated SQLite interior page" } }
+        let rightmost: u64 = read_u32_be(data, hdr_off + 8u64).to_u64()
+        let c: u64 = 0u64
+        while c < ncells {
+            if hdr_off + 12u64 + c * 2u64 + 2u64 > data.len() { fail QaError { message: "truncated SQLite interior pointer" } }
+            let cell_off: u64 = page_off + read_u16_be(data, hdr_off + 12u64 + c * 2u64).to_u64()
+            if cell_off + 4u64 > data.len() { fail QaError { message: "truncated SQLite interior cell" } }
+            let child: u64 = read_u32_be(data, cell_off).to_u64()
+            let nd: u64 = depth + 1u64
+            collect_records(data, page_size, usable, child, mut out, mut nd)?
+            c += 1u64
+        }
+        let nd: u64 = depth + 1u64
+        collect_records(data, page_size, usable, rightmost, mut out, mut nd)?
+    } else {
+        fail QaError { message: "unsupported SQLite btree page type" }
+    }
+    ()
+}
+
+priv fn count_rows(
+    data: [u8], page_size: u64, usable: u64, page_no: u64, mut depth: u64,
+) -> u64 fails { QaError } {
+    if depth > 64u64 { fail QaError { message: "SQLite btree too deep" } }
+    if page_no == 0u64 { fail QaError { message: "invalid SQLite page 0" } }
+    let page_off: u64 = (page_no - 1u64) * page_size
+    let hdr_off: u64 = if page_no == 1u64 { page_off + 100u64 } else { page_off }
+    if hdr_off + 8u64 > data.len() { fail QaError { message: "truncated SQLite page" } }
+    let ptype: u8 = data[hdr_off]
+    let ncells: u64 = read_u16_be(data, hdr_off + 3u64).to_u64()
+    if ptype == 13u8 { return ncells }
+    if ptype == 5u8 {
+        if hdr_off + 12u64 > data.len() { fail QaError { message: "truncated SQLite interior page" } }
+        let rightmost: u64 = read_u32_be(data, hdr_off + 8u64).to_u64()
+        let total: u64 = 0u64
+        let c: u64 = 0u64
+        while c < ncells {
+            let cell_off: u64 = page_off + read_u16_be(data, hdr_off + 12u64 + c * 2u64).to_u64()
+            if cell_off + 4u64 > data.len() { fail QaError { message: "truncated SQLite interior cell" } }
+            let child: u64 = read_u32_be(data, cell_off).to_u64()
+            let nd: u64 = depth + 1u64
+            total += count_rows(data, page_size, usable, child, mut nd)?
+            c += 1u64
+        }
+        let nd: u64 = depth + 1u64
+        return total + count_rows(data, page_size, usable, rightmost, mut nd)?
+    }
+    fail QaError { message: "unsupported SQLite btree page type" }
+}
+
+pub struct SqliteTable {
+    pub name: str,
+    pub rootpage: u64,
+    pub sql: str
+}
+
+priv fn val_text(v: SqlVal) -> str {
+    match v {
+        SqlVal.Text(s) => s.clone(),
+        _ => "",
+    }
+}
+
+priv fn val_int(v: SqlVal) -> Option<i64> {
+    match v {
+        SqlVal.Int(i) => Option.Some(i),
+        _ => Option.None,
+    }
+}
+
+priv fn val_float(v: SqlVal) -> Option<f64> {
+    match v {
+        SqlVal.Float(f) => Option.Some(f),
+        SqlVal.Int(i) => Option.Some(i.to_f64()),
+        _ => Option.None,
+    }
+}
+
+priv fn table_rows(data: [u8], page_size: u64, usable: u64, table: SqliteTable) -> Vec<Vec<SqlVal>> fails { QaError } {
+    let out: Vec<Vec<SqlVal>> = Vec.new()
+    let depth: u64 = 0u64
+    collect_records(data, page_size, usable, table.rootpage, mut out, mut depth)?
+    out
+}
+
+priv fn quote_unquote(s: str) -> str {
+    let t: str = s.trim()
+    if t.len() >= 2u64 {
+        let first: u8 = t.byte(0u64)
+        let last: u8 = t.byte(t.len() - 1u64)
+        if (first == 34u8 && last == 34u8) || (first == 96u8 && last == 96u8)
+            || (first == 39u8 && last == 39u8) || (first == 91u8 && last == 93u8) {
+            return t[1u64..t.len() - 1u64].clone()
+        }
+    }
+    t
+}
+
+priv fn parse_table_columns(sql: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let open: Option<u64> = std.text.find_sub_in(sql, 0u64, sql.len(), "(")
+    let opos: u64 = match open { Option.Some(x) => x, Option.None => return out }
+    // find matching final ')' (last ')' in SQL)
+    let close: Option<u64> = std.text.find_sub_in(sql, opos + 1u64, sql.len(), ")")
+    let end: u64 = sql.len()
+    if close is Option.Some(_) {
+        // scan for last ')' before end
+        let b: [u8] = sql
+        let i: u64 = b.len()
+        while i > opos {
+            i -= 1u64
+            if b[i] == 41u8 { end = i; break }
+        }
+    }
+    let body: str = sql[opos + 1u64..end].clone()
+    let parts: Vec<str> = body.split(",")
+    let pi: u64 = 0u64
+    while pi < parts.len() {
+        let part: str = parts[pi].trim()
+        if part.len() != 0u64 {
+            let upper: str = std.text.ascii_upper_str(part.clone())
+            let skip: bool = upper.starts_with("PRIMARY ") || upper.starts_with("UNIQUE ")
+                || upper.starts_with("CHECK ") || upper.starts_with("FOREIGN ")
+                || upper.starts_with("CONSTRAINT ")
+            if !skip {
+                let b: [u8] = part
+                let tidx: u64 = 0u64
+                if b[0] == 34u8 || b[0] == 39u8 || b[0] == 96u8 {
+                    let quote: u8 = b[0]
+                    tidx = 1u64
+                    while tidx < b.len() && b[tidx] != quote { tidx += 1u64 }
+                    if tidx < b.len() {
+                        out.push(quote_unquote(part[0u64..tidx + 1u64].clone()))
+                    }
+                } else if b[0] == 91u8 {
+                    tidx = 1u64
+                    while tidx < b.len() && b[tidx] != 93u8 { tidx += 1u64 }
+                    if tidx < b.len() {
+                        out.push(quote_unquote(part[0u64..tidx + 1u64].clone()))
+                    }
+                } else {
+                    while tidx < b.len() && b[tidx] != 32u8 && b[tidx] != 9u8 && b[tidx] != 40u8 {
+                        tidx += 1u64
+                    }
+                    if tidx > 0u64 { out.push(part[0u64..tidx].clone()) }
+                }
+            }
+        }
+        pi += 1u64
+    }
+    out
+}
+
+priv fn ogr_geometry_type(name: str) -> str {
+    let u: str = std.text.ascii_upper_str(name.trim())
+    if u == "POINT" { return "Point" }
+    if u == "LINESTRING" { return "LineString" }
+    if u == "POLYGON" { return "Polygon" }
+    if u == "MULTIPOINT" { return "MultiPoint" }
+    if u == "MULTILINESTRING" { return "MultiLineString" }
+    if u == "MULTIPOLYGON" { return "MultiPolygon" }
+    if u == "GEOMETRYCOLLECTION" { return "GeometryCollection" }
+    if u == "GEOMETRY" { return "Geometry" }
+    if u == "CIRCULARSTRING" { return "CircularString" }
+    if u == "COMPOUNDCURVE" { return "CompoundCurve" }
+    if u == "CURVEPOLYGON" { return "CurvePolygon" }
+    if u == "MULTICURVE" { return "MultiCurve" }
+    if u == "MULTISURFACE" { return "MultiSurface" }
+    name.clone()
+}
+
+/// Extract the subset of GDAL `ogrinfo -json -so` metadata that `osm_qa.py` reads.
+/// Returns a JSON object with driver, layers, feature_count, geometry_types,
+/// fields, field_count, bbox. Caller wraps errors into an ogrinfo-failed note.
+pub fn gpkg_metadata(bytes: Vec<u8>) -> landnav_build.JValue fails { QaError } {
+    let data: [u8] = bytes
+    if data.len() < 100u64 { fail QaError { message: "file is not a SQLite database" } }
+    let magic: [u8; 16] = [83u8, 81u8, 76u8, 105u8, 116u8, 101u8, 32u8, 102u8, 111u8, 114u8, 109u8, 97u8, 116u8, 32u8, 51u8, 0u8]
+    let mi: u64 = 0u64
+    while mi < 16u64 {
+        if data[mi] != magic[mi] { fail QaError { message: "file is not a SQLite database" } }
+        mi += 1u64
+    }
+    let mut_psize: u64 = read_u16_be(data, 16u64).to_u64()
+    if mut_psize == 1u64 { mut_psize = 65536u64 }
+    if mut_psize < 512u64 || mut_psize > 65536u64 || mut_psize % 512u64 != 0u64 {
+        fail QaError { message: "invalid SQLite page size" }
+    }
+    let reserved: u64 = data[20u64].to_u64()
+    let usable: u64 = mut_psize - reserved
+    let master: SqliteTable = SqliteTable {
+        name: "sqlite_master", rootpage: 1u64, sql: ""
+    }
+    let master_rows: Vec<Vec<SqlVal>> = table_rows(data, mut_psize, usable, master)?
+    let tables: Vec<SqliteTable> = Vec.new()
+    let ri: u64 = 0u64
+    while ri < master_rows.len() {
+        let row = master_rows[ri].clone()
+        if row.len() >= 5u64 {
+            let typ: str = val_text(row[0u64].clone())
+            if typ == "table" {
+                let name: str = val_text(row[1u64].clone())
+                let root_opt: Option<i64> = val_int(row[3u64].clone())
+                let sql: str = val_text(row[4u64].clone())
+                match root_opt {
+                    Option.Some(root) => tables.push(SqliteTable { name, rootpage: root.to_u64(), sql }),
+                    Option.None => {},
+                }
+            }
+        }
+        ri += 1u64
+    }
+    let contents_tbl: SqliteTable = match find_sqlite_table(tables.clone(), "gpkg_contents") {
+        Option.Some(t) => t,
+        Option.None => fail QaError { message: "not a GeoPackage (missing gpkg_contents)" },
+    }
+    let geom_tbl: SqliteTable = match find_sqlite_table(tables.clone(), "gpkg_geometry_columns") {
+        Option.Some(t) => t,
+        Option.None => fail QaError { message: "not a GeoPackage (missing gpkg_geometry_columns)" },
+    }
+    let contents_rows: Vec<Vec<SqlVal>> = table_rows(data, mut_psize, usable, contents_tbl)?
+    let geom_rows: Vec<Vec<SqlVal>> = table_rows(data, mut_psize, usable, geom_tbl)?
+
+    let layers_info: Vec<landnav_build.JValue> = Vec.new()
+    let mut_feature_total: i64 = 0i64
+    let mut_known_features: bool = false
+    let mut_geom_counts: Vec<(str, i64)> = Vec.new()
+    let mut_fields_set: Vec<str> = Vec.new()
+    let mut_bbox: [f64; 4] = [std.f64.from_bits(0x7ff0_0000_0000_0000u64), std.f64.from_bits(0x7ff0_0000_0000_0000u64),
+        std.f64.from_bits(0xfff0_0000_0000_0000u64), std.f64.from_bits(0xfff0_0000_0000_0000u64)]
+    let ci: u64 = 0u64
+    while ci < contents_rows.len() {
+        let row = contents_rows[ci].clone()
+        if row.len() >= 10u64 {
+            let table_name: str = val_text(row[0u64].clone())
+            let data_type: str = val_text(row[1u64].clone())
+            let min_x: Option<f64> = val_float(row[5u64].clone())
+            let min_y: Option<f64> = val_float(row[6u64].clone())
+            let max_x: Option<f64> = val_float(row[7u64].clone())
+            let max_y: Option<f64> = val_float(row[8u64].clone())
+            if data_type == "features" || data_type == "attributes" || data_type == "aspatial" {
+                // only vector feature layers are reported by ogrinfo -so for our GPKGs
+                if data_type == "features" {
+                    let ftbl_opt: Option<SqliteTable> = find_sqlite_table(tables.clone(), table_name.clone())
+                    let feature_count_opt: Option<i64> = match ftbl_opt {
+                        Option.Some(ft) => {
+                            let depth0: u64 = 0u64
+                            Option.Some(count_rows(data, mut_psize, usable, ft.rootpage, mut depth0)?.to_i64())
+                        },
+                        Option.None => Option.None,
+                    }
+                    match feature_count_opt {
+                        Option.Some(fc) => {
+                            mut_feature_total += fc
+                            mut_known_features = true
+                        },
+                        Option.None => {},
+                    }
+                    let layer_geom_types: Vec<str> = Vec.new()
+                    let gi: u64 = 0u64
+                    while gi < geom_rows.len() {
+                        let grow = geom_rows[gi].clone()
+                        if grow.len() >= 3u64 && val_text(grow[0u64].clone()) == table_name {
+                            let gtype: str = ogr_geometry_type(val_text(grow[2u64].clone()))
+                            if !str_in_list(layer_geom_types.clone(), gtype.clone()) {
+                                layer_geom_types.push(gtype.clone())
+                            }
+                            let weight: i64 = match feature_count_opt { Option.Some(fc) => fc, Option.None => 1i64 }
+                            let existing: Option<u64> = find_geom_count(mut_geom_counts.clone(), gtype.clone())
+                            match existing {
+                                Option.Some(idx) => mut_geom_counts[idx].1 += weight,
+                                Option.None => mut_geom_counts.push((gtype.clone(), weight)),
+                            }
+                        }
+                        gi += 1u64
+                    }
+                    // fields from feature table schema
+                    if ftbl_opt is Option.Some(_) {
+                        let ftbl: SqliteTable = match ftbl_opt { Option.Some(t) => t, Option.None => tables[0u64].clone() }
+                        let cols: Vec<str> = parse_table_columns(ftbl.sql)
+                        let geom_cols: Vec<str> = Vec.new()
+                        let gj: u64 = 0u64
+                        while gj < geom_rows.len() {
+                            let grow = geom_rows[gj].clone()
+                            if grow.len() >= 2u64 && val_text(grow[0u64].clone()) == table_name {
+                                geom_cols.push(val_text(grow[1u64].clone()))
+                            }
+                            gj += 1u64
+                        }
+                        let coi: u64 = 0u64
+                        while coi < cols.len() {
+                            let cname: str = cols[coi].clone()
+                            let lower: str = std.text.ascii_lower_str(cname.clone())
+                            let is_geom: bool = str_in_list(geom_cols.clone(), cname.clone())
+                            if !is_geom && lower != "fid" {
+                                if !str_in_list(mut_fields_set.clone(), cname.clone()) {
+                                    mut_fields_set.push(cname)
+                                }
+                            }
+                            coi += 1u64
+                        }
+                    }
+                    let sorted_geom: Vec<str> = layer_geom_types.clone()
+                    sorted_geom.sort()
+                    let geom_vals: Vec<landnav_build.JValue> = Vec.new()
+                    let gvi: u64 = 0u64
+                    while gvi < sorted_geom.len() {
+                        geom_vals.push(landnav_build.jstr(sorted_geom[gvi].clone()))
+                        gvi += 1u64
+                    }
+                    let lobj: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+                    landnav_build.obj_put(mut lobj, "name", landnav_build.jstr(table_name.clone()))
+                    landnav_build.obj_put(mut lobj, "feature_count", match feature_count_opt {
+                        Option.Some(fc) => landnav_build.jint(fc),
+                        Option.None => landnav_build.jnull(),
+                    })
+                    landnav_build.obj_put(mut lobj, "geometry_types", landnav_build.JValue.Arr(geom_vals))
+                    layers_info.push(landnav_build.JValue.Obj(lobj))
+
+                    // extent from gpkg_contents (same as ogrinfo geometryFields[].extent)
+                    match (min_x, min_y, max_x, max_y) {
+                        (Option.Some(x0), Option.Some(y0), Option.Some(x1), Option.Some(y1)) => {
+                            if x0 < mut_bbox[0] { mut_bbox[0] = x0 }
+                            if y0 < mut_bbox[1] { mut_bbox[1] = y0 }
+                            if x1 > mut_bbox[2] { mut_bbox[2] = x1 }
+                            if y1 > mut_bbox[3] { mut_bbox[3] = y1 }
+                        },
+                        _ => {},
+                    }
+                }
+            }
+        }
+        ci += 1u64
+    }
+    mut_fields_set.sort()
+    let fields_vals: Vec<landnav_build.JValue> = Vec.new()
+    let fi: u64 = 0u64
+    while fi < mut_fields_set.len() {
+        fields_vals.push(landnav_build.jstr(mut_fields_set[fi].clone()))
+        fi += 1u64
+    }
+    let geom_obj: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    let gi: u64 = 0u64
+    while gi < mut_geom_counts.len() {
+        landnav_build.obj_put(mut geom_obj, mut_geom_counts[gi].0.clone(), landnav_build.jint(mut_geom_counts[gi].1))
+        gi += 1u64
+    }
+    let bbox_val: landnav_build.JValue = if std.f64.is_finite(mut_bbox[0]) && std.f64.is_finite(mut_bbox[1])
+        && std.f64.is_finite(mut_bbox[2]) && std.f64.is_finite(mut_bbox[3]) {
+        let a: Vec<landnav_build.JValue> = Vec.new()
+        a.push(landnav_build.JValue.Float(mut_bbox[0]))
+        a.push(landnav_build.JValue.Float(mut_bbox[1]))
+        a.push(landnav_build.JValue.Float(mut_bbox[2]))
+        a.push(landnav_build.JValue.Float(mut_bbox[3]))
+        landnav_build.JValue.Arr(a)
+    } else {
+        landnav_build.jnull()
+    }
+    let out: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    landnav_build.obj_put(mut out, "driver", landnav_build.jstr("GPKG"))
+    landnav_build.obj_put(mut out, "layer_count", landnav_build.jint(layers_info.len().to_i64()))
+    landnav_build.obj_put(mut out, "layers", landnav_build.JValue.Arr(layers_info))
+    landnav_build.obj_put(mut out, "feature_count", if mut_known_features { landnav_build.jint(mut_feature_total) } else { landnav_build.jnull() })
+    landnav_build.obj_put(mut out, "geometry_types", landnav_build.JValue.Obj(geom_obj))
+    landnav_build.obj_put(mut out, "fields", landnav_build.JValue.Arr(fields_vals))
+    landnav_build.obj_put(mut out, "field_count", landnav_build.jint(mut_fields_set.len().to_i64()))
+    landnav_build.obj_put(mut out, "bbox", bbox_val)
+    landnav_build.JValue.Obj(out)
+}
+
+priv fn find_sqlite_table(tables: Vec<SqliteTable>, name: str) -> Option<SqliteTable> {
+    let ti: u64 = 0u64
+    while ti < tables.len() {
+        if tables[ti].name == name { return Option.Some(tables[ti].clone()) }
+        ti += 1u64
+    }
+    Option.None
+}
+
+priv fn find_geom_count(counts: Vec<(str, i64)>, gtype: str) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < counts.len() {
+        if counts[i].0 == gtype { return Option.Some(i) }
+        i += 1u64
+    }
+    Option.None
+}

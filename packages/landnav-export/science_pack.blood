@@ -1,0 +1,431 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
+//! Pure port of `landnav-maps/scripts/science_pack.py`: output catalog,
+//! deterministic README rendering and preview candidate ordering.
+namespace landnav_export
+
+pub struct ScienceOutput {
+    pub name: str
+    pub description: str
+}
+
+pub fn output_files() -> Vec<ScienceOutput> {
+    let out: Vec<ScienceOutput> = Vec.new<ScienceOutput>()
+    out.push(ScienceOutput {
+        name: "science_hillshade.tif",
+        description: "Hillshade (Horn 3x3, azimuth 315°, altitude 45°, 0–255 illumination; flat ≈ 180.3)",
+    })
+    out.push(ScienceOutput {
+        name: "science_curvature.tif",
+        description: "Total curvature (Laplacian, 1/m; positive in hollows/concave basins)",
+    })
+    out.push(ScienceOutput {
+        name: "science_tpi.tif",
+        description: "Topographic Position Index (radius 5 cells, elevation − neighbour mean, m)",
+    })
+    out.push(ScienceOutput {
+        name: "science_spi.tif",
+        description: "Stream Power Index ln(max(acc·cell_size·tanβ, 1e-6))",
+    })
+    out.push(ScienceOutput {
+        name: "science_cti.tif",
+        description: "Compound Topographic Index ln(max(acc·cell_size / tanβ, 1e-6))",
+    })
+    out.push(ScienceOutput {
+        name: "science_fill_depth.tif",
+        description: "Priority-Flood fill depth max(0, filled − DEM), m",
+    })
+    out.push(ScienceOutput {
+        name: "science_depressions.geojson",
+        description: "Connected depression basins (WGS 84 polygons; ≥0.05 m, ≥25 cells)",
+    })
+    out.push(ScienceOutput {
+        name: "science_stats.json",
+        description: "Deterministic summary statistics and top-10 depression ranking",
+    })
+    out
+}
+
+pub fn required_names() -> Vec<str> {
+    let out: Vec<str> = Vec.new<str>()
+    let files: Vec<ScienceOutput> = output_files()
+    let i: u64 = 0u64
+    while i < files.len() {
+        out.push(files[i].name.clone())
+        i += 1u64
+    }
+    out
+}
+
+/// Candidate preview PNG names: `<slug>_science_map.png` first, then sorted
+/// `science_*.png` names supplied from the data directory without duplicates.
+pub fn preview_candidates(slug: str, data_pngs: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = Vec.new<str>()
+    let first: str = "${slug}_science_map.png"
+    out.push(first.clone())
+    let sorted: Vec<str> = data_pngs.clone()
+    sorted.sort()
+    let i: u64 = 0u64
+    while i < sorted.len() {
+        let name: str = sorted[i].clone()
+        let exists = false
+        let j: u64 = 0u64
+        while j < out.len() {
+            if out[j] == name { exists = true }
+            j += 1u64
+        }
+        if !exists {
+            out.push(name)
+        }
+        i += 1u64
+    }
+    out
+}
+
+priv fn push_line(mut lines: Vec<str>, text: str) {
+    lines.push(text.clone())
+}
+
+priv fn val_str(v: landnav_build.JValue) -> str {
+    landnav_build.py_str(v)
+}
+priv fn get_default(v: landnav_build.JValue, key: str, default: str) -> str {
+    match get(v, key) {
+        Option.Some(x) => val_str(x),
+        Option.None => default.clone(),
+    }
+}
+priv fn get_val(v: landnav_build.JValue, key: str) -> landnav_build.JValue {
+    get_or(v, key, jnull())
+}
+priv fn obj_or_empty(v: Option<landnav_build.JValue>) -> landnav_build.JValue {
+    match v {
+        Option.Some(x) => if landnav_build.is_obj(x) { x.clone() } else { jobj(obj()) },
+        Option.None => jobj(obj()),
+    }
+}
+priv fn arr_or_empty(v: Option<landnav_build.JValue>) -> Vec<landnav_build.JValue> {
+    match v {
+        Option.Some(landnav_build.JValue.Arr(items)) => items.clone(),
+        _ => Vec.new<landnav_build.JValue>(),
+    }
+}
+
+priv fn is_num_nonbool(v: landnav_build.JValue) -> bool {
+    match v {
+        landnav_build.JValue.Int(_) => true,
+        landnav_build.JValue.Float(_) => true,
+        _ => false,
+    }
+}
+
+/// `_fmt_num` with Python bool exclusion.
+pub fn fmt_num_checked(v: landnav_build.JValue, digits: u64) -> str {
+    match v {
+        landnav_build.JValue.Int(i) => fmt_num(landnav_build.JValue.Int(i), digits),
+        landnav_build.JValue.Float(f) => fmt_num(landnav_build.JValue.Float(f), digits),
+        _ => "n/a",
+    }
+}
+
+pub fn fmt_value_checked(v: landnav_build.JValue) -> str {
+    match v {
+        landnav_build.JValue.Int(i) => fmt_value(landnav_build.JValue.Int(i)),
+        landnav_build.JValue.Float(f) => fmt_value(landnav_build.JValue.Float(f)),
+        _ => "n/a",
+    }
+}
+
+pub fn attribution_lines(prov: Option<landnav_build.JValue>, cfg: landnav_build.JValue) -> Vec<str> {
+    let lines: Vec<str> = Vec.new<str>()
+    push_line(mut lines, "## Sources and attribution")
+    push_line(mut lines, "")
+    let has_prov: bool = match prov {
+        Option.Some(p) => landnav_build.truthy(p),
+        Option.None => false,
+    }
+    if has_prov {
+        let prov_v: landnav_build.JValue = match prov {
+            Option.Some(p) => p,
+            Option.None => jnull(),
+        }
+        let attributions: Vec<landnav_build.JValue> = arr_or_empty(get(prov_v, "attributions"))
+        if attributions.len() > 0u64 {
+            push_line(mut lines, "Attribution strings:")
+            push_line(mut lines, "")
+            let ai: u64 = 0u64
+            while ai < attributions.len() {
+                push_line(mut lines, "- ${val_str(attributions[ai].clone())}")
+                ai += 1u64
+            }
+            push_line(mut lines, "")
+        }
+        push_line(mut lines, "Resolved sources:")
+        push_line(mut lines, "")
+        let sources: Vec<landnav_build.JValue> = arr_or_empty(get(prov_v, "sources"))
+        let si: u64 = 0u64
+        while si < sources.len() {
+            let src: landnav_build.JValue = sources[si].clone()
+            let roles_list: Vec<landnav_build.JValue> = arr_or_empty(get(src, "roles"))
+            let roles: str = ""
+            let ri: u64 = 0u64
+            while ri < roles_list.len() {
+                if ri > 0u64 { roles.push(", ") }
+                roles.push(val_str(roles_list[ri].clone()))
+                ri += 1u64
+            }
+            let title: str = val_str(get_val(src, "title"))
+            let license: str = val_str(get_val(src, "license"))
+            let attribution: str = val_str(get_val(src, "attribution_text"))
+            let url: str = val_str(get_val(src, "url"))
+            push_line(mut lines, "- ${title} (${roles}; ${license}) — ${attribution} — ${url}")
+            si += 1u64
+        }
+        let derived: Vec<landnav_build.JValue> = arr_or_empty(get(prov_v, "derived"))
+        if derived.len() > 0u64 {
+            push_line(mut lines, "")
+            let names: str = ""
+            let di: u64 = 0u64
+            while di < derived.len() {
+                if di > 0u64 { names.push(", ") }
+                names.push(val_str(get_val(derived[di].clone(), "layer")))
+                di += 1u64
+            }
+            push_line(mut lines, "Derived terrain layers (computed from the DEM, not separate external sources): ${names}")
+        }
+        push_line(mut lines, "")
+    } else {
+        push_line(mut lines, "- Provenance registry unavailable; see the sheet credit and `data/<area>/dem_source.json` for the terrain attribution.")
+        push_line(mut lines, "")
+    }
+
+    let terrain_attr: str = ""
+    if has_prov {
+        let prov_v: landnav_build.JValue = match prov {
+            Option.Some(p) => p,
+            Option.None => jnull(),
+        }
+        let sources: Vec<landnav_build.JValue> = arr_or_empty(get(prov_v, "sources"))
+        let si: u64 = 0u64
+        let found: bool = false
+        while si < sources.len() && !found {
+            let src: landnav_build.JValue = sources[si].clone()
+            let roles: Vec<landnav_build.JValue> = arr_or_empty(get(src, "roles"))
+            let ri: u64 = 0u64
+            while ri < roles.len() {
+                if val_str(roles[ri].clone()) == "terrain" {
+                    let attr: landnav_build.JValue = get_val(src, "attribution_text")
+                    let title: landnav_build.JValue = get_val(src, "title")
+                    if landnav_build.truthy(attr) {
+                        terrain_attr = val_str(attr)
+                    } else if landnav_build.truthy(title) {
+                        terrain_attr = val_str(title)
+                    }
+                    found = true
+                    break
+                }
+                ri += 1u64
+            }
+            si += 1u64
+        }
+    }
+    let credit: str = clean_field(cfg, "credit")
+    if credit.len() > 0u64 {
+        let repl: str = if terrain_attr.len() > 0u64 { terrain_attr.clone() } else { "terrain source (see attribution above)" }
+        let rendered: str = std.text.replace(credit, "{terrain}", repl)
+        push_line(mut lines, "Sheet credit (for reference): ${rendered}")
+        push_line(mut lines, "")
+    }
+    lines
+}
+
+pub fn stats_lines(stats: landnav_build.JValue) -> Vec<str> {
+    let lines: Vec<str> = Vec.new<str>()
+    push_line(mut lines, "## Summary statistics")
+    push_line(mut lines, "")
+    if !landnav_build.is_obj(stats) {
+        push_line(mut lines, "- Statistics payload unavailable.")
+        return lines
+    }
+    let cols: str = get_default(stats, "cols", "?")
+    let rows: str = get_default(stats, "rows", "?")
+    push_line(mut lines, "- Grid: ${cols} × ${rows} cells at ${fmt_num_checked(get_val(stats, "resolution_m"), 1u64)} m (cell area ${fmt_num_checked(get_val(stats, "cell_area_m2"), 1u64)} m²)")
+
+    let units: landnav_build.JValue = obj_or_empty(get(stats, "units"))
+    let keys: [str; 5] = ["hillshade", "curvature", "tpi", "spi", "cti"]
+    let labels: [str; 5] = ["Hillshade", "Curvature", "TPI", "SPI", "CTI"]
+    let field_names: [str; 5] = ["p50", "p90", "p99", "min", "max"]
+    let ui: u64 = 0u64
+    while ui < 5u64 {
+        let key: str = keys[ui]
+        let label: str = labels[ui]
+        let obj: landnav_build.JValue = obj_or_empty(get(stats, key))
+        let unit: str = get_default(units, key, "")
+        let parts: str = ""
+        let count: u64 = 0u64
+        let fi: u64 = 0u64
+        while fi < 5u64 {
+            let field: str = field_names[fi]
+            if get(obj, field) is Option.Some(_) {
+                if count > 0u64 { parts.push(", ") }
+                parts.push("${field} ${fmt_value_checked(get_val(obj, field))}")
+                count += 1u64
+            }
+            fi += 1u64
+        }
+        let body: str = if count > 0u64 { parts } else { "n/a" }
+        let suffix: str = if unit.len() > 0u64 { " (${unit})" } else { "" }
+        push_line(mut lines, "- ${label}${suffix}: ${body}")
+        ui += 1u64
+    }
+
+    let fill: landnav_build.JValue = obj_or_empty(get(stats, "fill_depth"))
+    push_line(mut lines, "- Fill depth (m): max ${fmt_value_checked(get_val(fill, "max_m"))}, p90 ${fmt_value_checked(get_val(fill, "p90_m"))}, p99 ${fmt_value_checked(get_val(fill, "p99_m"))}; cells filled ${fmt_num_checked(get_val(fill, "cells_filled"), 0u64)}, cells ≥ threshold ${fmt_num_checked(get_val(fill, "cells_ge_min_depth"), 0u64)}; total volume ${fmt_num_checked(get_val(fill, "total_volume_m3"), 1u64)} m³")
+
+    let dep: landnav_build.JValue = obj_or_empty(get(stats, "depressions"))
+    let min_cells: str = get_default(dep, "min_cells", "?")
+    let count_text: str = get_default(dep, "count", "?")
+    push_line(mut lines, "- Depressions (depth ≥ ${fmt_value_checked(get_val(dep, "min_depth_m"))} m, ≥ ${min_cells} cells): count ${count_text}; total area ${fmt_value_checked(get_val(dep, "total_area_km2"))} km²; total volume ${fmt_num_checked(get_val(dep, "total_volume_m3"), 1u64)} m³; deepest ${fmt_value_checked(get_val(dep, "deepest_m"))} m; largest ${fmt_value_checked(get_val(dep, "largest_area_km2"))} km²")
+
+    let top: Vec<landnav_build.JValue> = arr_or_empty(get(dep, "top10"))
+    if top.len() > 0u64 {
+        push_line(mut lines, "")
+        push_line(mut lines, "### Largest depression basins by volume")
+        push_line(mut lines, "")
+        push_line(mut lines, "| DEP_ID | Area (km²) | Cells | Max depth (m) | Mean depth (m) | Volume (m³) | Spill elev (m) | Lowest elev (m) | Centroid (lon, lat) |")
+        push_line(mut lines, "|---|---:|---:|---:|---:|---:|---:|---:|---|")
+        let limit: u64 = if top.len() < 10u64 { top.len() } else { 10u64 }
+        let ti: u64 = 0u64
+        while ti < limit {
+            if landnav_build.is_obj(top[ti].clone()) {
+                let row: landnav_build.JValue = top[ti].clone()
+                let lon: landnav_build.JValue = get_val(row, "CENTROID_LON")
+                let lat: landnav_build.JValue = get_val(row, "CENTROID_LAT")
+                let lon_ok: bool = is_num_nonbool(lon)
+                let lat_ok: bool = is_num_nonbool(lat)
+                let centroid: str = if lon_ok && lat_ok {
+                    let lf: f64 = num_or(lon, 0.0)
+                    let af: f64 = num_or(lat, 0.0)
+                    "${std.text.fmt_f64_fixed_ties_even(lf, 5u64)}, ${std.text.fmt_f64_fixed_ties_even(af, 5u64)}"
+                } else { "n/a" }
+                let dep_id: str = get_default(row, "DEP_ID", "")
+                push_line(mut lines, "| ${dep_id} | ${fmt_value_checked(get_val(row, "AREA_KM2"))} | ${fmt_num_checked(get_val(row, "CELLS"), 0u64)} | ${fmt_value_checked(get_val(row, "MAX_DEPTH_M"))} | ${fmt_value_checked(get_val(row, "MEAN_DEPTH_M"))} | ${fmt_num_checked(get_val(row, "VOLUME_M3"), 1u64)} | ${fmt_value_checked(get_val(row, "SPILL_ELEV_M"))} | ${fmt_value_checked(get_val(row, "LOWEST_ELEV_M"))} | ${centroid} |")
+            }
+            ti += 1u64
+        }
+    }
+    push_line(mut lines, "")
+    lines
+}
+
+pub struct PackFile {
+    pub name: str
+    pub size: u64
+}
+
+pub fn build_readme(
+    slug: str, cfg: landnav_build.JValue,
+    displayed_files: Vec<PackFile>, stats: landnav_build.JValue,
+    prov: Option<landnav_build.JValue>, pngs: Vec<PackFile>
+) -> str {
+    let lines: Vec<str> = Vec.new<str>()
+    let title: str = match get(cfg, "title") {
+        Option.Some(v) => val_str(v),
+        Option.None => slug.clone(),
+    }
+    push_line(mut lines, "# ${title} — terrain science pack (${slug})")
+    push_line(mut lines, "")
+    push_line(mut lines, "Generated from the packaged DEM by the pure-Rust `landnav science` analysis (terrio raster/vector I/O; no GDAL or Python at analysis time).")
+    push_line(mut lines, "")
+    push_line(mut lines, "## Overview")
+    push_line(mut lines, "")
+    push_line(mut lines, "This pack contains a compact DEM-derived terrain-science bundle for the map frame: hillshade, total curvature, Topographic Position Index (TPI), Stream Power Index (SPI), Compound Topographic Index (CTI), depression fill depth from Priority-Flood conditioning, and polygonized depression basins with a deterministic statistics summary. Rasters are Float32 GeoTIFFs in the map CRS (UTM) with nodata -9999; `science_depressions.geojson` is in WGS 84 (EPSG:4326).")
+    push_line(mut lines, "")
+    push_line(mut lines, "## Methods and citations")
+    push_line(mut lines, "")
+    push_line(mut lines, "- **Hillshade** (`science_hillshade.tif`): Horn (1981) 3×3 gradient, light azimuth 315°, altitude 45°, stored as 0–255 relative illumination (flat surface ≈ 180.3), edge clamped. Horn, B.K.P. (1981), *Hill shading and the reflectance map*, Proceedings of the IEEE 69(1), 14–47.")
+    push_line(mut lines, "- **Curvature** (`science_curvature.tif`): total (Laplacian) curvature from the Zevenbergen & Thorne (1987) second-derivative form, `(N + S + E + W − 4C) / L²` in 1/m (positive in hollows/concave basins, negative on convex ridges); frame-edge neighbours are linearly extrapolated so planes stay zero. Zevenbergen, L.W. & Thorne, C.R. (1987), *Quantitative analysis of land surface topography*, Earth Surface Processes and Landforms 12, 47–56.")
+    push_line(mut lines, "- **TPI** (`science_tpi.tif`): Topographic Position Index, elevation minus the mean elevation of other cells in a 5-cell square radius (50 m at 10 m), edge-clipped, metres. Weiss, A. (2001), *Topographic position and landforms analysis*, ESRI User Conference poster.")
+    push_line(mut lines, "- **Flow accumulation and SPI/CTI** (`science_spi.tif`, `science_cti.tif`): depressions are conditioned with Priority-Flood (Barnes et al. 2014; a 1e-4 m gradient is added across flats for routing), then steepest-descent D8 receivers (O’Callaghan & Mark 1984) give flow accumulation `acc` (cells, including self). With specific catchment area `As = acc · cell_size` in m²/m (m), where `cell_size = (|dx| + |dy|) / 2`, and `tanβ` the central-difference slope tangent on the conditioned surface (floored at 1e-4): `SPI = ln(max(As · tanβ, 1e-6))` and `CTI = ln(max(As / tanβ, 1e-6))` (dimensionless log indices grounded in m scaling). Barnes, R., Lehman, C. & Mulla, D. (2014), *Priority-Flood*, Computers & Geosciences 62, 117–127; O’Callaghan, J.F. & Mark, D.M. (1984), *The extraction of drainage networks from digital elevation data*, CVGIP 28, 323–344; Moore, I.D., Grayson, R.B. & Ladson, A.R. (1991), *Digital terrain modelling: a review of hydrological, geomorphological, and biological applications*, Hydrological Processes 5, 3–30; Beven, K.J. & Kirkby, M.J. (1979), *A physically based, variable contributing area model of basin hydrology*, Hydrological Sciences Bulletin 24, 43–69.")
+    push_line(mut lines, "- **Fill depth** (`science_fill_depth.tif`): `max(0, filled − DEM)` in metres, from exact zero-epsilon Priority-Flood conditioning so flat surfaces do not create artificial depressions.")
+    push_line(mut lines, "- **Depression basins** (`science_depressions.geojson`): 8-connected components of cells with fill depth ≥ 0.05 m and at least 25 cells (2500 m² at 10 m), polygonized in the map CRS and reprojected to WGS 84. Properties: `DEP_ID`, `AREA_KM2`, `CELLS`, `MAX_DEPTH_M`, `MEAN_DEPTH_M`, `VOLUME_M3` (Σ depth · cell_area), `SPILL_ELEV_M` (maximum conditioned elevation in the component), `LOWEST_ELEV_M` (minimum original DEM elevation), `CENTROID_E`, `CENTROID_N`, `CENTROID_LON`, `CENTROID_LAT`.")
+    push_line(mut lines, "")
+    push_line(mut lines, "## Caveats")
+    push_line(mut lines, "")
+    push_line(mut lines, "- **Illustrative only:** these are DEM-derived terrain indices, not survey, hydrological, flood-hazard, engineering, legal-boundary, or navigation products. Do not use them for floodplain, drainage, engineering, or land-use decisions.")
+    push_line(mut lines, "- **Threshold sensitivity:** shallow depressions depend on DEM resolution and vertical datum/void filling. The 0.05 m depth and 25-cell filters remove many tiny artifacts, but results are not official lake, reservoir, or depression inventories.")
+    push_line(mut lines, "- **No engineered drainage:** a 10 m DEM does not resolve culverts, storm drains, ditches, or small channels; derived flow and depressions can disagree with OSM/NHD hydrography or ground observations.")
+    push_line(mut lines, "- **Attribution:** derived from the terrain source credited below (and on the sheet). Keep the terrain attribution with any shared raster, GeoJSON, or image.")
+    push_line(mut lines, "")
+    let attr: Vec<str> = attribution_lines(prov, cfg)
+    let ai: u64 = 0u64
+    while ai < attr.len() {
+        lines.push(attr[ai].clone())
+        ai += 1u64
+    }
+    push_line(mut lines, "## Files")
+    push_line(mut lines, "")
+    push_line(mut lines, "| File | Size | Description |")
+    push_line(mut lines, "|---|---:|---|")
+    let catalog: Vec<ScienceOutput> = output_files()
+    let fi: u64 = 0u64
+    while fi < displayed_files.len() {
+        let f: PackFile = displayed_files[fi]
+        let desc: str = ""
+        let found = false
+        let ci: u64 = 0u64
+        while ci < catalog.len() {
+            if catalog[ci].name == f.name {
+                desc = catalog[ci].description.clone()
+                found = true
+            }
+            ci += 1u64
+        }
+        let d: str = if found { desc } else { "Science output" }
+        let hs: str = human_size(f.size, 2u64)
+        push_line(mut lines, "| `${f.name}` | ${hs} (${comma_int(f.size.to_i64())} bytes) | ${d} |")
+        fi += 1u64
+    }
+    let pi: u64 = 0u64
+    while pi < pngs.len() {
+        let p: PackFile = pngs[pi]
+        let hs: str = human_size(p.size, 2u64)
+        push_line(mut lines, "| `${p.name}` | ${hs} (${comma_int(p.size.to_i64())} bytes) | Rendered prototype map preview (PNG) |")
+        pi += 1u64
+    }
+    push_line(mut lines, "")
+    let st: Vec<str> = stats_lines(stats)
+    let si: u64 = 0u64
+    while si < st.len() {
+        lines.push(st[si].clone())
+        si += 1u64
+    }
+    let out: str = ""
+    let li: u64 = 0u64
+    while li < lines.len() {
+        if li > 0u64 { out.push("\n") }
+        out.push(lines[li].clone())
+        li += 1u64
+    }
+    let trimmed: str = rstrip_ws(out)
+    trimmed.push("\n")
+    trimmed
+}
+
+/// Build the deterministic science-pack ZIP from ordered names and member bytes.
+pub fn build_zip(members: Vec<PackFileBytes>) -> Vec<u8> {
+    let entries: Vec<ZipInput> = Vec.new<ZipInput>()
+    let i: u64 = 0u64
+    while i < members.len() {
+        entries.push(zip_input(members[i].name.clone(), members[i].data.clone()))
+        i += 1u64
+    }
+    zip_bytes(entries)
+}
+
+pub struct PackFileBytes {
+    pub name: str
+    pub data: Vec<u8>
+}

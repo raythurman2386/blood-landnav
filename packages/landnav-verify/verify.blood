@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
 //! Project audit, structural summary/diff and fixture-stream helpers matching
 //! `landnav-maps/src/verify.rs` (plus Python's raster overlay path check).
 namespace landnav_verify

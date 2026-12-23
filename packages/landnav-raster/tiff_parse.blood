@@ -1,3 +1,10 @@
+// SPDX-FileCopyrightText: Copyright (c) 2000, Frank Warmerdam
+// SPDX-FileCopyrightText: Copyright (c) 2007-2015, Even Rouault <even dot rouault at spatialys dot com>
+// SPDX-FileCopyrightText: Copyright (c) 2026 Qiusheng Wu and Terrio contributors
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Written for classic GeoTIFF behavior matching terrio 0.15.0 / GDAL 3.13.3 GTiff conventions.
+// See THIRD_PARTY_NOTICES.md.
 //! Classic single-band TIFF / GeoTIFF decoding: IFD tags, strips and tiles, no compression and
 //! Adobe Deflate (8), predictor 1 and integer predictor 2, little- and big-endian samples.
 

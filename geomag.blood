@@ -1,3 +1,9 @@
+// SPDX-FileCopyrightText: world_magnetic_model contributors (https://github.com/budzejko/world_magnetic_model)
+// SPDX-FileCopyrightText: NOAA NCEI / British Geological Survey (WMM2020 and WMM2025 coefficients)
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ports the WMM evaluation in world_magnetic_model 1.2025.0 (MIT OR Apache-2.0; MIT selected),
+// using public-domain NOAA NCEI WMM2020/WMM2025 coefficients. See THIRD_PARTY_NOTICES.md.
 /// World Magnetic Model (WMM2020/WMM2025) declination in pure Blood.
 ///
 /// Ports the evaluation in `world_magnetic_model 1.2025.0` used by `landnav-maps`'s

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
 //! GeoPackage (`.gpkg`) writer for contour line layers.
 //!
 //! Produces a pure-SQLite GPKG container with the required GeoPackage metadata tables,

@@ -1,0 +1,2648 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
+//! Pure port of `landnav-maps/scripts/export_geolibre.py`: GeoLibre project
+//! format 0.2.0 builder (inline GeoJSON layers, relief COG reference, styles,
+//! storymap, print layout, metadata), base-URL normalization and validator.
+namespace landnav_export
+
+pub const FORMAT_VERSION: str = "0.2.0"
+pub const BLANK_BACKGROUND_COLOR: str = "#FAF7EF"
+pub const RELIEF_LAYER_NAME: str = "Relief / Hillshade COG"
+pub const RELIEF_WEB_ID: str = "relief"
+
+pub const STYLE_KEYS: [str; 16] = [
+    "minZoom", "maxZoom", "fillColor", "strokeColor", "strokeWidth",
+    "strokeWidthUnit", "strokeOpacity", "strokeDash", "strokeBlur",
+    "fillOpacity", "circleRadius", "rasterBrightnessMin",
+    "rasterBrightnessMax", "rasterSaturation", "rasterContrast",
+    "rasterHueRotate"
+]
+
+const LOCAL_PATH_MARKERS: [str; 12] = [
+    "/home/", "/users/", "/tmp/", "/root/", "/private/", "/var/folders/",
+    "/etc/", "/usr/", "/opt/", "/proc/", "/sys/", "file://"
+]
+
+const SECRET_KEYS: [str; 9] = [
+    "apikey", "api_key", "access_token", "accesstoken", "password", "passwd",
+    "secret", "secret_key", "authorization"
+]
+
+const PRINT_PAPER_SIZES: [str; 10] = [
+    "a4", "a3", "letter", "legal", "tabloid", "fullhd", "hd", "uhd4k",
+    "square", "custom"
+]
+const PRINT_ORIENTATIONS: [str; 2] = ["portrait", "landscape"]
+const PRINT_GRID_TYPES: [str; 4] = ["dms", "decimal", "utm", "mgrs"]
+const PRINT_CUSTOM_UNITS: [str; 2] = ["mm", "px"]
+
+priv fn in_list(s: str, items: [str]) -> bool {
+    let i: u64 = 0u64
+    while i < items.len {
+        if items[i] == s { return true }
+        i += 1u64
+    }
+    false
+}
+priv fn in_vec(s: str, items: Vec<str>) -> bool {
+    let i: u64 = 0u64
+    while i < items.len() {
+        if items[i] == s { return true }
+        i += 1u64
+    }
+    false
+}
+
+// ---------------------------------------------------------------- strings / urls
+pub fn safe_token(value: str, fallback: str) -> str {
+    let out: str = ""
+    let pending_dash: bool = false
+    let i: u64 = 0u64
+    while i < value.len() {
+        let b: u8 = value.byte(i)
+        let ok: bool = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+            || (b >= 48u8 && b <= 57u8) || b == 95u8 || b == 45u8
+        if ok {
+            if pending_dash && out.len() > 0u64 { out.push("-") }
+            pending_dash = false
+            out.push_scalar(b.to_u32())
+        } else {
+            pending_dash = true
+        }
+        i += 1u64
+    }
+    let start: u64 = 0u64
+    let end: u64 = out.len()
+    while start < end && out.byte(start) == 45u8 { start += 1u64 }
+    let trimmed_end: u64 = end
+    while trimmed_end > start && out.byte(trimmed_end - 1u64) == 45u8 { trimmed_end -= 1u64 }
+    let trimmed: str = out[start..trimmed_end].clone()
+    if trimmed.len() == 0u64 { fallback.clone() } else { trimmed }
+}
+
+pub fn quote_path(text: str) -> str {
+    let out: str = ""
+    let i: u64 = 0u64
+    while i < text.len() {
+        let b: u8 = text.byte(i)
+        let safe: bool = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+            || (b >= 48u8 && b <= 57u8) || b == 95u8 || b == 46u8 || b == 45u8
+            || b == 126u8 || b == 47u8
+        if safe {
+            out.push_scalar(b.to_u32())
+        } else {
+            out.push("%")
+            out.push_scalar(hex_digit((b >> 4u8) & 15u8))
+            out.push_scalar(hex_digit(b & 15u8))
+        }
+        i += 1u64
+    }
+    out
+}
+
+pub fn has_unsafe_string(value: str) -> bool {
+    let lower: str = ascii_lower(value)
+    let i: u64 = 0u64
+    while i < 12u64 {
+        if std.text.contains(lower, LOCAL_PATH_MARKERS[i].clone()) {
+            return true
+        }
+        i += 1u64
+    }
+    // Windows drive path [A-Za-z]:\
+    let ci: u64 = 0u64
+    while ci + 2u64 < value.len() {
+        let b: u8 = value.byte(ci)
+        let letter: bool = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+        if letter && value.byte(ci + 1u64) == 58u8 && value.byte(ci + 2u64) == 92u8 {
+            return true
+        }
+        ci += 1u64
+    }
+    // Unix absolute path with at least two components.
+    if value.len() > 0u64 && value.byte(0u64) == 47u8 {
+        let rest: str = value[1u64..value.len()].clone()
+        let slash_ok: bool = std.text.contains(rest, "/")
+        let bad_char = false
+        let ri: u64 = 0u64
+        while ri < rest.len() {
+            let b: u8 = rest.byte(ri)
+            let ok: bool = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+                || (b >= 48u8 && b <= 57u8) || b == 46u8 || b == 95u8 || b == 45u8 || b == 47u8
+            if !ok { bad_char = true }
+            ri += 1u64
+        }
+        if slash_ok && !bad_char {
+            let last: u8 = value.byte(value.len() - 1u64)
+            let last_ok: bool = (last >= 65u8 && last <= 90u8) || (last >= 97u8 && last <= 122u8)
+                || (last >= 48u8 && last <= 57u8) || last == 46u8 || last == 95u8 || last == 45u8
+            if last_ok { return true }
+        }
+    }
+    if secret_text_match(value) { return true }
+    false
+}
+
+fn secret_text_match(value: str) -> bool {
+    let lower: str = ascii_lower(value)
+    let keys: [str; 5] = ["api_key", "apikey", "access_token", "secret_key", "password"]
+    // also "api-key", "access-token", "secret-key", "passwd"
+    let ki: u64 = 0u64
+    while ki < 12u64 {
+        let key: str = if ki < 5u64 { keys[ki] }
+            else if ki == 5u64 { "api-key" }
+            else if ki == 6u64 { "access-token" }
+            else if ki == 7u64 { "secret-key" }
+            else if ki == 8u64 { "passwd" }
+            else { "" }
+        if key.len() > 0u64 {
+            let at_opt: Option<u64> = try { Option.Some(std.text.find(lower, key)?) } catch { NotFound { .. } => Option.None }
+            match at_opt {
+                Option.Some(at) => {
+                    let after: u64 = at + key.len()
+                    let p: u64 = after
+                    while p < lower.len() && (lower.byte(p) == 32u8 || lower.byte(p) == 9u8) { p += 1u64 }
+                    if p < lower.len() && (lower.byte(p) == 58u8 || lower.byte(p) == 61u8) {
+                        let q: u64 = p + 1u64
+                        while q < lower.len() && (lower.byte(q) == 32u8 || lower.byte(q) == 9u8) { q += 1u64 }
+                        if q < lower.len() { return true }
+                    }
+                },
+                Option.None => {},
+            }
+        }
+        ki += 1u64
+    }
+    false
+}
+
+pub fn url_has_secret_param(url: str) -> bool {
+    let lower: str = ascii_lower(url)
+    let names: [str; 7] = ["api_key", "access_token", "secret_key", "password", "passwd", "token", "signature"]
+    let i: u64 = 0u64
+    while i < lower.len() {
+        let b: u8 = lower.byte(i)
+        if b == 63u8 || b == 38u8 { // ? or &
+            let start: u64 = i + 1u64
+            let end: u64 = start
+            while end < lower.len() && lower.byte(end) != 38u8 && lower.byte(end) != 35u8 {
+                end += 1u64
+            }
+            let param: str = lower[start..end].clone()
+            let eq: Option<u64> = try { Option.Some(std.text.find(param, "=")?) } catch { NotFound { .. } => Option.None }
+            if eq is Option.Some(_) {
+                let name: str = match eq {
+                    Option.Some(p) => param[0u64..p].clone(),
+                    Option.None => param.clone(),
+                }
+                let ni: u64 = 0u64
+                while ni < 7u64 {
+                    if name == names[ni] { return true }
+                    ni += 1u64
+                }
+                if name == "sig" || name == "key" { return true }
+            }
+        }
+        i += 1u64
+    }
+    false
+}
+
+pub fn url_userinfo(url: str) -> bool {
+    let p: Option<u64> = try { Option.Some(std.text.find(url, "://")?) } catch { NotFound { .. } => Option.None }
+    let start: u64 = match p {
+        Option.Some(x) => x + 3u64,
+        Option.None => return false,
+    }
+    let rest: str = url[start..url.len()].clone()
+    let end: u64 = {
+        let a: Option<u64> = try { Option.Some(std.text.find(rest, "/")?) } catch { NotFound { .. } => Option.None }
+        let b: Option<u64> = try { Option.Some(std.text.find(rest, "?")?) } catch { NotFound { .. } => Option.None }
+        let c: Option<u64> = try { Option.Some(std.text.find(rest, "#")?) } catch { NotFound { .. } => Option.None }
+        let m1: u64 = match a { Option.Some(x) => x, Option.None => rest.len() }
+        let m2: u64 = match b { Option.Some(x) => x, Option.None => rest.len() }
+        let m3: u64 = match c { Option.Some(x) => x, Option.None => rest.len() }
+        std.num.min<u64>(std.num.min<u64>(m1, m2), m3)
+    }
+    let auth: str = rest[0u64..end].clone()
+    std.text.contains(auth, "@")
+}
+
+pub fn normalize_base_url(raw: str) -> str fails { ExportError } {
+    let text: str = raw.trim()
+    if text.len() == 0u64 { return "" }
+    let scheme_pos: Option<u64> = try { Option.Some(std.text.find(text, "://")?) } catch { NotFound { .. } => Option.None }
+    if scheme_pos is Option.None {
+        fail ExportError { message: "base URL must be an absolute http(s) URL: ${landnav_build.py_repr_str(raw)}" }
+    }
+    let sp: u64 = match scheme_pos { Option.Some(x) => x, Option.None => 0u64 }
+    let scheme: str = ascii_lower(text[0u64..sp].clone())
+    if scheme != "http" && scheme != "https" {
+        fail ExportError { message: "base URL must be an absolute http(s) URL: ${landnav_build.py_repr_str(raw)}" }
+    }
+    let after: str = text[sp + 3u64..text.len()].clone()
+    let authority_end: u64 = {
+        let a: Option<u64> = try { Option.Some(std.text.find(after, "/")?) } catch { NotFound { .. } => Option.None }
+        let b: Option<u64> = try { Option.Some(std.text.find(after, "?")?) } catch { NotFound { .. } => Option.None }
+        let c: Option<u64> = try { Option.Some(std.text.find(after, "#")?) } catch { NotFound { .. } => Option.None }
+        let m1: u64 = match a { Option.Some(x) => x, Option.None => after.len() }
+        let m2: u64 = match b { Option.Some(x) => x, Option.None => after.len() }
+        let m3: u64 = match c { Option.Some(x) => x, Option.None => after.len() }
+        std.num.min<u64>(std.num.min<u64>(m1, m2), m3)
+    }
+    let authority: str = after[0u64..authority_end].clone()
+    if authority.len() == 0u64 {
+        fail ExportError { message: "base URL must be an absolute http(s) URL: ${landnav_build.py_repr_str(raw)}" }
+    }
+    if std.text.contains(authority, "@") || url_userinfo(text) {
+        fail ExportError { message: "base URL must not include username/password" }
+    }
+    if std.text.contains(text, "?") || std.text.contains(text, "#") {
+        fail ExportError { message: "base URL must not include a query string or fragment" }
+    }
+    if url_userinfo(text) || url_has_secret_param(text) || secret_text_match(text) || has_unsafe_string(text) {
+        fail ExportError { message: "base URL looks unsafe or credential-bearing" }
+    }
+    let i: u64 = 0u64
+    while i < text.len() {
+        let b: u8 = text.byte(i)
+        if b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 {
+            fail ExportError { message: "base URL must not contain whitespace: ${landnav_build.py_repr_str(raw)}" }
+        }
+        i += 1u64
+    }
+    let end: u64 = text.len()
+    let cut: u64 = end
+    while cut > 0u64 && text.byte(cut - 1u64) == 47u8 { cut -= 1u64 }
+    text[0u64..cut].clone()
+}
+
+pub fn safe_bundle_rel_path(value: str, what: str) -> str fails { ExportError } {
+    let text: str = value.trim()
+    let bad: bool = text.len() == 0u64 || std.text.starts_with(text, "/")
+        || std.text.starts_with(text, "//")
+        || std.text.contains(text, "\\")
+        || std.text.contains(text, ":")
+    if bad {
+        fail ExportError { message: "unsafe ${what}: ${landnav_build.py_repr_str(value)}" }
+    }
+    let parts: Vec<str> = std.text.split(text, "/")
+    let i: u64 = 0u64
+    while i < parts.len() {
+        let p: str = parts[i]
+        if p.len() == 0u64 || p == "." || p == ".." {
+            fail ExportError { message: "unsafe ${what}: ${landnav_build.py_repr_str(value)}" }
+        }
+        let bi: u64 = 0u64
+        while bi < p.len() {
+            let b: u8 = p.byte(bi)
+            let ok: bool = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+                || (b >= 48u8 && b <= 57u8) || b == 46u8 || b == 95u8 || b == 45u8
+            if !ok {
+                fail ExportError { message: "unsafe ${what}: ${landnav_build.py_repr_str(value)}" }
+            }
+            bi += 1u64
+        }
+        i += 1u64
+    }
+    join_parts(parts)
+}
+
+pub fn normalize_rel_posix(raw: str) -> str {
+    join_parts(norm_rel_parts(raw))
+}
+
+pub fn geojson_rel_for_layer(raw_layer: landnav_build.JValue) -> Option<str> {
+    match get(raw_layer, "fallback") {
+        Option.Some(landnav_build.JValue.Str(s)) => if ends_with_ci(s, ".geojson") {
+            return Option.Some(s.clone())
+        },
+        _ => {},
+    }
+    match get(raw_layer, "file") {
+        Option.Some(landnav_build.JValue.Str(s)) => if ends_with_ci(s, ".geojson") {
+            return Option.Some(s.clone())
+        },
+        _ => {},
+    }
+    Option.None
+}
+
+pub fn relief_file_of(manifest: landnav_build.JValue) -> Option<str> {
+    let assets: landnav_build.JValue = if landnav_build.is_obj(get_or(manifest, "assets", jnull())) {
+        get_or(manifest, "assets", jnull())
+    } else { jobj(obj()) }
+    let relief_asset: landnav_build.JValue = if landnav_build.is_obj(get_or(assets, "relief", jnull())) {
+        get_or(assets, "relief", jnull())
+    } else { jobj(obj()) }
+    let relief_file: Option<str> = match get(relief_asset, "file") {
+        Option.Some(landnav_build.JValue.Str(s)) => Option.Some(s.clone()),
+        _ => Option.None,
+    }
+    let layers: Vec<landnav_build.JValue> = as_arr(get(manifest, "layers"))
+    let i: u64 = 0u64
+    while i < layers.len() {
+        let raw: landnav_build.JValue = layers[i].clone()
+        if landnav_build.is_obj(raw) {
+            let kind: str = clean_field(raw, "kind");
+            let wid: str = clean_field(raw, "id");
+            if kind == "raster_cog" || wid == RELIEF_WEB_ID {
+                if relief_file is Option.None {
+                    match get(raw, "file") {
+                        Option.Some(landnav_build.JValue.Str(s)) => relief_file = Option.Some(s.clone()),
+                        _ => {},
+                    }
+                }
+            }
+        }
+        i += 1u64
+    }
+    relief_file
+}
+
+// ---------------------------------------------------------------- geometry check
+const GEOM_DEPTH: [str; 6] = ["Point", "MultiPoint", "LineString", "MultiLineString", "Polygon", "MultiPolygon"]
+const GEOM_DEPTHS: [u64; 6] = [0, 1, 1, 2, 2, 3]
+
+priv fn geom_depth(gtype: str) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < 6u64 {
+        if GEOM_DEPTH[i] == gtype { return Option.Some(GEOM_DEPTHS[i]) }
+        i += 1u64
+    }
+    Option.None
+}
+
+priv fn check_position(pos: landnav_build.JValue, where: str, mut errors: Vec<str>) {
+    match pos {
+        landnav_build.JValue.Arr(items) => {
+            if items.len() < 2u64 {
+                errors.push("${where}: position must be [lon, lat, ...]")
+                return ()
+            }
+            if !is_finite_num(items[0].clone()) || !is_finite_num(items[1].clone()) {
+                errors.push("${where}: non-finite coordinate")
+                return ()
+            }
+            let lon: f64 = num_or(items[0].clone(), 0.0)
+            let lat: f64 = num_or(items[1].clone(), 0.0)
+            if !(-180.0 <= lon && lon <= 180.0) {
+                errors.push("${where}: longitude ${landnav_build.py_float_str(lon)} out of range")
+            }
+            if !(-90.0 <= lat && lat <= 90.0) {
+                errors.push("${where}: latitude ${landnav_build.py_float_str(lat)} out of range")
+            }
+            let i: u64 = 2u64
+            while i < items.len() {
+                if !is_finite_num(items[i].clone()) {
+                    errors.push("${where}: non-finite coordinate component")
+                }
+                i += 1u64
+            }
+        },
+        _ => errors.push("${where}: position must be [lon, lat, ...]"),
+    }
+}
+
+priv fn check_positions(values: landnav_build.JValue, depth: u64, where: str, mut errors: Vec<str>) {
+    match values {
+        landnav_build.JValue.Arr(items) => {
+            if depth == 0u64 {
+                check_position(landnav_build.JValue.Arr(items.clone()), where, mut errors)
+                return ()
+            }
+            let i: u64 = 0u64
+            while i < items.len() {
+                check_positions(items[i].clone(), depth - 1u64, "${where}[${i}]", mut errors)
+                i += 1u64
+            }
+        },
+        _ => errors.push("${where}: coordinates must be an array"),
+    }
+}
+
+priv fn validate_geometry(geometry: landnav_build.JValue, where: str, mut errors: Vec<str>) {
+    match geometry {
+        landnav_build.JValue.Null => return (),
+        landnav_build.JValue.Obj(_) => {},
+        _ => {
+            errors.push("${where}: geometry must be an object or null")
+            return ()
+        },
+    }
+    let gtype: str = jstr_or(geometry, "type", "")
+    if gtype == "GeometryCollection" {
+        match get(geometry, "geometries") {
+            Option.Some(landnav_build.JValue.Arr(items)) => {
+                let i: u64 = 0u64
+                while i < items.len() {
+                    validate_geometry(items[i].clone(), "${where}.geometries[${i}]", mut errors)
+                    i += 1u64
+                }
+            },
+            _ => errors.push("${where}: GeometryCollection needs geometries"),
+        }
+        return ()
+    }
+    match geom_depth(gtype) {
+        Option.None => errors.push("${where}: unknown geometry type ${landnav_build.py_repr_str(gtype)}"),
+        Option.Some(depth) => {
+            match get(geometry, "coordinates") {
+                Option.None => errors.push("${where}: geometry missing coordinates"),
+                Option.Some(coords) => check_positions(coords, depth, "${where}.coordinates", mut errors),
+            }
+        },
+    }
+}
+
+pub fn validate_feature_collection(fc: landnav_build.JValue, where: str, mut errors: Vec<str>) -> Vec<landnav_build.JValue> {
+    let features_out: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+    if !landnav_build.is_obj(fc) {
+        errors.push("${where}: GeoJSON must be an object")
+        return features_out
+    }
+    if jstr_or(fc, "type", "") != "FeatureCollection" {
+        errors.push("${where}: type must be FeatureCollection")
+    }
+    match get(fc, "features") {
+        Option.Some(landnav_build.JValue.Arr(features)) => {
+            let i: u64 = 0u64
+            while i < features.len() {
+                let fwhere: str = "${where}.features[${i}]"
+                let feature: landnav_build.JValue = features[i].clone()
+                if !landnav_build.is_obj(feature) {
+                    errors.push("${fwhere}: feature must be an object")
+                } else {
+                    if jstr_or(feature, "type", "") != "Feature" {
+                        errors.push("${fwhere}: type must be Feature")
+                    }
+                    match get(feature, "properties") {
+                        Option.None => {},
+                        Option.Some(landnav_build.JValue.Null) => {},
+                        Option.Some(landnav_build.JValue.Obj(_)) => {},
+                        _ => errors.push("${fwhere}: properties must be an object or null"),
+                    }
+                    match get(feature, "geometry") {
+                        Option.None => errors.push("${fwhere}: missing geometry"),
+                        Option.Some(geom) => validate_geometry(geom, "${fwhere}.geometry", mut errors),
+                    }
+                    features_out.push(feature)
+                }
+                i += 1u64
+            }
+        },
+        _ => errors.push("${where}: features must be an array"),
+    }
+    features_out
+}
+
+// ---------------------------------------------------------------- styles
+fn hex_color_ok(value: str) -> bool {
+    if value.len() != 4u64 && value.len() != 7u64 && value.len() != 9u64 { return false }
+    if value.len() == 0u64 || value.byte(0u64) != 35u8 { return false }
+    let i: u64 = 1u64
+    while i < value.len() {
+        let b: u8 = value.byte(i)
+        let ok: bool = (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 70u8) || (b >= 97u8 && b <= 102u8)
+        if !ok { return false }
+        i += 1u64
+    }
+    true
+}
+
+fn color_or(v: landnav_build.JValue, default: str) -> landnav_build.JValue {
+    match v {
+        landnav_build.JValue.Str(s) => if hex_color_ok(s) { jstr(s) } else { jstr(default) },
+        _ => jstr(default),
+    }
+}
+
+pub fn geometry_kind(manifest_layer: landnav_build.JValue, features: Vec<landnav_build.JValue>) -> str {
+    let raw: str = ascii_lower(clean_field(manifest_layer, "geometry"))
+    if raw == "fill" || raw == "polygon" || raw == "multipolygon" { return "fill" }
+    if raw == "line" || raw == "linestring" || raw == "multilinestring" { return "line" }
+    if raw == "point" || raw == "circle" || raw == "marker" || raw == "multipoint" { return "point" }
+    let i: u64 = 0u64
+    while i < features.len() {
+        let geom: landnav_build.JValue = get_or(features[i].clone(), "geometry", jnull())
+        if landnav_build.is_obj(geom) {
+            let gtype: str = jstr_or(geom, "type", "")
+            if gtype == "Point" || gtype == "MultiPoint" { return "point" }
+            if gtype == "LineString" || gtype == "MultiLineString" { return "line" }
+            if gtype == "Polygon" || gtype == "MultiPolygon" { return "fill" }
+        }
+        i += 1u64
+    }
+    "fill"
+}
+
+priv fn default_style(layer_id: str, kind: str) -> landnav_build.JValue {
+    let key: str = ascii_lower(layer_id)
+    let o: Vec<(str, landnav_build.JValue)> = obj()
+    if kind == "point" || std.text.contains(key, "place") || std.text.contains(key, "peak") {
+        let radius: f64 = if std.text.contains(key, "peak") { 3.4 } else { 4.2 }
+        put(mut o, "fillColor", jstr("#1F2933"))
+        put(mut o, "fillOpacity", jfloat(1.0))
+        put(mut o, "strokeColor", jstr("#FAF6EC"))
+        put(mut o, "strokeOpacity", jfloat(1.0))
+        put(mut o, "strokeWidth", jfloat(1.6))
+        put(mut o, "strokeWidthUnit", jstr("pixels"))
+        put(mut o, "circleRadius", jfloat(radius))
+        return jobj(o)
+    }
+    if kind == "line" {
+        if std.text.contains(key, "contour") {
+            let index_style: bool = std.text.contains(key, "50") || std.text.contains(key, "index")
+            let color: str = if index_style { "#7A4B22" } else { "#B58B5F" }
+            let width: f64 = if index_style { 1.4 } else { 0.8 }
+            put(mut o, "strokeColor", jstr(color))
+            put(mut o, "strokeOpacity", jfloat(0.92))
+            put(mut o, "strokeWidth", jfloat(width))
+            put(mut o, "strokeWidthUnit", jstr("pixels"))
+            put(mut o, "strokeDash", jarr(Vec.new<landnav_build.JValue>()))
+            put(mut o, "fillOpacity", jfloat(0.0))
+            return jobj(o)
+        }
+        if std.text.contains(key, "road") {
+            put(mut o, "strokeColor", jstr("#B03A2E"))
+            put(mut o, "strokeOpacity", jfloat(0.95))
+            put(mut o, "strokeWidth", jfloat(1.5))
+            put(mut o, "strokeWidthUnit", jstr("pixels"))
+            put(mut o, "strokeDash", jarr(Vec.new<landnav_build.JValue>()))
+            put(mut o, "fillOpacity", jfloat(0.0))
+            return jobj(o)
+        }
+        if std.text.contains(key, "stream") || std.text.contains(key, "river") {
+            put(mut o, "strokeColor", jstr("#2E6FA8"))
+            put(mut o, "strokeOpacity", jfloat(0.9))
+            put(mut o, "strokeWidth", jfloat(1.0))
+            put(mut o, "strokeWidthUnit", jstr("pixels"))
+            put(mut o, "strokeDash", jarr(Vec.new<landnav_build.JValue>()))
+            put(mut o, "fillOpacity", jfloat(0.0))
+            return jobj(o)
+        }
+        put(mut o, "strokeColor", jstr("#444444"))
+        put(mut o, "strokeOpacity", jfloat(0.9))
+        put(mut o, "strokeWidth", jfloat(0.9))
+        put(mut o, "strokeWidthUnit", jstr("pixels"))
+        put(mut o, "strokeDash", jarr(Vec.new<landnav_build.JValue>()))
+        put(mut o, "fillOpacity", jfloat(0.0))
+        return jobj(o)
+    }
+    if std.text.contains(key, "water") {
+        put(mut o, "fillColor", jstr("#8FBDE8"))
+        put(mut o, "fillOpacity", jfloat(0.85))
+        put(mut o, "strokeColor", jstr("#4F86B8"))
+        put(mut o, "strokeOpacity", jfloat(0.95))
+        put(mut o, "strokeWidth", jfloat(0.8))
+        put(mut o, "strokeWidthUnit", jstr("pixels"))
+        put(mut o, "strokeDash", jarr(Vec.new<landnav_build.JValue>()))
+        return jobj(o)
+    }
+    if std.text.contains(key, "vegetation") || std.text.contains(key, "forest") {
+        put(mut o, "fillColor", jstr("#7FA36B"))
+        put(mut o, "fillOpacity", jfloat(0.32))
+        put(mut o, "strokeColor", jstr("#6E9460"))
+        put(mut o, "strokeOpacity", jfloat(0.35))
+        put(mut o, "strokeWidth", jfloat(0.4))
+        put(mut o, "strokeWidthUnit", jstr("pixels"))
+        put(mut o, "strokeDash", jarr(Vec.new<landnav_build.JValue>()))
+        return jobj(o)
+    }
+    if std.text.contains(key, "watershed") || std.text.contains(key, "basin") {
+        put(mut o, "fillColor", jstr("#7B5EA7"))
+        put(mut o, "fillOpacity", jfloat(0.08))
+        put(mut o, "strokeColor", jstr("#7B5EA7"))
+        put(mut o, "strokeOpacity", jfloat(0.9))
+        put(mut o, "strokeWidth", jfloat(1.2))
+        put(mut o, "strokeWidthUnit", jstr("pixels"))
+        let dash: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+        dash.push(jint(4i64))
+        dash.push(jint(2i64))
+        put(mut o, "strokeDash", jarr(dash))
+        return jobj(o)
+    }
+    if std.text.contains(key, "viewshed") {
+        put(mut o, "fillColor", jstr("#F4C95D"))
+        put(mut o, "fillOpacity", jfloat(0.26))
+        put(mut o, "strokeColor", jstr("#C9962E"))
+        put(mut o, "strokeOpacity", jfloat(0.55))
+        put(mut o, "strokeWidth", jfloat(0.5))
+        put(mut o, "strokeWidthUnit", jstr("pixels"))
+        put(mut o, "strokeDash", jarr(Vec.new<landnav_build.JValue>()))
+        return jobj(o)
+    }
+    if std.text.contains(key, "cliff") {
+        put(mut o, "fillColor", jstr("#B03A2E"))
+        put(mut o, "fillOpacity", jfloat(0.38))
+        put(mut o, "strokeColor", jstr("#7A2E22"))
+        put(mut o, "strokeOpacity", jfloat(0.85))
+        put(mut o, "strokeWidth", jfloat(0.6))
+        put(mut o, "strokeWidthUnit", jstr("pixels"))
+        put(mut o, "strokeDash", jarr(Vec.new<landnav_build.JValue>()))
+        return jobj(o)
+    }
+    put(mut o, "fillColor", jstr("#CCCCCC"))
+    put(mut o, "fillOpacity", jfloat(0.4))
+    put(mut o, "strokeColor", jstr("#666666"))
+    put(mut o, "strokeOpacity", jfloat(0.8))
+    put(mut o, "strokeWidth", jfloat(0.6))
+    put(mut o, "strokeWidthUnit", jstr("pixels"))
+    put(mut o, "strokeDash", jarr(Vec.new<landnav_build.JValue>()))
+    jobj(o)
+}
+
+priv fn dash_values(raw: Option<landnav_build.JValue>) -> Vec<landnav_build.JValue> {
+    let out: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+    match raw {
+        Option.Some(landnav_build.JValue.Arr(items)) => {
+            let i: u64 = 0u64
+            while i < items.len() {
+                if is_finite_num(items[i].clone()) && num_or(items[i].clone(), 0.0) >= 0.0 {
+                    out.push(jfloat(py_round(num_or(items[i].clone(), 0.0), 3u64)))
+                }
+                i += 1u64
+            }
+        },
+        _ => {},
+    }
+    out
+}
+
+pub fn style_from_manifest(manifest_layer: landnav_build.JValue, kind: str, features: Vec<landnav_build.JValue>) -> landnav_build.JValue {
+    let layer_id: str = clean_field(manifest_layer, "id")
+    let style: landnav_build.JValue = default_style(layer_id, kind)
+    let src: landnav_build.JValue = get_or(manifest_layer, "style", jnull())
+    if !landnav_build.is_obj(src) { return style }
+    let rows: Vec<(str, landnav_build.JValue)> = match style {
+        landnav_build.JValue.Obj(rs) => rs.clone(),
+        _ => obj(),
+    }
+    if kind == "point" {
+        if get(src, "circle_color") is Option.Some(_) {
+            put(mut rows, "fillColor", color_or(get_val_opt(src, "circle_color"), "#1F2933"))
+        }
+        if get(src, "circle_opacity") is Option.Some(_) {
+            put(mut rows, "fillOpacity", jfloat(py_round(clamp_f(jnum_or(src, "circle_opacity", 1.0), 0.0, 1.0), 3u64)))
+        }
+        if get(src, "circle_stroke_color") is Option.Some(_) {
+            put(mut rows, "strokeColor", color_or(get_val_opt(src, "circle_stroke_color"), "#FAF6EC"))
+        }
+        if get(src, "circle_stroke_width") is Option.Some(_) {
+            put(mut rows, "strokeWidth", jfloat(py_round(std.f64.max(0.0, jnum_or(src, "circle_stroke_width", 1.6)), 3u64)))
+        }
+        if get(src, "circle_radius") is Option.Some(_) {
+            put(mut rows, "circleRadius", jfloat(py_round(std.f64.max(0.5, jnum_or(src, "circle_radius", 4.0)), 3u64)))
+        }
+        return jobj(rows)
+    }
+    if kind == "line" {
+        if get(src, "line_color") is Option.Some(_) {
+            put(mut rows, "strokeColor", color_or(get_val_opt(src, "line_color"), "#444444"))
+        }
+        if get(src, "line_opacity") is Option.Some(_) {
+            put(mut rows, "strokeOpacity", jfloat(py_round(clamp_f(jnum_or(src, "line_opacity", 1.0), 0.0, 1.0), 3u64)))
+        }
+        if get(src, "line_width") is Option.Some(_) {
+            put(mut rows, "strokeWidth", jfloat(py_round(std.f64.max(0.0, jnum_or(src, "line_width", 1.0)), 3u64)))
+        }
+        let dash: Vec<landnav_build.JValue> = dash_values(get(src, "line_dash"))
+        if dash.len() > 0u64 {
+            put(mut rows, "strokeDash", jarr(dash))
+        }
+        return jobj(rows)
+    }
+    if get(src, "fill_color") is Option.Some(_) {
+        put(mut rows, "fillColor", color_or(get_val_opt(src, "fill_color"), "#CCCCCC"))
+    }
+    if get(src, "fill_opacity") is Option.Some(_) {
+        put(mut rows, "fillOpacity", jfloat(py_round(clamp_f(jnum_or(src, "fill_opacity", 0.5), 0.0, 1.0), 3u64)))
+    }
+    if get(src, "outline_color") is Option.Some(_) {
+        put(mut rows, "strokeColor", color_or(get_val_opt(src, "outline_color"), "#666666"))
+    }
+    if get(src, "outline_opacity") is Option.Some(_) {
+        put(mut rows, "strokeOpacity", jfloat(py_round(clamp_f(jnum_or(src, "outline_opacity", 0.8), 0.0, 1.0), 3u64)))
+    }
+    if get(src, "outline_width") is Option.Some(_) {
+        put(mut rows, "strokeWidth", jfloat(py_round(std.f64.max(0.0, jnum_or(src, "outline_width", 0.6)), 3u64)))
+    }
+    let dash: Vec<landnav_build.JValue> = dash_values(get(src, "outline_dash"))
+    if dash.len() > 0u64 {
+        put(mut rows, "strokeDash", jarr(dash))
+    }
+    jobj(rows)
+}
+
+priv fn get_val_opt(v: landnav_build.JValue, key: str) -> landnav_build.JValue {
+    get_or(v, key, jnull())
+}
+
+priv fn compact_provenance(provenance: landnav_build.JValue) -> landnav_build.JValue {
+    if !landnav_build.is_obj(provenance) || !landnav_build.truthy(provenance) {
+        return jobj(obj())
+    }
+    let sources_out: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+    let src_keys: [str; 9] = [
+        "source_id", "title", "provider", "license", "license_class",
+        "commercial_ok", "attribution_text", "url", "roles"
+    ]
+    let sources: Vec<landnav_build.JValue> = as_arr(get(provenance, "sources"))
+    let si: u64 = 0u64
+    while si < sources.len() {
+        if landnav_build.is_obj(sources[si].clone()) {
+            let item_o: Vec<(str, landnav_build.JValue)> = obj()
+            let ki: u64 = 0u64
+            while ki < 9u64 {
+                let k: str = src_keys[ki]
+                if get(sources[si].clone(), k) is Option.Some(_) {
+                    put(mut item_o, k, get_val_opt(sources[si].clone(), k))
+                }
+                ki += 1u64
+            }
+            sources_out.push(jobj(item_o))
+        }
+        si += 1u64
+    }
+    let derived_out: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+    let dkeys: [str; 3] = ["layer", "filename", "derived_by"]
+    let derived: Vec<landnav_build.JValue> = as_arr(get(provenance, "derived"))
+    let di: u64 = 0u64
+    while di < derived.len() {
+        if landnav_build.is_obj(derived[di].clone()) {
+            let d: Vec<(str, landnav_build.JValue)> = obj()
+            let ki: u64 = 0u64
+            while ki < 3u64 {
+                let k: str = dkeys[ki]
+                if get(derived[di].clone(), k) is Option.Some(_) {
+                    put(mut d, k, get_val_opt(derived[di].clone(), k))
+                }
+                ki += 1u64
+            }
+            derived_out.push(jobj(d))
+        }
+        di += 1u64
+    }
+    let summary: Vec<(str, landnav_build.JValue)> = obj()
+    if get(provenance, "schema_version") is Option.Some(_) {
+        put(mut summary, "schema_version", get_val_opt(provenance, "schema_version"))
+    }
+    if landnav_build.truthy(get_val_opt(provenance, "snapshot")) {
+        put(mut summary, "snapshot", get_val_opt(provenance, "snapshot"))
+    }
+    let attrs: Vec<landnav_build.JValue> = as_arr(get(provenance, "attributions"))
+    put(mut summary, "attributions", jarr(attrs))
+    put(mut summary, "sources", jarr(sources_out))
+    put(mut summary, "derived", jarr(derived_out))
+    jobj(summary)
+}
+
+// ---------------------------------------------------------------- geo math
+pub fn valid_bbox(raw: landnav_build.JValue) -> Option<landnav_build.JValue> {
+    match raw {
+        landnav_build.JValue.Arr(items) => {
+            if items.len() != 4u64 { return Option.None }
+            let i: u64 = 0u64
+            while i < 4u64 {
+                if !is_finite_num(items[i].clone()) { return Option.None }
+                i += 1u64
+            }
+            let w: f64 = num_or(items[0].clone(), 0.0)
+            let s: f64 = num_or(items[1].clone(), 0.0)
+            let e: f64 = num_or(items[2].clone(), 0.0)
+            let n: f64 = num_or(items[3].clone(), 0.0)
+            if !(-180.0 <= w && w < e && e <= 180.0 && -90.0 <= s && s < n && n <= 90.0) {
+                return Option.None
+            }
+            let out: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+            out.push(j_round(items[0].clone(), 6u64))
+            out.push(j_round(items[1].clone(), 6u64))
+            out.push(j_round(items[2].clone(), 6u64))
+            out.push(j_round(items[3].clone(), 6u64))
+            Option.Some(jarr(out))
+        },
+        _ => Option.None,
+    }
+}
+
+fn bbox_vals(bbox: landnav_build.JValue) -> Vec<f64> {
+    let out: Vec<f64> = Vec.new<f64>()
+    let items: Vec<landnav_build.JValue> = as_arr(Option.Some(bbox.clone()))
+    let i: u64 = 0u64
+    while i < items.len() {
+        out.push(num_or(items[i].clone(), 0.0))
+        i += 1u64
+    }
+    out
+}
+
+pub fn mercator_y(lat: f64) -> f64 {
+    let clamped: f64 = clamp_f(lat, -85.0511, 85.0511)
+    let rad: f64 = clamped * std.f64.PI / 180.0
+    (1.0 - std.f64.ln(std.f64.tan(rad) + 1.0 / std.f64.cos(rad)) / std.f64.PI) / 2.0
+}
+
+pub fn zoom_for_bbox(bbox: landnav_build.JValue, padding: f64) -> f64 {
+    let v: Vec<f64> = bbox_vals(bbox)
+    if v.len() < 4u64 { return 10.0 }
+    let dx: f64 = (v[2] - v[0]) / 360.0
+    let dy: f64 = mercator_y(v[1]) - mercator_y(v[3])
+    if dx <= 0.0 || dy <= 0.0 { return 10.0 }
+    let a: f64 = 1024.0 / (dx * 512.0)
+    let b: f64 = 768.0 / (dy * 512.0)
+    let ratio: f64 = std.f64.min(a, b)
+    let raw: f64 = std.f64.ln(ratio) / std.f64.ln(2.0)
+    py_round(clamp_f(raw - padding, 0.0, 20.0), 2u64)
+}
+
+// ---------------------------------------------------------------- storymap
+pub struct StoryLayerInfo {
+    pub id: str
+    pub opacity: f64
+    pub visible: bool
+    pub web_id: str
+}
+
+priv fn story_description(chapter: landnav_build.JValue) -> str {
+    let parts: Vec<str> = Vec.new<str>()
+    let lead: str = clean_field(chapter, "lead")
+    if lead.len() > 0u64 {
+        parts.push("<p><strong>${html_escape(lead)}</strong></p>")
+    }
+    match get(chapter, "body") {
+        Option.Some(landnav_build.JValue.Str(body)) => {
+            let text: str = clean_text(landnav_build.JValue.Str(body))
+            if text.len() > 0u64 { parts.push("<p>${html_escape(text)}</p>") }
+        },
+        Option.Some(landnav_build.JValue.Arr(body_items)) => {
+            let i: u64 = 0u64
+            while i < body_items.len() {
+                let text: str = clean_text(body_items[i].clone())
+                if text.len() > 0u64 { parts.push("<p>${html_escape(text)}</p>") }
+                i += 1u64
+            }
+        },
+        _ => {},
+    }
+    match get(chapter, "stats") {
+        Option.Some(landnav_build.JValue.Arr(stats)) => {
+            let rows: str = ""
+            let count: u64 = 0u64
+            let i: u64 = 0u64
+            while i < stats.len() {
+                if landnav_build.is_obj(stats[i].clone()) {
+                    let label: str = clean_field(stats[i].clone(), "label")
+                    let value: str = clean_field(stats[i].clone(), "value")
+                    if label.len() > 0u64 && value.len() > 0u64 {
+                        rows.push("<li><strong>${html_escape(label)}:</strong> ${html_escape(value)}</li>")
+                        count += 1u64
+                    }
+                }
+                i += 1u64
+            }
+            if count > 0u64 { parts.push("<ul>${rows}</ul>") }
+        },
+        _ => {},
+    }
+    let caption: str = clean_field(chapter, "map_caption")
+    if caption.len() > 0u64 {
+        parts.push("<p><em>${html_escape(caption)}</em></p>")
+    }
+    if parts.len() == 0u64 {
+        return html_escape(clean_field(chapter, "title"))
+    }
+    let out: str = ""
+    let i: u64 = 0u64
+    while i < parts.len() {
+        if i > 0u64 { out.push("\n") }
+        out.push(parts[i].clone())
+        i += 1u64
+    }
+    out
+}
+
+pub fn build_storymap(
+    story: landnav_build.JValue, manifest: landnav_build.JValue,
+    project_layers: Vec<StoryLayerInfo>, base_zoom: f64, fallback_bbox: landnav_build.JValue
+) -> Option<landnav_build.JValue> {
+    if !landnav_build.is_obj(story) { return Option.None }
+    let chapters_raw: Vec<landnav_build.JValue> = match get(story, "chapters") {
+        Option.Some(landnav_build.JValue.Arr(items)) => if items.len() > 0u64 { items.clone() } else { return Option.None },
+        _ => return Option.None,
+    }
+    let layer_ids: Vec<str> = Vec.new<str>()
+    let layer_opacity: Vec<f64> = Vec.new<f64>()
+    let layer_visible: Vec<bool> = Vec.new<bool>()
+    let web_to_project: Vec<(str, str)> = Vec.new<(str, str)>()
+    let li: u64 = 0u64
+    while li < project_layers.len() {
+        let info: StoryLayerInfo = project_layers[li].clone()
+        layer_ids.push(info.id.clone())
+        layer_opacity.push(info.opacity)
+        layer_visible.push(info.visible)
+        if info.web_id.len() > 0u64 {
+            web_to_project.push((info.web_id.clone(), info.id.clone()))
+        }
+        li += 1u64
+    }
+    let fallback_layers: Vec<str> = Vec.new<str>()
+    let fi: u64 = 0u64
+    while fi < layer_ids.len() {
+        if layer_visible[fi] {
+            fallback_layers.push(layer_ids[fi].clone())
+        }
+        fi += 1u64
+    }
+    let chapters: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+    let seen_ids: Vec<str> = Vec.new<str>()
+    let index: u64 = 0u64
+    while index < chapters_raw.len() {
+        let raw: landnav_build.JValue = chapters_raw[index].clone()
+        if landnav_build.is_obj(raw) {
+            let default_id: str = "chapter-${index + 1u64}"
+            let raw_id: str = match get(raw, "id") {
+                Option.Some(v) => if landnav_build.truthy(v) { landnav_build.py_str(v) } else { default_id.clone() },
+                Option.None => default_id.clone(),
+            }
+            let base_id: str = safe_token(raw_id, default_id)
+            let chapter_id: str = base_id.clone()
+            let suffix: u64 = 2u64
+            while in_vec(chapter_id, seen_ids) {
+                chapter_id = "${base_id}-${suffix}"
+                suffix += 1u64
+            }
+            seen_ids.push(chapter_id.clone())
+
+            let focus: landnav_build.JValue = if landnav_build.is_obj(get_or(raw, "focus", jnull())) {
+                get_or(raw, "focus", jnull())
+            } else { jobj(obj()) }
+            let focus_bounds: landnav_build.JValue = get_or(focus, "bounds", jnull())
+            let bounds_truthy: bool = landnav_build.truthy(focus_bounds)
+            let bbox: landnav_build.JValue = match valid_bbox(focus_bounds) {
+                Option.Some(b) => b,
+                Option.None => fallback_bbox.clone(),
+            }
+            let v: Vec<f64> = bbox_vals(bbox)
+            let cx: f64 = py_round((v[0] + v[2]) / 2.0, 6u64)
+            let cy: f64 = py_round((v[1] + v[3]) / 2.0, 6u64)
+            let center: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+            center.push(jfloat(cx))
+            center.push(jfloat(cy))
+            let zoom: f64 = if bounds_truthy {
+                zoom_for_bbox(bbox, 0.25)
+            } else {
+                base_zoom
+            }
+            let listed: Vec<str> = Vec.new<str>()
+            let raw_layers: Vec<landnav_build.JValue> = match get(raw, "layers") {
+                Option.Some(landnav_build.JValue.Arr(items)) => items.clone(),
+                _ => Vec.new<landnav_build.JValue>(),
+            }
+            let rli: u64 = 0u64
+            while rli < raw_layers.len() {
+                let web_id: str = landnav_build.py_str(raw_layers[rli].clone())
+                let mapped: Option<str> = Option.None
+                let wi: u64 = 0u64
+                while wi < web_to_project.len() {
+                    if web_to_project[wi].0 == web_id {
+                        mapped = Option.Some(web_to_project[wi].1.clone())
+                    }
+                    wi += 1u64
+                }
+                match mapped {
+                    Option.Some(pid) => {
+                        if pid.len() > 0u64 && !in_vec(pid, listed) {
+                            listed.push(pid)
+                        }
+                    },
+                    Option.None => {},
+                }
+                rli += 1u64
+            }
+            if listed.len() == 0u64 {
+                let fli: u64 = 0u64
+                while fli < fallback_layers.len() {
+                    listed.push(fallback_layers[fli].clone())
+                    fli += 1u64
+                }
+            }
+            let on_enter: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+            let on_exit: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+            let ai: u64 = 0u64
+            while ai < layer_ids.len() {
+                let lid: str = layer_ids[ai].clone()
+                let is_listed: bool = in_vec(lid, listed)
+                let opacity: f64 = if is_listed { layer_opacity[ai] } else { 0.0 }
+                let action: Vec<(str, landnav_build.JValue)> = obj()
+                put(mut action, "layerId", jstr(lid))
+                put(mut action, "opacity", jfloat(py_round(opacity, 3u64)))
+                put(mut action, "duration", jint(800i64))
+                on_enter.push(jobj(action))
+                if is_listed {
+                    let ex: Vec<(str, landnav_build.JValue)> = obj()
+                    put(mut ex, "layerId", jstr(lid))
+                    put(mut ex, "opacity", jfloat(py_round(layer_opacity[ai], 3u64)))
+                    put(mut ex, "duration", jint(800i64))
+                    on_exit.push(jobj(ex))
+                }
+                ai += 1u64
+            }
+            let title: str = {
+                let t: str = clean_field(raw, "title")
+                if t.len() > 0u64 { t } else { "Chapter ${index + 1u64}" }
+            }
+            let loc: Vec<(str, landnav_build.JValue)> = obj()
+            put(mut loc, "center", jarr(center))
+            put(mut loc, "zoom", jfloat(zoom))
+            put(mut loc, "pitch", jint(0i64))
+            put(mut loc, "bearing", jint(0i64))
+            let ch: Vec<(str, landnav_build.JValue)> = obj()
+            put(mut ch, "id", jstr(chapter_id))
+            put(mut ch, "title", jstr(title))
+            put(mut ch, "description", jstr(story_description(raw)))
+            put(mut ch, "location", jobj(loc))
+            put(mut ch, "onChapterEnter", jarr(on_enter))
+            put(mut ch, "onChapterExit", jarr(on_exit))
+            chapters.push(jobj(ch))
+        }
+        index += 1u64
+    }
+    if chapters.len() == 0u64 { return Option.None }
+    let credits: landnav_build.JValue = if landnav_build.is_obj(get_or(manifest, "credits", jnull())) {
+        get_or(manifest, "credits", jnull())
+    } else { jobj(obj()) }
+    let title: str = {
+        let s: str = clean_field(story, "title")
+        if s.len() > 0u64 { s }
+        else {
+            let st: str = clean_field(manifest, "story_title")
+            if st.len() > 0u64 { st }
+            else {
+                let nm: str = clean_field(manifest, "name")
+                if nm.len() > 0u64 { nm } else { clean_field(manifest, "title") }
+            }
+        }
+    }
+    let subtitle: str = {
+        let s: str = clean_field(story, "subtitle")
+        if s.len() > 0u64 { s } else { clean_field(manifest, "subtitle") }
+    }
+    let footer_parts: Vec<str> = Vec.new<str>()
+    let terrain: str = clean_field(credits, "terrain")
+    if terrain.len() > 0u64 { footer_parts.push("Terrain: ${terrain}") }
+    let features: str = clean_field(credits, "features")
+    if features.len() > 0u64 { footer_parts.push("Features: ${features}") }
+    let disclaimer: str = clean_field(credits, "disclaimer")
+    if disclaimer.len() > 0u64 { footer_parts.push(disclaimer) }
+
+    let sm: Vec<(str, landnav_build.JValue)> = obj()
+    put(mut sm, "title", jstr(title))
+    put(mut sm, "chapters", jarr(chapters))
+    if subtitle.len() > 0u64 { put(mut sm, "subtitle", jstr(subtitle)) }
+    if footer_parts.len() > 0u64 {
+        let footer: str = ""
+        let i: u64 = 0u64
+        while i < footer_parts.len() {
+            if i > 0u64 { footer.push(" • ") }
+            footer.push(footer_parts[i].clone())
+            i += 1u64
+        }
+        put(mut sm, "footer", jstr(footer))
+    }
+    put(mut sm, "theme", jstr("dark"))
+    put(mut sm, "showMarkers", jbool(true))
+    put(mut sm, "inset", jbool(false))
+    Option.Some(jobj(sm))
+}
+
+// ---------------------------------------------------------------- build
+pub fn relief_style() -> landnav_build.JValue {
+    let o: Vec<(str, landnav_build.JValue)> = obj()
+    put(mut o, "rasterBrightnessMin", jfloat(0.0))
+    put(mut o, "rasterBrightnessMax", jfloat(1.0))
+    put(mut o, "rasterSaturation", jfloat(0.0))
+    put(mut o, "rasterContrast", jfloat(0.0))
+    put(mut o, "rasterHueRotate", jfloat(0.0))
+    jobj(o)
+}
+
+pub fn build_relief_layer(
+    slug_token: str, raw_layer: landnav_build.JValue, relief_rel: str,
+    relief_url: str, base_url: str, manifest: landnav_build.JValue
+) -> landnav_build.JValue {
+    let raw: landnav_build.JValue = if landnav_build.is_obj(raw_layer) { raw_layer } else { jobj(obj()) }
+    let web_id: str = {
+        let s: str = clean_field(raw, "id")
+        if s.len() > 0u64 { s } else { RELIEF_WEB_ID.clone() }
+    }
+    let project_id: str = "${slug_token}-${safe_token(web_id, RELIEF_WEB_ID.clone())}"
+    let visible: bool = match get(raw, "default_visible") {
+        Option.Some(landnav_build.JValue.Bool(b)) => b,
+        _ => true,
+    }
+    let opacity: f64 = py_round(clamp_f(jnum_or(raw, "opacity", 1.0), 0.0, 1.0), 3u64)
+    let style: landnav_build.JValue = relief_style()
+    let credits: landnav_build.JValue = if landnav_build.is_obj(get_or(manifest, "credits", jnull())) {
+        get_or(manifest, "credits", jnull())
+    } else { jobj(obj()) }
+    let relief_desc: str = clean_field(raw, "description")
+    if relief_desc.len() == 0u64 {
+        relief_desc = "Northwest-lit hillshade streamed from an EPSG:3857 Cloud Optimized GeoTIFF."
+    }
+    let attribution: str = {
+        let a: str = clean_field(raw, "attribution")
+        if a.len() > 0u64 { a } else { clean_field(credits, "terrain") }
+    }
+    let source_mode: str = if base_url.len() > 0u64 { "url" } else { "relative" }
+
+    let native_ids: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+    native_ids.push(jstr(project_id))
+    let bands: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+    bands.push(jint(1i64))
+    let raster_state: Vec<(str, landnav_build.JValue)> = obj()
+    put(mut raster_state, "mode", jstr("single"))
+    put(mut raster_state, "bands", jarr(bands))
+    put(mut raster_state, "colormap", jstr("gray"))
+    put(mut raster_state, "rescale", jnull())
+
+    let md: Vec<(str, landnav_build.JValue)> = obj()
+    put(mut md, "webLayerId", jstr(web_id))
+    put(mut md, "kind", jstr("raster_cog"))
+    put(mut md, "sourceFile", jstr(relief_rel))
+    put(mut md, "sourceMode", jstr(source_mode))
+    put(mut md, "geometryKind", jstr("raster"))
+    put(mut md, "customLayerType", jstr("raster"))
+    put(mut md, "externalDeckLayer", jbool(true))
+    put(mut md, "externalNativeLayer", jbool(true))
+    put(mut md, "identifiable", jbool(false))
+    put(mut md, "nativeLayerIds", jarr(native_ids))
+    put(mut md, "panelCollapsed", jbool(true))
+    put(mut md, "rasterOverlayMode", jstr("interleaved"))
+    put(mut md, "rasterSource", jstr("url"))
+    put(mut md, "rasterState", jobj(raster_state))
+    put(mut md, "sourceIds", jarr(Vec.new<landnav_build.JValue>()))
+    put(mut md, "sourceKind", jstr("maplibre-gl-raster"))
+
+    let source: Vec<(str, landnav_build.JValue)> = obj()
+    put(mut source, "type", jstr("raster"))
+    put(mut source, "url", jstr(relief_url))
+    let layer: Vec<(str, landnav_build.JValue)> = obj()
+    put(mut layer, "id", jstr(project_id))
+    put(mut layer, "name", jstr(RELIEF_LAYER_NAME))
+    put(mut layer, "type", jstr("cog"))
+    put(mut layer, "source", jobj(source))
+    put(mut layer, "visible", jbool(visible))
+    put(mut layer, "opacity", jfloat(opacity))
+    put(mut layer, "style", style)
+    put(mut layer, "metadata", jobj(md))
+
+    let desc: Vec<(str, landnav_build.JValue)> = obj()
+    put(mut desc, "title", jstr(RELIEF_LAYER_NAME))
+    put(mut desc, "abstract", jstr(relief_desc))
+    if attribution.len() > 0u64 {
+        put(mut desc, "attribution", jstr(attribution))
+    }
+    let keywords: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+    keywords.push(jstr("landnav"))
+    keywords.push(jstr(slug_token))
+    keywords.push(jstr(web_id))
+    keywords.push(jstr("relief"))
+    keywords.push(jstr("hillshade"))
+    put(mut desc, "keywords", jarr(keywords))
+    put(mut desc, "lineage", jstr("Hillshade COG produced by scripts/export_web.py from the sheet DEM."))
+    put(mut layer, "descriptiveMetadata", jobj(desc))
+    // layer_meta mutations after construction append at the end of metadata.
+    let md_obj: Vec<(str, landnav_build.JValue)> = match layer[7u64].1.clone() {
+        landnav_build.JValue.Obj(rows) => rows.clone(),
+        _ => obj(),
+    }
+    if attribution.len() > 0u64 {
+        put(mut md_obj, "attribution", jstr(attribution))
+    }
+    put(mut md_obj, "description", jstr(relief_desc))
+    layer[7u64].1 = jobj(md_obj)
+    jobj(layer)
+}
+
+pub fn build_print_layout(
+    manifest: landnav_build.JValue, notes: landnav_build.JValue,
+    title: str, subtitle: str, disclaimer: str
+) -> landnav_build.JValue {
+    let frame: landnav_build.JValue = if landnav_build.is_obj(get_or(manifest, "frame", jnull())) {
+        get_or(manifest, "frame", jnull())
+    } else { jobj(obj()) }
+    let o: Vec<(str, landnav_build.JValue)> = obj()
+    put(mut o, "title", jstr(title))
+    put(mut o, "subtitle", jstr(subtitle))
+    put(mut o, "titlePlacement", jstr("outside"))
+    put(mut o, "titleAlign", jstr("center"))
+    put(mut o, "pageMargin", jstr("normal"))
+    put(mut o, "pageBackground", jstr(BLANK_BACKGROUND_COLOR))
+    put(mut o, "panelTheme", jstr("light"))
+    put(mut o, "showTitle", jbool(true))
+    put(mut o, "showSubtitle", jbool(subtitle.len() > 0u64))
+    put(mut o, "showLegend", jbool(true))
+    put(mut o, "showScaleBar", jbool(true))
+    put(mut o, "showNorthArrow", jbool(true))
+    put(mut o, "showAttribution", jbool(true))
+    put(mut o, "showFooter", jbool(disclaimer.len() > 0u64))
+    put(mut o, "showDate", jbool(false))
+    put(mut o, "showGrid", jbool(true))
+    let grid_type: str = if clean_field(notes, "mgrs_square").len() > 0u64 { "mgrs" } else { "utm" }
+    put(mut o, "gridType", jstr(grid_type))
+    put(mut o, "gridInterval", jint(0i64))
+    put(mut o, "gridLines", jbool(true))
+    put(mut o, "showInfoBlock", jbool(true))
+    put(mut o, "crs", jstr(clean_field(manifest, "crs")))
+    if disclaimer.len() > 0u64 {
+        put(mut o, "footerText", jstr(disclaimer))
+    }
+    let sheet_mm: landnav_build.JValue = get_or(frame, "sheet_mm", jnull())
+    match sheet_mm {
+        landnav_build.JValue.Arr(items) => {
+            if items.len() == 2u64 && is_finite_num(items[0].clone()) && is_finite_num(items[1].clone()) {
+                let w: f64 = num_or(items[0].clone(), 0.0)
+                let h: f64 = num_or(items[1].clone(), 0.0)
+                if 1.0 <= w && w <= 100000.0 && 1.0 <= h && h <= 100000.0 {
+                    put(mut o, "paperSize", jstr("custom"))
+                    put(mut o, "customWidth", jfloat(w))
+                    put(mut o, "customHeight", jfloat(h))
+                    put(mut o, "customUnit", jstr("mm"))
+                    put(mut o, "orientation", jstr(if h >= w { "portrait" } else { "landscape" }))
+                }
+            }
+        },
+        _ => {},
+    }
+    jobj(o)
+}
+
+pub struct GeoLayerSource {
+    pub rel: str
+    pub geojson: landnav_build.JValue
+}
+
+/// Build a complete validated GeoLibre project from a prepared web bundle.
+/// `geo_sources` contains parsed GeoJSON feature collections keyed by bundle-relative
+/// POSIX path; `existing_pmtiles` lists PMTiles paths that exist in the bundle.
+pub fn build_project(
+    slug: str, manifest: landnav_build.JValue,
+    geo_sources: Vec<GeoLayerSource>, existing_pmtiles: Vec<str>,
+    relief_exists: bool, base_url: str
+) -> landnav_build.JValue fails { ExportError } {
+    validate_slug(slug)?
+    if !landnav_build.is_obj(manifest) {
+        fail ExportError { message: "web manifest is not a JSON object" }
+    }
+    let manifest_base: str = match get(manifest, "base_url") {
+        Option.Some(v) => if landnav_build.truthy(v) { landnav_build.py_str(v) } else { "" },
+        Option.None => "",
+    }
+    let effective_base: str = normalize_base_url(if base_url.len() > 0u64 { base_url } else { manifest_base })?
+
+    let bbox_opt: Option<landnav_build.JValue> = valid_bbox(get_or(manifest, "bbox_wgs84", jnull()))
+    if bbox_opt is Option.None {
+        let bounds: landnav_build.JValue = get_or(manifest, "bounds", jnull())
+        if landnav_build.is_obj(bounds) {
+            bbox_opt = valid_bbox(get_or(bounds, "wgs84", jnull()))
+        }
+    }
+    let bbox: landnav_build.JValue = match bbox_opt {
+        Option.Some(b) => b,
+        Option.None => fail ExportError { message: "web manifest for ${slug} has no valid WGS84 bbox_wgs84" },
+    }
+    let bv: Vec<f64> = bbox_vals(bbox)
+
+    let center_obj: landnav_build.JValue = if landnav_build.is_obj(get_or(manifest, "center", jnull())) {
+        get_or(manifest, "center", jnull())
+    } else { jobj(obj()) }
+    let lon_v: f64 = 0.0
+    let lat_v: f64 = 0.0
+    let has_center: bool = is_finite_num(get_or(center_obj, "lon", jnull()))
+        && is_finite_num(get_or(center_obj, "lat", jnull()))
+    if has_center {
+        lon_v = num_or(get_or(center_obj, "lon", jnull()), 0.0)
+        lat_v = num_or(get_or(center_obj, "lat", jnull()), 0.0)
+    } else {
+        lon_v = (bv[0] + bv[2]) / 2.0
+        lat_v = (bv[1] + bv[3]) / 2.0
+    }
+    let lon: f64 = py_round(clamp_f(lon_v, -180.0, 180.0), 7u64)
+    let lat: f64 = py_round(clamp_f(lat_v, -90.0, 90.0), 7u64)
+    let base_zoom: f64 = zoom_for_bbox(bbox, 0.15)
+
+    let manifest_layers: Vec<landnav_build.JValue> = match get(manifest, "layers") {
+        Option.Some(landnav_build.JValue.Arr(items)) => items.clone(),
+        _ => fail ExportError { message: "web manifest for ${slug} has no layers array" },
+    }
+
+    let assets: landnav_build.JValue = if landnav_build.is_obj(get_or(manifest, "assets", jnull())) {
+        get_or(manifest, "assets", jnull())
+    } else { jobj(obj()) }
+    let relief_asset: landnav_build.JValue = if landnav_build.is_obj(get_or(assets, "relief", jnull())) {
+        get_or(assets, "relief", jnull())
+    } else { jobj(obj()) }
+    let relief_file_opt: Option<str> = match get(relief_asset, "file") {
+        Option.Some(landnav_build.JValue.Str(s)) => Option.Some(s.clone()),
+        _ => Option.None,
+    }
+    let relief_raw: Option<landnav_build.JValue> = Option.None
+    let li: u64 = 0u64
+    while li < manifest_layers.len() {
+        let raw_layer: landnav_build.JValue = manifest_layers[li].clone()
+        if landnav_build.is_obj(raw_layer) {
+            let kind: str = clean_field(raw_layer, "kind");
+            let wid: str = clean_field(raw_layer, "id");
+            if kind == "raster_cog" || wid == RELIEF_WEB_ID {
+                if relief_raw is Option.None {
+                    relief_raw = Option.Some(raw_layer.clone())
+                }
+                if relief_file_opt is Option.None {
+                    match get(raw_layer, "file") {
+                        Option.Some(landnav_build.JValue.Str(s)) => relief_file_opt = Option.Some(s.clone()),
+                        _ => {},
+                    }
+                }
+            }
+        }
+        li += 1u64
+    }
+
+    let slug_token: str = safe_token(slug, "sheet")
+    let project_layers: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+    let style_rows: Vec<(str, landnav_build.JValue)> = obj()
+    let layer_ids_seen: Vec<str> = Vec.new<str>()
+    let story_infos: Vec<StoryLayerInfo> = Vec.new<StoryLayerInfo>()
+    let relief_layer_id: str = ""
+    let relief_rel_final: Option<str> = Option.None
+    let relief_url_final: Option<str> = Option.None
+    let relief_layer_present: bool = false
+
+    match relief_file_opt {
+        Option.Some(rf) => {
+            let relief_rel: str = safe_bundle_rel_path(rf, "relief COG path")?
+            if !relief_exists {
+                fail ExportError { message: "relief COG missing in web bundle: ${landnav_build.py_repr_str(relief_rel)}" }
+            }
+            let relief_url: str = if effective_base.len() > 0u64 {
+                "${effective_base}/${quote_path(relief_rel)}"
+            } else {
+                relief_rel.clone()
+            }
+            let raw_layer_v: landnav_build.JValue = match relief_raw {
+                Option.Some(v) => v,
+                Option.None => jobj(obj()),
+            }
+            let relief_layer: landnav_build.JValue = build_relief_layer(
+                slug_token, raw_layer_v, relief_rel, relief_url,
+                effective_base, manifest)
+            let relief_id: str = jstr_or(relief_layer, "id", "")
+            relief_layer_id = relief_id.clone()
+            relief_rel_final = Option.Some(relief_rel.clone())
+            relief_url_final = Option.Some(relief_url)
+            relief_layer_present = true
+            layer_ids_seen.push(relief_id.clone())
+            let st: landnav_build.JValue = get_or(relief_layer, "style", jnull())
+            put(mut style_rows, relief_id, st)
+            let visible: bool = match get(relief_layer, "visible") {
+                Option.Some(landnav_build.JValue.Bool(b)) => b,
+                _ => true,
+            }
+            let opacity: f64 = jnum_or(relief_layer, "opacity", 1.0)
+            let web_id: str = clean_field(relief_layer, "metadata") // unused; metadata not string
+            let _ = web_id
+            let meta: landnav_build.JValue = get_or(relief_layer, "metadata", jnull())
+            story_infos.push(StoryLayerInfo {
+                id: relief_id,
+                opacity,
+                visible,
+                web_id: clean_field(meta, "webLayerId"),
+            })
+            project_layers.push(relief_layer)
+        },
+        Option.None => {},
+    }
+
+    let vector_layers_added: u64 = 0u64
+    let vi: u64 = 0u64
+    while vi < manifest_layers.len() {
+        let raw_layer: landnav_build.JValue = manifest_layers[vi].clone()
+        if landnav_build.is_obj(raw_layer) {
+            let kind: str = ascii_lower(clean_field(raw_layer, "kind"))
+            let web_id: str = clean_field(raw_layer, "id")
+            if web_id.len() > 0u64 {
+                let rel_opt: Option<str> = geojson_rel_for_layer(raw_layer)
+                match rel_opt {
+                    Option.None => {
+                        if kind == "raster_cog" || web_id == RELIEF_WEB_ID {
+                            vi += 1u64
+                            continue
+                        }
+                        fail ExportError { message: "layer ${landnav_build.py_repr_str(web_id)} has no GeoJSON fallback to embed" }
+                    },
+                    Option.Some(rel_raw) => {
+                        let rel_posix: str = normalize_rel_posix(rel_raw)
+                        // Path safety check mirrors _bundle_geojson_path.
+                        let pabs: bool = render_abs(rel_raw)
+                        let parts: Vec<str> = std.text.split(rel_raw, "/")
+                        if pabs || in_vec("..", parts) {
+                            fail ExportError { message: "unsafe GeoJSON path in web manifest: ${landnav_build.py_repr_str(rel_raw)}" }
+                        }
+                        let geojson: landnav_build.JValue = {
+                            let found: Option<landnav_build.JValue> = Option.None
+                            let gi: u64 = 0u64
+                            while gi < geo_sources.len() {
+                                if geo_sources[gi].rel == rel_posix {
+                                    found = Option.Some(geo_sources[gi].geojson.clone())
+                                }
+                                gi += 1u64
+                            }
+                            match found {
+                                Option.Some(v) => v,
+                                Option.None => fail ExportError { message: "GeoJSON layer file missing in web bundle: ${landnav_build.py_repr_str(rel_raw)}" },
+                            }
+                        }
+                        let probe_errors: Vec<str> = Vec.new<str>()
+                        let features: Vec<landnav_build.JValue> = validate_feature_collection(
+                            geojson, "layer ${web_id}", mut probe_errors)
+                        if probe_errors.len() > 0u64 {
+                            let msg: str = ""
+                            let count: u64 = if probe_errors.len() > 5u64 { 5u64 } else { probe_errors.len() }
+                            let ei: u64 = 0u64
+                            while ei < count {
+                                if ei > 0u64 { msg.push("; ") }
+                                msg.push(probe_errors[ei].clone())
+                                ei += 1u64
+                            }
+                            fail ExportError { message: msg }
+                        }
+                        let geom_kind: str = geometry_kind(raw_layer, features)
+                        let project_id: str = "${slug_token}-${safe_token(web_id, "layer")}"
+                        if in_vec(project_id, layer_ids_seen) {
+                            fail ExportError { message: "duplicate project layer id: ${project_id}" }
+                        }
+                        layer_ids_seen.push(project_id.clone())
+                        let style: landnav_build.JValue = style_from_manifest(
+                            raw_layer, geom_kind, features)
+                        let label: str = {
+                            let l: str = clean_field(raw_layer, "label")
+                            if l.len() > 0u64 { l }
+                            else {
+                                let n: str = clean_field(raw_layer, "name")
+                                if n.len() > 0u64 { n } else { web_id.clone() }
+                            }
+                        }
+                        let description: str = clean_field(raw_layer, "description")
+                        let attribution: str = clean_field(raw_layer, "attribution")
+                        let opacity: f64 = py_round(clamp_f(jnum_or(raw_layer, "opacity", 1.0), 0.0, 1.0), 3u64)
+                        let visible: bool = match get(raw_layer, "default_visible") {
+                            Option.Some(landnav_build.JValue.Bool(b)) => b,
+                            _ => true,
+                        }
+                        let md: Vec<(str, landnav_build.JValue)> = obj()
+                        put(mut md, "webLayerId", jstr(web_id))
+                        put(mut md, "sourceFile", jstr(rel_posix))
+                        put(mut md, "featureCount", jint(features.len().to_i64()))
+                        put(mut md, "geometryKind", jstr(geom_kind))
+                        match get(raw_layer, "file") {
+                            Option.Some(landnav_build.JValue.Str(file_field)) => {
+                                if ends_with_ci(file_field, ".pmtiles") {
+                                    let pmtiles_rel: Option<str> = Option.None
+                                    let safe_res: Option<str> = try { Option.Some(safe_bundle_rel_path(file_field, "PMTiles path")?) } catch { ExportError { .. } => Option.None }
+                                    match safe_res {
+                                        Option.Some(pr) => pmtiles_rel = Option.Some(pr),
+                                        Option.None => {},
+                                    }
+                                    match pmtiles_rel {
+                                        Option.Some(pr) => if in_vec(pr, existing_pmtiles) {
+                                            put(mut md, "pmtilesFile", jstr(pr))
+                                        },
+                                        Option.None => {},
+                                    }
+                                }
+                            },
+                            _ => {},
+                        }
+                        if description.len() > 0u64 { put(mut md, "description", jstr(description)) }
+                        if attribution.len() > 0u64 { put(mut md, "attribution", jstr(attribution)) }
+
+                        let source: Vec<(str, landnav_build.JValue)> = obj()
+                        put(mut source, "type", jstr("geojson"))
+                        let caps: Vec<(str, landnav_build.JValue)> = obj()
+                        put(mut caps, "query", jbool(true))
+                        put(mut caps, "export", jbool(true))
+                        let layer: Vec<(str, landnav_build.JValue)> = obj()
+                        put(mut layer, "id", jstr(project_id))
+                        put(mut layer, "name", jstr(label))
+                        put(mut layer, "type", jstr("geojson"))
+                        put(mut layer, "source", jobj(source))
+                        put(mut layer, "visible", jbool(visible))
+                        put(mut layer, "opacity", jfloat(opacity))
+                        put(mut layer, "style", style)
+                        put(mut layer, "metadata", jobj(md))
+                        put(mut layer, "geojson", geojson)
+                        put(mut layer, "capabilities", jobj(caps))
+                        let desc: Vec<(str, landnav_build.JValue)> = obj()
+                        put(mut desc, "title", jstr(label))
+                        if description.len() > 0u64 { put(mut desc, "abstract", jstr(description)) }
+                        if attribution.len() > 0u64 { put(mut desc, "attribution", jstr(attribution)) }
+                        let kw: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+                        kw.push(jstr("landnav"))
+                        kw.push(jstr(slug))
+                        kw.push(jstr(web_id))
+                        put(mut desc, "keywords", jarr(kw))
+                        put(mut layer, "descriptiveMetadata", jobj(desc))
+                        let layer_v: landnav_build.JValue = jobj(layer)
+                        project_layers.push(layer_v)
+                        put(mut style_rows, project_id, style)
+                        story_infos.push(StoryLayerInfo {
+                            id: project_id,
+                            opacity,
+                            visible,
+                            web_id: web_id.clone(),
+                        })
+                        vector_layers_added += 1u64
+                    },
+                }
+            }
+        }
+        vi += 1u64
+    }
+    if vector_layers_added == 0u64 {
+        fail ExportError { message: "web bundle for ${slug} contains no inline vector GeoJSON layers" }
+    }
+
+    let notes: landnav_build.JValue = if landnav_build.is_obj(get_or(manifest, "notes", jnull())) {
+        get_or(manifest, "notes", jnull())
+    } else { jobj(obj()) }
+    let credits: landnav_build.JValue = if landnav_build.is_obj(get_or(manifest, "credits", jnull())) {
+        get_or(manifest, "credits", jnull())
+    } else { jobj(obj()) }
+    let provenance: landnav_build.JValue = compact_provenance(get_or(manifest, "provenance", jnull()))
+    let display_name: str = {
+        let a: str = clean_field(manifest, "name")
+        if a.len() > 0u64 { a }
+        else {
+            let b: str = clean_field(manifest, "story_title")
+            if b.len() > 0u64 { b }
+            else {
+                let c: str = clean_field(manifest, "title")
+                if c.len() > 0u64 { c } else { slug.clone() }
+            }
+        }
+    }
+    let title: str = {
+        let t: str = clean_field(manifest, "title")
+        if t.len() > 0u64 { t } else { display_name.clone() }
+    }
+    let subtitle: str = clean_field(manifest, "subtitle")
+    let disclaimer: str = clean_field(credits, "disclaimer")
+    if disclaimer.len() == 0u64 {
+        disclaimer = "ILLUSTRATIVE MAP — NOT FOR NAVIGATION. Not a survey and not a legal boundary determination; verify on the ground."
+    }
+    let selected: Option<str> = Option.None
+    let preferred: str = "${slug_token}-places"
+    let found_pref: bool = false
+    let first_visible: Option<str> = Option.None
+    let first_layer: Option<str> = Option.None
+    let pi: u64 = 0u64
+    while pi < story_infos.len() {
+        let info: StoryLayerInfo = story_infos[pi].clone()
+        if info.id == preferred { found_pref = true }
+        if info.visible && first_visible is Option.None { first_visible = Option.Some(info.id.clone()) }
+        if first_layer is Option.None { first_layer = Option.Some(info.id.clone()) }
+        pi += 1u64
+    }
+    if found_pref { selected = Option.Some(preferred) }
+    else if first_visible is Option.Some(_) { selected = first_visible }
+    else { selected = first_layer }
+
+    let center_out: Vec<(str, landnav_build.JValue)> = obj()
+    put(mut center_out, "lon", jfloat(lon))
+    put(mut center_out, "lat", jfloat(lat))
+    put(mut center_out, "utmE", get_or(center_obj, "e", jnull()))
+    put(mut center_out, "utmN", get_or(center_obj, "n", jnull()))
+    put(mut center_out, "zone", get_or(center_obj, "zone", jnull()))
+    put(mut center_out, "hemisphere", get_or(center_obj, "hemisphere", jnull()))
+
+    let relief_meta: Vec<(str, landnav_build.JValue)> = obj()
+    put(mut relief_meta, "kind", jstr("raster_cog"))
+    match relief_rel_final.clone() {
+        Option.Some(rf) => put(mut relief_meta, "file", jstr(rf)),
+        Option.None => put(mut relief_meta, "file", match relief_file_opt.clone() { Option.Some(rf) => jstr(rf), Option.None => jnull() }),
+    }
+    if relief_layer_present {
+        put(mut relief_meta, "layerId", jstr(relief_layer_id))
+        put(mut relief_meta, "sourceMode", jstr(if effective_base.len() > 0u64 { "url" } else { "relative" }))
+        put(mut relief_meta, "url", jstr(match relief_url_final.clone() { Option.Some(u) => u, Option.None => "" }))
+        let note: str = if effective_base.len() > 0u64 {
+            "Hillshade relief COG exported as a GeoLibre cog layer with a public base URL."
+        } else {
+            "Hillshade relief COG exported as a GeoLibre cog layer with a bundle-relative path; serve relief.cog.tif alongside the web app or re-export with --base-url for a portable URL."
+        }
+        put(mut relief_meta, "note", jstr(note))
+    } else {
+        put(mut relief_meta, "layerId", jnull())
+        put(mut relief_meta, "sourceMode", jnull())
+        put(mut relief_meta, "url", jnull())
+        put(mut relief_meta, "note", jstr("No relief COG declared in the web bundle manifest."))
+    }
+
+    let web_bundle: Vec<(str, landnav_build.JValue)> = obj()
+    put(mut web_bundle, "manifestSchemaVersion", get_or(manifest, "schema_version", jnull()))
+    put(mut web_bundle, "viewer", get_or(assets, "viewer", jnull()))
+    put(mut web_bundle, "storymap", get_or(assets, "storymap", jnull()))
+    put(mut web_bundle, "baseUrl", jstr(effective_base))
+
+    let generator: Vec<(str, landnav_build.JValue)> = obj()
+    put(mut generator, "tool", jstr("scripts/export_geolibre.py"))
+    put(mut generator, "formatVersion", jstr(FORMAT_VERSION))
+
+    let metadata: Vec<(str, landnav_build.JValue)> = obj()
+    put(mut metadata, "slug", jstr(slug))
+    put(mut metadata, "title", jstr(title))
+    put(mut metadata, "subtitle", jstr(subtitle))
+    put(mut metadata, "name", jstr(display_name))
+    put(mut metadata, "scale", get_or(manifest, "scale", jnull()))
+    put(mut metadata, "crs", get_or(manifest, "crs", jnull()))
+    put(mut metadata, "webCrs", get_or(manifest, "web_crs", jnull()))
+    put(mut metadata, "bboxWgs84", bbox)
+    put(mut metadata, "center", jobj(center_out))
+    put(mut metadata, "mgrsSquare", jstr(clean_field(notes, "mgrs_square")))
+    put(mut metadata, "contourNote", jstr(clean_field(notes, "contour_note")))
+    put(mut metadata, "contourIntervalM", get_or(notes, "contour_interval_m", jnull()))
+    put(mut metadata, "verticalNote", jstr(clean_field(notes, "vertical_note")))
+    put(mut metadata, "utmNote", jstr(clean_field(notes, "utm_note")))
+    put(mut metadata, "declination", jstr(clean_field(notes, "declination")))
+    put(mut metadata, "credits", credits)
+    put(mut metadata, "disclaimer", jstr(disclaimer))
+    put(mut metadata, "provenance", provenance)
+    put(mut metadata, "relief", jobj(relief_meta))
+    put(mut metadata, "webBundle", jobj(web_bundle))
+    put(mut metadata, "generator", jobj(generator))
+
+    let storymap_opt: Option<landnav_build.JValue> = build_storymap(
+        get_or(manifest, "story", jnull()), manifest,
+        story_infos, base_zoom, bbox)
+
+    let map_view: Vec<(str, landnav_build.JValue)> = obj()
+    let center_arr: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+    center_arr.push(jfloat(lon))
+    center_arr.push(jfloat(lat))
+    put(mut map_view, "center", jarr(center_arr))
+    put(mut map_view, "zoom", jfloat(base_zoom))
+    put(mut map_view, "bearing", jfloat(0.0))
+    put(mut map_view, "pitch", jfloat(0.0))
+    put(mut map_view, "bbox", bbox)
+
+    let project: Vec<(str, landnav_build.JValue)> = obj()
+    put(mut project, "version", jstr(FORMAT_VERSION))
+    put(mut project, "name", jstr(display_name))
+    put(mut project, "mapView", jobj(map_view))
+    put(mut project, "basemapStyleUrl", jstr(""))
+    put(mut project, "basemapVisible", jbool(true))
+    put(mut project, "basemapOpacity", jfloat(1.0))
+    put(mut project, "blankBackgroundColor", jstr(BLANK_BACKGROUND_COLOR))
+    put(mut project, "layers", jarr(project_layers))
+    match selected {
+        Option.Some(s) => put(mut project, "selectedLayerId", jstr(s)),
+        Option.None => put(mut project, "selectedLayerId", jnull()),
+    }
+    put(mut project, "styles", jobj(style_rows))
+    put(mut project, "printLayout", build_print_layout(manifest, notes, title, subtitle, disclaimer))
+    put(mut project, "metadata", jobj(metadata))
+    match storymap_opt {
+        Option.Some(sm) => put(mut project, "storymap", sm),
+        Option.None => {},
+    }
+    let proj_v: landnav_build.JValue = jobj(project)
+    validate_geolibre(proj_v)?
+    proj_v
+}
+
+priv fn render_abs(raw: str) -> bool {
+    raw.len() > 0u64 && raw.byte(0u64) == 47u8
+}
+
+// ---------------------------------------------------------------- validation
+priv fn push_err(mut errors: Vec<str>, text: str) {
+    errors.push(text.clone())
+}
+
+priv fn validate_style_into(style: landnav_build.JValue, where: str, mut errors: Vec<str>) {
+    if !landnav_build.is_obj(style) {
+        push_err(mut errors, "${where}: style must be an object")
+        return ()
+    }
+    match style.clone() {
+        landnav_build.JValue.Obj(rows) => {
+            let unknown: Vec<str> = Vec.new<str>()
+            let i: u64 = 0u64
+            while i < rows.len() {
+                if !in_list(rows[i].0.clone(), STYLE_KEYS) {
+                    unknown.push(rows[i].0.clone())
+                }
+                i += 1u64
+            }
+            if unknown.len() > 0u64 {
+                unknown.sort()
+                let joined: str = ""
+                let ui: u64 = 0u64
+                while ui < unknown.len() {
+                    if ui > 0u64 { joined.push(", ") }
+                    joined.push(landnav_build.py_repr_str(unknown[ui].clone()))
+                    ui += 1u64
+                }
+                push_err(mut errors, "${where}: unknown style keys [${joined}]")
+            }
+        },
+        _ => {},
+    }
+    let color_keys: [str; 2] = ["fillColor", "strokeColor"]
+    let ci: u64 = 0u64
+    while ci < 2u64 {
+        let key: str = color_keys[ci]
+        match get(style, key) {
+            Option.Some(v) => match v {
+                landnav_build.JValue.Str(s) => if !hex_color_ok(s) {
+                    push_err(mut errors, "${where}.${key}: invalid colour")
+                },
+                _ => push_err(mut errors, "${where}.${key}: invalid colour"),
+            },
+            Option.None => {},
+        }
+        ci += 1u64
+    }
+    let opacity_keys: [str; 2] = ["fillOpacity", "strokeOpacity"]
+    let oi: u64 = 0u64
+    while oi < 2u64 {
+        let key: str = opacity_keys[oi]
+        match get(style, key) {
+            Option.Some(v) => {
+                if !is_finite_num(v) || !(0.0 <= num_or(v, 0.0) && num_or(get_val_opt(style, key), 0.0) <= 1.0) {
+                    push_err(mut errors, "${where}.${key}: must be in [0, 1]")
+                } else if !is_finite_num(v) {
+                    push_err(mut errors, "${where}.${key}: must be in [0, 1]")
+                }
+            },
+            Option.None => {},
+        }
+        oi += 1u64
+    }
+    let width_keys: [str; 2] = ["strokeWidth", "strokeBlur"]
+    let wi: u64 = 0u64
+    while wi < 2u64 {
+        let key: str = width_keys[wi]
+        match get(style, key) {
+            Option.Some(v) => if !is_finite_num(v) || num_or(v, 0.0) < 0.0 {
+                push_err(mut errors, "${where}.${key}: must be a non-negative number")
+            },
+            Option.None => {},
+        }
+        wi += 1u64
+    }
+    match get(style, "circleRadius") {
+        Option.Some(v) => if !is_finite_num(v) || num_or(v, 0.0) <= 0.0 {
+            push_err(mut errors, "${where}.circleRadius: must be positive")
+        },
+        Option.None => {},
+    }
+    match get(style, "strokeWidthUnit") {
+        Option.Some(v) => {
+            let ok: bool = match v {
+                landnav_build.JValue.Str(s) => s == "pixels" || s == "points" || s == "meters",
+                _ => false,
+            }
+            if !ok { push_err(mut errors, "${where}.strokeWidthUnit: unsupported unit") }
+        },
+        Option.None => {},
+    }
+    match get(style, "strokeDash") {
+        Option.Some(v) => match v {
+            landnav_build.JValue.Arr(items) => {
+                let bad = false
+                let i: u64 = 0u64
+                while i < items.len() {
+                    if !is_finite_num(items[i].clone()) || num_or(items[i].clone(), 0.0) < 0.0 { bad = true }
+                    i += 1u64
+                }
+                if bad { push_err(mut errors, "${where}.strokeDash: must be non-negative numbers") }
+            },
+            _ => push_err(mut errors, "${where}.strokeDash: must be non-negative numbers"),
+        },
+        Option.None => {},
+    }
+    let zoom_keys: [str; 2] = ["minZoom", "maxZoom"]
+    let zi: u64 = 0u64
+    while zi < 2u64 {
+        let key: str = zoom_keys[zi]
+        match get(style, key) {
+            Option.Some(v) => if !is_finite_num(v) || !(0.0 <= num_or(v, 0.0) && num_or(v, 0.0) <= 24.0) {
+                push_err(mut errors, "${where}.${key}: must be in [0, 24]")
+            },
+            Option.None => {},
+        }
+        zi += 1u64
+    }
+    let raster_keys: [str; 5] = ["rasterBrightnessMin", "rasterBrightnessMax", "rasterSaturation", "rasterContrast", "rasterHueRotate"]
+    let lows: [f64; 5] = [0.0, 0.0, -1.0, -1.0, -180.0]
+    let highs: [f64; 5] = [1.0, 1.0, 1.0, 1.0, 180.0]
+    let ri: u64 = 0u64
+    while ri < 5u64 {
+        let key: str = raster_keys[ri]
+        match get(style, key) {
+            Option.Some(v) => {
+                let x: f64 = num_or(v, 0.0)
+                if !is_finite_num(v) || !(lows[ri] <= x && x <= highs[ri]) {
+                    let low_s: str = if ri < 2u64 { "0" } else if ri < 4u64 { "-1" } else { "-180" }
+                    let high_s: str = if ri < 4u64 { "1" } else { "180" }
+                    push_err(mut errors, "${where}.${key}: must be in [${low_s}, ${high_s}]")
+                }
+            },
+            Option.None => {},
+        }
+        ri += 1u64
+    }
+}
+
+priv fn validate_raster_state_into(state: landnav_build.JValue, where: str, mut errors: Vec<str>) {
+    if !landnav_build.is_obj(state) {
+        push_err(mut errors, "${where}: must be an object")
+        return ()
+    }
+    match get(state, "mode") {
+        Option.Some(v) => {
+            let ok: bool = match v { landnav_build.JValue.Str(s) => s == "rgb" || s == "single" || s == "index", _ => false }
+            if !ok { push_err(mut errors, "${where}.mode: unsupported raster mode") }
+        },
+        Option.None => {},
+    }
+    match get(state, "bands") {
+        Option.Some(v) => match v {
+            landnav_build.JValue.Arr(items) => {
+                let bad = false
+                let i: u64 = 0u64
+                while i < items.len() {
+                    match items[i] {
+                        landnav_build.JValue.Int(n) => if n < 1i64 { bad = true },
+                        _ => bad = true,
+                    }
+                    i += 1u64
+                }
+                if bad { push_err(mut errors, "${where}.bands: must be positive band integers") }
+            },
+            _ => push_err(mut errors, "${where}.bands: must be positive band integers"),
+        },
+        Option.None => {},
+    }
+    match get(state, "colormap") {
+        Option.Some(v) => match v {
+            landnav_build.JValue.Str(_) => {},
+            _ => push_err(mut errors, "${where}.colormap: must be a string"),
+        },
+        Option.None => {},
+    }
+    match get(state, "rescale") {
+        Option.Some(v) => match v {
+            landnav_build.JValue.Null => {},
+            landnav_build.JValue.Arr(rows) => {
+                let bad = false
+                let i: u64 = 0u64
+                while i < rows.len() {
+                    match rows[i].clone() {
+                        landnav_build.JValue.Arr(pair) => {
+                            if pair.len() != 2u64 || !is_finite_num(pair[0].clone()) || !is_finite_num(pair[1].clone()) {
+                                bad = true
+                            }
+                        },
+                        _ => bad = true,
+                    }
+                    i += 1u64
+                }
+                if bad { push_err(mut errors, "${where}.rescale: must be null or [[min, max], ...]") }
+            },
+            _ => push_err(mut errors, "${where}.rescale: must be null or [[min, max], ...]"),
+        },
+        Option.None => {},
+    }
+}
+
+priv fn validate_cog_metadata_into(md: landnav_build.JValue, where: str, mut errors: Vec<str>) {
+    if !landnav_build.is_obj(md) {
+        push_err(mut errors, "${where}: must be an object")
+        return ()
+    }
+    let sk: str = jstr_or(md, "sourceKind", "")
+    if sk != "maplibre-gl-raster" && sk != "cog-url" {
+        push_err(mut errors, "${where}.sourceKind: expected \"maplibre-gl-raster\"")
+    }
+    match get(md, "externalNativeLayer") {
+        Option.Some(landnav_build.JValue.Bool(b)) => if !b {
+            push_err(mut errors, "${where}.externalNativeLayer: must be true")
+        },
+        _ => push_err(mut errors, "${where}.externalNativeLayer: must be true"),
+    }
+    match get(md, "rasterSource") {
+        Option.Some(v) => {
+            let ok: bool = match v { landnav_build.JValue.Str(s) => s == "url" || s == "file", _ => false }
+            if !ok { push_err(mut errors, "${where}.rasterSource: unsupported value") }
+        },
+        Option.None => {},
+    }
+    match get(md, "nativeLayerIds") {
+        Option.Some(landnav_build.JValue.Arr(ids)) => {
+            let bad: bool = ids.len() == 0u64
+            let i: u64 = 0u64
+            while i < ids.len() {
+                match ids[i] {
+                    landnav_build.JValue.Str(s) => if s.len() == 0u64 { bad = true },
+                    _ => bad = true,
+                }
+                i += 1u64
+            }
+            if bad { push_err(mut errors, "${where}.nativeLayerIds: must be non-empty strings") }
+        },
+        _ => push_err(mut errors, "${where}.nativeLayerIds: must be non-empty strings"),
+    }
+    match get(md, "rasterState") {
+        Option.Some(rs) => validate_raster_state_into(rs, "${where}.rasterState", mut errors),
+        Option.None => {},
+    }
+}
+
+priv fn validate_source_url(url: landnav_build.JValue, where: str, mut errors: Vec<str>, allow_relative: bool) {
+    match url {
+        landnav_build.JValue.Str(s) => {
+            let value: str = s.clone()
+            if value.len() == 0u64 || value.trim() != value {
+                push_err(mut errors, "${where}: must be a non-empty URL or relative path")
+                return ()
+            }
+            if url_userinfo(value) {
+                push_err(mut errors, "${where}: URL must not include credentials")
+                return ()
+            }
+            if url_has_secret_param(value) || secret_text_match(value) {
+                push_err(mut errors, "${where}: URL must not carry tokens or secret parameters")
+                return ()
+            }
+            if has_unsafe_string(value) {
+                push_err(mut errors, "${where}: unsafe absolute local path in URL")
+                return ()
+            }
+            if starts_with_ci(value, "https://") || starts_with_ci(value, "http://") {
+                let p: Option<u64> = try { Option.Some(std.text.find(value, "://")?) } catch { NotFound { .. } => Option.None }
+                let start: u64 = match p { Option.Some(x) => x + 3u64, Option.None => 0u64 }
+                let after: str = value[start..value.len()].clone()
+                let slash: Option<u64> = try { Option.Some(std.text.find(after, "/")?) } catch { NotFound { .. } => Option.None }
+                let auth_len: u64 = match slash { Option.Some(x) => x, Option.None => after.len() }
+                if auth_len == 0u64 || url_userinfo(value) {
+                    push_err(mut errors, "${where}: invalid http(s) URL")
+                }
+                return ()
+            }
+            if std.text.contains(value, "://") || std.text.starts_with(value, "//") {
+                push_err(mut errors, "${where}: unsupported URL scheme")
+                return ()
+            }
+            if !allow_relative {
+                push_err(mut errors, "${where}: must be an absolute http(s) URL")
+                return ()
+            }
+            let res: bool = try { let _ = safe_bundle_rel_path(value, "source URL")?; true } catch { ExportError { .. } => false }
+            if !res {
+                push_err(mut errors, "${where}: relative path must be a safe bundle-relative path (no leading slash, drive letter, backslash or \"..\")")
+            }
+        },
+        _ => push_err(mut errors, "${where}: must be a non-empty URL or relative path"),
+    }
+}
+
+priv fn scan_unsafe(value: landnav_build.JValue, where: str, mut errors: Vec<str>) {
+    match value {
+        landnav_build.JValue.Str(s) => if has_unsafe_string(s) {
+            push_err(mut errors, "${where}: unsafe absolute path or credential value")
+        },
+        landnav_build.JValue.Obj(rows) => {
+            let i: u64 = 0u64
+            while i < rows.len() {
+                let key: str = rows[i].0.clone()
+                let lower_key: str = ascii_lower(key)
+                if in_list(lower_key, SECRET_KEYS) || lower_key == "requestheaders" {
+                    push_err(mut errors, "${where}.${key}: credential-bearing key")
+                }
+                scan_unsafe(rows[i].1.clone(), "${where}.${key}", mut errors)
+                i += 1u64
+            }
+        },
+        landnav_build.JValue.Arr(items) => {
+            let i: u64 = 0u64
+            while i < items.len() {
+                scan_unsafe(items[i].clone(), "${where}[${i}]", mut errors)
+                i += 1u64
+            }
+        },
+        _ => {},
+    }
+}
+
+priv fn validate_print_layout(layout: landnav_build.JValue, layer_ids: Vec<str>, mut errors: Vec<str>) {
+    if !landnav_build.is_obj(layout) {
+        push_err(mut errors, "printLayout: must be an object")
+        return ()
+    }
+    let str_keys: [str; 4] = ["title", "subtitle", "footerText", "crs"]
+    let i: u64 = 0u64
+    while i < 4u64 {
+        let k: str = str_keys[i]
+        match get(layout, k) {
+            Option.Some(v) => match v {
+                landnav_build.JValue.Str(_) => {},
+                _ => push_err(mut errors, "printLayout.${k}: must be a string"),
+            },
+            Option.None => {},
+        }
+        i += 1u64
+    }
+    match get(layout, "paperSize") {
+        Option.Some(v) => {
+            let ok: bool = match v { landnav_build.JValue.Str(s) => in_list(s, PRINT_PAPER_SIZES), _ => false }
+            if !ok { push_err(mut errors, "printLayout.paperSize: unsupported paper size") }
+        },
+        Option.None => {},
+    }
+    match get(layout, "orientation") {
+        Option.Some(v) => {
+            let ok: bool = match v { landnav_build.JValue.Str(s) => in_list(s, PRINT_ORIENTATIONS), _ => false }
+            if !ok { push_err(mut errors, "printLayout.orientation: unsupported orientation") }
+        },
+        Option.None => {},
+    }
+    match get(layout, "customUnit") {
+        Option.Some(v) => {
+            let ok: bool = match v { landnav_build.JValue.Str(s) => in_list(s, PRINT_CUSTOM_UNITS), _ => false }
+            if !ok { push_err(mut errors, "printLayout.customUnit: unsupported unit") }
+        },
+        Option.None => {},
+    }
+    let size_keys: [str; 2] = ["customWidth", "customHeight"]
+    let si: u64 = 0u64
+    while si < 2u64 {
+        let k: str = size_keys[si]
+        match get(layout, k) {
+            Option.Some(v) => if !is_finite_num(v) || num_or(v, 0.0) <= 0.0 {
+                push_err(mut errors, "printLayout.${k}: must be positive")
+            },
+            Option.None => {},
+        }
+        si += 1u64
+    }
+    match get(layout, "gridType") {
+        Option.Some(v) => {
+            let ok: bool = match v { landnav_build.JValue.Str(s) => in_list(s, PRINT_GRID_TYPES), _ => false }
+            if !ok { push_err(mut errors, "printLayout.gridType: unsupported grid type") }
+        },
+        Option.None => {},
+    }
+    match layout.clone() {
+        landnav_build.JValue.Obj(rows) => {
+            let i: u64 = 0u64
+            while i < rows.len() {
+                if std.text.starts_with(rows[i].0.clone(), "show") {
+                    match rows[i].1.clone() {
+                        landnav_build.JValue.Bool(_) => {},
+                        _ => push_err(mut errors, "printLayout.${rows[i].0}: must be boolean"),
+                    }
+                }
+                i += 1u64
+            }
+        },
+        _ => {},
+    }
+    match get(layout, "tableLayerId") {
+        Option.Some(v) => if landnav_build.truthy(v) {
+            let lid: str = landnav_build.py_str(v)
+            if !in_vec(lid, layer_ids) { push_err(mut errors, "printLayout.tableLayerId: unknown layer id") }
+        },
+        Option.None => {},
+    }
+    match get(layout, "chartLayerId") {
+        Option.Some(v) => if landnav_build.truthy(v) {
+            let lid: str = landnav_build.py_str(v)
+            if !in_vec(lid, layer_ids) { push_err(mut errors, "printLayout.chartLayerId: unknown layer id") }
+        },
+        Option.None => {},
+    }
+}
+
+priv fn validate_storymap(storymap: landnav_build.JValue, layer_ids: Vec<str>, mut errors: Vec<str>) {
+    if !landnav_build.is_obj(storymap) {
+        push_err(mut errors, "storymap: must be an object")
+        return ()
+    }
+    match get(storymap, "title") {
+        Option.Some(landnav_build.JValue.Str(s)) => if s.len() == 0u64 { push_err(mut errors, "storymap.title: required non-empty string") },
+        _ => push_err(mut errors, "storymap.title: required non-empty string"),
+    }
+    let chapters: Vec<landnav_build.JValue> = match get(storymap, "chapters") {
+        Option.Some(landnav_build.JValue.Arr(items)) => if items.len() > 0u64 { items.clone() } else {
+            push_err(mut errors, "storymap.chapters: required non-empty array")
+            return ()
+        },
+        _ => {
+            push_err(mut errors, "storymap.chapters: required non-empty array")
+            return ()
+        },
+    }
+    let seen: Vec<str> = Vec.new<str>()
+    let i: u64 = 0u64
+    while i < chapters.len() {
+        let where: str = "storymap.chapters[${i}]"
+        let chapter: landnav_build.JValue = chapters[i].clone()
+        if !landnav_build.is_obj(chapter) {
+            push_err(mut errors, "${where}: must be an object")
+        } else {
+            let cid: str = jstr_or(chapter, "id", "")
+            if cid.len() == 0u64 {
+                push_err(mut errors, "${where}.id: required non-empty string")
+            } else if in_vec(cid, seen) {
+                push_err(mut errors, "${where}.id: duplicate chapter id ${landnav_build.py_repr_str(cid)}")
+            } else {
+                seen.push(cid)
+            }
+            match get(chapter, "title") {
+                Option.Some(landnav_build.JValue.Str(s)) => if s.len() == 0u64 { push_err(mut errors, "${where}.title: required non-empty string") },
+                _ => push_err(mut errors, "${where}.title: required non-empty string"),
+            }
+            match get(chapter, "description") {
+                Option.Some(v) => match v { landnav_build.JValue.Str(_) => {}, _ => push_err(mut errors, "${where}.description: must be a string") },
+                Option.None => {},
+            }
+            let loc: landnav_build.JValue = get_or(chapter, "location", jnull())
+            if !landnav_build.is_obj(loc) {
+                push_err(mut errors, "${where}.location: required object")
+            } else {
+                let center: landnav_build.JValue = get_or(loc, "center", jnull())
+                let center_ok: bool = match center.clone() {
+                    landnav_build.JValue.Arr(items) => items.len() == 2u64 && is_finite_num(items[0].clone()) && is_finite_num(items[1].clone())
+                        && -180.0 <= num_or(items[0].clone(), 0.0) && num_or(items[0].clone(), 0.0) <= 180.0
+                        && -90.0 <= num_or(items[1].clone(), 0.0) && num_or(items[1].clone(), 0.0) <= 90.0,
+                    _ => false,
+                }
+                if !center_ok { push_err(mut errors, "${where}.location.center: invalid lon/lat") }
+                match get(loc, "zoom") {
+                    Option.Some(z) => if !is_finite_num(z) || !(0.0 <= num_or(z, 0.0) && num_or(z, 0.0) <= 24.0) {
+                        push_err(mut errors, "${where}.location.zoom: invalid zoom")
+                    },
+                    Option.None => push_err(mut errors, "${where}.location.zoom: invalid zoom"),
+                }
+                let pk: [str; 2] = ["pitch", "bearing"]
+                let ph: [f64; 2] = [85.0, 360.0]
+                let pi: u64 = 0u64
+                while pi < 2u64 {
+                    match get(loc, pk[pi].clone()) {
+                        Option.Some(v) => if !is_finite_num(v) || std.f64.abs(num_or(v, 0.0)) > ph[pi] {
+                            push_err(mut errors, "${where}.location.${pk[pi]}: out of range")
+                        },
+                        Option.None => {},
+                    }
+                    pi += 1u64
+                }
+            }
+            let action_keys: [str; 2] = ["onChapterEnter", "onChapterExit"]
+            let ak: u64 = 0u64
+            while ak < 2u64 {
+                let key: str = action_keys[ak]
+                match get(chapter, key) {
+                    Option.Some(landnav_build.JValue.Null) => {},
+                    Option.None => {},
+                    Option.Some(landnav_build.JValue.Arr(actions)) => {
+                        let ai: u64 = 0u64
+                        while ai < actions.len() {
+                            let action: landnav_build.JValue = actions[ai].clone()
+                            if !landnav_build.is_obj(action) {
+                                push_err(mut errors, "${where}.${key}[${ai}]: must be object")
+                            } else {
+                                let lid: str = jstr_or(action, "layerId", "")
+                                let has_lid: bool = get(action, "layerId") is Option.Some(_)
+                                if !has_lid || !in_vec(lid, layer_ids) {
+                                    let lid_text: str = match get(action, "layerId") {
+                                        Option.Some(v) => landnav_build.py_repr(v),
+                                        Option.None => "None",
+                                    }
+                                    push_err(mut errors, "${where}.${key}[${ai}]: unknown layerId ${lid_text}")
+                                }
+                                match get(action, "opacity") {
+                                    Option.Some(o) => if !is_finite_num(o) || !(0.0 <= num_or(o, 0.0) && num_or(o, 0.0) <= 1.0) {
+                                        push_err(mut errors, "${where}.${key}[${ai}].opacity: must be in [0, 1]")
+                                    },
+                                    Option.None => push_err(mut errors, "${where}.${key}[${ai}].opacity: must be in [0, 1]"),
+                                }
+                                match get(action, "duration") {
+                                    Option.Some(d) => if !is_finite_num(d) || num_or(d, 0.0) <= 0.0 {
+                                        push_err(mut errors, "${where}.${key}[${ai}].duration: must be positive")
+                                    },
+                                    Option.None => {},
+                                }
+                            }
+                            ai += 1u64
+                        }
+                    },
+                    _ => push_err(mut errors, "${where}.${key}: must be an array"),
+                }
+                ak += 1u64
+            }
+            match get(chapter, "alignment") {
+                Option.Some(v) => {
+                    let ok: bool = match v { landnav_build.JValue.Str(s) => s == "left" || s == "center" || s == "right" || s == "full", _ => false }
+                    if !ok { push_err(mut errors, "${where}.alignment: invalid value") }
+                },
+                Option.None => {},
+            }
+            match get(chapter, "mapAnimation") {
+                Option.Some(landnav_build.JValue.Null) => {},
+                Option.Some(v) => {
+                    let ok: bool = match v { landnav_build.JValue.Str(s) => s == "flyTo" || s == "easeTo" || s == "jumpTo", _ => false }
+                    if !ok { push_err(mut errors, "${where}.mapAnimation: invalid value") }
+                },
+                Option.None => {},
+            }
+        }
+        i += 1u64
+    }
+}
+
+pub fn validate_geolibre(project: landnav_build.JValue) -> bool fails { ExportError } {
+    let errors: Vec<str> = Vec.new<str>()
+    if !landnav_build.is_obj(project) {
+        fail ExportError { message: "project must be a JSON object" }
+    }
+    let required: [str; 8] = [
+        "version", "name", "mapView", "basemapStyleUrl", "basemapVisible",
+        "basemapOpacity", "layers", "styles"
+    ]
+    let ri: u64 = 0u64
+    while ri < 8u64 {
+        if get(project, required[ri].clone()) is Option.None {
+            push_err(mut errors, "missing required key: ${required[ri]}")
+        }
+        ri += 1u64
+    }
+    if jstr_or(project, "version", "") != FORMAT_VERSION {
+        push_err(mut errors, "version must be ${landnav_build.py_repr_str(FORMAT_VERSION)}")
+    }
+    let name_ok: bool = match get(project, "name") {
+        Option.Some(landnav_build.JValue.Str(s)) => s.trim().len() > 0u64,
+        _ => false,
+    }
+    if !name_ok { push_err(mut errors, "name must be a non-empty string") }
+
+    let view: landnav_build.JValue = get_or(project, "mapView", jnull())
+    if !landnav_build.is_obj(view) {
+        push_err(mut errors, "mapView must be an object")
+    } else {
+        let center_ok: bool = match get(view, "center") {
+            Option.Some(landnav_build.JValue.Arr(items)) => items.len() == 2u64
+                && is_finite_num(items[0].clone()) && is_finite_num(items[1].clone())
+                && -180.0 <= num_or(items[0].clone(), 0.0) && num_or(items[0].clone(), 0.0) <= 180.0
+                && -90.0 <= num_or(items[1].clone(), 0.0) && num_or(items[1].clone(), 0.0) <= 90.0,
+            _ => false,
+        }
+        if !center_ok { push_err(mut errors, "mapView.center must be [lon, lat]") }
+        match get(view, "zoom") {
+            Option.Some(z) => if !is_finite_num(z) || !(0.0 <= num_or(z, 0.0) && num_or(z, 0.0) <= 24.0) {
+                push_err(mut errors, "mapView.zoom must be between 0 and 24")
+            },
+            Option.None => push_err(mut errors, "mapView.zoom must be between 0 and 24"),
+        }
+        match get(view, "bearing") {
+            Option.Some(b) => if !is_finite_num(b) || !(-360.0 <= num_or(b, 0.0) && num_or(b, 0.0) <= 360.0) {
+                push_err(mut errors, "mapView.bearing must be finite")
+            },
+            Option.None => push_err(mut errors, "mapView.bearing must be finite"),
+        }
+        match get(view, "pitch") {
+            Option.Some(p) => if !is_finite_num(p) || !(0.0 <= num_or(p, 0.0) && num_or(p, 0.0) <= 85.0) {
+                push_err(mut errors, "mapView.pitch must be between 0 and 85")
+            },
+            Option.None => push_err(mut errors, "mapView.pitch must be between 0 and 85"),
+        }
+        match get(view, "bbox") {
+            Option.Some(b) => if valid_bbox(b) is Option.None {
+                push_err(mut errors, "mapView.bbox must be [w, s, e, n] in WGS84")
+            },
+            Option.None => {},
+        }
+    }
+    match get(project, "basemapStyleUrl") {
+        Option.Some(landnav_build.JValue.Str(s)) => if s.len() > 0u64 {
+            validate_source_url(jstr(s), "basemapStyleUrl", mut errors, false)
+        },
+        _ => push_err(mut errors, "basemapStyleUrl must be \"\" or an http(s) URL"),
+    }
+    match get(project, "basemapVisible") {
+        Option.Some(landnav_build.JValue.Bool(_)) => {},
+        _ => push_err(mut errors, "basemapVisible must be boolean"),
+    }
+    match get(project, "basemapOpacity") {
+        Option.Some(v) => if !is_finite_num(v) || !(0.0 <= num_or(v, 0.0) && num_or(v, 0.0) <= 1.0) {
+            push_err(mut errors, "basemapOpacity must be between 0 and 1")
+        },
+        Option.None => push_err(mut errors, "basemapOpacity must be between 0 and 1"),
+    }
+    match get(project, "blankBackgroundColor") {
+        Option.Some(landnav_build.JValue.Null) => {},
+        Option.Some(v) => match v {
+            landnav_build.JValue.Str(s) => if !hex_color_ok(s) {
+                push_err(mut errors, "blankBackgroundColor must be a hex colour or null")
+            },
+            _ => push_err(mut errors, "blankBackgroundColor must be a hex colour or null"),
+        },
+        Option.None => {},
+    }
+
+    let layer_ids: Vec<str> = Vec.new<str>()
+    let layer_objs: Vec<(str, landnav_build.JValue)> = Vec.new<(str, landnav_build.JValue)>()
+    let layers: Vec<landnav_build.JValue> = match get(project, "layers") {
+        Option.Some(landnav_build.JValue.Arr(items)) => if items.len() > 0u64 { items.clone() } else {
+            push_err(mut errors, "layers must be a non-empty array")
+            Vec.new<landnav_build.JValue>()
+        },
+        _ => {
+            push_err(mut errors, "layers must be a non-empty array")
+            Vec.new<landnav_build.JValue>()
+        },
+    }
+    let li: u64 = 0u64
+    while li < layers.len() {
+        let where: str = "layers[${li}]"
+        let layer: landnav_build.JValue = layers[li].clone()
+        if !landnav_build.is_obj(layer) {
+            push_err(mut errors, "${where}: must be an object")
+        } else {
+            let lid: str = jstr_or(layer, "id", "")
+            if lid.len() == 0u64 {
+                push_err(mut errors, "${where}.id: required non-empty string")
+            } else if layer_find(layer_objs, lid) is Option.Some(_) {
+                push_err(mut errors, "${where}.id: duplicate layer id ${landnav_build.py_repr_str(lid)}")
+            } else {
+                layer_ids.push(lid.clone())
+                layer_objs.push((lid.clone(), layer.clone()))
+            }
+            match get(layer, "name") {
+                Option.Some(landnav_build.JValue.Str(s)) => if s.len() == 0u64 { push_err(mut errors, "${where}.name: required non-empty string") },
+                _ => push_err(mut errors, "${where}.name: required non-empty string"),
+            }
+            let ltype: str = jstr_or(layer, "type", "")
+            if ltype != "geojson" && ltype != "cog" {
+                push_err(mut errors, "${where}.type: expected one of [\"cog\", \"geojson\"], got ${landnav_build.py_repr_str(ltype)}")
+            }
+            let source: landnav_build.JValue = get_or(layer, "source", jnull())
+            if ltype == "geojson" {
+                let source_ok: bool = landnav_build.is_obj(source) && jstr_or(source, "type", "") == "geojson"
+                if !source_ok { push_err(mut errors, "${where}.source: expected {\"type\": \"geojson\"}") }
+                if get(layer, "sourcePath") is Option.Some(_) {
+                    push_err(mut errors, "${where}.sourcePath: local paths are not allowed")
+                }
+                match get(layer, "capabilities") {
+                    Option.Some(caps) => if !landnav_build.is_obj(caps) {
+                        push_err(mut errors, "${where}.capabilities: must be an object")
+                    } else {
+                        let q_ok: bool = matches_true(get(caps, "query"))
+                        let e_ok: bool = matches_true(get(caps, "export"))
+                        if !q_ok { push_err(mut errors, "${where}.capabilities.query: must be true") }
+                        if !e_ok { push_err(mut errors, "${where}.capabilities.export: must be true") }
+                        match caps.clone() {
+                            landnav_build.JValue.Obj(rows) => {
+                                let i: u64 = 0u64
+                                while i < rows.len() {
+                                    let k: str = rows[i].0.clone()
+                                    let allowed: bool = k == "query" || k == "create" || k == "update"
+                                        || k == "delete" || k == "export" || k == "view"
+                                    if !allowed && !(rows[i].1 is landnav_build.JValue.Null) {
+                                        push_err(mut errors, "${where}.capabilities: unknown key ${k}")
+                                    }
+                                    i += 1u64
+                                }
+                            },
+                            _ => {},
+                        }
+                    },
+                    _ => push_err(mut errors, "${where}.capabilities: must be an object"),
+                }
+                let probe_errors: Vec<str> = Vec.new<str>()
+                let _ = validate_feature_collection(get_or(layer, "geojson", jnull()), "${where}.geojson", mut probe_errors)
+                let i: u64 = 0u64
+                while i < probe_errors.len() {
+                    push_err(mut errors, probe_errors[i].clone())
+                    i += 1u64
+                }
+            } else if ltype == "cog" {
+                let source_ok: bool = landnav_build.is_obj(source) && jstr_or(source, "type", "") == "raster"
+                if !source_ok {
+                    push_err(mut errors, "${where}.source: expected {\"type\": \"raster\", \"url\": ...}")
+                } else {
+                    validate_source_url(get_or(source, "url", jnull()), "${where}.source.url", mut errors, true)
+                }
+                if get(layer, "geojson") is Option.Some(_) {
+                    push_err(mut errors, "${where}.geojson: not allowed on a cog layer")
+                }
+                if get(layer, "sourcePath") is Option.Some(_) {
+                    push_err(mut errors, "${where}.sourcePath: local paths are not allowed")
+                }
+                validate_cog_metadata_into(get_or(layer, "metadata", jnull()), "${where}.metadata", mut errors)
+                match get(layer, "capabilities") {
+                    Option.Some(caps) => {
+                        if !landnav_build.is_obj(caps) {
+                            push_err(mut errors, "${where}.capabilities: must be an object")
+                        } else {
+                            match caps.clone() {
+                                landnav_build.JValue.Obj(rows) => {
+                                    let i: u64 = 0u64
+                                    while i < rows.len() {
+                                        let k: str = rows[i].0.clone()
+                                        let allowed: bool = k == "query" || k == "create" || k == "update"
+                                            || k == "delete" || k == "export" || k == "view"
+                                        let is_null: bool = rows[i].1 is landnav_build.JValue.Null
+                                        if !allowed && !is_null {
+                                            push_err(mut errors, "${where}.capabilities: unknown key ${k}")
+                                        } else if k != "view" && !is_null {
+                                            match rows[i].1 {
+                                                landnav_build.JValue.Bool(_) => {},
+                                                _ => push_err(mut errors, "${where}.capabilities.${k}: must be boolean"),
+                                            }
+                                        }
+                                        i += 1u64
+                                    }
+                                },
+                                _ => {},
+                            }
+                        }
+                    },
+                    Option.None => {},
+                }
+            }
+            match get(layer, "visible") {
+                Option.Some(landnav_build.JValue.Bool(_)) => {},
+                _ => push_err(mut errors, "${where}.visible: must be boolean"),
+            }
+            match get(layer, "opacity") {
+                Option.Some(v) => if !is_finite_num(v) || !(0.0 <= num_or(v, 0.0) && num_or(v, 0.0) <= 1.0) {
+                    push_err(mut errors, "${where}.opacity: must be between 0 and 1")
+                },
+                Option.None => push_err(mut errors, "${where}.opacity: must be between 0 and 1"),
+            }
+            validate_style_into(get_or(layer, "style", jnull()), "${where}.style", mut errors)
+            match get(layer, "metadata") {
+                Option.Some(v) => if !landnav_build.is_obj(v) { push_err(mut errors, "${where}.metadata: must be an object") },
+                Option.None => {},
+            }
+            match get(layer, "descriptiveMetadata") {
+                Option.Some(v) => if !landnav_build.is_obj(v) { push_err(mut errors, "${where}.descriptiveMetadata: must be an object") },
+                Option.None => {},
+            }
+        }
+        li += 1u64
+    }
+
+    let styles: landnav_build.JValue = get_or(project, "styles", jnull())
+    if !landnav_build.is_obj(styles) {
+        push_err(mut errors, "styles must be an object keyed by layer id")
+    } else {
+        match styles.clone() {
+            landnav_build.JValue.Obj(rows) => {
+                let i: u64 = 0u64
+                while i < rows.len() {
+                    let key: str = rows[i].0.clone()
+                    if layer_find(layer_objs, key) is Option.None {
+                        push_err(mut errors, "styles.${key}: unknown layer id")
+                    }
+                    validate_style_into(rows[i].1.clone(), "styles.${key}", mut errors)
+                    i += 1u64
+                }
+            },
+            _ => {},
+        }
+        let i: u64 = 0u64
+        while i < layer_ids.len() {
+            let lid: str = layer_ids[i].clone()
+            match get(styles, lid) {
+                Option.None => push_err(mut errors, "styles: missing entry for layer ${landnav_build.py_repr_str(lid)}"),
+                Option.Some(st) => {
+                    let layer_style: landnav_build.JValue = match layer_find(layer_objs, lid) {
+                        Option.Some(l) => get_or(l, "style", jnull()),
+                        Option.None => jnull(),
+                    }
+                    if !jvalue_eq(st, layer_style) {
+                        push_err(mut errors, "styles.${lid}: differs from layer.style")
+                    }
+                },
+            }
+            i += 1u64
+        }
+    }
+    match get(project, "selectedLayerId") {
+        Option.Some(v) => if !(v is landnav_build.JValue.Null) {
+            let sel: str = landnav_build.py_str(v);
+            if layer_find(layer_objs, sel) is Option.None {
+                push_err(mut errors, "selectedLayerId must name an existing layer or be null")
+            }
+        },
+        Option.None => {},
+    }
+    match get(project, "metadata") {
+        Option.Some(md) => {
+            if !landnav_build.is_obj(md) {
+                push_err(mut errors, "metadata must be an object")
+            } else {
+                let relief_meta: landnav_build.JValue = get_or(md, "relief", jnull())
+                if landnav_build.is_obj(relief_meta) {
+                    match get(relief_meta, "layerId") {
+                        Option.Some(v) => if !(v is landnav_build.JValue.Null) {
+                            let lid: str = landnav_build.py_str(v)
+                            match layer_find(layer_objs, lid) {
+                                Option.None => push_err(mut errors, "metadata.relief.layerId: unknown layer id"),
+                                Option.Some(layer) => if jstr_or(layer, "type", "") != "cog" {
+                                    push_err(mut errors, "metadata.relief.layerId: must name a cog layer")
+                                },
+                            }
+                        },
+                        Option.None => {},
+                    }
+                    match get(relief_meta, "file") {
+                        Option.Some(v) => if !(v is landnav_build.JValue.Null) {
+                            let fn_text: str = landnav_build.py_str(v)
+                            let ok: bool = try { let _ = safe_bundle_rel_path(fn_text, "relief file")?; true } catch { ExportError { message: em } => { push_err(mut errors, "metadata.relief.file: ${em}"); false } }
+                            let _ = ok
+                        },
+                        Option.None => {},
+                    }
+                    match get(relief_meta, "url") {
+                        Option.Some(v) => if !(v is landnav_build.JValue.Null) {
+                            validate_source_url(v, "metadata.relief.url", mut errors, true)
+                        },
+                        Option.None => {},
+                    }
+                    match get(relief_meta, "sourceMode") {
+                        Option.Some(v) => if !(v is landnav_build.JValue.Null) {
+                            let ok: bool = match v { landnav_build.JValue.Str(s) => s == "url" || s == "relative", _ => false }
+                            if !ok { push_err(mut errors, "metadata.relief.sourceMode: expected \"url\" or \"relative\"") }
+                        },
+                        Option.None => {},
+                    }
+                }
+            }
+        },
+        Option.None => {},
+    }
+    match get(project, "printLayout") {
+        Option.Some(pl) => validate_print_layout(pl, layer_ids, mut errors),
+        Option.None => {},
+    }
+    match get(project, "storymap") {
+        Option.Some(sm) => validate_storymap(sm, layer_ids, mut errors),
+        Option.None => {},
+    }
+    scan_unsafe(project, "project", mut errors)
+    if errors.len() > 0u64 {
+        let head: u64 = if errors.len() > 12u64 { 12u64 } else { errors.len() }
+        let msg: str = ""
+        let i: u64 = 0u64
+        while i < head {
+            if i > 0u64 { msg.push("; ") }
+            msg.push(errors[i].clone())
+            i += 1u64
+        }
+        if errors.len() > head {
+            msg.push(" (+${errors.len() - head} more)")
+        }
+        fail ExportError { message: msg }
+    }
+    true
+}
+
+priv fn matches_true(v: Option<landnav_build.JValue>) -> bool {
+    match v {
+        Option.Some(landnav_build.JValue.Bool(b)) => b,
+        _ => false,
+    }
+}
+
+priv fn layer_find(rows: Vec<(str, landnav_build.JValue)>, id: str) -> Option<landnav_build.JValue> {
+    let i: u64 = 0u64
+    while i < rows.len() {
+        if rows[i].0 == id {
+            return Option.Some(rows[i].1.clone())
+        }
+        i += 1u64
+    }
+    Option.None
+}
+
+pub fn jvalue_eq(a: landnav_build.JValue, b: landnav_build.JValue) -> bool {
+    let sa: str = landnav_build.py_json_dumps(a, false)
+    let sb: str = landnav_build.py_json_dumps(b, false)
+    sa == sb
+}

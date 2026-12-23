@@ -1,23 +1,35 @@
 # AGENTS.md — Blood LandNav Field Kit
 
 Workspace project (`workspace.blood`) with a pure-Blood geospatial kernel, native CLI host,
-C-ABI WASM adapters, parity fixtures, and an offline browser demo.
+C-ABI WASM adapters, parity fixtures, and an offline browser demo. Current tree: **223
+workspace tests**, all lints clean, `tools/verify_all.sh` passing.
 
 ## First rules
 
 - Preserve the capability boundary:
   - `landnav-geo` (root), `packages/landnav-raster`, `packages/landnav-terrain`,
-    `packages/landnav-viewshed`, `packages/landnav-build`, `packages/landnav-vector`, `packages/landnav-osm`, `packages/landnav-hydro`, `packages/landnav-analysis`, `packages/landnav-verify`: `caps: []`, no FFI, no
-    runtime deps; `verify` is test-only.
-  - `packages/landnav-kit`: native host with `[.Fs, .Stdio, .Env]`; keep parsing/conversion
-    helpers pure and tested.
-  - `packages/landnav-kit-wasm` and `wasm/`: only packages with `ffi: Ffi { symbols: ... }`.
-- Do not edit `landnav-maps` from this repo. Viewer integration is plan-only in
-  `docs/INTEGRATION_PLAN.md` until reviewed.
+    `packages/landnav-viewshed`, `packages/landnav-build`, `packages/landnav-vector`,
+    `packages/landnav-osm`, `packages/landnav-hydro`, `packages/landnav-analysis`,
+    `packages/landnav-prep`, `packages/landnav-export`, `packages/landnav-qa`,
+    `packages/landnav-verify`: `caps: []`, no FFI, no runtime dependencies; `verify` is
+    test-only (`test_deps`).
+  - `packages/landnav-kit`: the only native host with `[.Fs, .Stdio, .Env, .Process]`; keep
+    parsing/conversion helpers pure and tested. `Process` is used only by non-dry-run
+    `build` to invoke `rustgis-cli`, which is then portabilized via `landnav-verify`.
+  - `packages/landnav-kit-wasm` and `wasm/`: the only packages with
+    `ffi: Ffi { symbols: [...] }`; `@export` only there.
+- Do not edit `/mnt/development/landnav-maps` from this repo. Viewer integration is plan-only
+  in `docs/INTEGRATION_PLAN.md` until reviewed. Read-only parity/map-run flows must never
+  write there.
 - No commit/tag/publish without review.
 - Keep terrio parity fixtures static and reproducible; do not weaken tolerances to hide diffs.
+- Preserve SPDX license headers in `.blood` files and keep `NOTICE`, `THIRD_PARTY_NOTICES.md`
+  and `LICENSES/` in sync when porting or adapting derived code.
+- Do not document unintegrated/planned features as available; check source/CLI/tests.
 
 ## Blood environment
+
+Pinned toolchain is Blood 0.0.19; WASM needs Clang/lld (`BLOOD_CC`).
 
 ```sh
 export PATH=/tmp/opencode/blood-toolchain:/tmp/opencode/clang-root/bin:$PATH
@@ -34,7 +46,7 @@ Blood 0.0.19 source/docs: `/tmp/opencode/blood-src` (`docs/guide/`, `blood guide
 ```sh
 blood pkg fetch
 blood check
-blood test .          # 196 tests across all members (some cached)
+blood test .          # 223 tests across all members (some cached)
 blood lint landnav-geo
 blood lint landnav-geo.wasm
 blood lint landnav-raster
@@ -45,10 +57,15 @@ blood lint landnav-vector
 blood lint landnav-osm
 blood lint landnav-hydro
 blood lint landnav-analysis
+blood lint landnav-export
+blood lint landnav-qa
+blood lint landnav-prep
 blood lint landnav-verify
 blood lint landnav_kit
 blood lint landnav-kit-wasm
 ```
+
+Both `tools/verify_all.sh` and `.github/workflows/ci.yml` lint all 16 targets above.
 
 Builds:
 
@@ -60,58 +77,173 @@ blood build packages/landnav-kit-wasm --target wasm32-unknown-unknown --emit cdy
 sh tools/verify_all.sh   # full local validation chain
 ```
 
+`tools/verify_all.sh` runs check/test/lints, builds to
+`${LANDNAV_VERIFY_TMP:-/tmp/opencode/landnav-verify}/bin`, native CLI terrio parity, strict
+demo smoke, optional `parity/build_commands.py` + `tools/verify/parity.py` when
+`${LANDNAV_MAPS_ROOT:-/mnt/development/landnav-maps}/areas` exists, then
+`parity/run_parity.js`, `parity/accuracy_proj.js` and `parity/declination_svg.js`.
+CI (`.github/workflows/ci.yml`) runs check/test/16 lints/both WASM + CLI builds/CLI terrio
+parity/geodetic parity/strict demo smoke; it has no `landnav-maps` checkout.
+
 ## Package notes
 
-- **`landnav-geo`** (root): public API in `docs/GEODETIC.md`, tests in
-  `landnav_geo_tests.blood`, `property_tests.blood`, `parity_tests.blood`; parity harness in
-  `parity/`, benchmark in `bench/`. `wasm/` is the geo C-ABI adapter.
+- **`landnav-geo`** (root): public API + conventions in `docs/GEODETIC.md`; files
+  `types/constants/utm/mgrs/mgrs_parse/dms/declination/declination_svg/geomag/measure/proj_tmerc`;
+  tests `landnav_geo_tests.blood`, `geomag_tests.blood`, `parity_tests.blood`,
+  `property_tests.blood` (40 total). WMM2020/2025 (`geomag.blood`) and declination SVG;
+  `proj_tmerc.blood` provides PROJ-compatible exact TM used by analysis. `wasm/` is the geo
+  C-ABI adapter (`landnav-geo.wasm`, 28 `lg_*` exports, 186,930 B, 0 imports; glue
+  `wasm/landnav_geo.js` 12,100 B); parity harness in `parity/`, benchmark in `bench/`, JS
+  glue tests/fixtures in `parity/fixtures`. Do not add FFI/@export to root.
 - **`packages/landnav-raster`**: `landnav_raster.blood` (types), `tiff_parse.blood`,
-  `tiff_write.blood`, `ops.blood` (clamp/feet/translate), `hgt.blood`, `dem_plan.blood`,
-  `mosaic.blood`, `warp.blood` (GDAL-compatible NAD83/WGS84/UTM), tests. Classic single-band
-  TIFF; `Raster.pixel_is_point` tracks GTRasterType point grids.
-- **`packages/landnav-terrain`**: `types.blood` shared `DemGrid`/`TerrainError`; `dem.blood`
-  operations; `science.blood` official science pack; `warp.blood` DemGrid UTM warp. Do not
-  break existing option/API names.
-- **`packages/landnav-viewshed`**: own `DemGrid` contract; `viewshed.blood` + tests/parity.
-  Observer coordinates are top-left-relative projected metres (north-positive `y`).
+  `tiff_write.blood`, `ops.blood` (clamp-sea/feet/translate/scale), `hgt.blood`,
+  `dem_plan.blood` (offline plan + `dem_source.json`), `mosaic.blood` (VRT/in-memory),
+  `warp.blood` (GDAL 3.12 kernels, NAD83/WGS84 Hawaii Helmert, geographic→UTM, suggested
+  grid); tests 23 (`landnav_raster_tests`, `prep_tests`, `property_tests`). Classic
+  single-band TIFF only; `Raster.pixel_is_point` tracks GTRasterType point grids; writer
+  emits single-strip little-endian classic GeoTIFF (uncompressed/DEFLATE).
+- **`packages/landnav-terrain`**: `types.blood` shared `DemGrid`/`TerrainError`;
+  `dem.blood` ops incl. `aspect_f32`/`slope_f32`/`tri_f32`; `science.blood` official science
+  pack; `warp.blood` DemGrid UTM warp/resample; tests 25. Do not break option/API names.
+  GDAL 3.12 arithmetic only (`--kernel-version 3.13` accepted but 3.12 used).
+- **`packages/landnav-viewshed`**: own `DemGrid` contract (independent of terrain);
+  `viewshed.blood` NORMAL/DEM/GROUND + `viewshed_cumulative`; tests 12 incl. embedded terrio
+  CLI parity. Observer coords top-left-relative projected metres (north-positive y);
+  numeric nodata treated as elevation; pure output never cropped.
 - **`packages/landnav-build`**: pure build command-stream port (`json.blood`,
   `config.blood`, `defaults.blood`, `dem.blood`, `cartography.blood`, `stream.blood`,
-  `build.blood`, tests). `python3 parity/build_commands.py --all-configs` pins 29/29
-  fixtures and all 33 area configs byte-exact against `landnav-maps`; see
-  `docs/BUILD_COMMANDS.md`.
-- **`packages/landnav-vector`**: exact contour tracing + polygonize + GeoJSON + pure SQLite/GeoPackage writer; `contour_tests.blood`, `gpkg_tests.blood`, `polygonize_tests.blood`. 58/58 committed contour GPKGs match feature/coordinate/geometry blobs exactly.
-- **`packages/landnav-osm`**: pure XML parser + OSM cache/Overpass/core-API planning + military filter + vectorization; 195/195 `os_*.json` cache files and 305/311 committed GeoJSONs byte-exact (remaining 6 differ only ≤2 ULP in Python-compensated averaged `sites` points).
-- **`packages/landnav-hydro`**: official hydrology prototype on projected DEMs (priority flood/D8/accumulation, Strahler/reach tracing, sliver BFS watershed merge, TWI/HAND, GeoJSON/stats). Validated against fresh official Rust stone_mountain: flow_accum bit-exact, TWI 4 cells/ULP, HAND 1 cell/ULP, stats byte-exact, streams/basins properties & counts exact (coords ≤3e-14°).
-- **`packages/landnav-analysis`**: official prep-output wiring for terrain/cliffs, viewshed, science pack on warped UTM frames, WGS84 reprojection via PROJ-compatible TM (`proj_tmerc.blood`), polygonize/GeoJSON/stats. Fresh-official parity on stone_mountain: viewshed raster exact, viewshed/terrain stats byte-exact, science rapa exact, stone science ≤227 cells/ULP; cliffs 77/77 and depressions 257/257 features with coords ≤2.8e-14°.
-- **`packages/landnav-verify`**: pure project audit (`verify.blood`, all `verify.rs::audit` checks + Python raster overlay path), `summarize`/structural diff, fixture helpers, and `portabilize`/`strip_sources` (`portabilize.blood`); 12 synthetic audit/summary/diff/portabilize tests. `tools/verify/parity.py` gates 29/29 audit, fixture, summarize and portabilize parity.
-- **`packages/landnav-kit`**: `args.blood`, `transform.blood`, `report.blood`, `main.blood`,
-  `kit_tests.blood`. CLI host only. `build <slug> --root DIR --dry-run --cmds-out FILE`
-  wires `landnav-build` (no `.rgis` save). `viewshed --md` crop and geographic scale
-  derivation live in `transform.blood` and must match terrio fixtures.
-- **`packages/landnav-kit-wasm`**: `exports.blood` (`lk_*` exports), `landnav_kit_wasm_tests.blood`.
-  Keep WASM output GeoTIFF uncompressed so the browser demo can decode it without inflate.
-- **`demo/`**: zero-build static page + `landnav_kit.js` glue + `landnav_kit.wasm` + samples;
-  run `node demo/smoke.js` (add `--strict` to fail on compare mismatches).
-- **`tools/terrio-parity/`**: Python stdlib oracle/fixtures/harness; regenerate with
-  `python3 generate_fixtures.py` (needs `terrio 0.15.0` on PATH); compare with `compare.py`.
-- **`tools/map-run/`**: `run_map.py --slug <slug> --kit <path>` runs the Blood kit on one
-  `landnav-maps` area (geodetic checks + six terrain modes vs terrio on the full DEM; optional
-  projected viewshed) and writes a report. This is the acceptance check for the next map run;
-  never writes to `landnav-maps`.
-- **`bench/map_pipeline.py`**: times legacy Python, canonical Rust, and current Blood overlap
-  on real map prep/build/export vs terrain/geodetic work; results in
-  `bench/map_pipeline_results.json` (see `bench/README.md`).
+  `build.blood`, tests 10). `python3 parity/build_commands.py --all-configs` pins 29/29
+  fixtures and 33/33 area configs exact against official binary; see
+  `docs/BUILD_COMMANDS.md`. Package has no I/O; host non-dry-run `build` invokes
+  `rustgis-cli` and portabilizes the saved project.
+- **`packages/landnav-vector`**: exact contour tracing + 4/8-connected polygonize + compact
+  GeoJSON + pure SQLite/GeoPackage writer (`contour_layer_gpkg`/`contour_gpkg`); tests 21
+  (`contour_tests`, `polygonize_tests`, `gpkg_tests`). 58/58 committed contour GPKGs match
+  feature/coordinate/geometry blobs exactly. GPKG is write-only, contour LineStrings only,
+  fixed `fid/geom/ID/ELEV` columns, no RTree.
+- **`packages/landnav-osm`**: pure ordered JSON DOM (`json.blood`), XML scanner
+  (`xml.blood`), cache/Overpass/core-API planning + merge/cache build (`cache.blood`),
+  military filter + vectorization (`vectorize.blood`); tests 12 (`landnav_osm_tests`). No
+  network I/O. 195/195 `os_*.json` cache files and 305/311 committed GeoJSONs byte-exact
+  (remaining 6 differ only ≤2 ULP in Python-compensated averaged `sites` points).
+- **`packages/landnav-hydro`**: official hydrology prototype on projected DEMs
+  (`options.blood`, `core.blood`, `output.blood`; tests 8). Priority-Flood/D8/accumulation,
+  Strahler/reach tracing, sliver BFS watershed merge, TWI/HAND, GeoJSON/stats. Validated
+  against fresh official Rust `stone_mountain`: flow_accum bit-exact, TWI 4 cells/ULP, HAND
+  1 cell/ULP, stats byte-exact, streams/basins properties/counts exact (coords ≤3e-14°).
+  `compute()` starts from a projected grid; CLI does not auto-warp.
+- **`packages/landnav-analysis`**: official prep-output wiring (`analysis.blood`,
+  `terrain.blood`, `viewshed.blood`, `science.blood`; tests 7) for terrain/cliffs, viewshed
+  (all modes, peak selection), science pack on warped UTM frames; PROJ-compatible TM
+  reprojection; polygonize/GeoJSON/stats. Fresh-official parity on `stone_mountain`:
+  viewshed raster exact, viewshed/terrain stats byte-exact, science `rapa_nui` exact, stone
+  science ≤227 cells/ULP; cliffs 77/77, depressions 257/257 (coords ≤2.8e-14°). UTM
+  EPSG:326xx/327xx only; refuses nodata inside frame.
+- **`packages/landnav-prep`**: pure prep-stage planning matching `landnav-maps/src/prep.rs`:
+  `prep.blood` parses `prep` options (`bbox`, `units`, contour interval/index levels/layer
+  filenames, DEM source sea/legacy/fallback/tiles, `prep.osm`), defines `STAGES` and
+  `StageMask`/`parse_only`, resolves `PrepPlan` (`make_plan`: config-gated hydro/terrain/
+  viewshed/science/census plus explicit `--only` defaults), offline DEM source plan helpers
+  (`sea_mode_for`, `plan_dem_offline`, `dem_source_json_for`, `srtm_cache_names`) and
+  `prepare_hydro` (UTM warp + hydro outputs); 5 tests. `landnav-kit/prep_run.blood` hosts
+  `prep <slug>` / `prep --config` over cached local files only (no network fetch; no raw
+  Census grid generation; never implicitly writes `<root>/data`). See `docs/PREP.md`.
+- **`packages/landnav-export`**: pure derivative packagers matching `landnav-maps`:
+  `format.blood` (Python-style JSON/number formatting, SHA-256, slug/path guards),
+  `zip.blood` (deterministic classic ZIP; DEFLATE stream differs from zlib bytes but members
+  inflate identically), `provenance.blood` (registry validation, DEM/layer provenance),
+  `science_pack.blood` (catalog, previews, README, ZIP), `geolibre.blood` (format 0.2.0
+  project build/validate, storymap/print/relief/styles, base-URL/path safety),
+  `field_pack.blood` (RustGIS raster path rewrite, manifest/checksums/README_FIELD.md);
+  `landnav_export_tests.blood` (8 tests). `landnav-kit export science-pack|geolibre|
+  field-pack` owns host file orchestration; no Python/QGIS/PDF generation inside the binary.
+  See `docs/EXPORT.md`.
+- **`packages/landnav-qa`**: pure delivery/QA stack matching `landnav-maps`: `json.blood`
+  (ordered JSON, Python parse/pretty/clip), `registry_data.blood` (embedded registry
+  snapshot), `provenance.blood` (registry validation/lock, DEM family, optional/derived
+  layers, show/check-all/summary/publish gate), `catalog.blood` (schema-1 sheet/delivery
+  catalog, fast `.rgis` scanner, LFS pointer fallback, invariant checker),
+  `sqlite_gpkg.blood` (pure SQLite GPKG metadata reader), `qa.blood` (GeoJSON/TIFF
+  inspection, nine checks, schema-1 `osm_qa.json` report); `landnav_qa_tests.blood`
+  (10 tests). `landnav-kit` `provenance`/`catalog`/`qa` commands wire it. Recorded parity:
+  provenance show 33/33 byte-exact, check-all/summary exact, catalog exact on repo/temp
+  repos, OSM QA 27/27 fresh and 26/27 committed reports (mount_everest committed predates a
+  layer-stack reduction; fresh official matches). No committed parity gate script yet; see
+  `docs/QA.md`.
+- **`packages/landnav-verify`**: pure project audit (`verify.blood`, all `verify.rs::audit`
+  checks + Python raster overlay path), `summarize`/structural diff, fixture helpers, and
+  `portabilize`/`strip_sources` (`portabilize.blood`); tests 12 (`landnav_verify_tests`).
+  `tools/verify/parity.py` gates 29/29 audit (637 official rows + extra raster row),
+  fixture, summarize and portabilize parity.
+- **`packages/landnav-kit`**: CLI host files `args.blood`, `transform.blood`, `report.blood`,
+  `prep.blood`, `osm_cli.blood`, `verify_cli.blood`, `prepare_cli.blood`,
+  `export_cli.blood`, `field_cli.blood`, `qa_cli.blood`, `prep_run.blood`, `main.blood`;
+  tests 26 across `kit_tests`, `prep_tests`, `osm_cli_tests`, `prepare_cli_tests`. CLI is the only native host; `--threads`
+  parsed/unused, `--kernel-version 3.13` accepted but uses 3.12 kernel.
+  `build <slug> --root DIR --dry-run --cmds-out FILE` wires `landnav-build`; without
+  `--dry-run` the host runs `rustgis-cli run ... --save <project>` via `.Process` and
+  portabilizes the saved project in place with `landnav_verify.portabilize_text` (requires
+  `rustgis-cli` on PATH; default project path is under `<root>/projects`, so pass
+  `--project` to avoid writing into `landnav-maps`). `viewshed --md` crop/geographic scale
+  math live in `transform.blood` and must match terrio fixtures. `export` commands wire
+  `landnav-export` with prepared inputs only. `docs/CLI.md` is the complete reference.
+- **`packages/landnav-kit-wasm`**: `exports.blood` (`lk_*` exports: `lk_abi_version`,
+  `lk_terrain`, `lk_hillshade`, `lk_slope`, `lk_aspect`, `lk_tri`, `lk_tpi`,
+  `lk_roughness`, `lk_viewshed`, `lk_info`), `landnav_kit_wasm_tests.blood` (4 tests).
+  `demo/landnav_kit.wasm` is 341,599 B, 0 imports. Keep WASM output GeoTIFF uncompressed so
+  the browser demo can decode it without inflate. `lk_viewshed` is NORMAL only.
+- **`demo/`**: zero-build static page + `landnav_kit.js` glue (TIFF metadata parser and
+  uncompressed raster decoder) + `landnav_kit.wasm` + samples; run `node demo/smoke.js`
+  (`--strict` fails on compare mismatches). No network/CDN.
+- **`tools/terrio-parity/`**: Python stdlib oracle/fixtures/harness (45 cases, 7 inputs,
+  ~1.2 MiB); regenerate with `python3 generate_fixtures.py` (needs terrio 0.15.0 on PATH);
+  compare with `compare.py run`/`check`/`suite`/`self-check`.
+- **`tools/verify/`**: `parity.py` gates `landnav-verify` vs official `landnav-maps`;
+  see `tools/verify/README.md`.
+- **`tools/map-run/`**: `run_map.py --slug <slug> --kit <path>` runs Blood geodetic helpers +
+  six terrain modes vs fresh terrio on one area's DEM (optional projected viewshed), writes
+  `report.json`/`report.md`; never writes to `landnav-maps`. Acceptance check for the next
+  map run. `three_way.py` compares legacy Python, pure Rust and Blood/RustGIS build command
+  streams, saved projects, official verify-pipeline, timings and optional rendered PNGs in
+  scratch dirs (requires `rustgis-cli`; manual, not in `verify_all.sh`).
+- **`parity/`**: geodetic fixtures/harness (`run_parity.js` 4,050 checks, `stress.js`,
+  `accuracy_proj.js` PROJ 9.9.1, `declination_svg.js` 28/28, `build_commands.py`, `refresh.sh`).
+- **`bench/`**: `full.js` four-backend geodetic matrix (`results.json`; historical artifact
+  sizes predate WMM/SVG — current WASM is 186,930 B); `map_pipeline.py` +
+  `map_pipeline_results.json` compare legacy Python, canonical Rust and current Blood
+  computation overlap.
+
+## Documentation
+
+- Index: `docs/README.md`; architecture: `docs/ARCHITECTURE.md`; CLI: `docs/CLI.md`;
+  parity/testing: `docs/PARITY.md`; development: `docs/DEVELOPMENT.md`; assets:
+  `docs/ASSETS.md`; subsystem pages `GEODETIC.md`, `RASTER.md`, `TERRAIN.md`,
+  `OSM_VECTOR.md`, `EXPORT.md`, `QA.md`, `PREP.md`, `BUILD_COMMANDS.md`, `VERIFY.md`,
+  `WASM_SPIKE.md`, `INTEGRATION_PLAN.md`.
+- Every package has a README (purpose, API/types, CLI, boundary, tests, parity, limits).
+- Assets in `assets/` (banner/logo/social-preview) are documented in `docs/ASSETS.md` and
+  referenced from the root README.
+- Relative-link check: `python3 tools/check_docs_links.py`.
+- Rebuild/verify docs when changing commands, tests, sizes or parity values.
 
 ## Parity status
 
-- Terrain CLI + WASM parity: **45/45** `tools/terrio-parity` cases pass (strict mode exits 0).
-  `aspect_f32` supplies terrio-compatible Float32 accumulation for aspect; all aspect fixtures
-  are bit-identical.
-- `landnav-geo`: **33 tests** and **4,050** judged Rust/JS/`mgrs-convert` parity checks pass;
-  stress harness, PROJ accuracy check, and four-backend benchmark pass; `landnav_geo.wasm` is
-  186,930 bytes with 28 `lg_*` exports and 0 imports.
-- Workspace: `blood check`, `blood test .` (**86/86**), all package lints, native CLI, both WASM
-  builds, strict demo smoke, and CLI/WASM terrio parity are clean; `tools/verify_all.sh`
-  passes end to end.
-- `landnav-maps` integration remains unapplied and approval-gated; it is the canonical oracle
-  for parity work.
+- Terrain CLI + WASM parity: **45/45** `tools/terrio-parity` cases pass (strict mode exits
+  0); `aspect_f32` makes all 10 aspect fixtures bit-identical; 4 viewshed cases incl.
+  `--md 120` crop; Byte exact, Float32 abs 1e-3/rel 1e-5.
+- `landnav-geo`: **40 tests** and **4,050/4,050** judged Rust/JS/`mgrs-convert` parity checks
+  pass; stress harness, PROJ accuracy (33 centers: conv 5.155e-10°, fwd 4.773e-9 m, inv
+  5.400e-13°) and 28/28 declination SVG parity pass; `landnav_geo.wasm` is 186,930 bytes,
+  28 `lg_*` exports, 0 imports.
+- Build parity: 29/29 fixtures byte-exact; 33/33 configs match official.
+- Verify parity: audit 29/29 (637 rows equal), commands/summarize/portabilize/fixture 29/29.
+- Export/QA/prep: pure tests pass (8 export, 10 QA, 5 prep) and host parser tests cover
+  them; QA provenance/catalog/OSM-QA parity was validated in a local scratch run (see
+  `docs/QA.md`); export/prep have no committed external parity gate yet.
+- Workspace: `blood check`, `blood test .` (**223/223**), all package lints, native CLI +
+  both WASM builds, strict demo smoke, and CLI/WASM terrio parity clean;
+  `tools/verify_all.sh` passes end to end on this environment (including optional maps
+  gates). Export/QA/prep have unit/host tests; QA parity was a scratch run and
+  export/prep have no external parity gate yet.
+- `landnav-maps` integration remains unapplied and approval-gated; it is the canonical
+  oracle for parity work.

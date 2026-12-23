@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
 /// `landnav-kit-wasm`: thin C-ABI/WebAssembly adapter over the pure-Blood LandNav field
 /// kernel packages. Only this package declares FFI exports; core packages stay `caps: []`.
 Package {

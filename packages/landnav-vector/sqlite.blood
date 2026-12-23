@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
 //! Minimal pure-Blood SQLite 3 database writer for GeoPackage output.
 //!
 //! Writes a rollback-journal SQLite 3 file (page size 4096) with table B-trees, leaf/interior

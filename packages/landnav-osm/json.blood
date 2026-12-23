@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
 /// Ordered JSON DOM, strict parser and Python-compatible serializer used by the OSM cache and
 /// GeoJSON code. Objects keep first-insertion order; updating an existing key keeps its place.
 /// Numbers distinguish integers from floats so Python `json.dumps` formatting is reproducible.

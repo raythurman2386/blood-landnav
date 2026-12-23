@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
 /// `landnav-kit`: command-line host for the pure-Blood LandNav field kernel
 /// (landnav-geo, landnav-raster, landnav-terrain, landnav-viewshed, landnav-build, landnav-vector).
 ///
@@ -8,7 +10,7 @@ Package {
     version: "0.1.0"
     src: "."
     entry: "landnav_kit.main"
-    caps: [.Fs, .Stdio, .Env]
+    caps: [.Fs, .Stdio, .Env, .Process]
     deps: [
         Dep { name: "landnav-geo", source: .Path { path: "../.." } }
         Dep { name: "landnav-raster", source: .Path { path: "../landnav-raster" } }
@@ -17,9 +19,12 @@ Package {
         Dep { name: "landnav-build", source: .Path { path: "../landnav-build" } }
         Dep { name: "landnav-vector", source: .Path { path: "../landnav-vector" } }
         Dep { name: "landnav-osm", source: .Path { path: "../landnav-osm" } }
+        Dep { name: "landnav-qa", source: .Path { path: "../landnav-qa" } }
         Dep { name: "landnav-hydro", source: .Path { path: "../landnav-hydro" } }
         Dep { name: "landnav-analysis", source: .Path { path: "../landnav-analysis" } }
+        Dep { name: "landnav-prep", source: .Path { path: "../landnav-prep" } }
         Dep { name: "landnav-verify", source: .Path { path: "../landnav-verify" } }
+        Dep { name: "landnav-export", source: .Path { path: "../landnav-export" } }
     ]
     test_deps: [Dep { name: "verify", source: .Blood }]
 }

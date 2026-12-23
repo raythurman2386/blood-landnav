@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Justin Jones (mgrs-convert)
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Mirrors mgrs-convert 0.1.0 behavior (MIT OR Apache-2.0; MIT selected). See THIRD_PARTY_NOTICES.md.
 /// MGRS 100 km squares and formatted grid references from WGS 84 lat/lon.
 ///
 /// Mirrors `mgrs-convert 0.1.0` (NGA TM 8358.1 AA scheme, GeographicLib zone rules,

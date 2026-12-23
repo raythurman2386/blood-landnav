@@ -1,5 +1,10 @@
 # WASM feasibility spike (Blood 0.0.19)
 
+Part of the [LandNav Field Kit documentation](README.md). This page records the original
+feasibility spike; current artifact sizes and API details are in
+[`../README.md`](../README.md), [`GEODETIC.md`](GEODETIC.md) and
+[`../packages/landnav-kit-wasm/README.md`](../packages/landnav-kit-wasm/README.md).
+
 Environment used (all commands from `/tmp/opencode/landnav-spike`):
 
 ```sh
@@ -47,10 +52,11 @@ blood --version   # blood 0.0.19 (#5e13f0cd, store vintage #c0ae8ad1)
 
 ## Result
 
-`landnav_geo.wasm` (the full core + adapter): **114,620 bytes**, **0 imports**, exports:
-`memory`, `__wasm_call_ctors`, `blood_alloc`, `blood_free`, `__blood_last_trap_ptr`, and 27
-`lg_*` functions (`lg_abi_version`, UTM/UPS forward/inverse/legacy forward, MGRS at/square/
-from-UTM/normalize-square, MGRS parse/normalize/to-UTM/to-latlon, DMS format/pair/short/
-parse/parse_latlon/parse_degrees, grid convergence, G-M text/angle/mils/convergence-mils,
-haversine, bearing, polygon area, path length). The JS glue is `wasm/landnav_geo.js`
-(11,697 bytes).
+`landnav_geo.wasm` (the full core + adapter) as currently committed: **186,930 bytes**,
+**0 imports**, exports: `memory`, `__wasm_call_ctors`, `blood_alloc`, `blood_free`,
+`__blood_last_trap_ptr`, and **28** `lg_*` functions (`lg_abi_version`, UTM/UPS
+forward/inverse/legacy forward, MGRS at/square/from-UTM/normalize-square/normalize/parse/
+to-UTM/to-latlon, DMS format/pair/short/parse/parse_latlon/parse_degrees, grid convergence,
+G-M text/angle/mils/convergence-mils, declination SVG, haversine, bearing, polygon area,
+path length). The original spike's 27/114,620 B module predated WMM/declination SVG; current
+JS glue `wasm/landnav_geo.js` is 12,100 bytes.

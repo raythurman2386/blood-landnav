@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
 /// Core value types and validation errors shared by the `landnav-geo` modules.
 namespace landnav_geo
 

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
 /// Demonstrates Blood's built-in `blood bench` harness (std.perf.Bencher) on landnav-geo.
 namespace bench_native
 

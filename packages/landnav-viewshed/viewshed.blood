@@ -1,3 +1,10 @@
+// SPDX-FileCopyrightText: (c) 2024 info@hobu.co
+// SPDX-FileCopyrightText: Copyright (c) 2026 Qiusheng Wu and Terrio contributors
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from terrio 0.15.0 src/ops/viewshed.rs, derived from GDAL 3.13.3
+// (alg/viewshed/viewshed_executor.cpp, alg/viewshed/cumulative.cpp).
+// See THIRD_PARTY_NOTICES.md and LICENSES/.
 /// Single-observer and cumulative viewsheds using GDAL's Wang (2000) edge
 /// recurrence, ported from terrio 0.15.0 (`src/ops/viewshed.rs`) and GDAL
 /// 3.13.3 (`alg/viewshed/viewshed_executor.cpp` and `cumulative.cpp`).

@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
 //! Property tests for `landnav-terrain` DEM operations (verify/tape shrinking).
 namespace landnav_terrain
 

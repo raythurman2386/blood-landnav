@@ -1,0 +1,1657 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
+//! Pure-Blood port of `landnav-maps/scripts/sheet_catalog.py`: deterministic sheet/
+//! delivery catalog (schema 1), first-map project layer extraction, release summary,
+//! and catalog invariant checker.
+namespace landnav_qa
+
+const CATALOG_SCHEMA: i64 = 1i64
+const CATEGORIES: [str; 3] = ["public", "off-storefront", "prototype"]
+const ARTIFACT_SPECS: [(str, str); 6] = [
+    ("web_viewer", "dist/web/{slug}/index.html"),
+    ("geolibre", "dist/field_packs/{slug}/{slug}.geolibre"),
+    ("field_pack", "dist/field_packs/{slug}_field_pack.zip"),
+    ("qgis_kit", "dist/qgis/{slug}_qgis_kit.zip"),
+    ("science_pack", "dist/science/{slug}_science_pack.zip"),
+    ("print_pdf", "dist/store/{slug}/print.pdf")
+]
+const CORE_FIELDS: [str; 24] = [
+    "slug", "name", "title", "subtitle", "category",
+    "storefront_public", "prototype", "center", "bbox", "scale",
+    "mgrs_square", "crs", "sheet_profile", "layout", "project",
+    "project_path", "project_exists", "layers", "config_layers",
+    "artifacts", "artifacts_present", "artifacts_total",
+    "delivery_complete", "provenance"
+]
+
+const FAST_PROJECT_MIN_BYTES: u64 = 2_000_000u64
+
+// ------------------------------------------------------------------ bytes scanner
+
+priv fn is_ws_b(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+}
+
+priv fn skip_ws_b(data: [u8], at: u64, end: u64) -> u64 {
+    let p: u64 = at
+    while p < end && is_ws_b(data[p]) { p += 1u64 }
+    p
+}
+
+priv fn bytes_find(data: [u8], from: u64, end: u64, needle: [u8]) -> u64 {
+    if needle.len == 0u64 { return from }
+    if end <= from || needle.len > end - from { return end }
+    std.bytes.find(data, from, end, needle)
+}
+
+priv fn match_lit(data: [u8], at: u64, end: u64, lit: [u8]) -> bool {
+    if at + lit.len > end { return false }
+    let i: u64 = 0u64
+    while i < lit.len {
+        if data[at + i] != lit[i] { return false }
+        i += 1u64
+    }
+    true
+}
+
+priv fn scan_string_end(data: [u8], at: u64, end: u64) -> Option<u64> {
+    // at points at opening quote; returns index after closing quote
+    if at >= end || data[at] != 34u8 { return Option.None }
+    let p: u64 = at + 1u64
+    while p < end {
+        let c: u8 = data[p]
+        if c == 92u8 {
+            p += 2u64
+            continue
+        }
+        if c == 34u8 { return Option.Some(p + 1u64) }
+        p += 1u64
+    }
+    Option.None
+}
+
+priv fn parse_quoted_name(data: [u8], qstart: u64, qend_after: u64) -> Option<str> {
+    let raw: Vec<u8> = Vec.with_capacity(qend_after - qstart)
+    let i: u64 = qstart
+    while i < qend_after {
+        raw.push(data[i])
+        i += 1u64
+    }
+    let text: str = try {
+        std.text.from_utf8_slice(raw.view_of())?
+    } catch {
+        std.Malformed { .. } => return Option.None,
+    }
+    let v = try {
+        parse_json(text)?
+    } catch {
+        QaError { .. } => return Option.None,
+    }
+    match v {
+        landnav_build.JValue.Str(s) => Option.Some(s),
+        _ => Option.None,
+    }
+}
+
+// returns (match_start, after_layers_open)
+priv fn search_map_header(data: [u8], from: u64, end: u64) -> Option<(u64, u64)> {
+    let mut_cur: u64 = from
+    while mut_cur < end {
+        let p: u64 = bytes_find(data, mut_cur, end, b"{")
+        if p >= end { return Option.None }
+        let q: u64 = skip_ws_b(data, p + 1u64, end)
+        if match_lit(data, q, end, b"\"name\"") {
+            q = skip_ws_b(data, q + 6u64, end)
+            if q < end && data[q] == 58u8 {
+                q = skip_ws_b(data, q + 1u64, end)
+                match scan_string_end(data, q, end) {
+                    Option.Some(after) => {
+                        q = skip_ws_b(data, after, end)
+                        if q < end && data[q] == 44u8 {
+                            q = skip_ws_b(data, q + 1u64, end)
+                            if match_lit(data, q, end, b"\"layers\"") {
+                                q = skip_ws_b(data, q + 8u64, end)
+                                if q < end && data[q] == 58u8 {
+                                    q = skip_ws_b(data, q + 1u64, end)
+                                    if q < end && data[q] == 91u8 {
+                                        return Option.Some((p, q + 1u64))
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    Option.None => {},
+                }
+            }
+        }
+        mut_cur = p + 1u64
+    }
+    Option.None
+}
+
+// returns (match_start, after_layers_open)
+priv fn search_layers_array(data: [u8], from: u64, end: u64) -> Option<(u64, u64)> {
+    let mut_cur: u64 = from
+    while mut_cur < end {
+        let p: u64 = bytes_find(data, mut_cur, end, b"\"layers\"")
+        if p >= end { return Option.None }
+        let q: u64 = skip_ws_b(data, p + 8u64, end)
+        if q < end && data[q] == 58u8 {
+            q = skip_ws_b(data, q + 1u64, end)
+            if q < end && data[q] == 91u8 {
+                return Option.Some((p, q + 1u64))
+            }
+        }
+        mut_cur = p + 1u64
+    }
+    Option.None
+}
+
+priv fn match_ident(data: [u8], at: u64, end: u64, lit: [u8]) -> Option<u64> {
+    if !match_lit(data, at, end, lit) { return Option.None }
+    let after: u64 = at + lit.len
+    if after < end {
+        let c: u8 = data[after]
+        let word: bool = (c >= 48u8 && c <= 57u8) || (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || c == 95u8
+        if word { return Option.None }
+    }
+    Option.Some(after)
+}
+
+priv fn scan_digits(data: [u8], at: u64, end: u64) -> Option<u64> {
+    let p: u64 = at
+    while p < end && data[p] >= 48u8 && data[p] <= 57u8 { p += 1u64 }
+    if p == at { return Option.None }
+    Option.Some(p)
+}
+
+priv fn try_layer_header(data: [u8], p: u64, end: u64) -> Option<(str, u64)> {
+    if p >= end || data[p] != 123u8 { return Option.None }
+    let q: u64 = skip_ws_b(data, p + 1u64, end)
+    if !match_lit(data, q, end, b"\"id\"") { return Option.None }
+    q = skip_ws_b(data, q + 4u64, end)
+    if q >= end || data[q] != 58u8 { return Option.None }
+    q = skip_ws_b(data, q + 1u64, end)
+    match scan_digits(data, q, end) {
+        Option.Some(after_digits) => q = after_digits,
+        Option.None => return Option.None,
+    }
+    q = skip_ws_b(data, q, end)
+    if q >= end || data[q] != 44u8 { return Option.None }
+    q = skip_ws_b(data, q + 1u64, end)
+    if !match_lit(data, q, end, b"\"name\"") { return Option.None }
+    q = skip_ws_b(data, q + 6u64, end)
+    if q >= end || data[q] != 58u8 { return Option.None }
+    q = skip_ws_b(data, q + 1u64, end)
+    if q >= end || data[q] != 34u8 { return Option.None }
+    let qstart: u64 = q
+    let after_str: u64 = match scan_string_end(data, q, end) {
+        Option.Some(a) => a,
+        Option.None => return Option.None,
+    }
+    let name: str = match parse_quoted_name(data, qstart, after_str) {
+        Option.Some(n) => n,
+        Option.None => return Option.None,
+    }
+    q = skip_ws_b(data, after_str, end)
+    if q >= end || data[q] != 44u8 { return Option.None }
+    q = skip_ws_b(data, q + 1u64, end)
+    if !match_lit(data, q, end, b"\"visible\"") { return Option.None }
+    q = skip_ws_b(data, q + 9u64, end)
+    if q >= end || data[q] != 58u8 { return Option.None }
+    q = skip_ws_b(data, q + 1u64, end)
+    match match_ident(data, q, end, b"true") {
+        Option.Some(a) => q = a,
+        Option.None => match match_ident(data, q, end, b"false") {
+            Option.Some(a) => q = a,
+            Option.None => return Option.None,
+        },
+    }
+    q = skip_ws_b(data, q, end)
+    if q >= end || data[q] != 44u8 { return Option.None }
+    q = skip_ws_b(data, q + 1u64, end)
+    if match_lit(data, q, end, b"\"dataset\"") {
+        q = q + 9u64
+    } else if match_lit(data, q, end, b"\"raster\"") {
+        q = q + 8u64
+    } else {
+        return Option.None
+    }
+    q = skip_ws_b(data, q, end)
+    if q >= end || data[q] != 58u8 { return Option.None }
+    Option.Some((name, q + 1u64))
+}
+
+priv fn scan_layer_headers(data: [u8], from: u64, stop: u64) -> Vec<str> {
+    let names: Vec<str> = Vec.new()
+    let mut_cur: u64 = from
+    while mut_cur < stop {
+        let p: u64 = bytes_find(data, mut_cur, stop, b"{")
+        if p >= stop { break }
+        match try_layer_header(data, p, stop) {
+            Option.Some((name, after)) => {
+                names.push(name)
+                mut_cur = after
+            },
+            Option.None => mut_cur = p + 1u64,
+        }
+    }
+    names
+}
+
+priv fn count_visible(data: [u8], from: u64, stop: u64) -> u64 {
+    let count: u64 = 0u64
+    let mut_cur: u64 = from
+    while mut_cur < stop {
+        let p: u64 = bytes_find(data, mut_cur, stop, b"\"visible\"")
+        if p >= stop { break }
+        let q: u64 = skip_ws_b(data, p + 9u64, stop)
+        let ok: bool = false
+        if q < stop && data[q] == 58u8 {
+            q = skip_ws_b(data, q + 1u64, stop)
+            if match_lit(data, q, stop, b"true") {
+                let after: u64 = q + 4u64
+                if after >= stop || !is_word_byte(data[after]) { ok = true }
+            } else if match_lit(data, q, stop, b"false") {
+                let after: u64 = q + 5u64
+                if after >= stop || !is_word_byte(data[after]) { ok = true }
+            }
+        }
+        if ok { count += 1u64 }
+        mut_cur = p + 1u64
+    }
+    count
+}
+
+priv fn looks_like_empty_layers(data: [u8], layers_start: u64, end: u64) -> bool {
+    let lim: u64 = if end < layers_start + 256u64 { end } else { layers_start + 256u64 }
+    let p: u64 = layers_start
+    while p < lim {
+        let c: u8 = data[p]
+        if c == 32u8 || c == 9u8 || c == 10u8 || c == 13u8 || c == 11u8 || c == 12u8 {
+            p += 1u64
+        } else {
+            return c == 93u8
+        }
+    }
+    false
+}
+
+/// Fast compact-project first-map layer-name extractor (mirrors sheet_catalog.py regexes).
+pub fn fast_first_map_layers(data: [u8]) -> Option<Vec<str>> {
+    let n: u64 = data.len()
+    // locate `"maps"` ws ':' ws '['
+    let maps_opt: Option<u64> = {
+        let cur: u64 = 0u64
+        let found: Option<u64> = Option.None
+        while cur < n {
+            let p: u64 = bytes_find(data, cur, n, b"\"maps\"")
+            if p >= n { break }
+            let q: u64 = skip_ws_b(data, p + 6u64, n)
+            if q < n && data[q] == 58u8 {
+                q = skip_ws_b(data, q + 1u64, n)
+                if q < n && data[q] == 91u8 {
+                    found = Option.Some(q + 1u64)
+                    break
+                }
+            }
+            cur = p + 1u64
+        }
+        found
+    }
+    let maps_after: u64 = match maps_opt { Option.Some(x) => x, Option.None => return Option.None }
+    let mut_layers_start: u64 = 0u64
+    let mut_stop: u64 = n
+    match search_map_header(data, maps_after, n) {
+        Option.Some((_start, layers_open)) => {
+            mut_layers_start = layers_open
+            match search_map_header(data, layers_open, n) {
+                Option.Some((next_start, _)) => mut_stop = next_start,
+                Option.None => mut_stop = n,
+            }
+        },
+        Option.None => match search_layers_array(data, maps_after, n) {
+            Option.Some((_start, layers_open)) => mut_layers_start = layers_open,
+            Option.None => return Option.None,
+        },
+    }
+    let names: Vec<str> = scan_layer_headers(data, mut_layers_start, mut_stop)
+    if names.len() == 0u64 {
+        if looks_like_empty_layers(data, mut_layers_start, n) {
+            return Option.Some(names)
+        }
+        return Option.None
+    }
+    let visible: u64 = count_visible(data, mut_layers_start, mut_stop)
+    if visible != names.len() { return Option.None }
+    Option.Some(names)
+}
+
+/// Exact JSON first-map layer extraction.
+pub fn first_map_layers(data: landnav_build.JValue) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    match landnav_build.obj_get(data, "maps") {
+        Option.Some(landnav_build.JValue.Arr(maps)) => {
+            if maps.len() == 0u64 { return out }
+            match landnav_build.obj_get(maps[0u64].clone(), "layers") {
+                Option.Some(landnav_build.JValue.Arr(layers)) => {
+                    let i: u64 = 0u64
+                    while i < layers.len() {
+                        match landnav_build.obj_get(layers[i].clone(), "name") {
+                            Option.Some(landnav_build.JValue.Str(s)) => out.push(s),
+                            _ => {},
+                        }
+                        i += 1u64
+                    }
+                },
+                _ => {},
+            }
+        },
+        _ => {},
+    }
+    out
+}
+
+/// Extract first-map layer names from project bytes, handling Git LFS pointers and
+/// large compact project files like sheet_catalog.py.
+pub fn project_layer_names(data: [u8], is_lfs: bool, fallback_layers: Vec<str>) -> Vec<str> {
+    if is_lfs { return fallback_layers.clone() }
+    if data.len > FAST_PROJECT_MIN_BYTES {
+        match fast_first_map_layers(data) {
+            Option.Some(names) => return names,
+            Option.None => {},
+        }
+    }
+    let text: str = try {
+        std.text.from_utf8_slice(data)?
+    } catch {
+        std.Malformed { .. } => return Vec.new(),
+    }
+    let parsed = try {
+        parse_json(text)?
+    } catch {
+        QaError { .. } => return Vec.new(),
+    }
+    first_map_layers(parsed)
+}
+
+pub fn is_lfs_pointer_bytes(data: [u8]) -> bool {
+    if data.len == 0u64 || data.len > 1024u64 { return false }
+    let head_len: u64 = if data.len < 512u64 { data.len } else { 512u64 }
+    let head: [u8] = data[0u64..head_len]
+    let prefix: [u8] = b"version https://git-lfs.github.com/spec/v1"
+    if !match_lit(head, 0u64, head_len, prefix) { return false }
+    let needle: [u8] = b"oid sha256:"
+    bytes_find(head, 0u64, head_len, needle) < head_len
+}
+
+// ------------------------------------------------------------------ input types
+
+pub struct CatalogRegistry {
+    pub registry: Option<landnav_build.JValue>
+    pub error: Option<str>
+}
+
+pub struct ProjectSlot {
+    pub exists: bool
+    pub is_lfs: bool
+    pub bytes: Vec<u8>
+}
+
+pub struct SheetInput {
+    pub slug: str
+    pub cfg: landnav_build.JValue
+    pub registry_state: CatalogRegistry
+    pub dem_source_text: Option<str>
+    pub data_area_path_label: str
+    pub root: str
+    pub project_path: str
+    pub project: ProjectSlot
+    pub artifact_exists: Vec<bool>
+}
+
+pub struct AreaFile {
+    pub slug: str
+    pub text: str
+}
+
+// ------------------------------------------------------------------ helpers
+
+/// Sanitize an exception message like sheet_catalog.py `_sanitize_error`.
+pub fn sanitize_error(msg: str, roots: Vec<str>) -> str {
+    let out: str = msg.trim().clone()
+    let sorted: Vec<str> = roots.clone()
+    sorted.sort()
+    // longest first (simple insertion by length)
+    let i: u64 = 1u64
+    while i < sorted.len() {
+        let cur: str = sorted[i].clone()
+        let j: u64 = i
+        while j > 0u64 && sorted[j - 1u64].len() < cur.len() {
+            sorted[j] = sorted[j - 1u64].clone()
+            j -= 1u64
+        }
+        sorted[j] = cur
+        i += 1u64
+    }
+    let ri: u64 = 0u64
+    while ri < sorted.len() {
+        let root = sorted[ri].clone()
+        if root.len() > 1u64 && out.contains(root.clone()) {
+            out = out.replace(root, "<repo>")
+        }
+        ri += 1u64
+    }
+    // Replace obvious remaining POSIX absolute path tokens (`/a/b...`) with <path>.
+    out = replace_abs_paths(out)
+    out
+}
+
+priv fn abs_path_char(c: u8) -> bool {
+    (c >= 48u8 && c <= 57u8) || (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8)
+        || c == 95u8 || c == 46u8 || c == 45u8
+}
+
+priv fn replace_abs_paths(text: str) -> str {
+    let b: [u8] = text
+    let n: u64 = b.len()
+    let out: str = ""
+    let i: u64 = 0u64
+    let copy_from: u64 = 0u64
+    while i < n {
+        if b[i] == 47u8 {
+            let prev_bad: bool = i > 0u64 && (abs_path_char(b[i - 1u64]) || b[i - 1u64] == 47u8 || b[i - 1u64] == 58u8)
+            let j: u64 = i + 1u64
+            let seg_start: u64 = j
+            while j < n && abs_path_char(b[j]) { j += 1u64 }
+            let has_seg: bool = j > seg_start
+            let has_more: bool = false
+            let end: u64 = j
+            while j < n && b[j] == 47u8 {
+                let slash: u64 = j
+                j += 1u64
+                let s2: u64 = j
+                while j < n && abs_path_char(b[j]) { j += 1u64 }
+                if j > s2 || j > slash + 1u64 {
+                    has_more = true
+                    end = j
+                }
+            }
+            if !prev_bad && has_seg && has_more {
+                out.push(text[copy_from..i].clone())
+                out.push("<path>")
+                i = end
+                copy_from = i
+            } else {
+                i += 1u64
+            }
+        } else {
+            i += 1u64
+        }
+    }
+    if copy_from < n {
+        out.push(text[copy_from..n].clone())
+    }
+    out
+}
+
+pub fn catalog_registry(
+    local_exists: bool,
+    local_text: str,
+    local_path_label: str,
+    root: str,
+) -> CatalogRegistry {
+    if local_exists {
+        let loaded: Option<landnav_build.JValue> = try {
+            Option.Some(load_registry_text(local_text, local_path_label)?)
+        } catch {
+            QaError { message } => Option.None
+        }
+        match loaded {
+            Option.Some(reg) => return CatalogRegistry { registry: Option.Some(reg), error: Option.None },
+            Option.None => {
+                // Re-parse to recover error message
+                let msg: str = try {
+                    let _ = load_registry_text(local_text, local_path_label)?
+                    "invalid provenance registry"
+                } catch {
+                    QaError { message } => message,
+                }
+                return CatalogRegistry {
+                    registry: Option.None,
+                    error: Option.Some(sanitize_error(msg, vec_of_roots(root))),
+                }
+            },
+        }
+    }
+    let packaged: Option<landnav_build.JValue> = try {
+        Option.Some(packaged_registry()?)
+    } catch {
+        QaError { message } => {
+            return CatalogRegistry {
+                registry: Option.None,
+                error: Option.Some(sanitize_error(message, vec_of_roots(root))),
+            }
+        },
+    }
+    CatalogRegistry { registry: packaged, error: Option.None }
+}
+
+priv fn vec_of_roots(root: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    out.push(root.clone())
+    out.push("/mnt/development/landnav-maps")
+    out
+}
+
+/// Load and validate one area config using an explicit areas list.
+pub fn load_catalog_config(slug: str, areas: Vec<AreaFile>, areas_dir: str) -> landnav_build.JValue fails { QaError } {
+    let sources: Vec<landnav_build.AreaSource> = Vec.with_capacity(areas.len())
+    let i: u64 = 0u64
+    while i < areas.len() {
+        sources.push(landnav_build.AreaSource { slug: areas[i].slug.clone(), text: areas[i].text.clone() })
+        i += 1u64
+    }
+    try {
+        landnav_build.load(slug, sources, areas_dir)?
+    } catch {
+        landnav_build.BuildError { message } => fail QaError { message: message.clone() },
+    }
+}
+
+pub fn area_sources(areas: Vec<AreaFile>) -> Vec<landnav_build.AreaSource> {
+    let sources: Vec<landnav_build.AreaSource> = Vec.with_capacity(areas.len())
+    let i: u64 = 0u64
+    while i < areas.len() {
+        sources.push(landnav_build.AreaSource { slug: areas[i].slug.clone(), text: areas[i].text.clone() })
+        i += 1u64
+    }
+    sources
+}
+
+pub fn category_of(cfg: landnav_build.JValue) -> (str, bool, bool) {
+    let prototype: bool = match landnav_build.obj_get(cfg.clone(), "prototype") {
+        Option.Some(landnav_build.JValue.Bool(b)) => b,
+        _ => false,
+    }
+    let public: bool = match landnav_build.obj_get(cfg.clone(), "storefront") {
+        Option.Some(sf) => match landnav_build.obj_get(sf, "public") {
+            Option.Some(landnav_build.JValue.Bool(b)) => b,
+            _ => false,
+        },
+        Option.None => false,
+    }
+    if prototype {
+        return ("prototype", public, prototype)
+    }
+    if public {
+        return ("public", public, prototype)
+    }
+    ("off-storefront", public, prototype)
+}
+
+pub fn cfg_layer_names(cfg: landnav_build.JValue) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    match landnav_build.obj_get(cfg, "layers") {
+        Option.Some(landnav_build.JValue.Arr(layers)) => {
+            let i: u64 = 0u64
+            while i < layers.len() {
+                match landnav_build.as_arr_opt(layers[i].clone()) {
+                    Option.Some(pair) => if pair.len() > 0u64 {
+                        match pair[0u64].clone() {
+                            landnav_build.JValue.Str(s) => out.push(s),
+                            _ => {},
+                        }
+                    },
+                    Option.None => {},
+                }
+                i += 1u64
+            }
+        },
+        _ => {},
+    }
+    out
+}
+
+priv fn reversed_vec(items: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = Vec.with_capacity(items.len())
+    let i: u64 = items.len()
+    while i > 0u64 {
+        i -= 1u64
+        out.push(items[i].clone())
+    }
+    out
+}
+
+priv fn empty_provenance(error: str) -> landnav_build.JValue {
+    let o: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    landnav_build.obj_put(mut o, "ok", landnav_build.jbool(false))
+    landnav_build.obj_put(mut o, "error", landnav_build.jstr(error))
+    landnav_build.obj_put(mut o, "source_ids", landnav_build.JValue.Arr(Vec.new()))
+    landnav_build.obj_put(mut o, "license_classes", landnav_build.JValue.Arr(Vec.new()))
+    landnav_build.obj_put(mut o, "commercial_ok", landnav_build.jbool(false))
+    landnav_build.obj_put(mut o, "publishable", landnav_build.jbool(false))
+    landnav_build.obj_put(mut o, "attribution_count", landnav_build.jint(0i64))
+    landnav_build.obj_put(mut o, "attributions", landnav_build.JValue.Arr(Vec.new()))
+    landnav_build.JValue.Obj(o)
+}
+
+priv fn valid_slug_local(slug: str) -> bool {
+    landnav_build.is_valid_slug(slug)
+}
+
+pub fn sheet_provenance_summary(
+    cfg: landnav_build.JValue,
+    slug: str,
+    registry: CatalogRegistry,
+    dem_source_text: Option<str>,
+    data_area_path_label: str,
+    root: str,
+) -> landnav_build.JValue {
+    match registry.error {
+        Option.Some(err) => return empty_provenance(err),
+        Option.None => {},
+    }
+    let reg: landnav_build.JValue = match registry.registry {
+        Option.Some(r) => r,
+        Option.None => return empty_provenance("missing provenance registry"),
+    }
+    let data_area: str = match landnav_build.obj_get(cfg.clone(), "data_area") {
+        Option.Some(landnav_build.JValue.Str(s)) => if s.len() != 0u64 { s } else { slug.clone() },
+        _ => slug.clone(),
+    }
+    if !valid_slug_local(data_area.clone()) {
+        let err: str = sanitize_error("invalid $slug: data_area: ${landnav_build.py_repr_str(data_area)}", vec_of_roots(root))
+        return empty_provenance(err)
+    }
+    let payload: Option<landnav_build.JValue> = try {
+        Option.Some(sheet_provenance(cfg, dem_source_text, data_area_path_label, reg.clone())?)
+    } catch {
+        QaError { message } => {
+            return empty_provenance(sanitize_error(message, vec_of_roots(root)))
+        },
+    }
+    let prov: landnav_build.JValue = match payload { Option.Some(p) => p, Option.None => return empty_provenance("provenance failed") }
+    let sources: Vec<landnav_build.JValue> = match landnav_build.obj_get(prov.clone(), "sources") {
+        Option.Some(landnav_build.JValue.Arr(items)) => items,
+        _ => Vec.new(),
+    }
+    let source_ids: Vec<landnav_build.JValue> = Vec.new()
+    let mut_license_classes: Vec<str> = Vec.new()
+    let mut_commercial_ok: bool = true
+    let blocking_classes: Vec<str> = registry_blocking_classes(reg.clone())
+    let mut_blocking: bool = false
+    let si: u64 = 0u64
+    while si < sources.len() {
+        let src = sources[si].clone()
+        match landnav_build.obj_get(src.clone(), "source_id") {
+            Option.Some(v) => source_ids.push(landnav_build.jstr(landnav_build.py_str(v))),
+            Option.None => source_ids.push(landnav_build.jstr("None")),
+        }
+        match landnav_build.obj_get(src.clone(), "license_class") {
+            Option.Some(landnav_build.JValue.Str(cls)) => {
+                if !str_in_list(mut_license_classes.clone(), cls.clone()) {
+                    mut_license_classes.push(cls)
+                }
+            },
+            _ => {},
+        }
+        let commercial: bool = match landnav_build.obj_get(src.clone(), "commercial_ok") {
+            Option.Some(landnav_build.JValue.Bool(true)) => true,
+            _ => false,
+        };
+        if !commercial { mut_commercial_ok = false }
+        let blocked: bool = if !commercial { true } else {
+            match landnav_build.obj_get(src, "license_class") {
+                Option.Some(landnav_build.JValue.Str(cls)) => str_in_list(blocking_classes.clone(), cls),
+                _ => false,
+            }
+        }
+        if blocked { mut_blocking = true }
+        si += 1u64
+    }
+    mut_license_classes.sort()
+    let lc_vals: Vec<landnav_build.JValue> = Vec.new()
+    let li: u64 = 0u64
+    while li < mut_license_classes.len() {
+        lc_vals.push(landnav_build.jstr(mut_license_classes[li].clone()))
+        li += 1u64
+    }
+    let attributions: Vec<landnav_build.JValue> = match landnav_build.obj_get(prov, "attributions") {
+        Option.Some(landnav_build.JValue.Arr(items)) => items,
+        _ => Vec.new(),
+    }
+    let attr_out: Vec<landnav_build.JValue> = Vec.new()
+    let ai: u64 = 0u64
+    while ai < attributions.len() {
+        attr_out.push(landnav_build.jstr(landnav_build.py_str(attributions[ai].clone())))
+        ai += 1u64
+    }
+    let out: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    landnav_build.obj_put(mut out, "ok", landnav_build.jbool(true))
+    landnav_build.obj_put(mut out, "source_ids", landnav_build.JValue.Arr(source_ids))
+    landnav_build.obj_put(mut out, "license_classes", landnav_build.JValue.Arr(lc_vals))
+    landnav_build.obj_put(mut out, "commercial_ok", landnav_build.jbool(mut_commercial_ok))
+    landnav_build.obj_put(mut out, "publishable", landnav_build.jbool(!mut_blocking))
+    landnav_build.obj_put(mut out, "attribution_count", landnav_build.jint(attr_out.len().to_i64()))
+    landnav_build.obj_put(mut out, "attributions", landnav_build.JValue.Arr(attr_out))
+    landnav_build.JValue.Obj(out)
+}
+
+/// Build one catalog sheet entry (all data prepared by pure helpers/host).
+pub fn catalog_sheet_entry(input: SheetInput) -> landnav_build.JValue {
+    let cfg = input.cfg
+    let slug = input.slug
+    let (category, public, prototype) = category_of(cfg.clone())
+    let center_v: landnav_build.JValue = match landnav_build.obj_get(cfg.clone(), "center") {
+        Option.Some(c) => {
+            let co: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+            let keys: [str; 4] = ["lon", "lat", "e", "n"]
+            let ki: u64 = 0u64
+            while ki < 4u64 {
+                let key: str = keys[ki].clone()
+                landnav_build.obj_put(mut co, key.clone(), landnav_build.obj_get_or(c.clone(), key, landnav_build.jnull()))
+                ki += 1u64
+            }
+            landnav_build.JValue.Obj(co)
+        },
+        Option.None => landnav_build.JValue.Obj(landnav_build.obj_new()),
+    }
+    let bbox_v: landnav_build.JValue = match landnav_build.obj_get(cfg.clone(), "prep") {
+        Option.Some(prep) => match landnav_build.obj_get(prep, "bbox") {
+            Option.Some(landnav_build.JValue.Arr(items)) => landnav_build.JValue.Arr(items.clone()),
+            Option.Some(v) => v,
+            Option.None => landnav_build.JValue.Arr(Vec.new()),
+        },
+        Option.None => landnav_build.JValue.Arr(Vec.new()),
+    }
+    let scale: landnav_build.JValue = landnav_build.obj_get_or(cfg.clone(), "scale", landnav_build.jint(50000i64))
+    let mgrs: landnav_build.JValue = landnav_build.obj_get_or(cfg.clone(), "mgrs_square", landnav_build.jnull())
+    let crs: landnav_build.JValue = landnav_build.obj_get_or(cfg.clone(), "crs", landnav_build.jnull())
+    let profile: landnav_build.JValue = landnav_build.obj_get_or(cfg.clone(), "sheet_profile", landnav_build.jstr("detail"))
+    let layout: landnav_build.JValue = landnav_build.obj_get_or(cfg.clone(), "layout", landnav_build.jnull())
+
+    let project_val: landnav_build.JValue = landnav_build.obj_get_or(cfg.clone(), "project", landnav_build.jnull())
+    let project_name: str = match project_val.clone() {
+        landnav_build.JValue.Str(s) => base_name(s),
+        _ => "",
+    }
+    let project_path: str = if project_name.len() == 0u64 {
+        ""
+    } else if input.project.exists {
+        // host passes actual path relative, otherwise default projects/<name>
+        if input.project_path.len() != 0u64 { input.project_path.clone() } else { "projects/$project_name" }
+    } else {
+        "projects/$project_name"
+    }
+    let project_exists: bool = input.project.exists
+    let layers: Vec<str> = if project_exists {
+        let fallback: Vec<str> = reversed_vec(cfg_layer_names(cfg.clone()))
+        project_layer_names(input.project.bytes, input.project.is_lfs, fallback)
+    } else {
+        Vec.new()
+    }
+    let layer_vals: Vec<landnav_build.JValue> = Vec.new()
+    let li: u64 = 0u64
+    while li < layers.len() {
+        layer_vals.push(landnav_build.jstr(layers[li].clone()))
+        li += 1u64
+    }
+    let config_layers: Vec<landnav_build.JValue> = Vec.new()
+    match landnav_build.obj_get(cfg.clone(), "layers") {
+        Option.Some(landnav_build.JValue.Arr(pairs)) => {
+            let pi: u64 = 0u64
+            while pi < pairs.len() {
+                match landnav_build.as_arr_opt(pairs[pi].clone()) {
+                    Option.Some(pair) => if pair.len() >= 2u64 {
+                        let o: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+                        landnav_build.obj_put(mut o, "name", pair[0u64].clone())
+                        landnav_build.obj_put(mut o, "file", pair[1u64].clone())
+                        config_layers.push(landnav_build.JValue.Obj(o))
+                    },
+                    Option.None => {},
+                }
+                pi += 1u64
+            }
+        },
+        _ => {},
+    }
+
+    let artifacts: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    let mut_present: i64 = 0i64
+    let ai: u64 = 0u64
+    while ai < 6u64 {
+        let kind: str = ARTIFACT_SPECS[ai].0.clone()
+        let path: str = ARTIFACT_SPECS[ai].1.replace("{slug}", slug.clone())
+        let exists: bool = if ai < input.artifact_exists.len() { input.artifact_exists[ai] } else { false }
+        if exists { mut_present += 1i64 }
+        let ao: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+        landnav_build.obj_put(mut ao, "path", landnav_build.jstr(path))
+        landnav_build.obj_put(mut ao, "exists", landnav_build.jbool(exists))
+        landnav_build.obj_put(mut artifacts, kind, landnav_build.JValue.Obj(ao))
+        ai += 1u64
+    }
+    let prov_v: landnav_build.JValue = sheet_provenance_summary(
+        cfg.clone(), slug.clone(), input.registry_state, input.dem_source_text,
+        input.data_area_path_label, input.root,
+    )
+    let out: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    landnav_build.obj_put(mut out, "slug", landnav_build.jstr(slug.clone()))
+    landnav_build.obj_put(mut out, "name", landnav_build.obj_get_or(cfg.clone(), "name", landnav_build.jnull()))
+    landnav_build.obj_put(mut out, "title", landnav_build.obj_get_or(cfg.clone(), "title", landnav_build.jnull()))
+    landnav_build.obj_put(mut out, "subtitle", landnav_build.obj_get_or(cfg.clone(), "subtitle", landnav_build.jnull()))
+    landnav_build.obj_put(mut out, "category", landnav_build.jstr(category))
+    landnav_build.obj_put(mut out, "storefront_public", landnav_build.jbool(public))
+    landnav_build.obj_put(mut out, "prototype", landnav_build.jbool(prototype))
+    landnav_build.obj_put(mut out, "center", center_v)
+    landnav_build.obj_put(mut out, "bbox", bbox_v)
+    landnav_build.obj_put(mut out, "scale", scale)
+    landnav_build.obj_put(mut out, "mgrs_square", mgrs)
+    landnav_build.obj_put(mut out, "crs", crs)
+    landnav_build.obj_put(mut out, "sheet_profile", profile)
+    landnav_build.obj_put(mut out, "layout", layout)
+    landnav_build.obj_put(mut out, "project", landnav_build.jstr(project_name))
+    landnav_build.obj_put(mut out, "project_path", landnav_build.jstr(project_path))
+    landnav_build.obj_put(mut out, "project_exists", landnav_build.jbool(project_exists))
+    landnav_build.obj_put(mut out, "layers", landnav_build.JValue.Arr(layer_vals))
+    landnav_build.obj_put(mut out, "config_layers", landnav_build.JValue.Arr(config_layers))
+    landnav_build.obj_put(mut out, "artifacts", landnav_build.JValue.Obj(artifacts))
+    landnav_build.obj_put(mut out, "artifacts_present", landnav_build.jint(mut_present))
+    landnav_build.obj_put(mut out, "artifacts_total", landnav_build.jint(6i64))
+    landnav_build.obj_put(mut out, "delivery_complete", landnav_build.jbool(mut_present == 6i64))
+    landnav_build.obj_put(mut out, "provenance", prov_v)
+    let ali: u64 = 0u64
+    while ali < 6u64 {
+        let kind: str = ARTIFACT_SPECS[ali].0.clone()
+        let path: str = ARTIFACT_SPECS[ali].1.replace("{slug}", slug.clone())
+        landnav_build.obj_put(mut out, kind, landnav_build.jstr(path))
+        ali += 1u64
+    }
+    landnav_build.JValue.Obj(out)
+}
+
+/// Sort sheets by slug and compute counts/delivery summary.
+pub fn build_catalog_from_sheets(sheets_in: Vec<landnav_build.JValue>) -> landnav_build.JValue {
+    let sheets: Vec<landnav_build.JValue> = sheets_in.clone()
+    // insertion sort by slug
+    let i: u64 = 1u64
+    while i < sheets.len() {
+        let cur = sheets[i].clone()
+        let cur_slug: str = match landnav_build.obj_get(cur.clone(), "slug") {
+            Option.Some(landnav_build.JValue.Str(s)) => s,
+            _ => "",
+        };
+        let j: u64 = i
+        while j > 0u64 {
+            let prev_slug: str = match landnav_build.obj_get(sheets[j - 1u64].clone(), "slug") {
+                Option.Some(landnav_build.JValue.Str(s)) => s,
+                _ => "",
+            };
+            if std.text.cmp(cur_slug.clone(), prev_slug) is std.Ordering.Less {
+                sheets[j] = sheets[j - 1u64].clone()
+                j -= 1u64
+            } else {
+                break
+            }
+        }
+        sheets[j] = cur
+        i += 1u64
+    }
+    let mut_total: i64 = 0i64
+    let mut_public: i64 = 0i64
+    let mut_off: i64 = 0i64
+    let mut_proto: i64 = 0i64
+    let mut_present: [i64; 6] = [0i64, 0i64, 0i64, 0i64, 0i64, 0i64]
+    let mut_complete: i64 = 0i64
+    let mut_public_total: i64 = 0i64
+    let si: u64 = 0u64
+    while si < sheets.len() {
+        let sheet = sheets[si].clone()
+        mut_total += 1i64
+        let cat: str = match landnav_build.obj_get(sheet.clone(), "category") {
+            Option.Some(landnav_build.JValue.Str(s)) => s,
+            _ => "",
+        };
+        if cat == "public" {
+            mut_public += 1i64
+            mut_public_total += 1i64
+            let mut_complete_sheet: bool = match landnav_build.obj_get(sheet.clone(), "delivery_complete") {
+                Option.Some(landnav_build.JValue.Bool(true)) => true,
+                _ => false,
+            };
+            if mut_complete_sheet { mut_complete += 1i64 }
+            match landnav_build.obj_get(sheet.clone(), "artifacts") {
+                Option.Some(arts) => {
+                    let k: u64 = 0u64
+                    while k < 6u64 {
+                        let kind: str = ARTIFACT_SPECS[k].0.clone()
+                        let exists: bool = match landnav_build.obj_get(arts.clone(), kind) {
+                            Option.Some(item) => match landnav_build.obj_get(item, "exists") {
+                                Option.Some(landnav_build.JValue.Bool(true)) => true,
+                                _ => false,
+                            },
+                            _ => false,
+                        };
+                        if exists { mut_present[k] += 1i64 }
+                        k += 1u64
+                    }
+                },
+                Option.None => {},
+            }
+        } else if cat == "off-storefront" {
+            mut_off += 1i64
+        } else if cat == "prototype" {
+            mut_proto += 1i64
+        }
+        si += 1u64
+    }
+    let counts: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    landnav_build.obj_put(mut counts, "total", landnav_build.jint(mut_total))
+    landnav_build.obj_put(mut counts, "public", landnav_build.jint(mut_public))
+    landnav_build.obj_put(mut counts, "off_storefront", landnav_build.jint(mut_off))
+    landnav_build.obj_put(mut counts, "prototype", landnav_build.jint(mut_proto))
+    let kinds: Vec<landnav_build.JValue> = Vec.new()
+    let ki: u64 = 0u64
+    while ki < 6u64 {
+        kinds.push(landnav_build.jstr(ARTIFACT_SPECS[ki].0.clone()))
+        ki += 1u64
+    }
+    let present: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    let pi: u64 = 0u64
+    while pi < 6u64 {
+        landnav_build.obj_put(mut present, ARTIFACT_SPECS[pi].0.clone(), landnav_build.jint(mut_present[pi]))
+        pi += 1u64
+    }
+    let delivery: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    landnav_build.obj_put(mut delivery, "artifact_kinds", landnav_build.JValue.Arr(kinds))
+    landnav_build.obj_put(mut delivery, "public_total", landnav_build.jint(mut_public_total))
+    landnav_build.obj_put(mut delivery, "public_present", landnav_build.JValue.Obj(present))
+    landnav_build.obj_put(mut delivery, "public_complete", landnav_build.jint(mut_complete))
+    let source: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    landnav_build.obj_put(mut source, "areas", landnav_build.jstr("areas"))
+    landnav_build.obj_put(mut source, "projects", landnav_build.jstr("projects"))
+    landnav_build.obj_put(mut source, "dist", landnav_build.jstr("dist"))
+    landnav_build.obj_put(mut source, "provenance_registry", landnav_build.jstr("config/sources_registry.json"))
+    let out: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    landnav_build.obj_put(mut out, "schema", landnav_build.jint(CATALOG_SCHEMA))
+    landnav_build.obj_put(mut out, "source", landnav_build.JValue.Obj(source))
+    landnav_build.obj_put(mut out, "counts", landnav_build.JValue.Obj(counts))
+    landnav_build.obj_put(mut out, "delivery", landnav_build.JValue.Obj(delivery))
+    landnav_build.obj_put(mut out, "sheets", landnav_build.JValue.Arr(sheets))
+    landnav_build.JValue.Obj(out)
+}
+
+/// Convenience pure build for in-memory repos/tests.
+pub fn build_catalog_for_tests(
+    areas: Vec<AreaFile>,
+    registry_state: CatalogRegistry,
+    projects: Vec<(str, ProjectSlot)>,
+    existing_paths: Vec<str>,
+    dem_texts: Vec<(str, str)>,
+) -> landnav_build.JValue fails { QaError } {
+    let sheets: Vec<landnav_build.JValue> = Vec.new()
+    let sorted_areas: Vec<AreaFile> = areas.clone()
+    sorted_areas.sort_by(|a: AreaFile, b: AreaFile| -> std.Ordering { std.text.cmp(a.slug, b.slug) })
+    let i: u64 = 0u64
+    while i < sorted_areas.len() {
+        let slug: str = sorted_areas[i].slug.clone()
+        let cfg = load_catalog_config(slug.clone(), areas.clone(), "/repo/areas")?
+        let project_name: str = match landnav_build.obj_get(cfg.clone(), "project") {
+            Option.Some(landnav_build.JValue.Str(s)) => base_name(s),
+            _ => "",
+        }
+        let mut_proj: ProjectSlot = ProjectSlot { exists: false, is_lfs: false, bytes: Vec.new() }
+        let mut_pi: u64 = 0u64
+        while mut_pi < projects.len() {
+            if projects[mut_pi].0 == project_name {
+                mut_proj = ProjectSlot {
+                    exists: projects[mut_pi].1.exists,
+                    is_lfs: projects[mut_pi].1.is_lfs,
+                    bytes: projects[mut_pi].1.bytes.clone(),
+                }
+            }
+            mut_pi += 1u64
+        }
+        let arts: Vec<bool> = Vec.new()
+        let ai: u64 = 0u64
+        while ai < 6u64 {
+            let path: str = ARTIFACT_SPECS[ai].1.replace("{slug}", slug.clone())
+            arts.push(str_in_list(existing_paths.clone(), path))
+            ai += 1u64
+        }
+        let mut_dem: Option<str> = Option.None
+        let data_area: str = match landnav_build.obj_get(cfg.clone(), "data_area") {
+            Option.Some(landnav_build.JValue.Str(s)) => if s.len() != 0u64 { s } else { slug.clone() },
+            _ => slug.clone(),
+        };
+        let di: u64 = 0u64
+        while di < dem_texts.len() {
+            if dem_texts[di].0 == data_area { mut_dem = Option.Some(dem_texts[di].1.clone()) }
+            di += 1u64
+        }
+        let entry: landnav_build.JValue = catalog_sheet_entry(SheetInput {
+            slug: slug.clone(),
+            cfg,
+            registry_state: CatalogRegistry { registry: registry_state.registry.clone(), error: registry_state.error.clone() },
+            dem_source_text: mut_dem,
+            data_area_path_label: "/repo/data/$data_area",
+            root: "/repo",
+            project_path: if project_name.len() != 0u64 { "projects/$project_name" } else { "" },
+            project: mut_proj,
+            artifact_exists: arts,
+        })
+        sheets.push(entry)
+        i += 1u64
+    }
+    build_catalog_from_sheets(sheets)
+}
+
+// ------------------------------------------------------------------ summary & checks
+
+pub fn artifact_kind(index: u64) -> str {
+    ARTIFACT_SPECS[index].0.clone()
+}
+
+pub fn artifact_template(index: u64) -> str {
+    ARTIFACT_SPECS[index].1.clone()
+}
+
+pub fn dumps_catalog(catalog: landnav_build.JValue) -> str {
+    dumps_sorted(catalog)
+}
+
+pub fn format_catalog_summary(catalog: landnav_build.JValue) -> str {
+    let counts: landnav_build.JValue = landnav_build.obj_get_or(catalog.clone(), "counts", landnav_build.jnull())
+    let schema: landnav_build.JValue = landnav_build.obj_get_or(catalog.clone(), "schema", landnav_build.jint(0i64))
+    let total: str = landnav_build.py_str(landnav_build.obj_get_or(counts.clone(), "total", landnav_build.jint(0i64)))
+    let public_n: str = landnav_build.py_str(landnav_build.obj_get_or(counts.clone(), "public", landnav_build.jint(0i64)))
+    let off_n: str = landnav_build.py_str(landnav_build.obj_get_or(counts.clone(), "off_storefront", landnav_build.jint(0i64)))
+    let proto_n: str = landnav_build.py_str(landnav_build.obj_get_or(counts, "prototype", landnav_build.jint(0i64)))
+    let lines: Vec<str> = Vec.new()
+    lines.push("LandNav sheet catalog (schema ${landnav_build.py_str(schema)})")
+    lines.push("Sheets: $total total | $public_n public | $off_n off-storefront | $proto_n prototype")
+    lines.push("")
+    let short: [str; 6] = ["web", "geolibre", "field", "qgis", "science", "pdf"]
+    let headers: Vec<str> = Vec.new()
+    headers.push("slug")
+    let hi: u64 = 0u64
+    while hi < 6u64 { headers.push(short[hi].clone()); hi += 1u64 }
+    let rows: Vec<Vec<str>> = Vec.new()
+    match landnav_build.obj_get(catalog.clone(), "sheets") {
+        Option.Some(landnav_build.JValue.Arr(sheets)) => {
+            let si: u64 = 0u64
+            while si < sheets.len() {
+                let sheet = sheets[si].clone()
+                let cat: str = match landnav_build.obj_get(sheet.clone(), "category") {
+                    Option.Some(landnav_build.JValue.Str(s)) => s,
+                    _ => "",
+                };
+                if cat == "public" {
+                    let row: Vec<str> = Vec.new()
+                    let slug: str = match landnav_build.obj_get(sheet.clone(), "slug") {
+                        Option.Some(landnav_build.JValue.Str(s)) => s,
+                        _ => "",
+                    };
+                    row.push(slug)
+                    let arts: landnav_build.JValue = landnav_build.obj_get_or(sheet, "artifacts", landnav_build.JValue.Obj(landnav_build.obj_new()))
+                    let ki: u64 = 0u64
+                    while ki < 6u64 {
+                        let kind: str = ARTIFACT_SPECS[ki].0.clone()
+                        let exists: bool = match landnav_build.obj_get(arts.clone(), kind) {
+                            Option.Some(item) => match landnav_build.obj_get(item, "exists") {
+                                Option.Some(landnav_build.JValue.Bool(true)) => true,
+                                _ => false,
+                            },
+                            _ => false,
+                        };
+                        row.push(if exists { "yes" } else { "-" })
+                        ki += 1u64
+                    }
+                    rows.push(row)
+                }
+                si += 1u64
+            }
+        },
+        _ => {},
+    }
+    if rows.len() != 0u64 {
+        let widths: Vec<u64> = Vec.new()
+        let ci: u64 = 0u64
+        while ci < headers.len() {
+            let width: u64 = std.text.char_count(headers[ci].clone())
+            let ri: u64 = 0u64
+            while ri < rows.len() {
+                let len: u64 = std.text.char_count(rows[ri][ci].clone())
+                if len > width { width = len }
+                ri += 1u64
+            }
+            widths.push(width)
+            ci += 1u64
+        }
+        lines.push("Public sheet delivery:")
+        lines.push(render_table_row(headers, widths))
+        let ri: u64 = 0u64
+        while ri < rows.len() {
+            lines.push(render_table_row(rows[ri].clone(), widths))
+            ri += 1u64
+        }
+    } else {
+        lines.push("Public sheet delivery: (none)")
+    }
+    lines.push("")
+    let delivery: landnav_build.JValue = landnav_build.obj_get_or(catalog.clone(), "delivery", landnav_build.jnull())
+    let public_total: str = landnav_build.py_str(landnav_build.obj_get_or(delivery.clone(), "public_total", landnav_build.jint(0i64)))
+    let present_obj: landnav_build.JValue = landnav_build.obj_get_or(delivery.clone(), "public_present", landnav_build.jnull())
+    let totals: str = ""
+    let ti: u64 = 0u64
+    while ti < 6u64 {
+        if ti > 0u64 { totals.push("  ") }
+        let kind: str = ARTIFACT_SPECS[ti].0.clone()
+        let count: str = landnav_build.py_str(landnav_build.obj_get_or(present_obj.clone(), kind, landnav_build.jint(0i64)))
+        totals.push("${short[ti]} $count/$public_total")
+        ti += 1u64
+    }
+    lines.push("Public delivery totals: $totals")
+    let complete: str = landnav_build.py_str(landnav_build.obj_get_or(delivery, "public_complete", landnav_build.jint(0i64)))
+    lines.push("Public sheets with all artifacts: $complete/$public_total")
+    let out: str = ""
+    let li: u64 = 0u64
+    while li < lines.len() {
+        if li > 0u64 { out.push("\n") }
+        out.push(lines[li].clone())
+        li += 1u64
+    }
+    out
+}
+
+priv fn render_table_row(cells: Vec<str>, widths: Vec<u64>) -> str {
+    let line: str = ""
+    let i: u64 = 0u64
+    while i < cells.len() {
+        if i > 0u64 { line.push("  ") }
+        let cell: str = cells[i].clone()
+        line.push(cell.clone())
+        let pad: u64 = if std.text.char_count(cell) < widths[i] { widths[i] - std.text.char_count(cell) } else { 0u64 }
+        let pi: u64 = 0u64
+        while pi < pad { line.push(" "); pi += 1u64 }
+        i += 1u64
+    }
+    // rstrip
+    let b: [u8] = line
+    let end: u64 = b.len()
+    while end > 0u64 && (b[end - 1u64] == 32u8 || b[end - 1u64] == 9u8 || b[end - 1u64] == 10u8 || b[end - 1u64] == 13u8) {
+        end -= 1u64
+    }
+    line[0u64..end].clone()
+}
+
+priv fn jvalue_equal(a: landnav_build.JValue, b: landnav_build.JValue) -> bool {
+    match (a, b) {
+        (landnav_build.JValue.Null, landnav_build.JValue.Null) => true,
+        (landnav_build.JValue.Bool(x), landnav_build.JValue.Bool(y)) => x == y,
+        (landnav_build.JValue.Int(x), landnav_build.JValue.Int(y)) => x == y,
+        (landnav_build.JValue.Float(x), landnav_build.JValue.Float(y)) => x == y,
+        (landnav_build.JValue.Int(x), landnav_build.JValue.Float(y)) => x.to_f64() == y,
+        (landnav_build.JValue.Float(x), landnav_build.JValue.Int(y)) => x == y.to_f64(),
+        (landnav_build.JValue.Str(x), landnav_build.JValue.Str(y)) => x == y,
+        (landnav_build.JValue.Arr(xs), landnav_build.JValue.Arr(ys)) => {
+            if xs.len() != ys.len() { return false }
+            let i: u64 = 0u64
+            while i < xs.len() {
+                if !jvalue_equal(xs[i].clone(), ys[i].clone()) { return false }
+                i += 1u64
+            }
+            true
+        },
+        (landnav_build.JValue.Obj(xs), landnav_build.JValue.Obj(ys)) => {
+            if xs.len() != ys.len() { return false }
+            let i: u64 = 0u64
+            while i < xs.len() {
+                match landnav_build.obj_get(landnav_build.JValue.Obj(ys.clone()), xs[i].0.clone()) {
+                    Option.Some(yv) => if !jvalue_equal(xs[i].1.clone(), yv) { return false },
+                    Option.None => return false,
+                }
+                i += 1u64
+            }
+            true
+        },
+        _ => false,
+    }
+}
+
+priv fn is_repo_relative(path: str) -> bool {
+    if path.len() == 0u64 { return false }
+    if path.starts_with("/") { return false }
+    let parts = path.split("/")
+    let i: u64 = 0u64
+    while i < parts.len() {
+        if parts[i] == ".." { return false }
+        i += 1u64
+    }
+    true
+}
+
+priv fn is_repo_relative_catalog(catalog: landnav_build.JValue, root: str) -> bool {
+    let text: str = dumps_catalog(catalog.clone())
+    if root.len() != 0u64 && root != "/" && text.contains(root.clone()) { return false }
+    match landnav_build.obj_get(catalog, "source") {
+        Option.Some(source) => match landnav_build.as_obj_opt(source) {
+            Option.Some(rows) => {
+                let i: u64 = 0u64
+                while i < rows.len() {
+                    match rows[i].1.clone() {
+                        landnav_build.JValue.Str(s) => if !is_repo_relative(s) { return false },
+                        _ => {},
+                    }
+                    i += 1u64
+                }
+                true
+            },
+            Option.None => true,
+        },
+        Option.None => true,
+    }
+}
+
+/// Full catalog invariant check (empty result = ok).
+/// `project_checks` supplies (slug, project_exists, first_map_layers) from disk.
+pub fn check_catalog(
+    catalog: landnav_build.JValue,
+    areas: Vec<AreaFile>,
+    root: str,
+    existing_paths: Vec<str>,
+    project_checks: Vec<(str, bool, Vec<str>)>,
+) -> Vec<str> {
+    let errors: Vec<str> = Vec.new()
+    if !landnav_build.is_obj(catalog.clone()) {
+        errors.push("catalog must be a JSON object")
+        return errors
+    }
+    let top_keys: [str; 5] = ["schema", "source", "counts", "delivery", "sheets"]
+    let ti: u64 = 0u64
+    while ti < 5u64 {
+        if landnav_build.obj_get(catalog.clone(), top_keys[ti].clone()) is Option.None {
+            errors.push("missing top-level key ${landnav_build.py_repr_str(top_keys[ti].clone())}")
+        }
+        ti += 1u64
+    }
+    let schema = landnav_build.obj_get_or(catalog.clone(), "schema", landnav_build.jnull())
+    if !jvalue_equal(schema.clone(), landnav_build.jint(CATALOG_SCHEMA)) {
+        errors.push("schema ${landnav_build.py_repr(schema)} != 1")
+    }
+    let sheets_items: Option<Vec<landnav_build.JValue>> = match landnav_build.obj_get(catalog.clone(), "sheets") {
+        Option.Some(landnav_build.JValue.Arr(items)) => Option.Some(items),
+        _ => Option.None,
+    }
+    let sheets: Vec<landnav_build.JValue> = match sheets_items {
+        Option.Some(items) => items,
+        Option.None => {
+            errors.push("sheets must be a list")
+            return errors
+        },
+    }
+    let areas_dir: str = std.path.join(root, "areas")
+    let slug_list: Vec<str> = Vec.new()
+    let idx: u64 = 0u64
+    while idx < sheets.len() {
+        let sheet = sheets[idx].clone()
+        if !landnav_build.is_obj(sheet.clone()) {
+            errors.push("sheets[$idx] must be an object")
+            idx += 1u64
+            continue
+        }
+        let raw_slug_opt: Option<str> = match landnav_build.obj_get(sheet.clone(), "slug") {
+            Option.Some(landnav_build.JValue.Str(s)) => if s.len() != 0u64 { Option.Some(s) } else { Option.None },
+            _ => Option.None,
+        }
+        let label: str = match raw_slug_opt.clone() {
+            Option.Some(s) => s,
+            Option.None => "sheets[$idx]",
+        };
+        let slug: str = match raw_slug_opt {
+            Option.Some(s) => s,
+            Option.None => {
+                errors.push("$label: missing/invalid slug")
+                idx += 1u64
+                continue
+            },
+        }
+        slug_list.push(slug.clone())
+        let missing: Vec<str> = Vec.new()
+        let mut_ci: u64 = 0u64
+        while mut_ci < 24u64 {
+            let key: str = CORE_FIELDS[mut_ci].clone()
+            if landnav_build.obj_get(sheet.clone(), key) is Option.None { missing.push(key) }
+            mut_ci += 1u64
+        }
+        if missing.len() != 0u64 {
+            let joined: str = ""
+            let mi: u64 = 0u64
+            while mi < missing.len() {
+                if mi > 0u64 { joined.push(", ") }
+                joined.push(missing[mi].clone())
+                mi += 1u64
+            }
+            errors.push("$label: missing core fields: $joined")
+        }
+        let cat_val = landnav_build.obj_get_or(sheet.clone(), "category", landnav_build.jnull())
+        let cat_ok: bool = match cat_val.clone() {
+            landnav_build.JValue.Str(s) => s == "public" || s == "off-storefront" || s == "prototype",
+            _ => false,
+        }
+        if !cat_ok {
+            errors.push("$label: invalid category ${landnav_build.py_repr(cat_val)}")
+        }
+        let cfg_opt: Option<landnav_build.JValue> = try {
+            Option.Some(load_catalog_config(slug.clone(), areas.clone(), areas_dir.clone())?)
+        } catch {
+            QaError { message } => {
+                errors.push("$label: cannot load area config: ${sanitize_error(message, vec_of_roots(root))}")
+                Option.None
+            },
+        }
+        match cfg_opt.clone() {
+            Option.Some(cfg) => {
+                let (category, public, prototype) = category_of(cfg.clone())
+                if !jvalue_equal(cat_val.clone(), landnav_build.jstr(category.clone())) {
+                    errors.push("$label: category ${landnav_build.py_repr(cat_val)} != ${landnav_build.py_repr_str(category)}")
+                }
+                let pub_val = landnav_build.obj_get_or(sheet.clone(), "storefront_public", landnav_build.jnull())
+                if !jvalue_equal(pub_val, landnav_build.jbool(public)) {
+                    errors.push("$label: storefront_public mismatch")
+                }
+                let proto_val = landnav_build.obj_get_or(sheet.clone(), "prototype", landnav_build.jnull())
+                if !jvalue_equal(proto_val, landnav_build.jbool(prototype)) {
+                    errors.push("$label: prototype mismatch")
+                }
+                let expected_layers: Vec<landnav_build.JValue> = Vec.new()
+                match landnav_build.obj_get(cfg.clone(), "layers") {
+                    Option.Some(landnav_build.JValue.Arr(pairs)) => {
+                        let pi: u64 = 0u64
+                        while pi < pairs.len() {
+                            match landnav_build.as_arr_opt(pairs[pi].clone()) {
+                                Option.Some(pair) => if pair.len() >= 2u64 {
+                                    let o: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+                                    landnav_build.obj_put(mut o, "name", pair[0u64].clone())
+                                    landnav_build.obj_put(mut o, "file", pair[1u64].clone())
+                                    expected_layers.push(landnav_build.JValue.Obj(o))
+                                },
+                                Option.None => {},
+                            }
+                            pi += 1u64
+                        }
+                    },
+                    _ => {},
+                }
+                let actual_layers = landnav_build.obj_get_or(sheet.clone(), "config_layers", landnav_build.jnull())
+                if !jvalue_equal(actual_layers, landnav_build.JValue.Arr(expected_layers)) {
+                    errors.push("$label: config_layers mismatch")
+                }
+            },
+            Option.None => {},
+        }
+        let project_opt: Option<str> = match landnav_build.obj_get(sheet.clone(), "project") {
+            Option.Some(landnav_build.JValue.Str(s)) => if s.len() != 0u64 { Option.Some(s) } else { Option.None },
+            _ => Option.None,
+        };
+        match project_opt {
+            Option.None => errors.push("$label: missing project"),
+            Option.Some(project) => {
+                let expected_project_path: str = "projects/$project"
+                let path_val = landnav_build.obj_get_or(sheet.clone(), "project_path", landnav_build.jnull())
+                if !jvalue_equal(path_val, landnav_build.jstr(expected_project_path)) {
+                    errors.push("$label: project_path mismatch")
+                }
+                let check_opt = find_project_check(project_checks.clone(), slug.clone())
+                match check_opt {
+                    Option.Some(pc) => {
+                        let exists_val = landnav_build.obj_get_or(sheet.clone(), "project_exists", landnav_build.jnull())
+                        if !jvalue_equal(exists_val, landnav_build.jbool(pc.1)) {
+                            errors.push("$label: project_exists mismatch")
+                        }
+                        let layers_vals: Vec<landnav_build.JValue> = Vec.new()
+                        let pli: u64 = 0u64
+                        while pli < pc.2.len() {
+                            layers_vals.push(landnav_build.jstr(pc.2[pli].clone()))
+                            pli += 1u64
+                        }
+                        let layers_val = landnav_build.obj_get_or(sheet.clone(), "layers", landnav_build.jnull())
+                        if !jvalue_equal(layers_val, landnav_build.JValue.Arr(layers_vals)) {
+                            errors.push("$label: layers do not match project first map")
+                        }
+                    },
+                    Option.None => {},
+                }
+            },
+        }
+        let arts_val = landnav_build.obj_get_or(sheet.clone(), "artifacts", landnav_build.jnull())
+        if !landnav_build.is_obj(arts_val.clone()) {
+            errors.push("$label: artifacts must be an object")
+        } else {
+            let mut_present: i64 = 0i64
+            let mut_ai: u64 = 0u64
+            while mut_ai < 6u64 {
+                let kind: str = ARTIFACT_SPECS[mut_ai].0.clone()
+                let expected_path: str = ARTIFACT_SPECS[mut_ai].1.replace("{slug}", slug.clone())
+                match landnav_build.obj_get(arts_val.clone(), kind.clone()) {
+                    Option.None => errors.push("$label: missing artifact $kind"),
+                    Option.Some(item) => {
+                        if !landnav_build.is_obj(item.clone()) {
+                            errors.push("$label: missing artifact $kind")
+                        } else {
+                            let pval = landnav_build.obj_get_or(item.clone(), "path", landnav_build.jnull())
+                            if !jvalue_equal(pval, landnav_build.jstr(expected_path.clone())) {
+                                errors.push("$label: $kind path mismatch")
+                            }
+                            if !is_repo_relative(expected_path.clone()) {
+                                errors.push("$label: $kind path is not repo-relative")
+                            }
+                            let actual: bool = str_in_list(existing_paths.clone(), expected_path.clone())
+                            let eval = landnav_build.obj_get_or(item.clone(), "exists", landnav_build.jnull())
+                            if !jvalue_equal(eval.clone(), landnav_build.jbool(actual)) {
+                                errors.push("$label: $kind exists flag does not match disk")
+                            }
+                            let alias = landnav_build.obj_get_or(sheet.clone(), kind.clone(), landnav_build.jnull())
+                            if !jvalue_equal(alias, landnav_build.jstr(expected_path)) {
+                                errors.push("$label: $kind path alias mismatch")
+                            }
+                            match eval {
+                                landnav_build.JValue.Bool(true) => mut_present += 1i64,
+                                _ => {},
+                            }
+                        }
+                    },
+                }
+                mut_ai += 1u64
+            }
+            let ap = landnav_build.obj_get_or(sheet.clone(), "artifacts_present", landnav_build.jnull())
+            if !jvalue_equal(ap, landnav_build.jint(mut_present)) {
+                errors.push("$label: artifacts_present mismatch")
+            }
+            let at = landnav_build.obj_get_or(sheet.clone(), "artifacts_total", landnav_build.jnull())
+            if !jvalue_equal(at, landnav_build.jint(6i64)) {
+                errors.push("$label: artifacts_total mismatch")
+            }
+            let dc = landnav_build.obj_get_or(sheet.clone(), "delivery_complete", landnav_build.jnull())
+            if !jvalue_equal(dc, landnav_build.jbool(mut_present == 6i64)) {
+                errors.push("$label: delivery_complete mismatch")
+            }
+        }
+        let prov_val = landnav_build.obj_get_or(sheet.clone(), "provenance", landnav_build.jnull())
+        if !landnav_build.is_obj(prov_val.clone()) {
+            errors.push("$label: provenance must be an object")
+        } else {
+            let ok_flag: bool = match landnav_build.obj_get(prov_val.clone(), "ok") {
+                Option.Some(landnav_build.JValue.Bool(true)) => true,
+                _ => false,
+            };
+            if !ok_flag {
+                let err = landnav_build.obj_get_or(prov_val, "error", landnav_build.jstr("unknown error"))
+                errors.push("$label: provenance resolution failed: ${landnav_build.py_str(err)}")
+            } else {
+                let lk: [str; 3] = ["source_ids", "license_classes", "attributions"]
+                let li: u64 = 0u64
+                while li < 3u64 {
+                    let key: str = lk[li].clone()
+                    let v = landnav_build.obj_get_or(prov_val.clone(), key.clone(), landnav_build.jnull())
+                    if !landnav_build.is_arr(v) {
+                        errors.push("$label: provenance.$key must be a list")
+                    }
+                    li += 1u64
+                }
+                let bk: [str; 2] = ["commercial_ok", "publishable"]
+                let bi: u64 = 0u64
+                while bi < 2u64 {
+                    let key: str = bk[bi].clone()
+                    let v = landnav_build.obj_get_or(prov_val.clone(), key.clone(), landnav_build.jnull())
+                    if !landnav_build.is_bool(v) {
+                        errors.push("$label: provenance.$key must be bool")
+                    }
+                    bi += 1u64
+                }
+                match landnav_build.obj_get(prov_val.clone(), "attributions") {
+                    Option.Some(landnav_build.JValue.Arr(at_list)) => {
+                        let ac = landnav_build.obj_get_or(prov_val, "attribution_count", landnav_build.jnull())
+                        if !jvalue_equal(ac, landnav_build.jint(at_list.len().to_i64())) {
+                            errors.push("$label: provenance attribution_count mismatch")
+                        }
+                    },
+                    _ => {},
+                }
+            }
+        }
+        idx += 1u64
+    }
+    // sorted & unique
+    let sorted_slugs: Vec<str> = slug_list.clone()
+    sorted_slugs.sort()
+    let k: u64 = 0u64
+    let sorted_ok: bool = true
+    while k < slug_list.len() {
+        if slug_list[k] != sorted_slugs[k] { sorted_ok = false }
+        k += 1u64
+    }
+    if !sorted_ok { errors.push("sheets are not sorted by slug") }
+    let uniq: Vec<str> = Vec.new()
+    let ui: u64 = 0u64
+    let dup: bool = false
+    while ui < slug_list.len() {
+        if str_in_list(uniq.clone(), slug_list[ui].clone()) { dup = true }
+        uniq.push(slug_list[ui].clone())
+        ui += 1u64
+    }
+    if dup { errors.push("duplicate sheet slugs") }
+    let raw_slugs: Vec<str> = Vec.new()
+    let ai: u64 = 0u64
+    while ai < areas.len() {
+        raw_slugs.push(areas[ai].slug.clone())
+        ai += 1u64
+    }
+    raw_slugs.sort()
+    let diffs: bool = raw_slugs.len() != slug_list.len()
+    if !diffs {
+        let si: u64 = 0u64
+        while si < raw_slugs.len() {
+            if raw_slugs[si] != slug_list[si] { diffs = true }
+            si += 1u64
+        }
+    }
+    if diffs { errors.push("catalog sheet slugs do not match areas/*.json") }
+    // counts
+    let computed_total: i64 = sheets.len().to_i64()
+    let mut_c_public: i64 = 0i64
+    let mut_c_off: i64 = 0i64
+    let mut_c_proto: i64 = 0i64
+    let mut_c_complete: i64 = 0i64
+    let mut_c_present: [i64; 6] = [0i64, 0i64, 0i64, 0i64, 0i64, 0i64]
+    let ci: u64 = 0u64
+    while ci < sheets.len() {
+        let sheet = sheets[ci].clone()
+        if landnav_build.is_obj(sheet.clone()) {
+            let cat: str = match landnav_build.obj_get(sheet.clone(), "category") {
+                Option.Some(landnav_build.JValue.Str(s)) => s,
+                _ => "",
+            };
+            if cat == "public" {
+                mut_c_public += 1i64
+                if landnav_build.obj_get(sheet.clone(), "delivery_complete") is Option.Some(landnav_build.JValue.Bool(true)) {
+                    mut_c_complete += 1i64
+                }
+                match landnav_build.obj_get(sheet.clone(), "artifacts") {
+                    Option.Some(arts) => {
+                        let ki: u64 = 0u64
+                        while ki < 6u64 {
+                            let kind: str = ARTIFACT_SPECS[ki].0.clone()
+                            let exists: bool = match landnav_build.obj_get(arts.clone(), kind) {
+                                Option.Some(item) => landnav_build.obj_get(item, "exists") is Option.Some(landnav_build.JValue.Bool(true)),
+                                _ => false,
+                            };
+                            if exists { mut_c_present[ki] += 1i64 }
+                            ki += 1u64
+                        }
+                    },
+                    Option.None => {},
+                }
+            } else if cat == "off-storefront" { mut_c_off += 1i64 }
+            else if cat == "prototype" { mut_c_proto += 1i64 }
+        }
+        ci += 1u64
+    }
+    let computed_counts: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    landnav_build.obj_put(mut computed_counts, "total", landnav_build.jint(computed_total))
+    landnav_build.obj_put(mut computed_counts, "public", landnav_build.jint(mut_c_public))
+    landnav_build.obj_put(mut computed_counts, "off_storefront", landnav_build.jint(mut_c_off))
+    landnav_build.obj_put(mut computed_counts, "prototype", landnav_build.jint(mut_c_proto))
+    let counts_val = landnav_build.obj_get_or(catalog.clone(), "counts", landnav_build.jnull())
+    if !jvalue_equal(counts_val.clone(), landnav_build.JValue.Obj(computed_counts.clone())) {
+        errors.push("counts ${landnav_build.py_repr(counts_val)} != computed ${landnav_build.py_repr(landnav_build.JValue.Obj(computed_counts))}")
+    }
+    let kinds: Vec<landnav_build.JValue> = Vec.new()
+    let mut_ki: u64 = 0u64
+    while mut_ki < 6u64 { kinds.push(landnav_build.jstr(ARTIFACT_SPECS[mut_ki].0.clone())); mut_ki += 1u64 }
+    let present: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    let mut_pi: u64 = 0u64
+    while mut_pi < 6u64 {
+        landnav_build.obj_put(mut present, ARTIFACT_SPECS[mut_pi].0.clone(), landnav_build.jint(mut_c_present[mut_pi]))
+        mut_pi += 1u64
+    }
+    let expected_delivery: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    landnav_build.obj_put(mut expected_delivery, "artifact_kinds", landnav_build.JValue.Arr(kinds))
+    landnav_build.obj_put(mut expected_delivery, "public_total", landnav_build.jint(mut_c_public))
+    landnav_build.obj_put(mut expected_delivery, "public_present", landnav_build.JValue.Obj(present))
+    landnav_build.obj_put(mut expected_delivery, "public_complete", landnav_build.jint(mut_c_complete))
+    let delivery_val = landnav_build.obj_get_or(catalog.clone(), "delivery", landnav_build.jnull())
+    if !jvalue_equal(delivery_val, landnav_build.JValue.Obj(expected_delivery)) {
+        errors.push("delivery summary does not match sheets")
+    }
+    if !is_repo_relative_catalog(catalog.clone(), root) {
+        errors.push("catalog contains an absolute repo path")
+    }
+    let text: str = dumps_catalog(catalog.clone())
+    let parsed_opt: Option<landnav_build.JValue> = try {
+        Option.Some(parse_json(text)?)
+    } catch {
+        QaError { message } => {
+            errors.push("catalog is not JSON serializable: $message")
+            Option.None
+        },
+    }
+    match parsed_opt {
+        Option.Some(parsed) => if !jvalue_equal(parsed, catalog) {
+            errors.push("catalog JSON does not round-trip deterministically")
+        },
+        Option.None => {},
+    }
+    errors
+}
+
+priv fn find_project_check(checks: Vec<(str, bool, Vec<str>)>, slug: str) -> Option<(str, bool, Vec<str>)> {
+    let i: u64 = 0u64
+    while i < checks.len() {
+        if checks[i].0 == slug { return Option.Some(checks[i].clone()) }
+        i += 1u64
+    }
+    Option.None
+}

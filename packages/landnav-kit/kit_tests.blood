@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
 /// Behavior and parity checks for the `landnav-kit` CLI host.
 namespace landnav_kit
 
@@ -643,4 +645,117 @@ test "parse verify summarize portabilize pipeline and fixture commands" {
     assert parse_failure(["fixture"])
     assert parse_failure(["fixture", "a", "b"])
     assert parse_failure(["fixture", "a", "--bogus"])
+}
+
+test "parse export commands and defaults" {
+    match parse_command(["export", "science-pack", "rapa_nui", "--root", "/repo", "--data-dir", "/data", "--out", "/out"])? {
+        .Export(.SciencePack(spec)) => {
+            assert spec.slug == "rapa_nui"
+            assert spec.root is .Some("/repo")
+            assert spec.data_dir is .Some("/data")
+            assert spec.out is .Some("/out")
+        },
+        _ => assert false,
+    }
+    match parse_command(["export", "geolibre", "slade", "--web-dir", "/web", "--out", "/out/x.geolibre", "--base-url", "https://example.test/map/"])? {
+        .Export(.Geolibre(spec)) => {
+            assert spec.slug == "slade"
+            assert spec.web_dir is .Some("/web")
+            assert spec.out is .Some("/out/x.geolibre")
+            assert spec.base_url == "https://example.test/map/"
+            assert spec.root is .None
+        },
+        _ => assert false,
+    }
+    match parse_command([
+        "export", "field-pack", "demo",
+        "--out", "/out", "--web-dir", "/web", "--qgis-dir", "/q", "--science-dir", "/s",
+        "--print-dir", "/p", "--project", "/x.rgis", "--no-auto",
+        "--include-qgis", "--no-science", "--no-print",
+    ])? {
+        .Export(.FieldPack(spec)) => {
+            assert spec.slug == "demo"
+            assert spec.out is .Some("/out") && spec.web_dir is .Some("/web")
+            assert spec.qgis_dir is .Some("/q") && spec.science_dir is .Some("/s")
+            assert spec.print_dir is .Some("/p") && spec.project is .Some("/x.rgis")
+            assert spec.no_auto && spec.include_qgis && !spec.include_science && !spec.include_print
+        },
+        _ => assert false,
+    }
+    match parse_command(["export", "field-pack", "demo", "--no-qgis", "--include-science", "--include-print"])? {
+        .Export(.FieldPack(spec)) => {
+            assert !spec.include_qgis && spec.include_science && spec.include_print && !spec.no_auto
+            assert spec.slug == "demo"
+        },
+        _ => assert false,
+    }
+    assert parse_failure(["export"])
+    assert parse_failure(["export", "bogus", "demo"])
+    assert parse_failure(["export", "science-pack"])
+    assert parse_failure(["export", "science-pack", "--out", "x"])
+    assert parse_failure(["export", "geolibre", "demo", "--bogus"])
+    assert parse_failure(["export", "field-pack", "demo", "--out"])
+}
+
+test "parse provenance, catalog and qa commands" {
+    match parse_command(["provenance", "show", "stone_mountain", "--root", "/repo"])? {
+        .Provenance(spec) => {
+            match spec.command {
+                ProvenanceCommand.Show(slug) => assert slug == "stone_mountain",
+                _ => assert false,
+            }
+            assert spec.root is .Some("/repo")
+        },
+        _ => assert false,
+    }
+    match parse_command(["provenance", "check-all"])? {
+        .Provenance(spec) => {
+            assert spec.command is ProvenanceCommand.CheckAll
+            assert spec.root is .None
+        },
+        _ => assert false,
+    }
+    match parse_command(["provenance", "summary", "--root", "/r"])? {
+        .Provenance(spec) => {
+            assert spec.command is ProvenanceCommand.Summary
+            assert spec.root is .Some("/r")
+        },
+        _ => assert false,
+    }
+    match parse_command(["catalog", "--json", "--root", "/repo"])? {
+        .Catalog(spec) => {
+            assert spec.json && !spec.check
+            assert spec.root is .Some("/repo")
+        },
+        _ => assert false,
+    }
+    match parse_command(["catalog", "--check"])? {
+        .Catalog(spec) => {
+            assert spec.check && !spec.json
+            assert spec.root is .None
+        },
+        _ => assert false,
+    }
+    match parse_command([
+        "qa", "stone_mountain", "--out", "/tmp/qa", "--data-dir", "/tmp/data",
+        "--json", "--strict", "--root", "/repo", "--no-gdal",
+    ])? {
+        .Qa(spec) => {
+            assert spec.slug == "stone_mountain"
+            assert spec.out is .Some("/tmp/qa")
+            assert spec.data_dir is .Some("/tmp/data")
+            assert spec.json && spec.strict && spec.no_gdal
+            assert spec.root is .Some("/repo")
+        },
+        _ => assert false,
+    }
+    assert parse_failure(["provenance"])
+    assert parse_failure(["provenance", "bogus"])
+    assert parse_failure(["provenance", "show"])
+    assert parse_failure(["provenance", "check-all", "extra"])
+    assert parse_failure(["catalog", "--json", "--check"])
+    assert parse_failure(["catalog", "extra"])
+    assert parse_failure(["qa"])
+    assert parse_failure(["qa", "a", "b"])
+    assert parse_failure(["qa", "a", "--bogus"])
 }

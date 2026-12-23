@@ -1,0 +1,823 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
+//! Pure port of `landnav-maps/scripts/provenance.py` (license-aware registry
+//! resolution and attribution) and `field_pack._summarize_provenance`.
+namespace landnav_export
+
+pub const LICENSE_CLASSES: [str; 6] = [
+    "public_domain", "attribution", "share_alike",
+    "non_commercial", "restricted", "unknown"
+]
+
+pub const REQUIRED_SOURCE_FIELDS: [str; 11] = [
+    "source_id", "title", "provider", "license", "license_class",
+    "commercial_ok", "attribution_text", "url", "catalog_source",
+    "notes", "categories"
+]
+
+const BUILTIN_LAYER_NAMES: [str; 18] = [
+    "relief", "vegetation", "water", "intermediate contours", "index contours",
+    "streams", "trails", "local roads", "main roads", "railway", "railways",
+    "buildings", "places", "peaks", "sites", "ancient sites",
+    "derived streams", "watersheds"
+]
+
+const BUILTIN_LAYER_FILENAMES: [str; 16] = [
+    "dem_wgs84.tif", "dem.tif", "forest.geojson", "vegetation.geojson",
+    "water.geojson", "streams.geojson", "trails.geojson", "roads_local.geojson",
+    "roads_major.geojson", "railway.geojson", "railways.geojson",
+    "buildings.geojson", "places.geojson", "peaks.geojson", "sites.geojson",
+    "viewshed.geojson"
+]
+
+priv fn str_in_list(s: str, items: [str]) -> bool {
+    let i: u64 = 0u64
+    while i < items.len {
+        if items[i] == s { return true }
+        i += 1u64
+    }
+    false
+}
+priv fn str_in_vec(s: str, items: Vec<str>) -> bool {
+    let i: u64 = 0u64
+    while i < items.len() {
+        if items[i] == s { return true }
+        i += 1u64
+    }
+    false
+}
+
+/// Validate the normalized registry schema; returns true or fails clearly.
+pub fn validate_registry(registry: landnav_build.JValue) -> bool fails { ExportError } {
+    if !landnav_build.is_obj(registry) {
+        fail ExportError { message: "provenance registry must be a JSON object" }
+    }
+    let allowed: Vec<str> = Vec.new<str>()
+    match get(registry, "license_classes") {
+        Option.Some(landnav_build.JValue.Arr(items)) => {
+            if items.len() > 0u64 {
+                let all_str = true
+                let i: u64 = 0u64
+                while i < items.len() {
+                    match items[i] {
+                        landnav_build.JValue.Str(x) => if x.trim().len() == 0u64 { all_str = false },
+                        _ => all_str = false,
+                    }
+                    i += 1u64
+                }
+                if all_str {
+                    let j: u64 = 0u64
+                    while j < items.len() {
+                        match items[j] {
+                            landnav_build.JValue.Str(x) => allowed.push(x.clone()),
+                            _ => {},
+                        }
+                        j += 1u64
+                    }
+                }
+            }
+        },
+        _ => {},
+    }
+    if allowed.len() == 0u64 {
+        let k: u64 = 0u64
+        while k < 6u64 {
+            allowed.push(LICENSE_CLASSES[k].clone())
+            k += 1u64
+        }
+    }
+    let sources_v: Option<landnav_build.JValue> = get(registry, "sources")
+    let sources: Vec<landnav_build.JValue> = match sources_v {
+        Option.Some(landnav_build.JValue.Arr(items)) => if items.len() > 0u64 { items.clone() } else {
+            fail ExportError { message: "provenance registry needs a non-empty \"sources\" list" }
+        },
+        _ => fail ExportError { message: "provenance registry needs a non-empty \"sources\" list" },
+    }
+    let seen: Vec<str> = Vec.new<str>()
+    let errors: Vec<str> = Vec.new<str>()
+    let idx: u64 = 0u64
+    while idx < sources.len() {
+        let label: str = "sources[${idx}]"
+        match sources[idx] {
+            landnav_build.JValue.Obj(_) => {},
+            _ => {
+                errors.push("${label}: must be an object")
+                idx += 1u64
+                continue
+            },
+        }
+        let src: landnav_build.JValue = sources[idx].clone()
+        let missing: Vec<str> = Vec.new<str>()
+        let fi: u64 = 0u64
+        while fi < 11u64 {
+            let fname: str = REQUIRED_SOURCE_FIELDS[fi]
+            if get(src, fname) is Option.None {
+                missing.push(fname)
+            }
+            fi += 1u64
+        }
+        if missing.len() > 0u64 {
+            let joined: str = ""
+            let mi: u64 = 0u64
+            while mi < missing.len() {
+                if mi > 0u64 { joined.push(", ") }
+                joined.push(missing[mi].clone())
+                mi += 1u64
+            }
+            errors.push("${label}: missing fields: ${joined}")
+            idx += 1u64
+            continue
+        }
+        let sid: str = match get(src, "source_id") {
+            Option.Some(landnav_build.JValue.Str(s)) => s.clone(),
+            _ => "",
+        }
+        if sid.trim().len() == 0u64 {
+            errors.push("${label}: source_id must be a non-empty string")
+            idx += 1u64
+            continue
+        }
+        if str_in_vec(sid, seen) {
+            errors.push("${label}: duplicate source_id ${landnav_build.py_repr_str(sid)}")
+        }
+        seen.push(sid.clone())
+        let str_keys: [str; 8] = [
+            "title", "provider", "license", "license_class",
+            "attribution_text", "url", "catalog_source", "notes"
+        ]
+        let ki: u64 = 0u64
+        while ki < 8u64 {
+            let key: str = str_keys[ki]
+            let ok: bool = match get(src, key) {
+                Option.Some(landnav_build.JValue.Str(v)) => v.trim().len() > 0u64,
+                _ => false,
+            }
+            if !ok {
+                errors.push("${label} (${sid}): ${key} must be a non-empty string")
+            }
+            ki += 1u64
+        }
+        let lc_ok: bool = match get(src, "license_class") {
+            Option.Some(landnav_build.JValue.Str(v)) => str_in_vec(v, allowed),
+            _ => false,
+        }
+        if !lc_ok {
+            let lc_text: str = match get(src, "license_class") {
+                Option.Some(v) => landnav_build.py_repr(v),
+                Option.None => "None",
+            }
+            errors.push("${label} (${sid}): license_class ${lc_text} not one of ${landnav_build.py_repr_strings(allowed)}")
+        }
+        match get(src, "commercial_ok") {
+            Option.Some(landnav_build.JValue.Bool(_)) => {},
+            _ => errors.push("${label} (${sid}): commercial_ok must be a boolean"),
+        }
+        match get(src, "categories") {
+            Option.Some(landnav_build.JValue.Arr(cats)) => {
+                let bad = false
+                let ci: u64 = 0u64
+                while ci < cats.len() {
+                    match cats[ci] {
+                        landnav_build.JValue.Str(v) => if v.trim().len() == 0u64 { bad = true },
+                        _ => bad = true,
+                    }
+                    ci += 1u64
+                }
+                if bad {
+                    errors.push("${label} (${sid}): categories must be a list of strings")
+                }
+            },
+            _ => errors.push("${label} (${sid}): categories must be a list of strings"),
+        }
+        idx += 1u64
+    }
+    if errors.len() > 0u64 {
+        let msg: str = "invalid provenance registry:"
+        let ei: u64 = 0u64
+        while ei < errors.len() {
+            msg.push("\n  - ")
+            msg.push(errors[ei].clone())
+            ei += 1u64
+        }
+        fail ExportError { message: msg }
+    }
+    true
+}
+
+pub fn registry_ids(registry: landnav_build.JValue) -> Vec<str> {
+    let out: Vec<str> = Vec.new<str>()
+    match get(registry, "sources") {
+        Option.Some(landnav_build.JValue.Arr(items)) => {
+            let i: u64 = 0u64
+            while i < items.len() {
+                match get(items[i].clone(), "source_id") {
+                    Option.Some(landnav_build.JValue.Str(sid)) => out.push(sid.clone()),
+                    _ => {},
+                }
+                i += 1u64
+            }
+        },
+        _ => {},
+    }
+    out
+}
+
+pub fn registry_find(registry: landnav_build.JValue, sid: str) -> Option<landnav_build.JValue> {
+    match get(registry, "sources") {
+        Option.Some(landnav_build.JValue.Arr(items)) => {
+            let i: u64 = 0u64
+            while i < items.len() {
+                match get(items[i].clone(), "source_id") {
+                    Option.Some(landnav_build.JValue.Str(got)) => if got == sid {
+                        return Option.Some(items[i].clone())
+                    },
+                    _ => {},
+                }
+                i += 1u64
+            }
+            Option.None
+        },
+        _ => Option.None,
+    }
+}
+
+// ---------------------------------------------------------------- dem family
+pub fn dem_family(kind: str) -> str {
+    if std.text.starts_with(kind, "usgs") { return "usgs" }
+    if std.text.starts_with(kind, "srtm") { return "srtm" }
+    kind.clone()
+}
+
+pub fn dem_is_legacy(dem: landnav_build.JValue) -> bool {
+    let kind: str = jstr_or(dem, "kind", "")
+    if kind == "usgs_single" || kind == "usgs_tiles" { return true }
+    if kind == "srtm" {
+        match get(dem, "url") {
+            Option.Some(v) => return landnav_build.truthy(v),
+            Option.None => return false,
+        }
+    }
+    false
+}
+
+pub fn dem_in_us(bbox: Vec<f64>) -> bool {
+    if bbox.len() < 4u64 { return false }
+    let lon: f64 = (bbox[0] + bbox[2]) / 2.0
+    let lat: f64 = (bbox[1] + bbox[3]) / 2.0
+    let boxes: [f64; 16] = [
+        -125.0, 24.4, -66.9, 49.5,
+        -170.0, 51.0, -129.0, 71.6,
+        -160.5, 18.8, -154.7, 22.4,
+        -67.4, 17.6, -64.5, 18.6,
+    ]
+    let i: u64 = 0u64
+    while i < 4u64 {
+        let bw: f64 = boxes[i * 4u64]
+        let bs: f64 = boxes[i * 4u64 + 1u64]
+        let be: f64 = boxes[i * 4u64 + 2u64]
+        let bn: f64 = boxes[i * 4u64 + 3u64]
+        if bw <= lon && lon <= be && bs <= lat && lat <= bn { return true }
+        i += 1u64
+    }
+    false
+}
+
+pub fn dem_planned_family(dem: landnav_build.JValue, bbox: Vec<f64>) -> str fails { ExportError } {
+    if dem_is_legacy(dem) {
+        return dem_family(jstr_or(dem, "kind", ""))
+    }
+    let kind: str = jstr_or(dem, "kind", "auto")
+    if kind == "auto" {
+        if dem_in_us(bbox) { return "usgs" }
+        return "copernicus"
+    }
+    if kind == "copernicus" {
+        return "copernicus"
+    }
+    if kind == "srtm" {
+        return "srtm"
+    }
+    fail ExportError { message: "unknown DEM kind: ${kind}" }
+}
+
+pub fn terrain_family(cfg: landnav_build.JValue, dem_source_text: Option<str>) -> str fails { ExportError } {
+    match dem_source_text {
+        Option.Some(text) => {
+            let parsed: landnav_build.JValue = try { landnav_build.jparse(text)? } catch {
+                landnav_build.BuildError { message } => fail ExportError { message },
+            }
+            return jstr_or(parsed, "family", "srtm")
+        },
+        Option.None => {},
+    }
+    let prep: landnav_build.JValue = get_or(cfg, "prep", jnull())
+    let dem: landnav_build.JValue = get_or(prep, "dem", jobj(obj()))
+    let bbox: Vec<f64> = Vec.new<f64>()
+    let bbox_items: Vec<landnav_build.JValue> = as_arr(get(prep, "bbox"))
+    let bi: u64 = 0u64
+    while bi < bbox_items.len() {
+        match j_to_float(bbox_items[bi].clone()) {
+            Option.Some(f) => bbox.push(f),
+            Option.None => bbox.push(0.0),
+        }
+        bi += 1u64
+    }
+    dem_planned_family(dem, bbox)?
+}
+
+// ---------------------------------------------------------------- resolution
+priv fn is_derived_layer(name: str, filename: str) -> bool {
+    let norm_name: str = ascii_lower(name.trim())
+    let stem: str = ascii_lower(path_stem(filename).trim())
+    if norm_name == "derived streams" || norm_name == "watersheds"
+        || norm_name == "viewshed" || norm_name == "cliffs"
+        || norm_name == "depression basins" {
+        return true
+    }
+    if stem == "derived_streams" || stem == "watersheds" || stem == "viewshed"
+        || stem == "cliffs" || stem == "science_depressions" || stem == "depressions" {
+        return true
+    }
+    if std.text.starts_with(stem, "hydro_")
+        || std.text.starts_with(stem, "viewshed_")
+        || std.text.starts_with(stem, "terrain_cliff")
+        || std.text.starts_with(stem, "science_depression") {
+        return true
+    }
+    derived_name_re(norm_name)
+}
+
+priv fn is_word_byte(b: u8) -> bool {
+    (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 95u8
+}
+
+priv fn phrase_boundary_ok(s: str, at: u64, len: u64) -> bool {
+    if at > 0u64 && is_word_byte(s.byte(at - 1u64)) { return false }
+    let end: u64 = at + len
+    if end < s.len() && is_word_byte(s.byte(end)) { return false }
+    true
+}
+
+priv fn derived_name_re(norm_name: str) -> bool {
+    let phrases: [str; 6] = [
+        "derived streams", "derived stream", "depression basins",
+        "depression basin", "watershed", "watersheds"
+    ]
+    let i: u64 = 0u64
+    while i < 6u64 {
+        let ph: str = phrases[i]
+        let at: Option<u64> = try { Option.Some(std.text.find(norm_name, ph)?) } catch { NotFound { .. } => Option.None }
+        match at {
+            Option.Some(pos) => if phrase_boundary_ok(norm_name, pos, ph.len()) { return true },
+            Option.None => {},
+        }
+        i += 1u64
+    }
+    let more: [str; 6] = ["viewshed", "viewsheds", "cliff", "cliffs", "derived stream", "depression basin"]
+    let j: u64 = 0u64
+    while j < 6u64 {
+        let ph: str = more[j]
+        let at: Option<u64> = try { Option.Some(std.text.find(norm_name, ph)?) } catch { NotFound { .. } => Option.None }
+        match at {
+            Option.Some(pos) => if phrase_boundary_ok(norm_name, pos, ph.len()) { return true },
+            Option.None => {},
+        }
+        j += 1u64
+    }
+    false
+}
+
+priv fn is_contour_filename(fname: str) -> bool {
+    let lower: str = ascii_lower(fname)
+    if !std.text.starts_with(lower, "contours") { return false }
+    let rest: str = lower[8u64..lower.len()].clone()
+    let dot: Option<u64> = try { Option.Some(std.text.find(rest, ".")?) } catch { NotFound { .. } => Option.None }
+    let dpos: u64 = match dot {
+        Option.Some(p) => p,
+        Option.None => return false,
+    }
+    if dpos == 0u64 { return false }
+    let di: u64 = 0u64
+    while di < dpos {
+        let b: u8 = rest.byte(di)
+        if b < 48u8 || b > 57u8 { return false }
+        di += 1u64
+    }
+    let ext: str = rest[dpos + 1u64..rest.len()].clone()
+    ext == "gpkg" || ext == "geojson"
+}
+
+priv fn is_builtin_layer(name: str, filename: str) -> bool {
+    let norm_name: str = ascii_lower(name.trim())
+    let fname: str = ascii_lower(path_name(filename))
+    if str_in_list(norm_name, BUILTIN_LAYER_NAMES) {
+        if str_in_list(fname, BUILTIN_LAYER_FILENAMES) || is_contour_filename(fname) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn labels_note_text(cfg: landnav_build.JValue, name: str) -> str {
+    let labels_v: landnav_build.JValue = get_or(cfg, "labels", jobj(obj()))
+    let entry: landnav_build.JValue = get_or(labels_v, name, jnull())
+    let out: str = ""
+    if landnav_build.is_obj(entry) {
+        match entry {
+            landnav_build.JValue.Obj(rows) => {
+                let i: u64 = 0u64
+                while i < rows.len() {
+                    if i > 0u64 { out.push(" ") }
+                    out.push(landnav_build.py_str(rows[i].1.clone()))
+                    i += 1u64
+                }
+            },
+            _ => {},
+        }
+    }
+    out
+}
+
+priv fn contains_ci(hay: str, needle: str) -> bool {
+    if needle.len() == 0u64 { return true }
+    let h: str = ascii_lower(hay)
+    let n: str = ascii_lower(needle)
+    std.text.contains(h, n)
+}
+
+priv fn match_optional_source(
+    name: str, filename: str, cfg: landnav_build.JValue, registry: landnav_build.JValue, ids: Vec<str>
+) -> Option<str> {
+    let label: str = ascii_lower("${name} ${filename}")
+    let stem: str = ascii_lower(path_stem(filename))
+    let credit: str = ascii_lower(jstr_or(cfg, "credit", ""))
+    let layer_note: str = ascii_lower(labels_note_text(cfg, name))
+    if str_in_vec(stem, ids) { return Option.Some(stem.clone()) }
+    // sorted registry ids
+    let sorted: Vec<str> = ids.clone()
+    sorted.sort()
+    let si: u64 = 0u64
+    while si < sorted.len() {
+        let sid: str = sorted[si].clone()
+        let spaced: str = std.text.replace(sid, "_", " ")
+        if std.text.contains(label, sid) || std.text.contains(label, spaced) {
+            return Option.Some(sid.clone())
+        }
+        si += 1u64
+    }
+    if contains_ci(label, "census") { return Option.Some("us_census_grid_2026") }
+    if contains_ci(label, "land cover") || contains_ci(label, "landcover")
+        || contains_ci(label, "nlcd") || contains_ci(label, "worldcover")
+        || stem == "nlcd" || stem == "mrlc" || stem == "landcover" || stem == "land_cover" {
+        let context: str = ascii_lower("${label} ${credit} ${layer_note}")
+        if contains_ci(context, "worldcover") || contains_word(context, "esa")
+            || contains_ci(context, "esa_worldcover") {
+            return Option.Some("esa_worldcover")
+        }
+        return Option.Some("nlcd_mrlc")
+    }
+    if contains_ci(label, "historical topo") || contains_ci(label, "historic topo")
+        || contains_ci(label, "historical_topo") || contains_ci(label, "hist_topo")
+        || contains_ci(label, "topo_historical") {
+        return Option.Some("usgs_historical_topo")
+    }
+    if contains_ci(label, "bathymetry") || contains_ci(label, "bathymetric")
+        || contains_ci(label, "gebco") || stem == "bathy" || stem == "bathymetry" {
+        return Option.Some("gebco")
+    }
+    if contains_ci(label, "wetland") || contains_word(label, "nwi") {
+        return Option.Some("usfws_nwi")
+    }
+    if contains_ci(label, "flood") || contains_ci(label, "nfhl") {
+        return Option.Some("fema_nfhl")
+    }
+    if contains_ci(label, "wildfire") || contains_ci(label, "mtbs") {
+        return Option.Some("mtbs_wildfire")
+    }
+    if contains_ci(label, "fault") { return Option.Some("usgs_faults") }
+    if contains_ci(label, "overture") { return Option.Some("overture_buildings") }
+    if contains_ci(label, "jrc") || contains_ci(label, "surface water") {
+        return Option.Some("jrc_surface_water")
+    }
+    if contains_ci(label, "maxar") { return Option.Some("maxar_open_data") }
+    Option.None
+}
+
+priv fn contains_word(text: str, word: str) -> bool {
+    let at: Option<u64> = try { Option.Some(std.text.find(text, word)?) } catch { NotFound { .. } => Option.None }
+    match at {
+        Option.Some(pos) => phrase_boundary_ok(text, pos, word.len()),
+        Option.None => false,
+    }
+}
+
+priv fn source_record(source: landnav_build.JValue, roles: Vec<str>) -> landnav_build.JValue {
+    let o: Vec<(str, landnav_build.JValue)> = obj()
+    let keys: [str; 12] = [
+        "source_id", "title", "provider", "license", "license_class",
+        "commercial_ok", "attribution_text", "url", "catalog_source", "notes",
+        "categories", "roles"
+    ]
+    let i: u64 = 0u64
+    while i < 10u64 {
+        let k: str = keys[i]
+        put(mut o, k, get_or(source, k, jnull()))
+        i += 1u64
+    }
+    match get(source, "categories") {
+        Option.Some(landnav_build.JValue.Arr(items)) => {
+            let arr: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+            let ci: u64 = 0u64
+            while ci < items.len() {
+                arr.push(items[ci].clone())
+                ci += 1u64
+            }
+            put(mut o, "categories", jarr(arr))
+        },
+        _ => put(mut o, "categories", jarr(Vec.new<landnav_build.JValue>())),
+    }
+    let role_arr: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+    let ri: u64 = 0u64
+    while ri < roles.len() {
+        role_arr.push(jstr(roles[ri].clone()))
+        ri += 1u64
+    }
+    put(mut o, "roles", jarr(role_arr))
+    jobj(o)
+}
+
+priv fn unknown_source_record(name: str, filename: str) -> landnav_build.JValue {
+    let o: Vec<(str, landnav_build.JValue)> = obj()
+    put(mut o, "source_id", jstr("unknown:${name}"))
+    put(mut o, "title", jstr("Unregistered layer: ${name}"))
+    put(mut o, "provider", jstr("Unknown"))
+    put(mut o, "license", jstr("Unknown"))
+    put(mut o, "license_class", jstr("unknown"))
+    put(mut o, "commercial_ok", jbool(false))
+    put(mut o, "attribution_text", jstr(""))
+    put(mut o, "url", jstr(""))
+    put(mut o, "catalog_source", jstr("unregistered"))
+    put(mut o, "notes", jstr("Layer ${landnav_build.py_repr_str(name)} (${filename}) is not a built-in layer and does not match any entry in config/sources_registry.json."))
+    let cats: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+    cats.push(jstr("unregistered"))
+    put(mut o, "categories", jarr(cats))
+    let roles: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+    roles.push(jstr("layer:${name}"))
+    put(mut o, "roles", jarr(roles))
+    jobj(o)
+}
+
+pub struct ProvenanceResult {
+    pub value: landnav_build.JValue
+}
+
+/// Resolve a loaded area config to its deterministic provenance payload.
+pub fn sheet_provenance(
+    cfg: landnav_build.JValue, registry: landnav_build.JValue, dem_source_text: Option<str>
+) -> landnav_build.JValue fails { ExportError } {
+    validate_registry(registry)?
+    let family: str = terrain_family(cfg, dem_source_text)?
+    let dem_source_id: str = if family == "usgs" { "usgs_3dep" }
+        else if family == "srtm" { "srtm" }
+        else if family == "copernicus" { "copernicus_glo30" }
+        else {
+            let slug: str = jstr_or(cfg, "slug", jstr_or(cfg, "name", "<sheet>"))
+            fail ExportError { message: "${slug}: unknown DEM family '${family}'; add it to DEM_FAMILY_SOURCES and config/sources_registry.json" }
+        }
+    if registry_find(registry, dem_source_id) is Option.None {
+        fail ExportError { message: "DEM source '${dem_source_id}' missing from sources registry" }
+    }
+    let ordered: Vec<str> = Vec.new<str>()
+    let roles_by_id: Vec<(str, Vec<str>)> = Vec.new<(str, Vec<str>)>()
+    let add_source = true
+    let _ = add_source
+
+    add_source_pure(mut ordered, mut roles_by_id, registry, dem_source_id, "terrain")?
+    add_source_pure(mut ordered, mut roles_by_id, registry, "openstreetmap", "features")?
+    add_source_pure(mut ordered, mut roles_by_id, registry, "noaa_bgs_wmm2025", "declination")?
+
+    let derived: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+    let unknown_sources: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+    let unknown_by_id: Vec<str> = Vec.new<str>()
+    let ids: Vec<str> = registry_ids(registry)
+    let layer_items: Vec<landnav_build.JValue> = as_arr(get(cfg, "layers"))
+    let li: u64 = 0u64
+    while li < layer_items.len() {
+        let pair: Vec<landnav_build.JValue> = as_arr(Option.Some(layer_items[li].clone()))
+        if pair.len() == 2u64 {
+            let name: str = match pair[0] {
+                landnav_build.JValue.Str(s) => s.clone(),
+                _ => landnav_build.py_str(pair[0].clone()),
+            }
+            let filename: str = match pair[1] {
+                landnav_build.JValue.Str(s) => s.clone(),
+                _ => landnav_build.py_str(pair[1].clone()),
+            }
+            if is_derived_layer(name, filename) {
+                let d: Vec<(str, landnav_build.JValue)> = obj()
+                put(mut d, "layer", jstr(name))
+                put(mut d, "filename", jstr(filename))
+                put(mut d, "role", jstr("derived"))
+                put(mut d, "derived_by", jstr(dem_source_id))
+                put(mut d, "derived_from", jstr(dem_source_id))
+                put(mut d, "note", jstr("Landnav-derived from the ${family} DEM (${dem_source_id}); no separate external source"))
+                derived.push(jobj(d))
+                li += 1u64
+                continue
+            }
+            match match_optional_source(name, filename, cfg, registry, ids) {
+                Option.Some(sid) => {
+                    add_source_pure(mut ordered, mut roles_by_id, registry, sid, "layer:${name}")?
+                    li += 1u64
+                    continue
+                },
+                Option.None => {},
+            }
+            if is_builtin_layer(name, filename) {
+                li += 1u64
+                continue
+            }
+            let unknown_id: str = "unknown:${name}"
+            if !str_in_vec(unknown_id, unknown_by_id) {
+                unknown_by_id.push(unknown_id)
+                unknown_sources.push(unknown_source_record(name, filename))
+            }
+        }
+        li += 1u64
+    }
+
+    let sources_json: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+    let si: u64 = 0u64
+    while si < ordered.len() {
+        let sid: str = ordered[si].clone()
+        let src: landnav_build.JValue = match registry_find(registry, sid) {
+            Option.Some(v) => v,
+            Option.None => fail ExportError { message: "source '${sid}' missing from sources registry" },
+        }
+        // Roles for this source.
+        let roles: Vec<str> = Vec.new<str>()
+        let rj: u64 = 0u64
+        while rj < roles_by_id.len() {
+            if roles_by_id[rj].0 == sid {
+                let k: u64 = 0u64
+                while k < roles_by_id[rj].1.len() {
+                    roles.push(roles_by_id[rj].1[k].clone())
+                    k += 1u64
+                }
+            }
+            rj += 1u64
+        }
+        sources_json.push(source_record(src, roles))
+        si += 1u64
+    }
+    let ui: u64 = 0u64
+    while ui < unknown_sources.len() {
+        sources_json.push(unknown_sources[ui].clone())
+        ui += 1u64
+    }
+
+    let attributions: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+    let seen_attr: Vec<str> = Vec.new<str>()
+    let ai: u64 = 0u64
+    while ai < sources_json.len() {
+        let text: str = clean_field(sources_json[ai].clone(), "attribution_text")
+        if text.len() > 0u64 && !str_in_vec(text, seen_attr) {
+            seen_attr.push(text.clone())
+            attributions.push(jstr(text))
+        }
+        ai += 1u64
+    }
+
+    let derived_by_rows: Vec<(str, landnav_build.JValue)> = obj()
+    let di: u64 = 0u64
+    while di < derived.len() {
+        let layer_name: str = jstr_or(derived[di].clone(), "layer", "")
+        let db: str = jstr_or(derived[di].clone(), "derived_by", "")
+        put(mut derived_by_rows, layer_name, jstr(db))
+        di += 1u64
+    }
+
+    let result: Vec<(str, landnav_build.JValue)> = obj()
+    put(mut result, "schema_version", get_or(registry, "schema_version", jint(1)))
+    put(mut result, "snapshot", get_or(registry, "snapshot", jnull()))
+    put(mut result, "sources", jarr(sources_json))
+    put(mut result, "attributions", jarr(attributions))
+    put(mut result, "derived", jarr(derived))
+    put(mut result, "derived_by", jobj(derived_by_rows))
+    jobj(result)
+}
+
+priv fn add_source_pure(
+    mut ordered: Vec<str>, mut roles_by_id: Vec<(str, Vec<str>)>,
+    registry: landnav_build.JValue, source_id: str, role: str
+) -> () fails { ExportError } {
+    if registry_find(registry, source_id) is Option.None {
+        fail ExportError { message: "source ${landnav_build.py_repr_str(source_id)} missing from sources registry" }
+    }
+    let fi: u64 = 0u64
+    while fi < ordered.len() {
+        if ordered[fi] == source_id { break }
+        fi += 1u64
+    }
+    if fi == ordered.len() {
+        ordered.push(source_id.clone())
+        let roles: Vec<str> = Vec.new<str>()
+        roles.push(role.clone())
+        roles_by_id.push((source_id.clone(), roles))
+        return ()
+    }
+    let ri: u64 = 0u64
+    while ri < roles_by_id.len() {
+        if roles_by_id[ri].0 == source_id {
+            if !str_in_vec(role, roles_by_id[ri].1.clone()) {
+                roles_by_id[ri].1.push(role.clone())
+            }
+            return ()
+        }
+        ri += 1u64
+    }
+}
+
+/// field_pack._summarize_provenance
+pub fn summarize_provenance(prov: landnav_build.JValue) -> landnav_build.JValue {
+    let summary: Vec<(str, landnav_build.JValue)> = obj()
+    put(mut summary, "available", jbool(landnav_build.truthy(prov)))
+    put(mut summary, "attributions", jarr(Vec.new<landnav_build.JValue>()))
+    put(mut summary, "sources", jarr(Vec.new<landnav_build.JValue>()))
+    put(mut summary, "derived", jarr(Vec.new<landnav_build.JValue>()))
+    if !landnav_build.is_obj(prov) || !landnav_build.truthy(prov) {
+        return jobj(summary)
+    }
+    // Rebuild in exact Python insertion order: available, attributions, sources, derived,
+    // then schema_version/snapshot appended when present (Python adds them after initial dict).
+    if get(prov, "schema_version") is Option.Some(_) {
+        put(mut summary, "schema_version", get_or(prov, "schema_version", jnull()))
+    }
+    if landnav_build.truthy(get_or(prov, "snapshot", jnull())) {
+        put(mut summary, "snapshot", get_or(prov, "snapshot", jnull()))
+    }
+    let attributions: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+    let attr_items: Vec<landnav_build.JValue> = as_arr(get(prov, "attributions"))
+    let ai: u64 = 0u64
+    while ai < attr_items.len() {
+        let text: str = match attr_items[ai] {
+            landnav_build.JValue.Str(s) => s.clone(),
+            _ => landnav_build.py_str(attr_items[ai].clone()),
+        }
+        if text.len() > 0u64 {
+            attributions.push(jstr(text))
+        }
+        ai += 1u64
+    }
+    put(mut summary, "attributions", jarr(attributions))
+
+    let sources_out: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+    let source_items: Vec<landnav_build.JValue> = as_arr(get(prov, "sources"))
+    let keys: [str; 9] = [
+        "source_id", "title", "provider", "license", "license_class",
+        "commercial_ok", "attribution_text", "url", "roles"
+    ]
+    let si: u64 = 0u64
+    while si < source_items.len() {
+        if landnav_build.is_obj(source_items[si].clone()) {
+            let item: Vec<(str, landnav_build.JValue)> = obj()
+            let ki: u64 = 0u64
+            while ki < 9u64 {
+                let k: str = keys[ki]
+                if get(source_items[si].clone(), k) is Option.Some(_) {
+                    put(mut item, k, get_or(source_items[si].clone(), k, jnull()))
+                }
+                ki += 1u64
+            }
+            sources_out.push(jobj(item))
+        }
+        si += 1u64
+    }
+    put(mut summary, "sources", jarr(sources_out))
+
+    let derived_out: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+    let derived_items: Vec<landnav_build.JValue> = as_arr(get(prov, "derived"))
+    let dkeys: [str; 3] = ["layer", "filename", "derived_by"]
+    let di: u64 = 0u64
+    while di < derived_items.len() {
+        if landnav_build.is_obj(derived_items[di].clone()) {
+            let entry: Vec<(str, landnav_build.JValue)> = obj()
+            let ki: u64 = 0u64
+            while ki < 3u64 {
+                let k: str = dkeys[ki]
+                if get(derived_items[di].clone(), k) is Option.Some(_) {
+                    put(mut entry, k, get_or(derived_items[di].clone(), k, jnull()))
+                }
+                ki += 1u64
+            }
+            if entry.len() > 0u64 {
+                derived_out.push(jobj(entry))
+            }
+        }
+        di += 1u64
+    }
+    put(mut summary, "derived", jarr(derived_out))
+    jobj(summary)
+}

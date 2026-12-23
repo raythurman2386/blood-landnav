@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
 /// `landnav-raster`: pure-Blood raster model and minimal GeoTIFF/COG reader/writer for
 /// the LandNav field kit. Hosts own file and network I/O; bytes go in and out.
 Package {

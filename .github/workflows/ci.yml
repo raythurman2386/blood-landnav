@@ -65,6 +65,9 @@ jobs:
           blood lint landnav-hydro
           blood lint landnav-analysis
           blood lint landnav-verify
+          blood lint landnav-export
+          blood lint landnav-qa
+          blood lint landnav-prep
           blood lint landnav_kit
           blood lint landnav-kit-wasm
 

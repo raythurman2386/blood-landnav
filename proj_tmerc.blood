@@ -1,3 +1,22 @@
+// SPDX-FileCopyrightText: PROJ contributors
+// SPDX-FileCopyrightText: Copyright (c) 1995, Gerald Evenden
+// SPDX-FileCopyrightText: Copyright (c) 2003, Gerald I. Evenden
+// SPDX-FileCopyrightText: Copyright (c) 2003, 2006, Gerald I. Evenden
+// SPDX-FileCopyrightText: Copyright (c) 2004, Gerald I. Evenden
+// SPDX-FileCopyrightText: Changes to handle +over are: Copyright 2011-2014 Morelli Informatik
+// SPDX-FileCopyrightText: Copyright (c) 2001, Thomas Flemming, tf@ttqv.com
+// SPDX-FileCopyrightText: Copyright (c) 2012, Martin Raspaud
+// SPDX-FileCopyrightText: Copyright (c) 2011, 2012, Martin Lambers <marlam@marlam.de>
+// SPDX-FileCopyrightText: Copyright (c) 2017-2019, Heidelberg University
+// SPDX-FileCopyrightText: Copyright (c) 2018, Even Rouault <even dot rouault at spatialys dot com>
+// SPDX-FileCopyrightText: Copyright (c) 2025, Javier Jimenez Shaw
+// SPDX-FileCopyrightText: Copyright (c) 2026, Weston James Renoud
+// SPDX-FileCopyrightText: Copyright (c) 2000, Frank Warmerdam
+// SPDX-FileCopyrightText: Copyright (c) 2026 Qiusheng Wu and Terrio contributors
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from terrio-crs 0.5.0 src/projections.rs and src/math.rs, derived from PROJ 9.8.1
+// (src/projections/tmerc.cpp, src/latitudes.cpp). See THIRD_PARTY_NOTICES.md.
 //! PROJ-compatible exact Transverse Mercator (Poder/Engsager) for WGS 84 UTM, ported from
 //! `terrio-crs` (itself a port of PROJ's tmerc.cpp / latitudes.cpp), so vector reprojection and
 //! peak coordinate transforms match `landnav-maps` to the last bit.

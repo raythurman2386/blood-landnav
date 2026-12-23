@@ -1,0 +1,17 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
+/// `landnav-export`: pure-Blood ports of the `landnav-maps` derivative packagers
+/// (science pack, GeoLibre project export, field delivery pack). No I/O or FFI,
+/// `caps: []`; `landnav-kit` owns filesystem/stdio/env capabilities.
+Package {
+    name: "landnav-export"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    deps: [
+        Dep { name: "landnav-build", source: .Path { path: "../landnav-build" } }
+    ]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

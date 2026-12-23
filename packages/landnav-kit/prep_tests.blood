@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
 namespace landnav_kit
 
 test "parse prep and warp kit commands" {
@@ -54,4 +56,44 @@ test "plan_dem_json resolves merged config dem options" {
     assert out2.contains("\"kind\": \"usgs_auto\"")
     assert out2.contains("n44w102/USGS_13_n44w102.tif")
     assert out2.contains("\"sea\": \"keep\"")
+}
+
+test "parse prep orchestration flags" {
+    match parse_command([
+        "prep", "stone_mountain", "--root", "/maps", "--data-dir", "/in",
+        "--out-dir", "/out", "--only", "dem,contours,osm", "--science",
+        "--skip-existing", "--skip-osm",
+    ])? {
+        .Prep(spec) => {
+            assert spec.slug == "stone_mountain"
+            assert spec.root == .Some("/maps")
+            assert spec.config is .None
+            assert spec.data_dir == .Some("/in") && spec.out_dir == .Some("/out")
+            assert spec.only == .Some("dem,contours,osm")
+            assert spec.science && spec.skip_existing && spec.skip_osm
+            assert !spec.force && !spec.in_place
+        },
+        _ => assert false,
+    }
+    match parse_command(["prep", "--config", "areas/rapa_nui.json", "--out-dir", "/o", "--force"])? {
+        .Prep(spec) => {
+            assert spec.slug == ""
+            assert spec.config == .Some("areas/rapa_nui.json")
+            assert spec.out_dir == .Some("/o") && spec.force
+            assert spec.only is .None
+        },
+        _ => assert false,
+    }
+}
+
+test "prep rejects conflicting or incomplete options" {
+    assert prep_parse_failure(["prep"])
+    assert prep_parse_failure(["prep", "slade", "--root"])
+    assert prep_parse_failure(["prep", "--root", "/maps"])
+    assert prep_parse_failure(["prep", "slade", "--root", "/maps", "--config", "a.json"])
+    assert prep_parse_failure(["prep", "slade", "--root", "/maps", "--skip-existing", "--force"])
+    assert prep_parse_failure(["prep", "slade", "--root", "/maps", "--in-place", "--out-dir", "/o"])
+    assert prep_parse_failure(["prep", "slade", "--root", "/maps", "--only", "bogus"])
+    assert prep_parse_failure(["prep", "slade", "--root", "/maps", "--bogus", "x"])
+    assert prep_parse_failure(["prep", "slade", "--root", "/maps", "extra"])
 }

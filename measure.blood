@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
 /// Haversine distance, initial bearing and spherical polygon area matching
 /// `landnav-maps/web/js/map-core.js` (mean radius 6,371,008.8 m, Chamberlain-Duquette).
 namespace landnav_geo

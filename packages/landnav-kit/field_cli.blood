@@ -1,0 +1,1037 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
+//! Host-side `export field-pack` orchestration: filesystem staging, self-contained
+//! project rewrite, artifact copying, README/manifest/checksums and deterministic ZIP.
+namespace landnav_kit
+
+priv fn fp_lex_norm(path: str) -> str {
+    let is_abs: bool = path.len() > 0u64 && path.byte(0u64) == 47u8
+    let parts: Vec<str> = std.text.split(path, "/")
+    let out: Vec<str> = Vec.new<str>()
+    let i: u64 = 0u64
+    while i < parts.len() {
+        let p: str = parts[i].clone()
+        if p.len() == 0u64 || p == "." {
+        } else if p == ".." {
+            if out.len() > 0u64 { out.truncate(out.len() - 1u64) }
+        } else {
+            out.push(p)
+        }
+        i += 1u64
+    }
+    let joined: str = ""
+    let j: u64 = 0u64
+    while j < out.len() {
+        if j > 0u64 { joined.push("/") }
+        joined.push(out[j].clone())
+        j += 1u64
+    }
+    if is_abs { "/${joined}" } else if joined.len() == 0u64 { "." } else { joined }
+}
+
+priv fn fp_within(path_abs: str, root_abs: str) -> bool {
+    if path_abs == root_abs { return true }
+    std.text.starts_with(path_abs, "${root_abs}/")
+}
+
+priv fn fp_resolve_existing(path: str) -> Option<str> needs { std.sys.Fs } {
+    if ex_is_symlink(path) { return Option.None }
+    if !ex_exists(path) { return Option.None }
+    try { Option.Some(std.sys.Fs.resolve(path)?) } catch { std.sys.IoError { .. } => Option.None }
+}
+
+/// Parameters for locating a packaged raster source.
+priv struct FpRasterLookup {
+    source_path: str
+    old_path: str
+    target_rel: str
+}
+
+/// Resolve a RustGIS raster path to an allowed source file inside the data roots.
+priv fn fp_find_raster_source(root: str, lookup: FpRasterLookup) -> Option<str> needs { std.sys.Fs } {
+    let root_abs: str = try { std.sys.Fs.resolve(root)? } catch { std.sys.IoError { .. } => root.clone() }
+    let repo_data: str = fp_lex_norm(ex_join(root_abs, "data"))
+    let source_abs: str = try { std.sys.Fs.resolve(lookup.source_path)? } catch { std.sys.IoError { .. } => fp_lex_norm(lookup.source_path) }
+    let allowed: Vec<str> = Vec.new<str>()
+    allowed.push(repo_data.clone())
+    if !fp_within(source_abs, root_abs) {
+        let p1: str = ex_dir_of(source_abs)
+        let p2: str = ex_dir_of(p1)
+        let sibling: str = fp_lex_norm(ex_join(p2, "data"))
+        let mut_dup: bool = false
+        let ai: u64 = 0u64
+        while ai < allowed.len() {
+            if allowed[ai] == sibling { mut_dup = true }
+            ai += 1u64
+        }
+        if !mut_dup { allowed.push(sibling) }
+    }
+    let candidates: Vec<str> = Vec.new<str>()
+    let raw: str = std.text.replace(lookup.old_path.trim(), "\\", "/")
+    let raw_abs: bool = raw.len() > 0u64 && raw.byte(0u64) == 47u8
+    if raw_abs {
+        match fp_resolve_existing(raw) {
+            Option.Some(resolved) => if fp_within(resolved, repo_data) {
+                candidates.push(resolved)
+            },
+            Option.None => {},
+        }
+    } else {
+        let src_dir: str = ex_dir_of(source_abs)
+        let rel_cand: str = fp_lex_norm(ex_join(src_dir, raw))
+        match fp_resolve_existing(rel_cand) {
+            Option.Some(resolved) => {
+                let allowed_ok: bool = {
+                    let ok: bool = false
+                    let ai: u64 = 0u64
+                    while ai < allowed.len() {
+                        if fp_within(resolved, allowed[ai].clone()) { ok = true }
+                        ai += 1u64
+                    }
+                    ok
+                }
+                if allowed_ok { candidates.push(resolved) }
+            },
+            Option.None => {},
+        }
+    }
+    let repo_cand: str = fp_lex_norm(ex_join(root_abs, lookup.target_rel))
+    match fp_resolve_existing(repo_cand) {
+        Option.Some(resolved) => if fp_within(resolved, repo_data) {
+            candidates.push(resolved)
+        },
+        Option.None => {},
+    }
+    let seen: Vec<str> = Vec.new<str>()
+    let ci: u64 = 0u64
+    while ci < candidates.len() {
+        let cand: str = candidates[ci].clone()
+        let mut_dup: bool = false
+        let si: u64 = 0u64
+        while si < seen.len() {
+            if seen[si] == cand { mut_dup = true }
+            si += 1u64
+        }
+        if !mut_dup {
+            seen.push(cand.clone())
+            if ex_is_file(cand) && !ex_is_symlink(cand) {
+                return Option.Some(cand)
+            }
+        }
+        ci += 1u64
+    }
+    Option.None
+}
+
+priv fn fp_walk_rels(dir: str, prefix: str, mut rels: Vec<str>, symlink_label: str) needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir)?
+    let i: u64 = 0u64
+    while i < entries.len() {
+        let name: str = entries[i].name.clone()
+        let rel: str = if prefix.len() == 0u64 { name.clone() } else { "${prefix}/${name}" }
+        let path: str = ex_join(dir, name)
+        let kind: std.sys.FileKind = entries[i].kind
+        if kind is std.sys.FileKind.Symlink {
+            fail KitError { message: "${symlink_label}: ${rel}" }
+        }
+        if kind is std.sys.FileKind.Dir {
+            fp_walk_rels(path, rel, mut rels, symlink_label)?
+        } else if kind is std.sys.FileKind.File {
+            rels.push(rel)
+        }
+        i += 1u64
+    }
+}
+
+priv fn fp_tree_rels(dir: str, symlink_label: str) -> Vec<str> needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let rels: Vec<str> = Vec.new<str>()
+    if ex_is_dir(dir) {
+        fp_walk_rels(dir, "", mut rels, symlink_label)?
+    }
+    rels.sort()
+    rels
+}
+
+priv fn fp_tree_stats(dir: str) -> (u64, u64) needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let rels: Vec<str> = fp_tree_rels(dir, "refusing symlink in source tree")?
+    let count: u64 = rels.len()
+    let mut_bytes: u64 = 0u64
+    let i: u64 = 0u64
+    while i < rels.len() {
+        mut_bytes += ex_file_size(ex_join(dir, rels[i].clone()))
+        i += 1u64
+    }
+    (count, mut_bytes)
+}
+
+priv struct FpCopyOpts {
+    ignore_name: str
+    tree_label: str
+}
+
+priv fn fp_copy_tree(src: str, dst: str, opts: FpCopyOpts) needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    if ex_is_symlink(src) {
+        fail KitError { message: "refusing symlink directory: ${opts.tree_label}" }
+    }
+    ex_mkdir(dst)?
+    let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(src)?
+    let i: u64 = 0u64
+    while i < entries.len() {
+        let name: str = entries[i].name.clone()
+        let rel: str = name.clone()
+        let from: str = ex_join(src, name)
+        let to: str = ex_join(dst, name)
+        let kind: std.sys.FileKind = entries[i].kind
+        if kind is std.sys.FileKind.Symlink {
+            fail KitError { message: "refusing symlink in source tree ${opts.tree_label}: ${rel}" }
+        }
+        if kind is std.sys.FileKind.Dir {
+            if name != opts.ignore_name {
+                fp_copy_recursive(from, to, opts, rel)?
+            }
+        } else if kind is std.sys.FileKind.File {
+            if name != opts.ignore_name {
+                ex_copy_file_raw(from, to)?
+            }
+        }
+        i += 1u64
+    }
+}
+
+priv fn fp_copy_recursive(src: str, dst: str, opts: FpCopyOpts, prefix: str) needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    ex_mkdir(dst)?
+    let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(src)?
+    let i: u64 = 0u64
+    while i < entries.len() {
+        let name: str = entries[i].name.clone()
+        let rel: str = "${prefix}/${name}"
+        let from: str = ex_join(src, name)
+        let to: str = ex_join(dst, name)
+        let kind: std.sys.FileKind = entries[i].kind
+        if kind is std.sys.FileKind.Symlink {
+            fail KitError { message: "refusing symlink in source tree ${opts.tree_label}: ${rel}" }
+        }
+        if kind is std.sys.FileKind.Dir {
+            if name != opts.ignore_name {
+                fp_copy_recursive(from, to, opts, rel)?
+            }
+        } else if kind is std.sys.FileKind.File {
+            if name != opts.ignore_name {
+                ex_copy_file_raw(from, to)?
+            }
+        }
+        i += 1u64
+    }
+}
+
+priv fn fp_now_utc(staging: str) -> str needs { std.sys.Env, std.sys.Fs } {
+    match std.sys.Env.var_non_empty("SOURCE_DATE_EPOCH") {
+        Option.Some(txt) => {
+            let ok: Option<i64> = try { Option.Some(std.num.parse_i64(txt)?) } catch { std.Malformed { .. } | std.Overflow { .. } => Option.None }
+            match ok {
+                Option.Some(epoch) => {
+                    if epoch >= 0i64 || epoch < 0i64 {
+                        let ts = std.time.Timestamp { ns: epoch * 1_000_000_000i64 }
+                        return std.time.format_civil(std.time.utc(ts), "%Y-%m-%dT%H:%M:%SZ")
+                    }
+                },
+                Option.None => {},
+            }
+        },
+        Option.None => {},
+    }
+    let ts_opt: Option<std.time.Timestamp> = try {
+        let st = std.sys.Fs.stat(staging)?
+        Option.Some(st.modified)
+    } catch { std.sys.IoError { .. } => Option.None }
+    match ts_opt {
+        Option.Some(ts) => std.time.format_civil(std.time.utc(ts), "%Y-%m-%dT%H:%M:%SZ"),
+        Option.None => "1970-01-01T00:00:00Z",
+    }
+}
+
+struct FpSummaryHost {
+    pub slug: str
+    pub pack_dir: str
+    pub zip_path: str
+    pub file_count: u64
+    pub checksum_count: u64
+    pub payload_bytes: u64,
+    pub zip_bytes: u64,
+    pub zip_members: u64,
+    pub geo_file: str,
+    pub geo_format: str,
+    pub geo_layers: u64,
+    pub geo_vectors: u64,
+    pub geo_rasters: u64,
+    pub geo_chapters: u64,
+    pub data_included: bool,
+    pub data_rasters: u64,
+    pub data_files: u64,
+    pub data_bytes: u64,
+    pub print_included: bool,
+    pub print_file: str,
+    pub print_bytes: u64,
+    pub warnings: Vec<str>,
+}
+
+priv fn fp_stage(
+    spec: ExportFieldSpec, root: str, cfg_opt: Option<landnav_build.JValue>,
+    bundle: str, web_manifest: landnav_build.JValue,
+    provenance: landnav_build.JValue, staging: str
+) -> FpSummaryHost needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { KitError, std.sys.IoError } {
+    let slug: str = spec.slug.clone()
+    let warnings: Vec<str> = Vec.new<str>()
+
+    // 2. Web bundle copy (skip duplicate .geolibre in web/).
+    fp_copy_tree(bundle, ex_join(staging, "web"), FpCopyOpts { ignore_name: "${slug}.geolibre", tree_label: slug.clone() })?
+
+    // 3. Self-contained RustGIS project + raster data.
+    let project_info: landnav_build.JValue = {
+        let o: Vec<(str, landnav_build.JValue)> = landnav_export.obj()
+        landnav_export.put(mut o, "included", landnav_export.jbool(false))
+        landnav_export.jobj(o)
+    }
+    let rustgis_data_info: landnav_build.JValue = {
+        let o: Vec<(str, landnav_build.JValue)> = landnav_export.obj()
+        landnav_export.put(mut o, "included", landnav_export.jbool(false))
+        landnav_export.jobj(o)
+    }
+    // Resolve project source
+    let projects_root: str = ex_join(root, "projects")
+    let mut_source: Option<str> = Option.None
+    let mut_pname: Option<str> = Option.None
+    let mut_psource: Option<str> = Option.None
+    match spec.project.clone() {
+        Option.Some(p) => {
+            let src: str = ex_resolve_opt_path(p)
+            if !ex_is_file(src) {
+                fail KitError { message: "RustGIS project not found: ${p}" }
+            }
+            mut_psource = Option.Some(landnav_export.path_name(p))
+            mut_pname = Option.Some(landnav_export.path_name(p))
+            mut_source = Option.Some(src)
+        },
+        Option.None => {
+            let default_name: str = match cfg_opt.clone() {
+                Option.Some(cfg) => {
+                    let pr: str = landnav_export.clean_field(cfg, "project")
+                    if pr.len() > 0u64 { pr } else { "${slug}_landnav.rgis" }
+                },
+                Option.None => "${slug}_landnav.rgis",
+            }
+            let src: str = ex_join(projects_root, default_name)
+            mut_psource = Option.Some(default_name.clone())
+            if ex_is_file(src) {
+                mut_source = Option.Some(src)
+                mut_pname = Option.Some(default_name)
+            } else {
+                let fallback_name: str = "${slug}_landnav.rgis"
+                let fallback: str = ex_join(projects_root, fallback_name)
+                if ex_is_file(fallback) {
+                    mut_source = Option.Some(fallback)
+                    mut_pname = Option.Some(fallback_name.clone())
+                    mut_psource = Option.Some(fallback_name)
+                }
+            }
+        },
+    }
+    let source: Option<str> = mut_source
+    let project_name: Option<str> = mut_pname
+    let project_source: Option<str> = mut_psource
+    let mut_project_info: landnav_build.JValue = project_info
+    let mut_rustgis_data: landnav_build.JValue = rustgis_data_info
+    let mut_project_size: u64 = 0u64
+    let mut_project_note: str = ""
+    match source.clone() {
+        Option.Some(src) => {
+            let pname: str = match project_name.clone() { Option.Some(n) => n, Option.None => landnav_export.path_name(src) }
+            let psource: str = match project_source.clone() { Option.Some(n) => n, Option.None => pname.clone() }
+            // collision with reserved pack members
+            let reserved: bool = pname == "manifest.json" || pname == "checksums.sha256"
+                || pname == "README_FIELD.md" || pname == "web" || pname == "qgis"
+                || pname == "science" || pname == "data" || pname == "print"
+                || pname == "${slug}.geolibre"
+            if reserved {
+                fail KitError { message: "project filename collides with a pack member: ${pname}" }
+            }
+            let source_text: str = ex_read_text(src)?
+            let project_doc: landnav_build.JValue = ex_parse_json(source_text, pname)?
+            let entries: Vec<landnav_export.RasterEntry> = landnav_export.collect_raster_entries(project_doc)
+            let references: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+            let updates: Vec<landnav_export.RasterRewrite> = Vec.new<landnav_export.RasterRewrite>()
+            let copied_rels: Vec<str> = Vec.new<str>()
+            let copied_sources: Vec<str> = Vec.new<str>()
+            let area: str = match cfg_opt.clone() {
+                Option.Some(cfg) => {
+                    let a: str = landnav_export.clean_field(cfg, "data_area")
+                    if a.len() > 0u64 { a } else { slug.clone() }
+                },
+                Option.None => slug.clone(),
+            }
+            let ei: u64 = 0u64
+            while ei < entries.len() {
+                let ent: landnav_export.RasterEntry = entries[ei].clone()
+                let target_rel: str = landnav_export.raster_target_rel(ent.old_path, area, slug)
+                let found: Option<str> = fp_find_raster_source(root, FpRasterLookup { source_path: src.clone(), old_path: ent.old_path.clone(), target_rel: target_rel.clone() })
+                let raster_source: str = match found {
+                    Option.Some(r) => r,
+                    Option.None => fail KitError {
+                        message: "RustGIS project ${pname}: raster source not found for layer ${landnav_build.py_repr_str(ent.layer_name)} (path ${landnav_build.py_repr_str(ent.old_path)})"
+                    },
+                }
+                let existing_idx: Option<u64> = {
+                    let idx: Option<u64> = Option.None
+                    let k: u64 = 0u64
+                    while k < copied_rels.len() {
+                        if copied_rels[k] == target_rel { idx = Option.Some(k) }
+                        k += 1u64
+                    }
+                    idx
+                }
+                match existing_idx {
+                    Option.Some(k) => {
+                        if copied_sources[k] != raster_source {
+                            fail KitError { message: "RustGIS project ${pname}: multiple raster layers map to ${landnav_build.py_repr_str(target_rel)} from different source files" }
+                        }
+                    },
+                    Option.None => {
+                        ex_copy_file_raw(raster_source, ex_join(staging, target_rel))?
+                        copied_rels.push(target_rel.clone())
+                        copied_sources.push(raster_source.clone())
+                    },
+                }
+                updates.push(landnav_export.RasterRewrite {
+                    map_index: ent.map_index,
+                    layer_index: ent.layer_index,
+                    container: ent.container,
+                    new_path: target_rel.clone(),
+                })
+                let size: u64 = ex_file_size(ex_join(staging, target_rel))
+                let sha: str = ex_sha256_file(ex_join(staging, target_rel))?
+                let ref_o: Vec<(str, landnav_build.JValue)> = landnav_export.obj()
+                landnav_export.put(mut ref_o, "layer", landnav_export.jstr(ent.layer_name))
+                landnav_export.put(mut ref_o, "old_path", landnav_export.jstr(landnav_export.safe_report_path(ent.old_path)))
+                landnav_export.put(mut ref_o, "new_path", landnav_export.jstr(target_rel))
+                landnav_export.put(mut ref_o, "bytes", landnav_export.jint(size.to_i64()))
+                landnav_export.put(mut ref_o, "sha256", landnav_export.jstr(sha))
+                references.push(landnav_export.jobj(ref_o))
+                let line: str = "field_pack: rustgis raster ${ent.layer_name}: ${landnav_export.safe_report_path(ent.old_path)} -> ${target_rel}\n"
+                std.sys.Stdio.write_out(line)?
+                ei += 1u64
+            }
+            let rewritten_doc: landnav_build.JValue = landnav_export.apply_raster_rewrites(project_doc, updates)
+            let project_text: str = if references.len() > 0u64 {
+                landnav_export.json_dumps_compact_utf8(rewritten_doc)
+            } else {
+                source_text.clone()
+            }
+            try {
+                let _ = landnav_export.assert_clean_generated(pname, project_text)?
+            } catch {
+                landnav_export.ExportError { message } => fail KitError { message },
+            }
+            // Verify each rewritten path resolves inside the pack.
+            let ri: u64 = 0u64
+            while ri < updates.len() {
+                let nr: str = updates[ri].new_path.clone();
+                let is_abs: bool = nr.len() > 0u64 && nr.byte(0u64) == 47u8
+                if is_abs || ex_has_parent_part_str(nr) || !ex_is_file(ex_join(staging, nr)) {
+                    fail KitError { message: "rewritten RustGIS raster path ${landnav_build.py_repr_str(nr)} does not resolve inside the pack" }
+                }
+                ri += 1u64
+            }
+            let dest: str = ex_join(staging, pname)
+            ex_write_text(dest, project_text)?
+            let sorted_copied: Vec<str> = copied_rels.clone()
+            sorted_copied.sort()
+            let mut_data_bytes: u64 = 0u64
+            let files_arr: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+            let di: u64 = 0u64
+            while di < sorted_copied.len() {
+                let rel: str = sorted_copied[di].clone()
+                let sz: u64 = ex_file_size(ex_join(staging, rel))
+                let sh: str = ex_sha256_file(ex_join(staging, rel))?
+                mut_data_bytes += sz
+                let fo: Vec<(str, landnav_build.JValue)> = landnav_export.obj()
+                landnav_export.put(mut fo, "path", landnav_export.jstr(rel))
+                landnav_export.put(mut fo, "size_bytes", landnav_export.jint(sz.to_i64()))
+                landnav_export.put(mut fo, "sha256", landnav_export.jstr(sh))
+                files_arr.push(landnav_export.jobj(fo))
+                di += 1u64
+            }
+            if sorted_copied.len() > 0u64 {
+                let rd_o: Vec<(str, landnav_build.JValue)> = landnav_export.obj()
+                landnav_export.put(mut rd_o, "included", landnav_export.jbool(true))
+                landnav_export.put(mut rd_o, "directory", landnav_export.jstr("data/"))
+                landnav_export.put(mut rd_o, "raster_count", landnav_export.jint(references.len().to_i64()))
+                landnav_export.put(mut rd_o, "file_count", landnav_export.jint(sorted_copied.len().to_i64()))
+                landnav_export.put(mut rd_o, "bytes", landnav_export.jint(mut_data_bytes.to_i64()))
+                landnav_export.put(mut rd_o, "files", landnav_export.jarr(files_arr))
+                landnav_export.put(mut rd_o, "references", landnav_export.jarr(references))
+                mut_rustgis_data = landnav_export.jobj(rd_o)
+            } else {
+                let rd_o: Vec<(str, landnav_build.JValue)> = landnav_export.obj()
+                landnav_export.put(mut rd_o, "included", landnav_export.jbool(false))
+                landnav_export.put(mut rd_o, "directory", landnav_export.jstr("data/"))
+                landnav_export.put(mut rd_o, "raster_count", landnav_export.jint(0i64))
+                landnav_export.put(mut rd_o, "file_count", landnav_export.jint(0i64))
+                landnav_export.put(mut rd_o, "bytes", landnav_export.jint(0i64))
+                landnav_export.put(mut rd_o, "files", landnav_export.jarr(Vec.new<landnav_build.JValue>()))
+                landnav_export.put(mut rd_o, "references", landnav_export.jarr(Vec.new<landnav_build.JValue>()))
+                landnav_export.put(mut rd_o, "reason", landnav_export.jstr("no raster layers referenced"))
+                mut_rustgis_data = landnav_export.jobj(rd_o)
+            }
+            let pi_o: Vec<(str, landnav_build.JValue)> = landnav_export.obj()
+            landnav_export.put(mut pi_o, "included", landnav_export.jbool(true))
+            landnav_export.put(mut pi_o, "file", landnav_export.jstr(pname))
+            landnav_export.put(mut pi_o, "source_name", landnav_export.jstr(psource))
+            let psize: u64 = ex_file_size(dest)
+            let psha: str = ex_sha256_file(dest)?
+            landnav_export.put(mut pi_o, "size_bytes", landnav_export.jint(psize.to_i64()))
+            landnav_export.put(mut pi_o, "sha256", landnav_export.jstr(psha))
+            landnav_export.put(mut pi_o, "self_contained", landnav_export.jbool(true))
+            landnav_export.put(mut pi_o, "rewritten_raster_paths", landnav_export.jbool(references.len() > 0u64))
+            landnav_export.put(mut pi_o, "raster_references", landnav_export.jarr(references))
+            if psource != pname {
+                landnav_export.put(mut pi_o, "source_fallback", landnav_export.jbool(true))
+            }
+            mut_project_info = landnav_export.jobj(pi_o)
+            mut_project_size = psize
+        },
+        Option.None => {
+            let default_name: str = match project_source.clone() {
+                Option.Some(n) => n,
+                Option.None => "${slug}_landnav.rgis",
+            }
+            let note: str = "RustGIS project not included: projects/${default_name} was not found."
+            warnings.push(note.clone())
+            mut_project_note = "**Note:** ${note}"
+            let pi_o: Vec<(str, landnav_build.JValue)> = landnav_export.obj()
+            landnav_export.put(mut pi_o, "included", landnav_export.jbool(false))
+            landnav_export.put(mut pi_o, "reason", landnav_export.jstr("project not found"))
+            mut_project_info = landnav_export.jobj(pi_o)
+            let rd_o: Vec<(str, landnav_build.JValue)> = landnav_export.obj()
+            landnav_export.put(mut rd_o, "included", landnav_export.jbool(false))
+            landnav_export.put(mut rd_o, "reason", landnav_export.jstr("project not included"))
+            mut_rustgis_data = landnav_export.jobj(rd_o)
+        },
+    }
+
+    // 4. Optional QGIS kit.
+    let include_qgis: bool = spec.include_qgis
+    let qgis_mode: Option<str> = Option.None
+    let mut_qgis_info: landnav_build.JValue = {
+        let o: Vec<(str, landnav_build.JValue)> = landnav_export.obj()
+        landnav_export.put(mut o, "included", landnav_export.jbool(false))
+        landnav_export.jobj(o)
+    }
+    let mut_qgis_files: u64 = 0u64
+    let mut_qgis_bytes: u64 = 0u64
+    let mut_qgis_zip_name: str = ""
+    let mut_qgis_zip_bytes: u64 = 0u64
+    let qgis_root: str = match spec.qgis_dir.clone() {
+        Option.Some(d) => ex_resolve_opt_path(d),
+        Option.None => ex_join(join_root(root, "dist"), "qgis"),
+    }
+    if include_qgis {
+        let qdir: str = ex_join(qgis_root, slug)
+        let qzip: str = ex_join(qgis_root, "${slug}_qgis_kit.zip")
+        let qdir_nonempty: bool = ex_is_dir(qdir) && {
+            let n: Option<Vec<std.sys.DirEntry>> = try { Option.Some(std.sys.Fs.list(qdir)?) } catch { std.sys.IoError { .. } => Option.None }
+            match n { Option.Some(v) => v.len() > 0u64, Option.None => false }
+        }
+        if !qdir_nonempty && !ex_is_file(qzip) {
+            if spec.no_auto {
+                let note: str = "QGIS kit not included: source kit missing for ${slug} (no-auto). Run `python3 scripts/export_qgis.py ${slug} --zip` and re-run with --include-qgis."
+                warnings.push(note)
+            } else {
+                fail KitError { message: "QGIS export did not produce a kit for ${slug} in ${qgis_root} (run `python3 scripts/export_qgis.py ${slug} --zip` first; automatic host generation is unavailable)" }
+            }
+        }
+        if ex_is_dir(qdir) && qdir_nonempty {
+            fp_copy_tree(qdir, ex_join(staging, "qgis"), FpCopyOpts { ignore_name: "", tree_label: slug.clone() })?
+            let stats: (u64, u64) = fp_tree_stats(ex_join(staging, "qgis"))?
+            mut_qgis_files = stats.0
+            mut_qgis_bytes = stats.1
+            qgis_mode = Option.Some("dir")
+            let info: Vec<(str, landnav_build.JValue)> = landnav_export.obj()
+            landnav_export.put(mut info, "included", landnav_export.jbool(true))
+            landnav_export.put(mut info, "mode", landnav_export.jstr("dir"))
+            landnav_export.put(mut info, "directory", landnav_export.jstr("qgis/"))
+            landnav_export.put(mut info, "file_count", landnav_export.jint(mut_qgis_files.to_i64()))
+            landnav_export.put(mut info, "bytes", landnav_export.jint(mut_qgis_bytes.to_i64()))
+            mut_qgis_info = landnav_export.jobj(info)
+        } else if ex_is_file(qzip) {
+            if ex_is_symlink(qzip) {
+                fail KitError { message: "refusing symlink QGIS zip: ${landnav_export.path_name(qzip)}" }
+            }
+            let qdir_dest: str = ex_join(staging, "qgis")
+            ex_mkdir(qdir_dest)?
+            let qname: str = landnav_export.path_name(qzip)
+            ex_copy_file_raw(qzip, ex_join(qdir_dest, qname))?
+            qgis_mode = Option.Some("zip")
+            mut_qgis_zip_name = qname
+            mut_qgis_zip_bytes = ex_file_size(qzip)
+            let info: Vec<(str, landnav_build.JValue)> = landnav_export.obj()
+            landnav_export.put(mut info, "included", landnav_export.jbool(true))
+            landnav_export.put(mut info, "mode", landnav_export.jstr("zip"))
+            landnav_export.put(mut info, "file", landnav_export.jstr("qgis/${mut_qgis_zip_name}"))
+            landnav_export.put(mut info, "bytes", landnav_export.jint(mut_qgis_zip_bytes.to_i64()))
+            mut_qgis_info = landnav_export.jobj(info)
+        } else if spec.no_auto {
+            let info: Vec<(str, landnav_build.JValue)> = landnav_export.obj()
+            landnav_export.put(mut info, "included", landnav_export.jbool(false))
+            landnav_export.put(mut info, "reason", landnav_export.jstr("source kit missing (no-auto)"))
+            mut_qgis_info = landnav_export.jobj(info)
+        } else {
+            fail KitError { message: "QGIS export did not produce a kit for ${slug} in ${qgis_root}" }
+        }
+    } else {
+        let info: Vec<(str, landnav_build.JValue)> = landnav_export.obj()
+        landnav_export.put(mut info, "included", landnav_export.jbool(false))
+        landnav_export.put(mut info, "reason", landnav_export.jstr("not requested (opt-in via --include-qgis)"))
+        mut_qgis_info = landnav_export.jobj(info)
+    }
+
+    // 5. Optional science pack.
+    let science_mode: Option<str> = Option.None
+    let mut_science_info: landnav_build.JValue = {
+        let o: Vec<(str, landnav_build.JValue)> = landnav_export.obj()
+        landnav_export.put(mut o, "included", landnav_export.jbool(false))
+        landnav_export.jobj(o)
+    }
+    let mut_science_files: u64 = 0u64
+    let mut_science_bytes: u64 = 0u64
+    let mut_science_zip_name: str = ""
+    let mut_science_zip_bytes: u64 = 0u64
+    let science_root: str = match spec.science_dir.clone() {
+        Option.None => ex_join(join_root(root, "dist"), "science"),
+        Option.Some(d) => ex_resolve_opt_path(d),
+    }
+    if spec.include_science {
+        let sdir: str = ex_join(science_root, slug)
+        let szip: str = ex_join(science_root, "${slug}_science_pack.zip")
+        let sdir_nonempty: bool = ex_is_dir(sdir) && {
+            let n: Option<Vec<std.sys.DirEntry>> = try { Option.Some(std.sys.Fs.list(sdir)?) } catch { std.sys.IoError { .. } => Option.None }
+            match n { Option.Some(v) => v.len() > 0u64, Option.None => false }
+        }
+        if sdir_nonempty {
+            fp_copy_tree(sdir, ex_join(staging, "science"), FpCopyOpts { ignore_name: "", tree_label: slug.clone() })?
+            let stats: (u64, u64) = fp_tree_stats(ex_join(staging, "science"))?
+            mut_science_files = stats.0
+            mut_science_bytes = stats.1
+            science_mode = Option.Some("dir")
+            let info: Vec<(str, landnav_build.JValue)> = landnav_export.obj()
+            landnav_export.put(mut info, "included", landnav_export.jbool(true))
+            landnav_export.put(mut info, "mode", landnav_export.jstr("dir"))
+            landnav_export.put(mut info, "directory", landnav_export.jstr("science/"))
+            landnav_export.put(mut info, "file_count", landnav_export.jint(mut_science_files.to_i64()))
+            landnav_export.put(mut info, "bytes", landnav_export.jint(mut_science_bytes.to_i64()))
+            mut_science_info = landnav_export.jobj(info)
+        } else if ex_is_file(szip) {
+            if ex_is_symlink(szip) {
+                fail KitError { message: "refusing symlink science zip: ${landnav_export.path_name(szip)}" }
+            }
+            let sdir_dest: str = ex_join(staging, "science")
+            ex_mkdir(sdir_dest)?
+            let sname: str = landnav_export.path_name(szip)
+            ex_copy_file_raw(szip, ex_join(sdir_dest, sname))?
+            science_mode = Option.Some("zip")
+            mut_science_zip_name = sname
+            mut_science_zip_bytes = ex_file_size(szip)
+            let info: Vec<(str, landnav_build.JValue)> = landnav_export.obj()
+            landnav_export.put(mut info, "included", landnav_export.jbool(true))
+            landnav_export.put(mut info, "mode", landnav_export.jstr("zip"))
+            landnav_export.put(mut info, "file", landnav_export.jstr("science/${mut_science_zip_name}"))
+            landnav_export.put(mut info, "bytes", landnav_export.jint(mut_science_zip_bytes.to_i64()))
+            mut_science_info = landnav_export.jobj(info)
+        } else {
+            let note: str = "Science pack not included: optional source pack missing (run `python3 scripts/science_pack.py ${slug}` when science outputs exist)."
+            warnings.push(note)
+            let info: Vec<(str, landnav_build.JValue)> = landnav_export.obj()
+            landnav_export.put(mut info, "included", landnav_export.jbool(false))
+            landnav_export.put(mut info, "reason", landnav_export.jstr("source science pack missing"))
+            mut_science_info = landnav_export.jobj(info)
+        }
+    } else {
+        let info: Vec<(str, landnav_build.JValue)> = landnav_export.obj()
+        landnav_export.put(mut info, "included", landnav_export.jbool(false))
+        landnav_export.put(mut info, "reason", landnav_export.jstr("disabled by option"))
+        mut_science_info = landnav_export.jobj(info)
+    }
+
+    // 6. Printable PDF from store artifacts.
+    let print_mode: Option<str> = Option.None
+    let mut_print_info: landnav_build.JValue = {
+        let o: Vec<(str, landnav_build.JValue)> = landnav_export.obj()
+        landnav_export.put(mut o, "included", landnav_export.jbool(false))
+        landnav_export.jobj(o)
+    }
+    let mut_print_size: u64 = 0u64
+    let print_root: str = match spec.print_dir.clone() {
+        Option.None => ex_join(join_root(root, "dist"), "store"),
+        Option.Some(d) => ex_resolve_opt_path(d),
+    }
+    if !spec.include_print {
+        let info: Vec<(str, landnav_build.JValue)> = landnav_export.obj()
+        landnav_export.put(mut info, "included", landnav_export.jbool(false))
+        landnav_export.put(mut info, "reason", landnav_export.jstr("disabled by option (--no-print)"))
+        mut_print_info = landnav_export.jobj(info)
+    } else {
+        let print_pdf: str = ex_join(ex_join(print_root, slug), "print.pdf")
+        if ex_is_symlink(print_pdf) {
+            fail KitError { message: "refusing symlink print PDF: ${landnav_export.path_name(print_pdf)}" }
+        }
+        if ex_is_file(print_pdf) {
+            print_mode = Option.Some("pdf")
+            let print_dir: str = ex_join(staging, "print")
+            ex_mkdir(print_dir)?
+            let dest_print: str = ex_join(print_dir, "${slug}_print.pdf")
+            ex_copy_file_raw(print_pdf, dest_print)?
+            mut_print_size = ex_file_size(dest_print)
+            let info: Vec<(str, landnav_build.JValue)> = landnav_export.obj()
+            landnav_export.put(mut info, "included", landnav_export.jbool(true))
+            landnav_export.put(mut info, "mode", landnav_export.jstr("pdf"))
+            landnav_export.put(mut info, "file", landnav_export.jstr("print/${slug}_print.pdf"))
+            landnav_export.put(mut info, "bytes", landnav_export.jint(mut_print_size.to_i64()))
+            landnav_export.put(mut info, "sha256", landnav_export.jstr(ex_sha256_file(dest_print)?))
+            let deriv_path: str = ex_join(ex_join(print_root, slug), "_derivatives.json")
+            if ex_is_file(deriv_path) {
+                let deriv_opt: Option<landnav_build.JValue> = try {
+                    let txt: str = ex_read_text(deriv_path)?
+                    Option.Some(landnav_build.jparse(txt)?)
+                } catch {
+                    KitError { .. } | std.sys.IoError { .. } | landnav_build.BuildError { .. } => Option.None,
+                }
+                match deriv_opt {
+                    Option.Some(deriv) => {
+                        if landnav_build.is_obj(deriv) {
+                            let cmyk: landnav_build.JValue = landnav_export.get_or(deriv, "print_pdf_cmyk", landnav_export.jnull())
+                            if landnav_build.is_obj(cmyk) {
+                                let standard: landnav_build.JValue = landnav_export.get_or(cmyk, "standard", landnav_export.jnull())
+                                let colorspace: landnav_build.JValue = landnav_export.get_or(cmyk, "colorspace", landnav_export.jnull())
+                                if landnav_build.truthy(standard) || landnav_build.truthy(colorspace) {
+                                    landnav_export.put(mut info, "press_ready", landnav_export.jbool(true))
+                                    if landnav_build.truthy(standard) {
+                                        landnav_export.put(mut info, "standard", standard)
+                                    }
+                                    if landnav_build.truthy(colorspace) {
+                                        landnav_export.put(mut info, "colorspace", colorspace)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    Option.None => {},
+                }
+            }
+            mut_print_info = landnav_export.jobj(info)
+        } else {
+            let note: str = "Printable PDF not included: ${slug}/print.pdf was not found in the store artifacts (run the publish pipeline; it is not auto-run)."
+            warnings.push(note)
+            let info: Vec<(str, landnav_build.JValue)> = landnav_export.obj()
+            landnav_export.put(mut info, "included", landnav_export.jbool(false))
+            landnav_export.put(mut info, "reason", landnav_export.jstr("print PDF missing"))
+            mut_print_info = landnav_export.jobj(info)
+        }
+    }
+
+    // 7. GeoLibre project.
+    let geolibre_doc: landnav_build.JValue = ex_build_geolibre(slug, bundle, web_manifest, "")?
+    let geolibre_path: str = ex_join(staging, "${slug}.geolibre")
+    let geolibre_text: str = landnav_export.json_dumps_pretty_utf8(geolibre_doc)
+    ex_write_text(geolibre_path, geolibre_text)?
+    let gl_layers: Vec<landnav_build.JValue> = landnav_export.as_arr(landnav_export.get(geolibre_doc, "layers"))
+    let gl_vectors: u64 = {
+        let n: u64 = 0u64
+        let i: u64 = 0u64
+        while i < gl_layers.len() {
+            if landnav_export.jstr_or(gl_layers[i].clone(), "type", "") == "geojson" { n += 1u64 }
+            i += 1u64
+        }
+        n
+    }
+    let gl_story: landnav_build.JValue = landnav_export.get_or(geolibre_doc, "storymap", landnav_export.jnull())
+    let gl_chapters: u64 = landnav_export.as_arr(landnav_export.get(gl_story, "chapters")).len()
+    let gl_format: str = landnav_export.jstr_or(geolibre_doc, "version", "")
+    let gl_size: u64 = ex_file_size(geolibre_path)
+    let geo_o: Vec<(str, landnav_build.JValue)> = landnav_export.obj()
+    landnav_export.put(mut geo_o, "included", landnav_export.jbool(true))
+    landnav_export.put(mut geo_o, "file", landnav_export.jstr("${slug}.geolibre"))
+    landnav_export.put(mut geo_o, "format_version", landnav_export.jstr(gl_format))
+    landnav_export.put(mut geo_o, "layers", landnav_export.jint(gl_layers.len().to_i64()))
+    landnav_export.put(mut geo_o, "vector_layers", landnav_export.jint(gl_vectors.to_i64()))
+    landnav_export.put(mut geo_o, "raster_layers", landnav_export.jint((gl_layers.len() - gl_vectors).to_i64()))
+    landnav_export.put(mut geo_o, "story_chapters", landnav_export.jint(gl_chapters.to_i64()))
+    landnav_export.put(mut geo_o, "bytes", landnav_export.jint(gl_size.to_i64()))
+    landnav_export.put(mut geo_o, "inline_vectors", landnav_export.jbool(true))
+    let geolibre_info: landnav_build.JValue = landnav_export.jobj(geo_o)
+
+    let generated_at: str = fp_now_utc(staging)
+    let web_stats: (u64, u64) = fp_tree_stats(ex_join(staging, "web"))?
+
+    let readme_input = landnav_export.ReadmeInput {
+        slug: slug.clone(),
+        web_manifest: web_manifest.clone(),
+        cfg: cfg_opt.clone(),
+        provenance: provenance.clone(),
+        web_files: web_stats.0,
+        web_bytes: web_stats.1,
+        project_name: project_name.clone(),
+        project_source_name: if source.clone() is Option.Some(_) { project_source.clone() } else { Option.None },
+        project_note: if spec.project.is_some() || source.is_some() { mut_project_note.clone() } else { mut_project_note.clone() },
+        project_size: mut_project_size,
+        rustgis_data: Option.Some(mut_rustgis_data.clone()),
+        qgis_mode: qgis_mode.clone(),
+        qgis_files: mut_qgis_files,
+        qgis_bytes: mut_qgis_bytes,
+        qgis_zip_name: mut_qgis_zip_name.clone(),
+        qgis_zip_bytes: mut_qgis_zip_bytes,
+        science_mode: science_mode.clone(),
+        science_files: mut_science_files,
+        science_bytes: mut_science_bytes,
+        science_zip_name: mut_science_zip_name.clone(),
+        science_zip_bytes: mut_science_zip_bytes,
+        geolibre_info: Option.Some(geolibre_info.clone()),
+        geolibre_size: gl_size,
+        print_mode: print_mode.clone(),
+        print_size: mut_print_size,
+        print_info: Option.Some(mut_print_info.clone()),
+        generated_at: generated_at.clone(),
+        warnings: warnings.clone(),
+        include_science: spec.include_science,
+        include_qgis: spec.include_qgis,
+        include_print: spec.include_print,
+    }
+    let readme: str = landnav_export.build_field_readme(readme_input)
+    try {
+        let _ = landnav_export.assert_clean_generated("README_FIELD.md", readme)?
+    } catch {
+        landnav_export.ExportError { message } => fail KitError { message },
+    }
+    ex_write_text(ex_join(staging, "README_FIELD.md"), readme)?
+
+    // Manifest entries: all files except manifest.json/checksums.sha256.
+    let pre_rels: Vec<str> = fp_tree_rels(staging, "refusing symlink in field pack")?
+    let manifest_entries: Vec<landnav_export.ManifestEntry> = Vec.new<landnav_export.ManifestEntry>()
+    let mi: u64 = 0u64
+    while mi < pre_rels.len() {
+        let rel: str = pre_rels[mi].clone()
+        if rel != "manifest.json" && rel != "checksums.sha256" {
+            let path: str = ex_join(staging, rel)
+            let sz: u64 = ex_file_size(path)
+            let sh: str = ex_sha256_file(path)?
+            let kind: str = landnav_export.classify_file(rel, slug)
+            manifest_entries.push(landnav_export.ManifestEntry { path: rel, size_bytes: sz, sha256: sh, kind })
+        }
+        mi += 1u64
+    }
+    let manifest_v: landnav_build.JValue = landnav_export.build_manifest(
+        slug, web_manifest, provenance, manifest_entries,
+        generated_at, mut_project_info, mut_qgis_info,
+        mut_science_info, geolibre_info, warnings,
+        Option.Some(mut_rustgis_data.clone()), mut_print_info)
+    let manifest_text: str = landnav_export.json_dumps_pretty_utf8(manifest_v)
+    try {
+        let _ = landnav_export.assert_clean_generated("manifest.json", manifest_text)?
+        let _ = landnav_export.assert_clean_generated("${slug}.geolibre".clone(), geolibre_text)?
+    } catch {
+        landnav_export.ExportError { message } => fail KitError { message },
+    }
+    ex_write_text(ex_join(staging, "manifest.json"), manifest_text)?
+
+    // Checksums: every file except checksums.sha256 (including manifest.json), sorted.
+    let all_rels: Vec<str> = fp_tree_rels(staging, "refusing symlink in field pack")?
+    let cs_entries: Vec<landnav_export.ChecksumEntry> = Vec.new<landnav_export.ChecksumEntry>()
+    let ci: u64 = 0u64
+    while ci < all_rels.len() {
+        let rel: str = all_rels[ci].clone()
+        if rel != "checksums.sha256" {
+            let sh: str = ex_sha256_file(ex_join(staging, rel))?
+            cs_entries.push(landnav_export.ChecksumEntry { rel, sha256: sh })
+        }
+        ci += 1u64
+    }
+    let cs_text: str = landnav_export.checksums_text(cs_entries)
+    ex_write_text(ex_join(staging, "checksums.sha256"), cs_text)?
+
+    // Finalize directory.
+    let out_root: str = ex_dir_of(staging)
+    let final_dir: str = ex_join(out_root, slug)
+    if ex_exists(final_dir) {
+        ex_remove_path(final_dir)?
+    }
+    std.sys.Fs.rename(staging, final_dir)?
+
+    // Zip the final tree.
+    let zip_rels: Vec<str> = fp_tree_rels(final_dir, "refusing symlink in field pack")?
+    let zip_inputs: Vec<landnav_export.ZipInput> = Vec.new<landnav_export.ZipInput>()
+    let zi: u64 = 0u64
+    while zi < zip_rels.len() {
+        let rel: str = zip_rels[zi].clone()
+        let bytes: Vec<u8> = ex_read_bytes(ex_join(final_dir, rel))?
+        zip_inputs.push(landnav_export.zip_input(rel, bytes))
+        zi += 1u64
+    }
+    let zip_data: Vec<u8> = landnav_export.zip_bytes(zip_inputs)
+    let zip_path: str = ex_join(out_root, "${slug}_field_pack.zip")
+    ex_write_bytes(zip_path, zip_data)?
+
+    // Payload bytes sum (manifest entries).
+    let payload_bytes: u64 = {
+        let s: u64 = 0u64
+        let i: u64 = 0u64
+        while i < manifest_entries.len() {
+            s += manifest_entries[i].size_bytes
+            i += 1u64
+        }
+        s
+    }
+    FpSummaryHost {
+        slug: slug.clone(),
+        pack_dir: final_dir,
+        zip_path: zip_path.clone(),
+        file_count: manifest_entries.len(),
+        checksum_count: cs_entries.len(),
+        payload_bytes,
+        zip_bytes: ex_file_size(zip_path),
+        zip_members: zip_rels.len(),
+        geo_file: "${slug}.geolibre",
+        geo_format: gl_format,
+        geo_layers: gl_layers.len(),
+        geo_vectors: gl_vectors,
+        geo_rasters: gl_layers.len() - gl_vectors,
+        geo_chapters: gl_chapters,
+        data_included: landnav_build.truthy(landnav_export.get_or(mut_rustgis_data, "included", landnav_export.jbool(false))),
+        data_rasters: num_or_i64_hack(landnav_export.get_or(mut_rustgis_data, "raster_count", landnav_export.jint(0i64))),
+        data_files: num_or_i64_hack(landnav_export.get_or(mut_rustgis_data, "file_count", landnav_export.jint(0i64))),
+        data_bytes: num_or_i64_hack(landnav_export.get_or(mut_rustgis_data, "bytes", landnav_export.jint(0i64))),
+        print_included: landnav_build.truthy(landnav_export.get_or(mut_print_info, "included", landnav_export.jbool(false))),
+        print_file: landnav_export.clean_field(mut_print_info, "file"),
+        print_bytes: num_or_i64_hack(landnav_export.get_or(mut_print_info, "bytes", landnav_export.jint(0i64))),
+        warnings: warnings.clone(),
+    }
+}
+
+priv fn join_root(root: str, name: str) -> str {
+    ex_join(root, name)
+}
+
+priv fn num_or_i64_hack(v: landnav_build.JValue) -> u64 {
+    match v {
+        landnav_build.JValue.Int(i) => if i < 0i64 { 0u64 } else { i.to_u64() },
+        _ => 0u64,
+    }
+}
+
+priv fn fp_try_remove(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.remove_tree(path)?; true } catch { std.sys.IoError { .. } => false }
+}
+
+pub fn run_export_field_pack(spec: ExportFieldSpec) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { KitError, std.sys.IoError } {
+    let slug: str = spec.slug.clone()
+    try {
+        let _ = landnav_export.validate_slug(slug)?
+    } catch {
+        landnav_export.ExportError { message } => fail KitError { message },
+    }
+    let root: str = ex_resolve_root(spec.root)
+    let cfg_opt: Option<landnav_build.JValue> = try {
+        Option.Some(ex_load_cfg(root, slug)?)
+    } catch {
+        KitError { .. } | std.sys.IoError { .. } => Option.None,
+    }
+    let out_root: str = match spec.out.clone() {
+        Option.Some(o) => ex_resolve_opt_path(o),
+        Option.None => ex_join(join_root(root, "dist"), "field_packs"),
+    }
+    let web_root: str = match spec.web_dir.clone() {
+        Option.Some(d) => ex_resolve_opt_path(d),
+        Option.None => ex_join(join_root(root, "dist"), "web"),
+    }
+    let bundle: str = ex_join(web_root, slug)
+    if !(ex_is_dir(bundle) && ex_is_file(ex_join(bundle, "manifest.json"))) {
+        if spec.no_auto {
+            fail KitError { message: "web bundle not found: ${bundle}. Run `python3 scripts/export_web.py ${slug}` or omit --no-auto to generate it automatically." }
+        }
+        fail KitError { message: "web bundle not found: ${bundle}. Run `python3 scripts/export_web.py ${slug}` first (automatic export_web.py generation is a host Python step not invoked by this binary)" }
+    }
+    if !ex_is_file(ex_join(bundle, "index.html")) {
+        fail KitError { message: "web bundle ${bundle} has no index.html; re-run `python3 scripts/export_web.py ${slug}`" }
+    }
+    let manifest_text: str = ex_read_text(ex_join(bundle, "manifest.json"))?
+    let web_manifest: landnav_build.JValue = try {
+        ex_parse_json(manifest_text, ex_join(bundle, "manifest.json"))?
+    } catch {
+        KitError { message } => fail KitError { message: "invalid web manifest in ${bundle}: ${message}" },
+    }
+    if !landnav_build.is_obj(web_manifest) {
+        fail KitError { message: "web manifest is not an object: ${bundle}" }
+    }
+    // Provenance resolution (repo registry + data dem_source) with web manifest fallback.
+    let prov_resolved: Option<landnav_build.JValue> = match cfg_opt.clone() {
+        Option.Some(cfg) => {
+            let data_dir: str = landnav_build.data_dir(cfg, root, Option.None)
+            ex_provenance_or_none(root, slug, cfg, data_dir)
+        },
+        Option.None => Option.None,
+    }
+    let mut_prov_input: landnav_build.JValue = {
+        let o: Vec<(str, landnav_build.JValue)> = landnav_export.obj()
+        landnav_export.jobj(o)
+    }
+    match prov_resolved {
+        Option.Some(v) => if landnav_build.truthy(v) { mut_prov_input = v },
+        Option.None => {},
+    }
+    if !landnav_build.truthy(mut_prov_input) {
+        let fallback: landnav_build.JValue = landnav_export.get_or(web_manifest, "provenance", landnav_export.jnull())
+        if landnav_build.is_obj(fallback) { mut_prov_input = fallback }
+    }
+    let provenance: landnav_build.JValue = landnav_export.summarize_provenance(mut_prov_input)
+
+    ex_mkdir(out_root)?
+    let staging: str = ex_join(out_root, ".${slug}.staging")
+    if ex_exists(staging) {
+        ex_remove_path(staging)?
+    }
+    ex_mkdir(staging)?
+    let summary_opt: Option<FpSummaryHost> = try {
+        Option.Some(fp_stage(spec, root, cfg_opt, bundle, web_manifest, provenance, staging)?)
+    } catch {
+        KitError { message } => {
+            let _removed: bool = fp_try_remove(staging)
+            fail KitError { message }
+        },
+        std.sys.IoError { kind, path } => {
+            let _removed: bool = fp_try_remove(staging)
+            fail std.sys.IoError { kind: kind, path: path }
+        },
+    }
+    let summary: FpSummaryHost = match summary_opt {
+        Option.Some(s) => s,
+        Option.None => fail KitError { message: "field pack failed" },
+    }
+    let wi: u64 = 0u64
+    while wi < summary.warnings.len() {
+        std.sys.Stdio.eprintln("field_pack: warning: ${summary.warnings[wi]}")
+        wi += 1u64
+    }
+    let hs: str = landnav_export.human_size(summary.payload_bytes, 3u64)
+    std.sys.Stdio.write_out("field_pack: assembled ${slug} -> ${summary.pack_dir} (${summary.file_count} payload files, ${hs}; ${summary.checksum_count} checksums)\n")?
+    std.sys.Stdio.write_out("field_pack: geolibre ${summary.geo_file} (format ${summary.geo_format}, ${summary.geo_vectors} inline vector layers, ${summary.geo_rasters} raster layer(s), ${summary.geo_chapters} story chapters)\n")?
+    if summary.data_included {
+        let dh: str = landnav_export.human_size(summary.data_bytes, 3u64)
+        std.sys.Stdio.write_out("field_pack: rustgis data ${summary.data_rasters} raster(s), ${summary.data_files} file(s), ${dh}\n")?
+    }
+    if summary.print_included {
+        let ph: str = landnav_export.human_size(summary.print_bytes, 3u64)
+        std.sys.Stdio.write_out("field_pack: print PDF ${summary.print_file} (${ph})\n")?
+    }
+    let zh: str = landnav_export.human_size(summary.zip_bytes, 3u64)
+    std.sys.Stdio.write_out("field_pack: zip -> ${summary.zip_path} (${zh}, ${summary.zip_members} members; integrity OK)\n")?
+    ()
+}

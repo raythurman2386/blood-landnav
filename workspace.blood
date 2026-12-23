@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
 Workspace {
     members: [
         ".",
@@ -10,7 +12,10 @@ Workspace {
         "packages/landnav-vector",
         "packages/landnav-hydro",
         "packages/landnav-analysis",
+        "packages/landnav-export",
+        "packages/landnav-prep",
         "packages/landnav-osm",
+        "packages/landnav-qa",
         "packages/landnav-kit",
         "packages/landnav-kit-wasm",
         "packages/landnav-verify",

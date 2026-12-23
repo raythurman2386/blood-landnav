@@ -1,0 +1,24 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
+/// `landnav-prep`: pure-Blood orchestration planning and analysis preparation for the
+/// `landnav-maps` prep stage (`src/prep.rs`, `scripts/prep_area.py`).
+///
+/// Pure config parsing, stage masks/filenames, offline DEM source planning/sea rules,
+/// and the shared hydrology preparation wrapper. Host I/O stays in `landnav-kit`.
+Package {
+    name: "landnav-prep"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    deps: [
+        Dep { name: "landnav-build", source: .Path { path: "../landnav-build" } }
+        Dep { name: "landnav-raster", source: .Path { path: "../landnav-raster" } }
+        Dep { name: "landnav-vector", source: .Path { path: "../landnav-vector" } }
+        Dep { name: "landnav-osm", source: .Path { path: "../landnav-osm" } }
+        Dep { name: "landnav-hydro", source: .Path { path: "../landnav-hydro" } }
+        Dep { name: "landnav-analysis", source: .Path { path: "../landnav-analysis" } }
+    ]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

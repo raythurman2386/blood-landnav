@@ -1,0 +1,57 @@
+terrio
+Licensed under the MIT License (see LICENSE).
+
+terrio adapts code and data from the projects below. The copyright in that code and data remains
+with its authors, whose notices follow. The licenses of the Rust crates terrio's packages and
+binaries are built with are in LICENSE-THIRD-PARTY.md.
+
+terrio follows the REUSE specification (https://reuse.software). Each source file derived from
+another project's source files starts with SPDX headers: the copyright lines of those source
+files, copied verbatim, the licenses that apply, and the files it was translated or adapted from.
+Files written to match another program's behavior, without translating its code, say so in a
+comment. The REUSE.toml of the terrio repository (https://github.com/opengeos/terrio) records the
+copyright and license of the other files, and its LICENSES/ directory holds the license texts.
+The sections below gather, project by project, the derived files, the copyright
+notices of their sources and the license terms.
+
+-------------------------------------------------------------------------------
+ureq 3.5.1 (https://github.com/algesten/ureq)
+-------------------------------------------------------------------------------
+
+crates/terrio/src/http/tls.rs adapts src/tls/rustls.rs, including the connector
+and transport adapter, from commit 33ca9d35e97b6a10e767fb0fa3139f01d315e89c.
+Copyright (c) 2019 Martin Algesten
+Licensed under the MIT License (see LICENSES/MIT.txt).
+
+-------------------------------------------------------------------------------
+webp-rust 0.3.2 (https://github.com/mith-mmk/webp-rust)
+-------------------------------------------------------------------------------
+
+crates/terrio/src/drivers/webp/vp8/{mod,api,predict,bitstream,bool_writer}.rs
+adapts src/encoder/lossy/{mod,api,predict,bitstream}.rs and
+src/encoder/vp8_bool_writer.rs. The private snapshot corrects the VP8 skip-flag
+grammar and uses the dependency's public decoder tables. Its README records the
+scope and removal condition.
+Copyright (c) 2026 MITH@mmk
+Licensed under the MIT License (see LICENSES/MIT.txt).
+
+The seeded synthetic-image generator in python/tests/test_webp_lossy_damage.py
+is adapted from gmoralessanchez's reproduction in Terrio issue #973:
+https://github.com/opengeos/terrio/issues/973
+It is a Terrio contribution under this repository's MIT license (see LICENSE).
+
+-------------------------------------------------------------------------------
+zune-jpegxl 0.5.2 (https://github.com/etemesi254/zune-image/tree/dev/crates/zune-jpegxl)
+-------------------------------------------------------------------------------
+
+crates/terrio/src/drivers/jxl_encoder/{mod,bit_depth,bit_writer,color_convert,encoder,errors}.rs
+adapts src/{lib,bit_depth,bit_writer,color_convert,encoder,errors}.rs. The private
+snapshot builds a long LZ77 run's code in 64 bits, as zune-image commit 97557d0 does
+after 0.5.2, and reserves room for the widest 16-bit codes. Its README records the
+scope and removal condition.
+Copyright (c) zune-image developers
+Licensed under the MIT License (see LICENSES/MIT.txt), one of the crate's MIT,
+Apache-2.0 and Zlib license options.
+
+
+[Excerpt: the GDAL, PROJ, and fdlibm sections are reproduced in the license files in this directory and in THIRD_PARTY_NOTICES.md. See https://github.com/opengeos/terrio for the complete NOTICE.]

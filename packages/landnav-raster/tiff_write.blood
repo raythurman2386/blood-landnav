@@ -1,3 +1,10 @@
+// SPDX-FileCopyrightText: Copyright (c) 2000, Frank Warmerdam
+// SPDX-FileCopyrightText: Copyright (c) 2007-2015, Even Rouault <even dot rouault at spatialys dot com>
+// SPDX-FileCopyrightText: Copyright (c) 2026 Qiusheng Wu and Terrio contributors
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Written for classic GeoTIFF behavior matching terrio 0.15.0 / GDAL 3.13.3 GTiff conventions.
+// See THIRD_PARTY_NOTICES.md.
 //! Minimal classic little-endian GeoTIFF writer: single band, single strip, optional Deflate,
 //! sample data, ModelPixelScale + ModelTiepoint (or ModelTransformation for non-north-up
 //! transforms), GeoKey EPSG and GDAL_NODATA.

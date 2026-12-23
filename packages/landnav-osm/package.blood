@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
 /// `landnav-osm`: pure-Blood OSM XML parsing, Overpass/core-API cache planning, cache
 /// merge/filtering, military filtering and GeoJSON vectorization matching the canonical
 /// `landnav-maps` Rust pipeline. No I/O, no FFI, `caps: []`.

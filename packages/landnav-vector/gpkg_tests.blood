@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
 /// Pure-Blood tests for the SQLite record encoder and GeoPackage container writer.
 namespace landnav_vector
 

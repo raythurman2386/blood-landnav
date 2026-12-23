@@ -1,0 +1,616 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
+//! Pure orchestration for the `landnav-maps` prep stage: prep option parsing, stage
+//! masks/plans, offline DEM source planning and the shared hydrology preparation wrapper.
+namespace landnav_prep
+
+/// A user-facing prep planning or analysis failure.
+@derive(Eq, Show)
+pub struct PrepError {
+    pub message: str
+}
+
+/// Human-readable explanation for a [[PrepError]].
+pub fn PrepError.message(e: PrepError) -> str {
+    e.message.clone()
+}
+
+pub const STAGES: [str; 8] = [
+    "dem", "contours", "osm", "hydro", "terrain", "viewshed", "science", "census",
+]
+
+/// Which prep stages to run. All false by default.
+@derive(Copy, Eq, Show)
+pub struct StageMask {
+    pub dem: bool
+    pub contours: bool
+    pub osm: bool
+    pub hydro: bool
+    pub terrain: bool
+    pub viewshed: bool
+    pub science: bool
+    pub census: bool
+}
+
+pub fn StageMask.all() -> StageMask {
+    StageMask {
+        dem: true,
+        contours: true,
+        osm: true,
+        hydro: true,
+        terrain: true,
+        viewshed: true,
+        science: true,
+        census: true,
+    }
+}
+
+pub fn StageMask.none() -> StageMask {
+    StageMask {
+        dem: false,
+        contours: false,
+        osm: false,
+        hydro: false,
+        terrain: false,
+        viewshed: false,
+        science: false,
+        census: false,
+    }
+}
+
+fn prep_fail(msg: str) -> () fails { PrepError } {
+    fail PrepError { message: msg.clone() }
+}
+
+/// Parsed `prep` config section (bbox, contour names/settings, DEM source knobs, units).
+pub struct PrepOptions {
+    pub bbox: [f64; 4]
+    pub units: str
+    pub interval: Option<f64> = .None
+    pub index_levels: Option<Vec<f64>> = .None
+    pub intermediate_filename: str = ""
+    pub index_filename: str = ""
+    pub layers: Vec<(str, str)> = Vec.new<(str, str)>()
+    pub dem_kind: Option<str> = .None
+    pub dem_url: Option<str> = .None
+    pub dem_has_url: bool = false
+    pub dem_tiles: Vec<str> = Vec.new<str>()
+    pub dem_sea: Option<str> = .None
+    pub dem_fallback: bool = true
+    pub dem_legacy: bool = false
+    pub osm_mode: str = ""
+}
+
+fn opt_str_value(v: landnav_build.JValue) -> Option<str> {
+    match v {
+        .Null => Option.None,
+        .Str(s) => Option.Some(s.clone()),
+        _ => Option.None,
+    }
+}
+
+fn parse_layers(cfg: landnav_build.JValue) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = Vec.new<(str, str)>()
+    match landnav_build.obj_get(cfg, "layers") {
+        .Some(lv) => match landnav_build.as_arr_opt(lv) {
+            .Some(items) => {
+                for item in items {
+                    match landnav_build.as_arr_opt(item) {
+                        .Some(pair) => {
+                            if pair.len() >= 2u64 {
+                                let n = landnav_build.as_str_opt(pair[0].clone())
+                                let f = landnav_build.as_str_opt(pair[1].clone())
+                                match (n, f) {
+                                    (.Some(nm), .Some(filename)) => out.push((nm, filename)),
+                                    _ => {},
+                                }
+                            }
+                        },
+                        .None => {},
+                    }
+                }
+            },
+            .None => {},
+        },
+        .None => {},
+    }
+    out
+}
+
+/// Parse `prep` from a validated/defaulted area config.
+pub fn parse_options(cfg: landnav_build.JValue) -> PrepOptions fails { PrepError } {
+    let prep = match landnav_build.obj_get(cfg, "prep") {
+        .Some(v) => match landnav_build.as_obj_opt(v) {
+            .Some(_) => v,
+            .None => {
+                prep_fail("config missing prep")?
+                landnav_build.jnull()
+            },
+        },
+        .None => {
+            prep_fail("config missing prep")?
+            landnav_build.jnull()
+        },
+    }
+    let bbox_val = match landnav_build.obj_get(prep, "bbox") {
+        .Some(v) => v,
+        .None => {
+            prep_fail("prep.bbox missing")?
+            landnav_build.jnull()
+        },
+    }
+    let bbox_items = match landnav_build.as_arr_opt(bbox_val) {
+        .Some(a) => a,
+        .None => {
+            prep_fail("prep.bbox missing")?
+            Vec.new<landnav_build.JValue>()
+        },
+    }
+    if bbox_items.len() != 4u64 {
+        prep_fail("prep.bbox must have 4 numbers")?
+    }
+    let bbox: [f64; 4] = [0.0; 4]
+    let bi: u64 = 0u64
+    while bi < 4u64 {
+        match landnav_build.as_f64_opt(bbox_items[bi].clone()) {
+            .Some(x) => bbox[bi] = x,
+            .None => prep_fail("prep.bbox entries must be numbers")?,
+        }
+        bi += 1u64
+    }
+    let units: str = match landnav_build.obj_get(prep, "units") {
+        .Some(v) => match landnav_build.as_str_opt(v) {
+            .Some(s) => s,
+            .None => "",
+        },
+        .None => "",
+    }
+    let o = PrepOptions { bbox, units, layers: parse_layers(cfg) }
+    match landnav_build.obj_get(prep, "interval") {
+        .Some(v) => match landnav_build.as_f64_opt(v) {
+            .Some(x) => o.interval = .Some(x),
+            .None => {},
+        },
+        .None => {},
+    }
+    match landnav_build.obj_get(prep, "index_levels") {
+        .Some(v) => match landnav_build.as_arr_opt(v) {
+            .Some(items) => {
+                let levels: Vec<f64> = Vec.with_capacity<f64>(items.len())
+                let ok: bool = true
+                for item in items {
+                    match landnav_build.as_f64_opt(item) {
+                        .Some(x) => levels.push(x),
+                        .None => ok = false,
+                    }
+                }
+                if ok { o.index_levels = .Some(levels) }
+            },
+            .None => {},
+        },
+        .None => {},
+    }
+    // prep.dem (null/missing behaves as an empty object: auto selection)
+    match landnav_build.obj_get(prep, "dem") {
+        .Some(demv) => if !landnav_build.is_null(demv) {
+            let rows = match landnav_build.as_obj_opt(demv) {
+                .Some(r) => r,
+                .None => {
+                    prep_fail("prep.dem must be an object")?
+                    Vec.new<(str, landnav_build.JValue)>()
+                },
+            }
+            let i: u64 = 0u64
+            while i < rows.len() {
+                let key = rows[i].0.clone()
+                let val = rows[i].1.clone()
+                if key == "kind" {
+                    o.dem_kind = opt_str_value(val)
+                } else if key == "url" {
+                    match val {
+                        .Str(s) => {
+                            o.dem_url = .Some(s.clone())
+                            o.dem_has_url = s.len() > 0u64
+                        },
+                        .Null => {
+                            o.dem_url = .None
+                            o.dem_has_url = false
+                        },
+                        other => {
+                            // Non-string url is truthy in Python/Rust; remember presence.
+                            o.dem_has_url = landnav_build.truthy(other)
+                        },
+                    }
+                } else if key == "fallback" {
+                    o.dem_fallback = landnav_build.truthy(val)
+                } else if key == "sea" {
+                    match val {
+                        .Null => o.dem_sea = .None,
+                        .Str(s) => o.dem_sea = .Some(s.clone()),
+                        other => o.dem_sea = .Some(landnav_build.py_repr(other)),
+                    }
+                } else if key == "tiles" {
+                    match landnav_build.as_arr_opt(val) {
+                        .Some(items) => {
+                            for item in items {
+                                match landnav_build.as_str_opt(item) {
+                                    .Some(s) => o.dem_tiles.push(s),
+                                    .None => {},
+                                }
+                            }
+                        },
+                        .None => {},
+                    }
+                }
+                i += 1u64
+            }
+        },
+        .None => {},
+    }
+    o.dem_legacy = landnav_raster.is_legacy(o.dem_kind, o.dem_has_url)
+    match landnav_build.obj_get(prep, "osm") {
+        .Some(v) => match landnav_build.as_str_opt(v) {
+            .Some(s) => o.osm_mode = s,
+            .None => {},
+        },
+        .None => {},
+    }
+    o
+}
+
+/// True when `prep.units == "feet"`.
+pub fn units_feet(opts: PrepOptions) -> bool {
+    opts.units == "feet"
+}
+
+/// Resolve contour output filenames from `layers` (official `write_contours` errors).
+pub fn contour_filenames(opts: PrepOptions) -> (str, str) fails { PrepError } {
+    let inter: str = ""
+    let index: str = ""
+    let has_inter: bool = false
+    let has_index: bool = false
+    let i: u64 = 0u64
+    while i < opts.layers.len() {
+        let pair = opts.layers[i]
+        if pair.0 == "Intermediate Contours" {
+            inter = pair.1.clone()
+            has_inter = true
+        } else if pair.0 == "Index Contours" {
+            index = pair.1.clone()
+            has_index = true
+        }
+        i += 1u64
+    }
+    if !has_inter { prep_fail("layers missing Intermediate Contours")? }
+    if !has_index { prep_fail("layers missing Index Contours")? }
+    (inter, index)
+}
+
+/// Contour settings resolved for an enabled contour stage.
+pub struct ContourSettings {
+    pub interval: f64
+    pub index_levels: Vec<f64>
+    pub intermediate_filename: str
+    pub index_filename: str
+}
+
+pub fn contour_settings(opts: PrepOptions) -> ContourSettings fails { PrepError } {
+    let interval: f64 = match opts.interval {
+        .Some(v) => v,
+        .None => {
+            prep_fail("prep.interval missing")?
+            0.0
+        },
+    }
+    let levels: Vec<f64> = match opts.index_levels {
+        .Some(v) => v.clone(),
+        .None => {
+            prep_fail("prep.index_levels missing")?
+            Vec.new<f64>()
+        },
+    }
+    let (inter, index) = contour_filenames(opts)?
+    ContourSettings {
+        interval,
+        index_levels: levels,
+        intermediate_filename: inter,
+        index_filename: index,
+    }
+}
+
+/// Parse `--only dem,contours,...`; missing/`"all"` selects every stage.
+pub fn parse_only(text: Option<str>) -> StageMask fails { PrepError } {
+    let m = StageMask.none()
+    match text {
+        .None => return StageMask.all(),
+        .Some(raw) => {
+            let t = raw.trim().clone()
+            if t.len() == 0u64 {
+                prep_fail("--only requires a comma-separated stage list (dem, contours, osm, hydro, terrain, viewshed, science, census)")?
+            }
+            if t == "all" { return StageMask.all() }
+            let parts = t.split(",")
+            for part in parts {
+                let name = part.trim().clone()
+                if name == "dem" {
+                    m.dem = true
+                } else if name == "contours" {
+                    m.contours = true
+                } else if name == "osm" {
+                    m.osm = true
+                } else if name == "hydro" {
+                    m.hydro = true
+                } else if name == "terrain" {
+                    m.terrain = true
+                } else if name == "viewshed" {
+                    m.viewshed = true
+                } else if name == "science" {
+                    m.science = true
+                } else if name == "census" {
+                    m.census = true
+                } else {
+                    prep_fail("unknown prep stage '$name' (expected dem, contours, osm, hydro, terrain, viewshed, science or census)")?
+                }
+            }
+        },
+    }
+    m
+}
+
+/// Complete resolved prep plan: parsed options, enabled stages, parsed analysis options.
+pub struct PrepPlan {
+    pub opts: PrepOptions
+    pub stages: StageMask
+    pub contours: Option<ContourSettings> = .None
+    pub hydro: Option<landnav_hydro.HydroOptions> = .None
+    pub terrain: Option<landnav_analysis.TerrainPrepOptions> = .None
+    pub viewshed: Option<landnav_analysis.ViewshedPrepOptions> = .None
+    pub science: bool = false
+    pub census: bool = false
+    pub only_explicit: bool = false
+}
+
+fn cfg_truthy_key(cfg: landnav_build.JValue, key: str) -> bool {
+    match landnav_build.obj_get(cfg, "prep") {
+        .Some(p) => match landnav_build.obj_get(p, key) {
+            .Some(v) => landnav_build.truthy(v),
+            .None => false,
+        },
+        .None => false,
+    }
+}
+
+/// Build the ordered prep plan for a validated config and optional stage filter.
+///
+/// `science_flag` forces science when `science` is in the active stage mask. When `--only`
+/// is given (other than `all`), an explicitly selected analysis stage runs with defaults
+/// even if the config leaves that analysis disabled, mirroring the standalone subcommands.
+pub fn make_plan(
+    cfg: landnav_build.JValue,
+    only: Option<str>,
+    science_flag: bool,
+) -> PrepPlan fails { PrepError } {
+    let opts: PrepOptions = parse_options(cfg)?
+    let mask: StageMask = parse_only(only)?
+    let only_explicit: bool = match only {
+        .Some(raw) => {
+            let t = raw.trim().clone()
+            t.len() != 0u64 && t != "all"
+        },
+        .None => false,
+    }
+    let hydro_cfg = try {
+        landnav_hydro.options(cfg)?
+    } catch {
+        e => fail PrepError { message: landnav_hydro.HydroError.message(e) },
+    }
+    let terrain_cfg = try {
+        landnav_analysis.terrain_options(cfg)?
+    } catch {
+        e => fail PrepError { message: landnav_analysis.AnalysisError.message(e) },
+    }
+    let viewshed_cfg = try {
+        landnav_analysis.viewshed_options(cfg)?
+    } catch {
+        e => fail PrepError { message: landnav_analysis.AnalysisError.message(e) },
+    }
+    let plan = PrepPlan { opts: opts.clone(), stages: mask, only_explicit: only_explicit }
+    if mask.contours {
+        plan.contours = .Some(contour_settings(opts)?)
+    }
+    if mask.hydro {
+        match hydro_cfg {
+            .Some(o) => plan.hydro = .Some(o),
+            .None => if only_explicit {
+                plan.hydro = .Some(landnav_hydro.HydroOptions.default())
+            } else {
+                plan.stages.hydro = false
+            },
+        }
+    }
+    if mask.terrain {
+        match terrain_cfg {
+            .Some(o) => plan.terrain = .Some(o),
+            .None => if only_explicit {
+                plan.terrain = .Some(landnav_analysis.TerrainPrepOptions.default())
+            } else {
+                plan.stages.terrain = false
+            },
+        }
+    }
+    if mask.viewshed {
+        match viewshed_cfg {
+            .Some(o) => plan.viewshed = .Some(o),
+            .None => if only_explicit {
+                plan.viewshed = .Some(landnav_analysis.ViewshedPrepOptions.default())
+            } else {
+                plan.stages.viewshed = false
+            },
+        }
+    }
+    if mask.science {
+        if science_flag || cfg_truthy_key(cfg, "science") || (only_explicit && only_is_science(only)) {
+            plan.science = true
+        }
+    } else {
+        plan.science = false
+    }
+    if mask.census && cfg_truthy_key(cfg, "census_grid") {
+        plan.census = true
+    }
+    plan
+}
+
+fn only_is_science(only: Option<str>) -> bool {
+    match only {
+        .Some(raw) => {
+            let parts = raw.trim().clone().split(",")
+            let saw: bool = false
+            for part in parts {
+                let n = part.trim().clone()
+                if n == "science" { saw = true }
+            }
+            saw
+        },
+        .None => false,
+    }
+}
+
+// ---------------------------------------------------------------- DEM source planning
+
+fn map_plan_error(e: landnav_raster.PlanError) -> PrepError {
+    PrepError { message: landnav_raster.PlanError.message(e) }
+}
+
+/// Resolve official `prep.dem.sea` semantics for parsed options and an optional family.
+pub fn sea_mode_for(opts: PrepOptions, fam_opt: Option<str>) -> str fails { PrepError } {
+    try {
+        landnav_raster.sea_mode(opts.dem_sea, opts.dem_kind, opts.dem_legacy, fam_opt)?
+    } catch {
+        e => fail map_plan_error(e),
+    }
+}
+
+/// Offline non-legacy source plan (tile lists come from cached `*_tileList.txt` text).
+pub fn plan_dem_offline(
+    opts: PrepOptions,
+    cop30: Option<str>,
+    cop90: Option<str>,
+) -> landnav_raster.SourcePlan fails { PrepError } {
+    try {
+        landnav_raster.plan_offline(
+            opts.dem_kind, opts.dem_fallback, opts.dem_sea, opts.bbox, cop30, cop90,
+        )?
+    } catch {
+        e => fail map_plan_error(e),
+    }
+}
+
+/// Exact `dem_source.json` text for the offline source plan.
+pub fn dem_source_json_for(
+    opts: PrepOptions,
+    cop30: Option<str>,
+    cop90: Option<str>,
+) -> str fails { PrepError } {
+    let p = plan_dem_offline(opts, cop30, cop90)?
+    landnav_raster.dem_source_json(p)
+}
+
+/// Cache basenames for a legacy `srtm` URL: `(archive basename, uncompressed hgt name)`.
+pub fn srtm_cache_names(url: str) -> (str, str) {
+    let gz: str = landnav_raster.url_basename(url)
+    let hgt: str = if gz.ends_with(".gz") || gz.ends_with(".GZ") || gz.ends_with(".Gz") {
+        gz[0u64..gz.len() - 3u64].clone()
+    } else if gz.ends_with(".hgt") || gz.ends_with(".HGT") {
+        gz.clone()
+    } else {
+        gz.clone()
+    }
+    (gz, hgt)
+}
+
+// ---------------------------------------------------------------- hydrology preparation
+
+/// Prepared hydrology package outputs (pure values; the host writes files).
+pub struct HydroPrepResult {
+    pub flow_accum: landnav_raster.Raster
+    pub twi: landnav_raster.Raster
+    pub hand: landnav_raster.Raster
+    pub streams_filename: str
+    pub basins_filename: str
+    pub streams_geojson: str
+    pub basins_geojson: str
+    pub stats_json: str
+    pub cols: u64
+    pub rows: u64
+    pub resolution_m: f64
+    pub stream_segments: u64
+    pub max_order: u64
+    pub stream_length_km: f64
+    pub basins: u64
+    pub filled_cells: u64
+    pub max_fill_m: f64
+}
+
+/// Warp a geographic DEM to the map UTM frame and compute all hydrology outputs.
+pub fn prepare_hydro(
+    cfg: landnav_build.JValue,
+    src: landnav_raster.Raster,
+    opts: landnav_hydro.HydroOptions,
+) -> HydroPrepResult fails { PrepError } {
+    let streams_filename: str = try {
+        landnav_hydro.layer_filename(cfg, landnav_hydro.STREAMS_LAYER, landnav_hydro.STREAMS_FILENAME)?
+    } catch {
+        e => fail PrepError { message: landnav_hydro.HydroError.message(e) },
+    }
+    let basins_filename: str = try {
+        landnav_hydro.layer_filename(cfg, landnav_hydro.BASINS_LAYER, landnav_hydro.BASINS_FILENAME)?
+    } catch {
+        e => fail PrepError { message: landnav_hydro.HydroError.message(e) },
+    }
+    let wd: landnav_analysis.WarpedDem = try {
+        landnav_analysis.warp_dem_for_analysis(cfg, src, opts.resolution_m)?
+    } catch {
+        e => fail PrepError { message: landnav_analysis.AnalysisError.message(e) },
+    }
+    let res: landnav_hydro.HydroResult = try {
+        landnav_hydro.compute(wd.raster, opts)?
+    } catch {
+        e => fail PrepError { message: landnav_hydro.HydroError.message(e) },
+    }
+    let streams_text: str = try {
+        landnav_hydro.streams_geojson(res)?
+    } catch {
+        e => fail PrepError { message: landnav_hydro.HydroError.message(e) },
+    }
+    let basins_text: str = try {
+        landnav_hydro.basins_geojson(res)?
+    } catch {
+        e => fail PrepError { message: landnav_hydro.HydroError.message(e) },
+    }
+    let stats_text: str = landnav_hydro.stats_json(res)
+    let flow_accum: landnav_raster.Raster = landnav_hydro.flow_accum_raster(res)
+    let twi: landnav_raster.Raster = landnav_hydro.twi_raster(res)
+    let hand: landnav_raster.Raster = landnav_hydro.hand_raster(res)
+    HydroPrepResult {
+        flow_accum: flow_accum,
+        twi: twi,
+        hand: hand,
+        streams_filename: streams_filename,
+        basins_filename: basins_filename,
+        streams_geojson: streams_text,
+        basins_geojson: basins_text,
+        stats_json: stats_text,
+        cols: res.cols,
+        rows: res.rows,
+        resolution_m: res.resolution_m,
+        stream_segments: res.stats.stream_segments,
+        max_order: res.stats.max_stream_order,
+        stream_length_km: res.stats.stream_length_km,
+        basins: res.stats.basins,
+        filled_cells: res.stats.filled_cells,
+        max_fill_m: res.stats.max_fill_m,
+    }
+}

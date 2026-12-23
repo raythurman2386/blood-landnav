@@ -1,5 +1,8 @@
 # LandNav Field Kit — offline WebAssembly demo
 
+Part of the [LandNav Field Kit documentation](../docs/README.md); kit adapter details in
+[`packages/landnav-kit-wasm/README.md`](../packages/landnav-kit-wasm/README.md).
+
 A zero-build, fully offline browser demo of the pure-Blood LandNav field kernel
 (`landnav-raster`, `landnav-terrain`, `landnav-viewshed`, `landnav-geo`) running as a
 freestanding `wasm32-unknown-unknown` module (`landnav_kit.wasm`, **0 imports**).
@@ -39,7 +42,7 @@ python3 -m http.server 8000
 |---|---|
 | `index.html`, `style.css`, `app.js` | Offline demo UI (classic scripts, no dependencies). |
 | `landnav_kit.js` | Classic-script WASM glue (`window.LandnavKitWasm.create`) + pure-JS classic-TIFF metadata parser and uncompressed raster decoder used to render results. |
-| `landnav_kit.wasm` | Built adapter artifact (`landnav-kit-wasm` package, 339,202 bytes, 0 imports). |
+| `landnav_kit.wasm` | Built adapter artifact (`landnav-kit-wasm` package, 341,599 bytes, 0 imports, 10 `lk_*` exports). |
 | `samples/` | Copies of the two real/synthetic fixture inputs for offline use. |
 | `smoke.js` | Node smoke + terrio-parity runner. |
 
@@ -66,8 +69,12 @@ const vs = kit.viewshed(tiffBytes, {
 
 const tiff = kit.decodeTiff(outBytes); // { metadata, values: Float64Array } for uncompressed outputs
 const rawMeta = kit.parseTiff(inBytes); // metadata only; works for compressed classic inputs too
+kit.terrain(tiffBytes, { mode: 0, /* + hillshade options */ }); // generic lk_terrain wrapper
+kit.abiVersion();                      // numeric ABI version
 kit.destroy();
 ```
+
+The created object also exposes `exports` (raw WASM exports) and `statusMessages`.
 
 All error paths throw/reject `LandnavKitError` with `.status` matching the WASM status codes:
 `-1` invalid input, `-2` output buffer too small, `-3` bad options, `-4` unsupported CRS or
@@ -122,9 +129,11 @@ blood build packages/landnav-kit-wasm --target wasm32-unknown-unknown --emit cdy
 ```
 
 Blood 0.0.19 resolves path dependencies only between workspace members. The root
-`workspace.blood` lists the geo/wasm milestones, `bench/native`, and the sibling `packages/*`
-members (`landnav-raster`, `landnav-terrain`, `landnav-viewshed`, `landnav-kit`,
-`landnav-kit-wasm`), so the build command above works directly from the repository root.
+`workspace.blood` lists the geo/wasm members, `bench/native`, and all `packages/*`
+members (`landnav-raster`, `landnav-terrain`, `landnav-viewshed`, `landnav-build`,
+`landnav-vector`, `landnav-osm`, `landnav-hydro`, `landnav-analysis`, `landnav-kit`,
+`landnav-kit-wasm`, `landnav-verify`), so the build command above works directly from the
+repository root.
 
 ## Smoke + terrio parity
 

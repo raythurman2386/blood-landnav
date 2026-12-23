@@ -1,7 +1,40 @@
 # Map-run acceptance harness
 
+Part of the [LandNav Field Kit documentation](../../docs/README.md); overall parity gates in
+[`docs/PARITY.md`](../../docs/PARITY.md).
+
+Two read-only acceptance tools live here:
+
+- `run_map.py` — runs the pure-Blood Field Kit geodetic helper sequence and six terrain
+  modes against one `landnav-maps` area/DEM (optional projected viewshed) and compares to
+  fresh terrio references; writes Blood/terrio GeoTIFFs plus `report.json`/`report.md`.
+- `three_way.py` — builds one or more areas in isolated scratch dirs with legacy Python
+  (`scripts/build_area.py`), pure Rust (`target/release/landnav build`), and Blood/RustGIS
+  (`landnav-kit build` + `rustgis-cli --save` + Blood in-place portabilize), then compares
+  normalized command streams (including golden fixtures when present), saved project
+  SHA-256/size, official `landnav verify-pipeline` audit/structural diff, stage timings and
+  optional `--render` 300 DPI layout PNG comparison. Reads `landnav-maps` read-only and
+  never writes into it.
+
+```sh
+python3 tools/map-run/three_way.py --kit /tmp/opencode/bin/landnav-kit \
+  --slugs rapa_nui,stone_mountain --out /tmp/opencode/three-way
+python3 tools/map-run/three_way.py --kit /tmp/opencode/bin/landnav-kit --all --render
+```
+
+Options for `three_way.py`: `--landnav-maps DIR`, `--kit PATH`, `--slugs a,b`,
+`--all`, `--out DIR`, `--render`, `--timeout SECONDS`. It requires `rustgis-cli` (and the
+official `landnav`/Python export scripts for Python/Rust legs) and is not part of
+`verify_all.sh` or CI; results depend on the local toolchain.
+
 `run_map.py` runs the pure-Blood Field Kit against one `landnav-maps` area without modifying
 `landnav-maps`. It is the repeatable acceptance check for the next map run:
+
+Additional options accepted by `run_map.py`: `--landnav-maps DIR`,
+`--dem PATH`, `--data-dir DIR`, `--terrio PATH`/`--no-terrio`, `--modes LIST`,
+`--byte-abs X` (default 1.0), `--viewshed --ox X --oy Y [--oz 2] [--tz 0] [--md 0]`.
+Default `--kit` lookup is `--kit`, `landnav-kit` on PATH, then
+`/tmp/opencode/landnav-verify/bin/landnav-kit`.
 
 ```sh
 # build the native kit first (or use tools/verify_all.sh output)

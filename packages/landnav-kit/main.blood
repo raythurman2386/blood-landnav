@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
 //! Native command-line host for the pure-Blood LandNav field kernel.
 namespace landnav_kit
 
@@ -107,12 +109,7 @@ priv fn resolve_root(spec: BuildSpec) -> str needs { std.sys.Env, std.sys.Fs } {
     }
 }
 
-priv fn build_exec(spec: BuildSpec) -> () needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { KitError, std.sys.IoError } {
-    if !spec.dry_run {
-        fail KitError {
-            message: "build without --dry-run would run rustgis-cli to save the .rgis project; this host emits/dry-runs the command stream (use --dry-run [--cmds-out FILE])"
-        }
-    }
+priv fn build_exec(spec: BuildSpec) -> () needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process } fails { KitError, std.sys.IoError } {
     let root: str = resolve_root(spec)
     let areas: Vec<landnav_build.AreaSource> = read_areas(root)?
     let areas_dir: str = landnav_build.areas_dir_for(root)
@@ -137,6 +134,7 @@ priv fn build_exec(spec: BuildSpec) -> () needs { std.sys.Fs, std.sys.Stdio, std
             std.path.join(std.path.join(root, "projects"), name)
         },
     }
+    let out_project: str = project_path.clone()
     let scripts_dir: str = landnav_build.scripts_dir_for(root)
     let scripts_names: Vec<str> = list_names(scripts_dir)
     let data_names: Vec<str> = list_names(d)
@@ -151,25 +149,80 @@ priv fn build_exec(spec: BuildSpec) -> () needs { std.sys.Fs, std.sys.Stdio, std
         dem_source_text: dem_source,
         project_path,
     }
+    if spec.dry_run {
+        let cmds: Vec<str> = try {
+            landnav_build.build_stream(spec.slug, cfg, ctx)?
+        } catch {
+            landnav_build.BuildError { message } => fail KitError { message },
+        }
+        let text: str = ""
+        for line in cmds {
+            text.push(line)
+            text.push("\n")
+        }
+        match spec.cmds_out {
+            Option.Some(path) => {
+                std.sys.Fs.write(path, std.bytes.of_str(text))?
+            },
+            Option.None => {
+                std.sys.Stdio.write_out(text)?
+            },
+        }
+        return ()
+    }
     let cmds: Vec<str> = try {
-        landnav_build.build_stream(spec.slug, cfg, ctx)?
+        landnav_build.build_commands(spec.slug, cfg, ctx)?
     } catch {
         landnav_build.BuildError { message } => fail KitError { message },
     }
-    let text: str = ""
+    if spec.cmds_out is Option.Some(_) {
+        let raw_text: str = ""
+        for line in cmds {
+            raw_text.push(line.clone())
+            raw_text.push("\n")
+        }
+        match spec.cmds_out {
+            Option.Some(path) => std.sys.Fs.write(path, std.bytes.of_str(raw_text))?,
+            Option.None => {},
+        }
+    }
+    let parent_raw: str = vc_parent_str(out_project)
+    if parent_raw.len() > 0u64 && parent_raw != "." {
+        std.sys.Fs.make_dir_all(parent_raw)?
+    }
+    let cmd = std.sys.command("rustgis-cli")
+    std.sys.arg(mut cmd, "run")
     for line in cmds {
-        text.push(line)
-        text.push("\n")
+        std.sys.arg(mut cmd, "--cmd")
+        std.sys.arg(mut cmd, line.clone())
     }
-    match spec.cmds_out {
-        Option.Some(path) => {
-            std.sys.Fs.write(path, std.bytes.of_str(text))?
-        },
-        Option.None => {
-            std.sys.Stdio.write_out(text)?
-        },
+    std.sys.arg(mut cmd, "--save")
+    std.sys.arg(mut cmd, out_project)
+    let out: std.sys.Output = std.sys.Process.run_status(cmd)?
+    let code: i64 = match out.status {
+        std.sys.Exit.Code { code } => code.to_i64(),
+        _ => -1i64,
     }
-    ()
+    let summary: str = "exit "
+    summary.push_i64(code)
+    summary.push(" commands ")
+    summary.push_u64(cmds.len())
+    write_line(summary)?
+    if out.stdout.len() > 0u64 { std.sys.Stdio.write_out(out.stdout)? }
+    if out.stderr.len() > 0u64 { std.sys.Stdio.eprintln(out.stderr) }
+    if code != 0i64 {
+        fail KitError { message: "rustgis-cli failed for ${spec.slug}" }
+    }
+    let project_text: str = read_text_file(out_project)?;
+    let abs_data: str = vc_absolutize(d)
+    let out_parent: str = if parent_raw.len() == 0u64 { "" } else { vc_absolutize(parent_raw) }
+    let portable: str = try {
+        landnav_verify.portabilize_text(project_text, cfg, abs_data, out_parent)?
+    } catch {
+        e => fail vc_verify_err(e),
+    }
+    std.sys.Fs.write(out_project, std.bytes.of_str(portable))?
+    write_line("saved ${out_project}")?
 }
 
 
@@ -280,7 +333,7 @@ priv fn run_hydro(spec: HydroSpec) -> () needs { std.sys.Fs, std.sys.Stdio } fai
     write_line("hydro: wrote 6 outputs to ${spec.out_dir}")?
 }
 
-priv fn execute(cmd: Command) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { KitError, std.sys.IoError } {
+priv fn execute(cmd: Command) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process } fails { KitError, std.sys.IoError } {
     match cmd {
         .Help => {
             write_line(usage_text())?
@@ -367,6 +420,10 @@ priv fn execute(cmd: Command) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.E
             run_prepare_science(spec)?
             0u8
         },
+        .Prep(spec) => {
+            run_prep(spec)?
+            0u8
+        },
         .Geo(g) => {
             let text = match g {
                 .Utm { lat, lon } => geo_utm_json(lat, lon)?,
@@ -386,6 +443,9 @@ priv fn execute(cmd: Command) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.E
             build_exec(spec)?
             0u8
         },
+        .Provenance(spec) => run_provenance(spec)?,
+        .Catalog(spec) => run_catalog(spec)?,
+        .Qa(spec) => run_qa(spec)?,
         .Hydro(spec) => {
             run_hydro(spec)?
             0u8
@@ -453,6 +513,20 @@ priv fn execute(cmd: Command) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.E
             write_raster(spec.output_path, out)?
             0u8
         },
+        .Export(ecmd) => {
+            match ecmd {
+                .SciencePack(spec) => {
+                    run_export_science_pack(spec)?
+                },
+                .Geolibre(spec) => {
+                    run_export_geolibre(spec)?
+                },
+                .FieldPack(spec) => {
+                    run_export_field_pack(spec)?
+                },
+            }
+            0u8
+        },
         .PlanDem(spec) => {
             let text = read_text_file(spec.config_path)?
             let cop30: Option<str> = match spec.cop30_path {
@@ -477,7 +551,7 @@ priv fn execute(cmd: Command) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.E
 
 /// CLI entry point: parse arguments, run the command and report failures on stderr.
 pub fn main() -> u8 {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemProcess } {
         let args = std.os.args()
         try {
             let cmd = parse_command(args)?

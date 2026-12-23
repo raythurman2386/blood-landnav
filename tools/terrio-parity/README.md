@@ -1,5 +1,8 @@
 # Terrio parity fixtures for Blood LandNav
 
+Part of the [LandNav Field Kit documentation](../../docs/README.md); overall validation gates
+and tolerances in [`docs/PARITY.md`](../../docs/PARITY.md).
+
 Self-contained, offline regression/fixture set for the Blood packages being built in parallel:
 
 - `packages/landnav-raster` — classic GeoTIFF reader/writer

@@ -1,8 +1,12 @@
 # LandNav build command stream (pure Blood)
 
+Part of the [LandNav Field Kit documentation](README.md). Full public API and limitations
+are in [`packages/landnav-build/README.md`](../packages/landnav-build/README.md).
+
 `packages/landnav-build` is a pure-Blood (`caps: []`) port of the `landnav-maps`
 `build --dry-run` command stream. `packages/landnav-kit` is the thin host that reads
-the area configs and directory names and writes the stream.
+the area configs and directory names and writes the stream; without `--dry-run` it can also
+run the raw stream through `rustgis-cli` and portabilize the saved project.
 
 ## CLI
 
@@ -18,6 +22,10 @@ landnav-kit build slade \
   --root /mnt/development/landnav-maps \
   --dry-run --cmds-out /tmp/slade_commands.txt
 
+# Save + portabilize a project (requires rustgis-cli on PATH; keep --project outside maps)
+landnav-kit build slade --root /mnt/development/landnav-maps \
+  --project /tmp/slade_landnav.rgis
+
 # or point at the repo root through the environment
 LANDNAV_REPO_ROOT=/mnt/development/landnav-maps \
   landnav-kit build slade --dry-run --cmds-out /tmp/slade_commands.txt
@@ -28,11 +36,16 @@ Options:
 - `<slug>` — area slug under `<root>/areas/<slug>.json` (required).
 - `--root DIR` — `landnav-maps` repo root (default: `LANDNAV_REPO_ROOT`, else search upward from the current directory for `areas/`, `scripts/`, `tests/fixtures/`).
 - `--data-dir DIR` — override the prepared data directory.
-- `--project PATH` — override the output project path (only affects the normalized
-  `project.save` command here).
-- `--cmds-out PATH` — write the command stream; without it the stream goes to stdout.
-- `--dry-run` — required. Without it the CLI refuses: creating/portabilizing the
-  `.rgis` project needs `rustgis-cli` and is a separate host step.
+- `--project PATH` — override the output project path (dry-run: normalized `project.save`
+  command; non-dry-run: target passed to `rustgis-cli --save`; default
+  `<root>/projects/<cfg project>`).
+- `--cmds-out PATH` — dry-run writes the normalized stream; non-dry-run writes the raw
+  stream; without it dry-run prints to stdout.
+- `--dry-run` — emit only the normalized fixture-style command stream. Without it, the host
+  invokes `rustgis-cli run ... --save <project>`, requires it on PATH, then portabilizes the
+  saved project in place with `landnav-verify`. Non-dry-run can write into `landnav-maps`
+  when `--project` is left at the default, so pass `--project` outside the checkout to keep
+  it untouched.
 
 `--root` must contain `areas/`, `scripts/` and (for `dem_source.json` lookups)
 `data/`; nothing is copied.
@@ -60,7 +73,10 @@ python3 parity/build_commands.py \
 
 ## Limitations
 
-- `.rgis` saving / `portabilize` is not implemented in Blood (host step).
+- `.rgis` saving/portabilize is not in the pure `landnav-build` package: `landnav-kit`
+  non-dry-run `build` delegates to external `rustgis-cli` and then portabilizes the saved
+  JSON via `landnav-verify`; that host path is not covered by the fixture gate (fixtures use
+  `--dry-run`).
 - Config validation error formatting is ported for the checks, but only the valid
   config command streams and typed pure-validation tests are parity-pinned.
 - Graticule projection uses WGS 84 UTM zone helpers added to `landnav-geo`

@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
 /// `landnav-analysis`: pure-Blood preparation outputs matching `landnav-maps` terrain, viewshed
 /// and terrain-science analysis packs (`src/terrain.rs`, `src/science.rs`). No I/O, no FFI,
 /// `caps: []`.

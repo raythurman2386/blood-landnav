@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
 /// `landnav-verify`: pure-Blood project audit, structural summary/diff, fixture gate
 /// and project portabilize matching `landnav-maps/src/verify.rs` and `src/build.rs`.
 ///

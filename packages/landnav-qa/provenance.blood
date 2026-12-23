@@ -1,0 +1,1287 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
+//! Pure-Blood port of `landnav-maps/scripts/provenance.py`:
+//! license-aware registry validation, source resolution, derived-layer detection,
+//! deterministic provenance payloads, publish gate and check-all/summary reports.
+namespace landnav_qa
+
+const LICENSE_CLASSES: [str; 6] = [
+    "public_domain", "attribution", "share_alike", "non_commercial",
+    "restricted", "unknown"
+]
+const BLOCKING_LICENSE_CLASSES: [str; 3] = [
+    "non_commercial", "restricted", "unknown"
+]
+const REQUIRED_SOURCE_FIELDS: [str; 11] = [
+    "source_id", "title", "provider", "license", "license_class",
+    "commercial_ok", "attribution_text", "url", "catalog_source",
+    "notes", "categories"
+]
+const DEM_FAMILY_SOURCES: [(str, str); 3] = [
+    ("usgs", "usgs_3dep"),
+    ("srtm", "srtm"),
+    ("copernicus", "copernicus_glo30")
+]
+
+const DERIVED_LAYER_NAMES: [str; 5] = [
+    "derived streams", "watersheds", "viewshed", "cliffs", "depression basins"
+]
+const DERIVED_STEM_PREFIXES: [str; 4] = [
+    "hydro_", "viewshed_", "terrain_cliff", "science_depression"
+]
+const DERIVED_STEMS: [str; 6] = [
+    "derived_streams", "watersheds", "viewshed", "cliffs",
+    "science_depressions", "depressions"
+]
+const BUILTIN_LAYER_NAMES: [str; 16] = [
+    "relief", "vegetation", "water", "intermediate contours",
+    "index contours", "streams", "trails", "local roads", "main roads",
+    "railway", "railways", "buildings", "places", "peaks", "sites",
+    "ancient sites"
+]
+const BUILTIN_LAYER_FILENAMES: [str; 15] = [
+    "dem_wgs84.tif", "dem.tif", "forest.geojson", "vegetation.geojson",
+    "water.geojson", "streams.geojson", "trails.geojson",
+    "roads_local.geojson", "roads_major.geojson", "railway.geojson",
+    "railways.geojson", "buildings.geojson", "places.geojson",
+    "peaks.geojson", "sites.geojson"
+]
+
+priv fn qerr(msg: str) -> () fails { QaError } {
+    fail QaError { message: msg.clone() }
+}
+
+priv fn str_in_list(list: Vec<str>, wanted: str) -> bool {
+    let i: u64 = 0u64
+    while i < list.len() {
+        if list[i] == wanted { return true }
+        i += 1u64
+    }
+    false
+}
+
+priv fn is_word_byte(b: u8) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 95u8
+}
+
+priv fn words_contain(text: str, phrase: str) -> bool {
+    // ASCII word-boundary search equivalent to regex \bphrase\b for literal phrases.
+    let b: [u8] = text
+    let p: [u8] = phrase
+    if p.len() == 0u64 || p.len() > b.len() { return false }
+    let n: u64 = b.len()
+    let lim: u64 = n - p.len()
+    let start: u64 = 0u64
+    while start <= lim {
+        let found: Option<u64> = std.text.find_sub_in(text, start, n, phrase)
+        let at: u64 = match found { Option.Some(x) => x, Option.None => return false }
+        let before_ok: bool = at == 0u64 || !is_word_byte(b[at - 1u64])
+        let end: u64 = at + p.len()
+        let after_ok: bool = end >= n || !is_word_byte(b[end])
+        if before_ok && after_ok { return true }
+        start = at + 1u64
+    }
+    false
+}
+
+priv fn nwi_match(label: str) -> bool {
+    let b: [u8] = label
+    let n: u64 = b.len()
+    if n < 3u64 { return false }
+    let i: u64 = 0u64
+    while i + 3u64 <= n {
+        if b[i] == 110u8 && b[i + 1u64] == 119u8 && b[i + 2u64] == 105u8 {
+            let before_ok: bool = i == 0u64 || !is_word_byte(b[i - 1u64])
+            let after_ok: bool = i + 3u64 >= n || !is_word_byte(b[i + 3u64])
+            if before_ok && after_ok { return true }
+        }
+        i += 1u64
+    }
+    false
+}
+
+/// Python `Path(...).name` for POSIX-style configured filenames.
+pub fn base_name(path: str) -> str {
+    let i: u64 = path.len()
+    while i > 0u64 {
+        i -= 1u64
+        if path.byte(i) == 47u8 {
+            return path[i + 1u64..path.len()].clone()
+        }
+    }
+    path.clone()
+}
+
+/// Python `Path(...).stem` for simple configured filenames.
+pub fn file_stem(path: str) -> str {
+    let name: str = base_name(path)
+    let b: [u8] = name
+    let n: u64 = b.len()
+    if n == 0u64 { return name.clone() }
+    let last: u64 = n
+    let i: u64 = n
+    while i > 0u64 {
+        i -= 1u64
+        if b[i] == 46u8 {
+            last = i
+            break
+        }
+    }
+    if last == n || last == 0u64 { return name.clone() }
+    name[0u64..last].clone()
+}
+
+// ------------------------------------------------------------------ registry
+
+priv fn default_license_classes() -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let i: u64 = 0u64
+    while i < 6u64 {
+        out.push(LICENSE_CLASSES[i].clone())
+        i += 1u64
+    }
+    out
+}
+
+priv fn default_blocking_classes() -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let i: u64 = 0u64
+    while i < 3u64 {
+        out.push(BLOCKING_LICENSE_CLASSES[i].clone())
+        i += 1u64
+    }
+    out
+}
+
+/// Configured license classes from a registry (or defaults).
+pub fn registry_license_classes(registry: landnav_build.JValue) -> Vec<str> {
+    match landnav_build.obj_get(registry, "license_classes") {
+        Option.Some(landnav_build.JValue.Arr(items)) => {
+            if items.len() == 0u64 { return default_license_classes() }
+            let out: Vec<str> = Vec.new()
+            let i: u64 = 0u64
+            while i < items.len() {
+                match items[i].clone() {
+                    landnav_build.JValue.Str(s) => {
+                        if s.trim().len() == 0u64 { return default_license_classes() }
+                        out.push(s)
+                    },
+                    _ => return default_license_classes(),
+                }
+                i += 1u64
+            }
+            out
+        },
+        _ => default_license_classes(),
+    }
+}
+
+/// Configured blocking license classes from a registry (or defaults).
+pub fn registry_blocking_classes(registry: landnav_build.JValue) -> Vec<str> {
+    match landnav_build.obj_get(registry, "blocking_license_classes") {
+        Option.Some(landnav_build.JValue.Arr(items)) => {
+            if items.len() == 0u64 { return default_blocking_classes() }
+            let out: Vec<str> = Vec.new()
+            let i: u64 = 0u64
+            while i < items.len() {
+                match items[i].clone() {
+                    landnav_build.JValue.Str(s) => {
+                        if s.trim().len() == 0u64 { return default_blocking_classes() }
+                        out.push(s)
+                    },
+                    _ => return default_blocking_classes(),
+                }
+                i += 1u64
+            }
+            out
+        },
+        _ => default_blocking_classes(),
+    }
+}
+
+priv fn verify_nonempty_string(src: landnav_build.JValue, key: str) -> bool {
+    match landnav_build.obj_get(src, key) {
+        Option.Some(landnav_build.JValue.Str(s)) => s.trim().len() != 0u64,
+        _ => false,
+    }
+}
+
+/// Validate the normalized registry schema, returning it unchanged.
+pub fn validate_registry(registry: landnav_build.JValue) -> landnav_build.JValue fails { QaError } {
+    if !landnav_build.is_obj(registry) {
+        qerr("provenance registry must be a JSON object")?
+    }
+    let allowed: Vec<str> = registry_license_classes(registry)
+    let sources: Option<Vec<landnav_build.JValue>> = match landnav_build.obj_get(registry, "sources") {
+        Option.Some(landnav_build.JValue.Arr(items)) => if items.len() == 0u64 { Option.None } else { Option.Some(items) },
+        _ => Option.None,
+    }
+    let items: Vec<landnav_build.JValue> = match sources {
+        Option.Some(x) => x,
+        Option.None => { qerr("provenance registry needs a non-empty \"sources\" list")?; Vec.new() },
+    }
+    let errors: Vec<str> = Vec.new()
+    let seen: Vec<str> = Vec.new()
+    let idx: u64 = 0u64
+    while idx < items.len() {
+        let item = items[idx].clone()
+        let label: str = "sources[$idx]"
+        if !landnav_build.is_obj(item) {
+            errors.push("$label: must be an object")
+            idx += 1u64
+            continue
+        }
+        let missing: Vec<str> = Vec.new()
+        let fi: u64 = 0u64
+        while fi < 11u64 {
+            let key: str = REQUIRED_SOURCE_FIELDS[fi].clone()
+            if landnav_build.obj_get(item, key) is Option.None {
+                missing.push(key)
+            }
+            fi += 1u64
+        }
+        if missing.len() != 0u64 {
+            let joined: str = ""
+            let mi: u64 = 0u64
+            while mi < missing.len() {
+                if mi > 0u64 { joined.push(", ") }
+                joined.push(missing[mi].clone())
+                mi += 1u64
+            }
+            errors.push("$label: missing fields: $joined")
+            idx += 1u64
+            continue
+        }
+        let sid_opt: Option<str> = match landnav_build.obj_get(item, "source_id") {
+            Option.Some(landnav_build.JValue.Str(s)) => if s.trim().len() != 0u64 { Option.Some(s) } else { Option.None },
+            _ => Option.None,
+        }
+        let sid: str = match sid_opt {
+            Option.Some(s) => s,
+            Option.None => {
+                errors.push("$label: source_id must be a non-empty string")
+                idx += 1u64
+                continue
+            },
+        }
+        if str_in_list(seen, sid.clone()) {
+            errors.push("$label: duplicate source_id ${landnav_build.py_repr_str(sid)}")
+        }
+        seen.push(sid.clone())
+        let keys: [str; 8] = [
+            "title", "provider", "license", "license_class",
+            "attribution_text", "url", "catalog_source", "notes"
+        ]
+        let ki: u64 = 0u64
+        while ki < 8u64 {
+            let key: str = keys[ki].clone()
+            if !verify_nonempty_string(item.clone(), key.clone()) {
+                errors.push("$label ($sid): $key must be a non-empty string")
+            }
+            ki += 1u64
+        }
+        let class_val = landnav_build.obj_get(item.clone(), "license_class")
+        let class_ok: bool = match class_val.clone() {
+            Option.Some(landnav_build.JValue.Str(s)) => str_in_list(allowed, s),
+            _ => false,
+        }
+        if !class_ok {
+            let rv = match class_val { Option.Some(v) => v, Option.None => landnav_build.jnull() }
+            errors.push("$label ($sid): license_class ${landnav_build.py_repr(rv)} not one of ${landnav_build.py_repr_strings(allowed)}")
+        }
+        match landnav_build.obj_get(item.clone(), "commercial_ok") {
+            Option.Some(landnav_build.JValue.Bool(_)) => {},
+            _ => errors.push("$label ($sid): commercial_ok must be a boolean"),
+        }
+        let cats_ok: bool = match landnav_build.obj_get(item.clone(), "categories") {
+            Option.Some(landnav_build.JValue.Arr(cats)) => {
+                let ci: u64 = 0u64
+                let ok: bool = true
+                while ci < cats.len() {
+                    match cats[ci].clone() {
+                        landnav_build.JValue.Str(s) => if s.trim().len() == 0u64 { ok = false; break },
+                        _ => { ok = false; break },
+                    }
+                    ci += 1u64
+                }
+                ok
+            },
+            _ => false,
+        }
+        if !cats_ok {
+            errors.push("$label ($sid): categories must be a list of strings")
+        }
+        idx += 1u64
+    }
+    if errors.len() != 0u64 {
+        let msg: str = "invalid provenance registry:"
+        let ei: u64 = 0u64
+        while ei < errors.len() {
+            msg.push("\n  - ")
+            msg.push(errors[ei].clone())
+            ei += 1u64
+        }
+        qerr(msg)?
+    }
+    registry.clone()
+}
+
+/// Parse and validate a registry JSON text; `path_label` prefixes errors like provenance.py.
+pub fn load_registry_text(text: str, path_label: str) -> landnav_build.JValue fails { QaError } {
+    let registry: landnav_build.JValue = try {
+        parse_json(text)?
+    } catch {
+        QaError { message } => fail QaError { message: "$path_label: invalid JSON ($message)" },
+    }
+    try {
+        validate_registry(registry)?
+    } catch {
+        QaError { message } => fail QaError { message: "$path_label: $message" },
+    }
+    registry
+}
+
+/// Load the embedded copy of `config/sources_registry.json`.
+pub fn packaged_registry() -> landnav_build.JValue fails { QaError } {
+    load_registry_text(PACKAGED_REGISTRY_JSON, "config/sources_registry.json")?
+}
+
+priv fn source_by_id(registry: landnav_build.JValue, sid: str) -> Option<landnav_build.JValue> {
+    match landnav_build.obj_get(registry, "sources") {
+        Option.Some(landnav_build.JValue.Arr(items)) => {
+            let i: u64 = 0u64
+            while i < items.len() {
+                match landnav_build.obj_get(items[i].clone(), "source_id") {
+                    Option.Some(landnav_build.JValue.Str(x)) => {
+                        if x == sid { return Option.Some(items[i].clone()) }
+                    },
+                    _ => {},
+                }
+                i += 1u64
+            }
+            Option.None
+        },
+        _ => Option.None,
+    }
+}
+
+// ------------------------------------------------------------------ layer matching
+
+/// `_is_derived_layer(name, filename)`.
+pub fn is_derived_layer(name: str, filename: str) -> bool {
+    let norm_name: str = std.text.lower(name.trim())
+    let stem: str = std.text.lower(file_stem(filename))
+    if in_const5(DERIVED_LAYER_NAMES, norm_name.clone()) { return true }
+    if in_const6(DERIVED_STEMS, stem.clone()) { return true }
+    let pi: u64 = 0u64
+    while pi < 4u64 {
+        if stem.starts_with(DERIVED_STEM_PREFIXES[pi]) { return true }
+        pi += 1u64
+    }
+    derived_name_re(norm_name)
+}
+
+priv fn in_const5(list: [str; 5], wanted: str) -> bool {
+    let i: u64 = 0u64
+    while i < 5u64 {
+        if list[i] == wanted { return true }
+        i += 1u64
+    }
+    false
+}
+
+priv fn in_const6(list: [str; 6], wanted: str) -> bool {
+    let i: u64 = 0u64
+    while i < 6u64 {
+        if list[i] == wanted { return true }
+        i += 1u64
+    }
+    false
+}
+
+priv fn derived_name_re(norm: str) -> bool {
+    if words_contain(norm.clone(), "derived streams") || words_contain(norm.clone(), "derived stream") { return true }
+    if words_contain(norm.clone(), "watersheds") || words_contain(norm.clone(), "watershed") { return true }
+    if words_contain(norm.clone(), "viewsheds") || words_contain(norm.clone(), "viewshed") { return true }
+    if words_contain(norm.clone(), "cliffs") || words_contain(norm.clone(), "cliff") { return true }
+    if words_contain(norm.clone(), "depression basins") || words_contain(norm.clone(), "depression basin") { return true }
+    false
+}
+
+priv fn contour_filename_re(fname: str) -> bool {
+    // ^contours\d+\.(gpkg|geojson)$
+    if !fname.starts_with("contours") { return false }
+    let suffix: str = if fname.ends_with(".gpkg") {
+        fname[0u64..fname.len() - 5u64].clone()
+    } else if fname.ends_with(".geojson") {
+        fname[0u64..fname.len() - 8u64].clone()
+    } else {
+        return false
+    }
+    let digits: str = suffix[8u64..suffix.len()].clone()
+    if digits.len() == 0u64 { return false }
+    let i: u64 = 0u64
+    while i < digits.len() {
+        let b: u8 = digits.byte(i)
+        if b < 48u8 || b > 57u8 { return false }
+        i += 1u64
+    }
+    true
+}
+
+/// `_is_builtin_layer(name, filename)`.
+pub fn is_builtin_layer(name: str, filename: str) -> bool {
+    let norm_name: str = std.text.lower(name.trim())
+    let fname: str = std.text.lower(base_name(filename))
+    if !in_builtin_names(norm_name) { return false }
+    if in_builtin_files(fname.clone()) { return true }
+    contour_filename_re(fname)
+}
+
+priv fn in_builtin_names(wanted: str) -> bool {
+    let i: u64 = 0u64
+    while i < 16u64 {
+        if BUILTIN_LAYER_NAMES[i] == wanted { return true }
+        i += 1u64
+    }
+    false
+}
+
+priv fn in_builtin_files(wanted: str) -> bool {
+    let i: u64 = 0u64
+    while i < 15u64 {
+        if BUILTIN_LAYER_FILENAMES[i] == wanted { return true }
+        i += 1u64
+    }
+    false
+}
+
+priv fn registry_ids_sorted(registry: landnav_build.JValue) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    match landnav_build.obj_get(registry, "sources") {
+        Option.Some(landnav_build.JValue.Arr(items)) => {
+            let i: u64 = 0u64
+            while i < items.len() {
+                if landnav_build.obj_get(items[i].clone(), "source_id") is Option.Some(landnav_build.JValue.Str(_)) {
+                    let sid: str = match landnav_build.obj_get(items[i].clone(), "source_id") {
+                        Option.Some(landnav_build.JValue.Str(s)) => s,
+                        _ => "",
+                    }
+                    out.push(sid)
+                }
+                i += 1u64
+            }
+        },
+        _ => {},
+    }
+    out.sort()
+    out
+}
+
+priv fn cfg_lookup_label_note(cfg: landnav_build.JValue, name: str) -> str {
+    match landnav_build.obj_get(cfg, "labels") {
+        Option.Some(labels) => match landnav_build.as_obj_opt(labels.clone()) {
+            Option.Some(rows) => {
+                let i: u64 = 0u64
+                while i < rows.len() {
+                    if rows[i].0 == name {
+                        let lv = rows[i].1.clone()
+                        if landnav_build.is_obj(lv) {
+                            let vals: Vec<(str, landnav_build.JValue)> = match landnav_build.as_obj_opt(lv) {
+                                Option.Some(vs) => vs,
+                                Option.None => Vec.new(),
+                            }
+                            let joined: str = ""
+                            let vi: u64 = 0u64
+                            while vi < vals.len() {
+                                if vi > 0u64 { joined.push(" ") }
+                                joined.push(landnav_build.py_str(vals[vi].1.clone()))
+                                vi += 1u64
+                            }
+                            return std.text.lower(joined)
+                        }
+                        return ""
+                    }
+                    i += 1u64
+                }
+                ""
+            },
+            Option.None => "",
+        },
+        Option.None => "",
+    }
+}
+
+priv fn match_optional_source(
+    name: str, filename: str, cfg: landnav_build.JValue, registry: landnav_build.JValue,
+) -> Option<str> {
+    let label: str = std.text.lower("$name $filename")
+    let stem: str = std.text.lower(file_stem(filename))
+    let credit: str = match landnav_build.obj_get(cfg, "credit") {
+        Option.Some(v) => std.text.lower(landnav_build.py_str(v)),
+        Option.None => "",
+    }
+    let layer_note: str = cfg_lookup_label_note(cfg, name.clone())
+    let ids: Vec<str> = registry_ids_sorted(registry)
+    // explicit source id in stem
+    if str_in_list(ids, stem.clone()) { return Option.Some(stem) }
+    let si: u64 = 0u64
+    while si < ids.len() {
+        let sid: str = ids[si].clone()
+        let spaced: str = sid.replace("_", " ")
+        if label.contains(sid.clone()) || label.contains(spaced) {
+            return Option.Some(sid)
+        }
+        si += 1u64
+    }
+    if label.contains("census") { return Option.Some("us_census_grid_2026") }
+    let is_landcover: bool = label.contains("land cover") || label.contains("landcover")
+        || label.contains("nlcd") || label.contains("worldcover")
+        || stem == "nlcd" || stem == "mrlc" || stem == "landcover" || stem == "land_cover"
+    if is_landcover {
+        let context: str = "$label $credit $layer_note"
+        if context.contains("worldcover") || words_contain(context.clone(), "esa") || context.contains("esa_worldcover") {
+            return Option.Some("esa_worldcover")
+        }
+        return Option.Some("nlcd_mrlc")
+    }
+    if label.contains("historical topo") || label.contains("historic topo")
+        || label.contains("historical_topo") || label.contains("hist_topo")
+        || label.contains("topo_historical") {
+        return Option.Some("usgs_historical_topo")
+    }
+    if label.contains("bathymetry") || label.contains("bathymetric")
+        || label.contains("gebco") || stem == "bathy" || stem == "bathymetry" {
+        return Option.Some("gebco")
+    }
+    if label.contains("wetland") || nwi_match(label.clone()) {
+        return Option.Some("usfws_nwi")
+    }
+    if label.contains("flood") || label.contains("nfhl") { return Option.Some("fema_nfhl") }
+    if label.contains("wildfire") || label.contains("mtbs") { return Option.Some("mtbs_wildfire") }
+    if label.contains("fault") { return Option.Some("usgs_faults") }
+    if label.contains("overture") { return Option.Some("overture_buildings") }
+    if label.contains("jrc") || label.contains("surface water") { return Option.Some("jrc_surface_water") }
+    if label.contains("maxar") { return Option.Some("maxar_open_data") }
+    Option.None
+}
+
+priv fn unknown_source_record(name: str, filename: str) -> landnav_build.JValue {
+    let o: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    landnav_build.obj_put(mut o, "source_id", landnav_build.jstr("unknown:$name"))
+    landnav_build.obj_put(mut o, "title", landnav_build.jstr("Unregistered layer: $name"))
+    landnav_build.obj_put(mut o, "provider", landnav_build.jstr("Unknown"))
+    landnav_build.obj_put(mut o, "license", landnav_build.jstr("Unknown"))
+    landnav_build.obj_put(mut o, "license_class", landnav_build.jstr("unknown"))
+    landnav_build.obj_put(mut o, "commercial_ok", landnav_build.jbool(false))
+    landnav_build.obj_put(mut o, "attribution_text", landnav_build.jstr(""))
+    landnav_build.obj_put(mut o, "url", landnav_build.jstr(""))
+    landnav_build.obj_put(mut o, "catalog_source", landnav_build.jstr("unregistered"))
+    landnav_build.obj_put(mut o, "notes", landnav_build.jstr(
+        "Layer ${landnav_build.py_repr_str(name)} ($filename) is not a built-in layer and does not match any entry in config/sources_registry.json."
+    ))
+    let cats: Vec<landnav_build.JValue> = Vec.new()
+    cats.push(landnav_build.jstr("unregistered"))
+    landnav_build.obj_put(mut o, "categories", landnav_build.JValue.Arr(cats))
+    let roles: Vec<landnav_build.JValue> = Vec.new()
+    roles.push(landnav_build.jstr("layer:$name"))
+    landnav_build.obj_put(mut o, "roles", landnav_build.JValue.Arr(roles))
+    landnav_build.JValue.Obj(o)
+}
+
+priv fn source_record(source: landnav_build.JValue, roles: Vec<str>) -> landnav_build.JValue {
+    let o: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    let keys: [str; 11] = [
+        "source_id", "title", "provider", "license", "license_class",
+        "commercial_ok", "attribution_text", "url", "catalog_source",
+        "notes", "categories"
+    ]
+    let i: u64 = 0u64
+    while i < 11u64 {
+        let key: str = keys[i].clone()
+        let v: landnav_build.JValue = match landnav_build.obj_get(source.clone(), key.clone()) {
+            Option.Some(x) => x,
+            Option.None => landnav_build.jnull(),
+        }
+        landnav_build.obj_put(mut o, key, v)
+        i += 1u64
+    }
+    let role_vals: Vec<landnav_build.JValue> = Vec.new()
+    let ri: u64 = 0u64
+    while ri < roles.len() {
+        role_vals.push(landnav_build.jstr(roles[ri].clone()))
+        ri += 1u64
+    }
+    landnav_build.obj_put(mut o, "roles", landnav_build.JValue.Arr(role_vals))
+    landnav_build.JValue.Obj(o)
+}
+
+priv fn add_known_source(
+    registry: landnav_build.JValue,
+    mut ordered: Vec<str>,
+    mut roles_by_id: Vec<(str, Vec<str>)>,
+    sid: str,
+    role: str,
+) -> () fails { QaError } {
+    if source_by_id(registry.clone(), sid.clone()) is Option.None {
+        qerr("source ${landnav_build.py_repr_str(sid)} missing from sources registry (config/sources_registry.json)")?
+    }
+    let found: Option<u64> = find_roles_idx(roles_by_id.clone(), sid.clone())
+    match found {
+        Option.None => {
+            ordered.push(sid.clone())
+            let list: Vec<str> = Vec.new()
+            list.push(role.clone())
+            roles_by_id.push((sid.clone(), list))
+        },
+        Option.Some(idx) => {
+            let existing: Vec<str> = roles_by_id[idx].1.clone()
+            if !str_in_list(existing, role.clone()) {
+                roles_by_id[idx].1.push(role.clone())
+            }
+        },
+    }
+    ()
+}
+
+priv fn find_roles_idx(roles: Vec<(str, Vec<str>)>, sid: str) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < roles.len() {
+        if roles[i].0 == sid { return Option.Some(i) }
+        i += 1u64
+    }
+    Option.None
+}
+
+priv fn roles_for(roles: Vec<(str, Vec<str>)>, sid: str) -> Vec<str> {
+    match find_roles_idx(roles, sid) {
+        Option.Some(i) => roles[i].1.clone(),
+        Option.None => Vec.new(),
+    }
+}
+
+priv fn dem_source_for_family(family: str) -> Option<str> {
+    let i: u64 = 0u64
+    while i < 3u64 {
+        if DEM_FAMILY_SOURCES[i].0 == family { return Option.Some(DEM_FAMILY_SOURCES[i].1.clone()) }
+        i += 1u64
+    }
+    Option.None
+}
+
+priv fn cfg_slug_label(cfg: landnav_build.JValue) -> str {
+    match landnav_build.obj_get(cfg.clone(), "slug") {
+        Option.Some(landnav_build.JValue.Str(s)) => s,
+        _ => match landnav_build.obj_get(cfg, "name") {
+            Option.Some(landnav_build.JValue.Str(s)) => s,
+            _ => "<sheet>",
+        },
+    }
+}
+
+/// Resolve a loaded area config to licensed sources + derived layers.
+/// `dem_source_text` is the contents of `<data_dir>/dem_source.json` when present.
+pub fn resolve_sheet_sources(
+    cfg: landnav_build.JValue,
+    dem_source_text: Option<str>,
+    data_dir_path: str,
+    registry: landnav_build.JValue,
+) -> landnav_build.JValue fails { QaError } {
+    let _ = validate_registry(registry.clone())?
+    let family: str = try {
+        landnav_build.terrain_family(cfg.clone(), dem_source_text, data_dir_path)?
+    } catch {
+        landnav_build.BuildError { message } => fail QaError { message: message.clone() },
+    }
+    let dem_source_id: str = match dem_source_for_family(family.clone()) {
+        Option.Some(x) => x,
+        Option.None => {
+            qerr("${cfg_slug_label(cfg.clone())}: unknown DEM family ${landnav_build.py_repr_str(family)}; add it to DEM_FAMILY_SOURCES and config/sources_registry.json")?
+            ""
+        },
+    }
+    if source_by_id(registry.clone(), dem_source_id.clone()) is Option.None {
+        qerr("DEM source ${landnav_build.py_repr_str(dem_source_id)} missing from sources registry (config/sources_registry.json)")?
+    }
+    let mut_ordered: Vec<str> = Vec.new()
+    let mut_roles: Vec<(str, Vec<str>)> = Vec.new()
+    add_known_source(registry.clone(), mut mut_ordered, mut mut_roles, dem_source_id.clone(), "terrain")?
+    add_known_source(registry.clone(), mut mut_ordered, mut mut_roles, "openstreetmap", "features")?
+    add_known_source(registry.clone(), mut mut_ordered, mut mut_roles, "noaa_bgs_wmm2025", "declination")?
+
+    let mut_derived: Vec<landnav_build.JValue> = Vec.new()
+    let mut_unknown: Vec<landnav_build.JValue> = Vec.new()
+    let mut_unknown_ids: Vec<str> = Vec.new()
+    let layers: Vec<landnav_build.JValue> = match landnav_build.obj_get(cfg.clone(), "layers") {
+        Option.Some(landnav_build.JValue.Arr(items)) => items,
+        _ => Vec.new(),
+    }
+    let li: u64 = 0u64
+    while li < layers.len() {
+        let pair_opt = landnav_build.as_arr_opt(layers[li].clone())
+        let pair: Vec<landnav_build.JValue> = match pair_opt {
+            Option.Some(p) => p,
+            Option.None => { li += 1u64; continue },
+        }
+        if pair.len() != 2u64 { li += 1u64; continue }
+        let name: str = landnav_build.py_str(pair[0].clone())
+        let filename: str = landnav_build.py_str(pair[1].clone())
+        if is_derived_layer(name.clone(), filename.clone()) {
+            let d: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+            landnav_build.obj_put(mut d, "layer", landnav_build.jstr(name.clone()))
+            landnav_build.obj_put(mut d, "filename", landnav_build.jstr(filename.clone()))
+            landnav_build.obj_put(mut d, "role", landnav_build.jstr("derived"))
+            landnav_build.obj_put(mut d, "derived_by", landnav_build.jstr(dem_source_id.clone()))
+            landnav_build.obj_put(mut d, "derived_from", landnav_build.jstr(dem_source_id.clone()))
+            landnav_build.obj_put(mut d, "note", landnav_build.jstr(
+                "Landnav-derived from the $family DEM ($dem_source_id); no separate external source"
+            ))
+            mut_derived.push(landnav_build.JValue.Obj(d))
+            li += 1u64
+            continue
+        }
+        let matched: Option<str> = match_optional_source(name.clone(), filename.clone(), cfg.clone(), registry.clone())
+        match matched {
+            Option.Some(sid) => {
+                add_known_source(registry.clone(), mut mut_ordered, mut mut_roles, sid, "layer:$name")?
+            },
+            Option.None => {
+                if !is_builtin_layer(name.clone(), filename.clone()) {
+                    let unknown_id: str = "unknown:$name"
+                    if !str_in_list(mut_unknown_ids.clone(), unknown_id.clone()) {
+                        mut_unknown_ids.push(unknown_id.clone())
+                        mut_unknown.push(unknown_source_record(name.clone(), filename.clone()))
+                    }
+                }
+            },
+        }
+        li += 1u64
+    }
+
+    let sources: Vec<landnav_build.JValue> = Vec.new()
+    let si: u64 = 0u64
+    while si < mut_ordered.len() {
+        let sid: str = mut_ordered[si].clone()
+        let src: landnav_build.JValue = match source_by_id(registry.clone(), sid.clone()) {
+            Option.Some(s) => s,
+            Option.None => landnav_build.jnull(),
+        }
+        let rl: Vec<str> = roles_for(mut_roles.clone(), sid)
+        sources.push(source_record(src, rl))
+        si += 1u64
+    }
+    let ui: u64 = 0u64
+    while ui < mut_unknown.len() {
+        sources.push(mut_unknown[ui].clone())
+        ui += 1u64
+    }
+
+    let attributions: Vec<landnav_build.JValue> = Vec.new()
+    let mut_seen_attr: Vec<str> = Vec.new()
+    let ai: u64 = 0u64
+    while ai < sources.len() {
+        let text_opt: Option<str> = match landnav_build.obj_get(sources[ai].clone(), "attribution_text") {
+            Option.Some(landnav_build.JValue.Str(s)) => Option.Some(s.clone()),
+            Option.Some(landnav_build.JValue.Null) => Option.None,
+            Option.Some(v) => Option.Some(landnav_build.py_str(v)),
+            Option.None => Option.None,
+        }
+        match text_opt {
+            Option.Some(t) => {
+                let trimmed: str = t.trim()
+                if trimmed.len() != 0u64 && !str_in_list(mut_seen_attr.clone(), trimmed.clone()) {
+                    mut_seen_attr.push(trimmed.clone())
+                    attributions.push(landnav_build.jstr(trimmed))
+                }
+            },
+            Option.None => {},
+        }
+        ai += 1u64
+    }
+
+    let derived_by: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    let di: u64 = 0u64
+    while di < mut_derived.len() {
+        let layer: str = match landnav_build.obj_get(mut_derived[di].clone(), "layer") {
+            Option.Some(landnav_build.JValue.Str(s)) => s,
+            _ => "",
+        };
+        let by: str = match landnav_build.obj_get(mut_derived[di].clone(), "derived_by") {
+            Option.Some(landnav_build.JValue.Str(s)) => s,
+            _ => "",
+        };
+        landnav_build.obj_put(mut derived_by, layer, landnav_build.jstr(by))
+        di += 1u64
+    }
+
+    let schema: landnav_build.JValue = match landnav_build.obj_get(registry.clone(), "schema_version") {
+        Option.Some(v) => v,
+        Option.None => landnav_build.jint(1i64),
+    }
+    let snapshot: landnav_build.JValue = match landnav_build.obj_get(registry, "snapshot") {
+        Option.Some(v) => v,
+        Option.None => landnav_build.jnull(),
+    }
+    let out: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    landnav_build.obj_put(mut out, "schema_version", schema)
+    landnav_build.obj_put(mut out, "snapshot", snapshot)
+    landnav_build.obj_put(mut out, "sources", landnav_build.JValue.Arr(sources))
+    landnav_build.obj_put(mut out, "attributions", landnav_build.JValue.Arr(attributions))
+    landnav_build.obj_put(mut out, "derived", landnav_build.JValue.Arr(mut_derived))
+    landnav_build.obj_put(mut out, "derived_by", landnav_build.JValue.Obj(derived_by))
+    landnav_build.JValue.Obj(out)
+}
+
+/// Deterministic provenance payload for the storefront catalog (same shape).
+pub fn sheet_provenance(
+    cfg: landnav_build.JValue,
+    dem_source_text: Option<str>,
+    data_dir_path: str,
+    registry: landnav_build.JValue,
+) -> landnav_build.JValue fails { QaError } {
+    let resolved: landnav_build.JValue = resolve_sheet_sources(cfg, dem_source_text, data_dir_path, registry)?
+    let out: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    let keys: [str; 6] = ["schema_version", "snapshot", "sources", "attributions", "derived", "derived_by"]
+    let i: u64 = 0u64
+    while i < 6u64 {
+        let key: str = keys[i].clone()
+        let v = match landnav_build.obj_get(resolved.clone(), key.clone()) {
+            Option.Some(x) => x,
+            Option.None => landnav_build.jnull(),
+        }
+        landnav_build.obj_put(mut out, key, v)
+        i += 1u64
+    }
+    landnav_build.JValue.Obj(out)
+}
+
+/// Blocking source records for a sheet (empty array = publishable).
+pub fn validate_for_publish(
+    cfg: landnav_build.JValue,
+    dem_source_text: Option<str>,
+    data_dir_path: str,
+    registry: landnav_build.JValue,
+) -> Vec<landnav_build.JValue> fails { QaError } {
+    let blocking_classes: Vec<str> = registry_blocking_classes(registry.clone())
+    let prov: landnav_build.JValue = sheet_provenance(cfg, dem_source_text, data_dir_path, registry)?
+    let sources: Vec<landnav_build.JValue> = match landnav_build.obj_get(prov, "sources") {
+        Option.Some(landnav_build.JValue.Arr(items)) => items,
+        _ => Vec.new(),
+    }
+    let blocking: Vec<landnav_build.JValue> = Vec.new()
+    let i: u64 = 0u64
+    while i < sources.len() {
+        let source = sources[i].clone()
+        let reasons: Vec<str> = Vec.new()
+        let commercial: bool = match landnav_build.obj_get(source.clone(), "commercial_ok") {
+            Option.Some(landnav_build.JValue.Bool(b)) => b,
+            _ => false,
+        }
+        if !commercial { reasons.push("commercial_ok is false") }
+        let class_val: Option<landnav_build.JValue> = landnav_build.obj_get(source.clone(), "license_class")
+        let class_str: Option<str> = match class_val.clone() {
+            Option.Some(landnav_build.JValue.Str(s)) => Option.Some(s),
+            _ => Option.None,
+        }
+        match class_str.clone() {
+            Option.Some(cls) => {
+                if str_in_list(blocking_classes, cls.clone()) {
+                    reasons.push("license_class ${landnav_build.py_repr_str(cls)} is not commercially publishable")
+                }
+            },
+            Option.None => {},
+        }
+        if reasons.len() != 0u64 {
+            let reason: str = ""
+            let ri: u64 = 0u64
+            while ri < reasons.len() {
+                if ri > 0u64 { reason.push("; ") }
+                reason.push(reasons[ri].clone())
+                ri += 1u64
+            }
+            let item: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+            let sid = landnav_build.obj_get_or(source.clone(), "source_id", landnav_build.jnull())
+            landnav_build.obj_put(mut item, "source_id", sid)
+            landnav_build.obj_put(mut item, "title", landnav_build.obj_get_or(source.clone(), "title", landnav_build.jnull()))
+            landnav_build.obj_put(mut item, "license", landnav_build.obj_get_or(source.clone(), "license", landnav_build.jnull()))
+            landnav_build.obj_put(mut item, "license_class", landnav_build.obj_get_or(source.clone(), "license_class", landnav_build.jnull()))
+            landnav_build.obj_put(mut item, "commercial_ok", landnav_build.jbool(commercial))
+            landnav_build.obj_put(mut item, "reason", landnav_build.jstr(reason))
+            blocking.push(landnav_build.JValue.Obj(item))
+        }
+        i += 1u64
+    }
+    blocking
+}
+
+/// `provenance.py show <slug>` payload.
+pub fn show_payload(
+    slug: str,
+    cfg: landnav_build.JValue,
+    dem_source_text: Option<str>,
+    data_dir_path: str,
+    registry: landnav_build.JValue,
+) -> landnav_build.JValue fails { QaError } {
+    let prov: landnav_build.JValue = sheet_provenance(cfg.clone(), dem_source_text.clone(), data_dir_path.clone(), registry.clone())?
+    let blocking: Vec<landnav_build.JValue> = validate_for_publish(cfg, dem_source_text, data_dir_path, registry)?
+    let out: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    landnav_build.obj_put(mut out, "slug", landnav_build.jstr(slug))
+    match landnav_build.as_obj_opt(prov) {
+        Option.Some(rows) => {
+            let i: u64 = 0u64
+            while i < rows.len() {
+                landnav_build.obj_put(mut out, rows[i].0.clone(), rows[i].1.clone())
+                i += 1u64
+            }
+        },
+        Option.None => {},
+    }
+    landnav_build.obj_put(mut out, "publishable", landnav_build.jbool(blocking.len() == 0u64))
+    landnav_build.obj_put(mut out, "blocking", landnav_build.JValue.Arr(blocking))
+    landnav_build.JValue.Obj(out)
+}
+
+// ------------------------------------------------------------------ audit reports
+
+/// One area config prepared by the host for public-audit reports.
+pub struct AuditEntry {
+    pub slug: str,
+    pub cfg: Option<landnav_build.JValue>
+    pub load_error: str
+    pub dem_source_text: Option<str>
+    pub data_dir_path: str
+}
+
+pub fn audit_is_public(cfg: landnav_build.JValue) -> bool {
+    match landnav_build.obj_get(cfg.clone(), "prototype") {
+        Option.Some(landnav_build.JValue.Bool(true)) => return false,
+        _ => {},
+    }
+    match landnav_build.obj_get(cfg, "storefront") {
+        Option.Some(sf) => match landnav_build.obj_get(sf, "public") {
+            Option.Some(landnav_build.JValue.Bool(true)) => true,
+            _ => false,
+        },
+        Option.None => false,
+    }
+}
+
+/// Build the `provenance.py check-all` report (and whether exit is 0).
+pub fn check_all_report(
+    entries: Vec<AuditEntry>,
+    registry: landnav_build.JValue,
+) -> landnav_build.JValue {
+    let mut_ok: bool = true
+    let mut_checked: Vec<landnav_build.JValue> = Vec.new()
+    let mut_blocked: Vec<landnav_build.JValue> = Vec.new()
+    let mut_errors: Vec<landnav_build.JValue> = Vec.new()
+    let mut_skipped: Vec<landnav_build.JValue> = Vec.new()
+
+    let mut_public: Vec<AuditEntry> = Vec.new()
+    let i: u64 = 0u64
+    while i < entries.len() {
+        let e = entries[i].clone()
+        let cfg_opt: Option<landnav_build.JValue> = match e.cfg {
+            Option.Some(c) => Option.Some(c),
+            Option.None => {
+                let item: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+                landnav_build.obj_put(mut item, "slug", landnav_build.jstr(e.slug.clone()))
+                landnav_build.obj_put(mut item, "reason", landnav_build.jstr("load error: ${e.load_error}"))
+                landnav_build.obj_put(mut item, "error", landnav_build.jbool(true))
+                mut_skipped.push(landnav_build.JValue.Obj(item))
+                Option.None
+            },
+        }
+        match cfg_opt {
+            Option.Some(cfg) => {
+                let proto_true: bool = match landnav_build.obj_get(cfg.clone(), "prototype") {
+                    Option.Some(landnav_build.JValue.Bool(true)) => true,
+                    _ => false,
+                }
+                if proto_true {
+                    let item: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+                    landnav_build.obj_put(mut item, "slug", landnav_build.jstr(e.slug.clone()))
+                    landnav_build.obj_put(mut item, "reason", landnav_build.jstr("prototype: true"))
+                    mut_skipped.push(landnav_build.JValue.Obj(item))
+                } else if !audit_is_public(cfg.clone()) {
+                    let item: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+                    landnav_build.obj_put(mut item, "slug", landnav_build.jstr(e.slug.clone()))
+                    landnav_build.obj_put(mut item, "reason", landnav_build.jstr("storefront.public is not true"))
+                    mut_skipped.push(landnav_build.JValue.Obj(item))
+                } else {
+                    let copy = AuditEntry {
+                        slug: e.slug.clone(),
+                        cfg: Option.Some(cfg),
+                        load_error: e.load_error.clone(),
+                        dem_source_text: e.dem_source_text.clone(),
+                        data_dir_path: e.data_dir_path.clone(),
+                    }
+                    mut_public.push(copy)
+                }
+            },
+            Option.None => {},
+        }
+        i += 1u64
+    }
+    // skipped first; errors for load errors
+    let ski: u64 = 0u64
+    while ski < mut_skipped.len() {
+        let item = mut_skipped[ski].clone()
+        let is_err: bool = match landnav_build.obj_get(item.clone(), "error") {
+            Option.Some(landnav_build.JValue.Bool(true)) => true,
+            _ => false,
+        }
+        if is_err {
+            mut_errors.push(item.clone())
+            mut_ok = false
+        }
+        ski += 1u64
+    }
+    let pi: u64 = 0u64
+    while pi < mut_public.len() {
+        let e = mut_public[pi].clone()
+        mut_checked.push(landnav_build.jstr(e.slug.clone()))
+        let cfg: landnav_build.JValue = match e.cfg {
+            Option.Some(c) => c,
+            Option.None => landnav_build.jnull(),
+        }
+        let result: Option<Vec<landnav_build.JValue>> = try {
+            Option.Some(validate_for_publish(cfg, e.dem_source_text, e.data_dir_path, registry.clone())?)
+        } catch {
+            QaError { message } => {
+                let item: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+                landnav_build.obj_put(mut item, "slug", landnav_build.jstr(e.slug.clone()))
+                landnav_build.obj_put(mut item, "error", landnav_build.jstr(message.clone()))
+                mut_errors.push(landnav_build.JValue.Obj(item))
+                mut_ok = false
+                Option.None
+            },
+        }
+        match result {
+            Option.Some(blocking) => {
+                if blocking.len() != 0u64 {
+                    let item: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+                    landnav_build.obj_put(mut item, "slug", landnav_build.jstr(e.slug.clone()))
+                    landnav_build.obj_put(mut item, "sources", landnav_build.JValue.Arr(blocking))
+                    mut_blocked.push(landnav_build.JValue.Obj(item))
+                    mut_ok = false
+                }
+            },
+            Option.None => {},
+        }
+        pi += 1u64
+    }
+    let counts: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    landnav_build.obj_put(mut counts, "checked", landnav_build.jint(mut_checked.len().to_i64()))
+    landnav_build.obj_put(mut counts, "blocked", landnav_build.jint(mut_blocked.len().to_i64()))
+    landnav_build.obj_put(mut counts, "errors", landnav_build.jint(mut_errors.len().to_i64()))
+    landnav_build.obj_put(mut counts, "skipped", landnav_build.jint(mut_skipped.len().to_i64()))
+
+    let out: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    landnav_build.obj_put(mut out, "ok", landnav_build.jbool(mut_ok))
+    landnav_build.obj_put(mut out, "checked", landnav_build.JValue.Arr(mut_checked))
+    landnav_build.obj_put(mut out, "blocked", landnav_build.JValue.Arr(mut_blocked))
+    landnav_build.obj_put(mut out, "errors", landnav_build.JValue.Arr(mut_errors))
+    landnav_build.obj_put(mut out, "skipped", landnav_build.JValue.Arr(mut_skipped))
+    landnav_build.obj_put(mut out, "counts", landnav_build.JValue.Obj(counts))
+    landnav_build.JValue.Obj(out)
+}
+
+/// Build the `provenance.py summary` payload.
+pub fn summary_report(
+    entries: Vec<AuditEntry>,
+    registry: landnav_build.JValue,
+) -> landnav_build.JValue fails { QaError } {
+    let sources: Vec<landnav_build.JValue> = match landnav_build.obj_get(registry.clone(), "sources") {
+        Option.Some(landnav_build.JValue.Arr(items)) => items,
+        _ => Vec.new(),
+    }
+    let license_classes: Vec<str> = registry_license_classes(registry.clone())
+    let blocking_classes: Vec<str> = registry_blocking_classes(registry.clone())
+    let mut_by_class: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    let ci: u64 = 0u64
+    while ci < license_classes.len() {
+        landnav_build.obj_put(mut mut_by_class, license_classes[ci].clone(), landnav_build.jint(0i64))
+        ci += 1u64
+    }
+    let mut_blocked_ids: Vec<landnav_build.JValue> = Vec.new()
+    let si: u64 = 0u64
+    while si < sources.len() {
+        let source = sources[si].clone()
+        let cls: str = match landnav_build.obj_get(source.clone(), "license_class") {
+            Option.Some(landnav_build.JValue.Str(s)) => s,
+            _ => "",
+        };
+        let cur: i64 = match landnav_build.obj_get(landnav_build.JValue.Obj(mut_by_class.clone()), cls.clone()) {
+            Option.Some(landnav_build.JValue.Int(n)) => n,
+            _ => 0i64,
+        };
+        landnav_build.obj_put(mut mut_by_class, cls.clone(), landnav_build.jint(cur + 1i64))
+        let commercial: bool = match landnav_build.obj_get(source.clone(), "commercial_ok") {
+            Option.Some(landnav_build.JValue.Bool(true)) => true,
+            _ => false,
+        };
+        if !commercial || str_in_list(blocking_classes.clone(), cls.clone()) {
+            let sid: str = match landnav_build.obj_get(source.clone(), "source_id") {
+                Option.Some(landnav_build.JValue.Str(s)) => s,
+                _ => "",
+            };
+            mut_blocked_ids.push(landnav_build.jstr(sid))
+        }
+        si += 1u64
+    }
+    // public sheets
+    let mut_checked: Vec<str> = Vec.new()
+    let mut_skipped: Vec<landnav_build.JValue> = Vec.new()
+    let mut_public: Vec<AuditEntry> = Vec.new()
+    let i: u64 = 0u64
+    while i < entries.len() {
+        let e = entries[i].clone()
+        match e.cfg {
+            Option.Some(cfg) => {
+                let proto_true: bool = match landnav_build.obj_get(cfg.clone(), "prototype") {
+                    Option.Some(landnav_build.JValue.Bool(true)) => true,
+                    _ => false,
+                }
+                if proto_true {
+                    let item: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+                    landnav_build.obj_put(mut item, "slug", landnav_build.jstr(e.slug.clone()))
+                    landnav_build.obj_put(mut item, "reason", landnav_build.jstr("prototype: true"))
+                    mut_skipped.push(landnav_build.JValue.Obj(item))
+                } else if !audit_is_public(cfg.clone()) {
+                    let item: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+                    landnav_build.obj_put(mut item, "slug", landnav_build.jstr(e.slug.clone()))
+                    landnav_build.obj_put(mut item, "reason", landnav_build.jstr("storefront.public is not true"))
+                    mut_skipped.push(landnav_build.JValue.Obj(item))
+                } else {
+                    mut_checked.push(e.slug.clone())
+                    mut_public.push(e)
+                }
+            },
+            Option.None => {
+                let item: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+                landnav_build.obj_put(mut item, "slug", landnav_build.jstr(e.slug.clone()))
+                landnav_build.obj_put(mut item, "reason", landnav_build.jstr("load error: ${e.load_error}"))
+                landnav_build.obj_put(mut item, "error", landnav_build.jbool(true))
+                mut_skipped.push(landnav_build.JValue.Obj(item))
+            },
+        }
+        i += 1u64
+    }
+    let mut_usage: Vec<(str, Vec<str>)> = Vec.new()
+    let ui: u64 = 0u64
+    while ui < sources.len() {
+        let sid: str = match landnav_build.obj_get(sources[ui].clone(), "source_id") {
+            Option.Some(landnav_build.JValue.Str(s)) => s,
+            _ => "",
+        };
+        let list: Vec<str> = Vec.new()
+        mut_usage.push((sid, list))
+        ui += 1u64
+    }
+    let mut_blocked_sheets: Vec<landnav_build.JValue> = Vec.new()
+    let pi: u64 = 0u64
+    while pi < mut_public.len() {
+        let e = mut_public[pi].clone()
+        let cfg: landnav_build.JValue = match e.cfg {
+            Option.Some(c) => c,
+            Option.None => landnav_build.jnull(),
+        }
+        let prov: landnav_build.JValue = sheet_provenance(cfg.clone(), e.dem_source_text.clone(), e.data_dir_path.clone(), registry.clone())?
+        let psources: Vec<landnav_build.JValue> = match landnav_build.obj_get(prov, "sources") {
+            Option.Some(landnav_build.JValue.Arr(items)) => items,
+            _ => Vec.new(),
+        }
+        let pj: u64 = 0u64
+        while pj < psources.len() {
+            let sid: str = match landnav_build.obj_get(psources[pj].clone(), "source_id") {
+                Option.Some(landnav_build.JValue.Str(s)) => s,
+                _ => "",
+            };
+            let idx: Option<u64> = find_usage_idx(mut_usage.clone(), sid.clone())
+            match idx {
+                Option.Some(k) => mut_usage[k].1.push(e.slug.clone()),
+                Option.None => {
+                    let list: Vec<str> = Vec.new()
+                    list.push(e.slug.clone())
+                    mut_usage.push((sid, list))
+                },
+            }
+            pj += 1u64
+        }
+        let blocking: Vec<landnav_build.JValue> = validate_for_publish(cfg, e.dem_source_text.clone(), e.data_dir_path.clone(), registry.clone())?
+        if blocking.len() != 0u64 {
+            let ids: Vec<landnav_build.JValue> = Vec.new()
+            let bi: u64 = 0u64
+            while bi < blocking.len() {
+                let sid = landnav_build.obj_get_or(blocking[bi].clone(), "source_id", landnav_build.jstr(""))
+                ids.push(sid)
+                bi += 1u64
+            }
+            let item: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+            landnav_build.obj_put(mut item, "slug", landnav_build.jstr(e.slug.clone()))
+            landnav_build.obj_put(mut item, "sources", landnav_build.JValue.Arr(ids))
+            mut_blocked_sheets.push(landnav_build.JValue.Obj(item))
+        }
+        pi += 1u64
+    }
+    // registry block
+    let reg_obj: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    landnav_build.obj_put(mut reg_obj, "path", landnav_build.jstr("config/sources_registry.json"))
+    landnav_build.obj_put(mut reg_obj, "schema_version", landnav_build.obj_get_or(registry.clone(), "schema_version", landnav_build.jnull()))
+    landnav_build.obj_put(mut reg_obj, "snapshot", landnav_build.obj_get_or(registry.clone(), "snapshot", landnav_build.jnull()))
+    landnav_build.obj_put(mut reg_obj, "sources", landnav_build.jint(sources.len().to_i64()))
+    let mut_commercial_count: i64 = 0i64
+    let sci: u64 = 0u64
+    while sci < sources.len() {
+        if landnav_build.obj_get(sources[sci].clone(), "commercial_ok") is Option.Some(landnav_build.JValue.Bool(true)) {
+            mut_commercial_count += 1i64
+        }
+        sci += 1u64
+    }
+    landnav_build.obj_put(mut reg_obj, "commercial_ok", landnav_build.jint(mut_commercial_count))
+    landnav_build.obj_put(mut reg_obj, "by_license_class", landnav_build.JValue.Obj(mut_by_class))
+    landnav_build.obj_put(mut reg_obj, "blocked_sources", landnav_build.JValue.Arr(mut_blocked_ids))
+
+    let pub_obj: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    landnav_build.obj_put(mut pub_obj, "checked", landnav_build.jint(mut_checked.len().to_i64()))
+    landnav_build.obj_put(mut pub_obj, "publishable", landnav_build.jint(mut_checked.len().to_i64() - mut_blocked_sheets.len().to_i64()))
+    landnav_build.obj_put(mut pub_obj, "blocked", landnav_build.JValue.Arr(mut_blocked_sheets))
+    landnav_build.obj_put(mut pub_obj, "skipped", landnav_build.JValue.Arr(mut_skipped))
+
+    let usage_obj: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    let mut_usage_sorted: Vec<(str, Vec<str>)> = mut_usage.clone()
+    mut_usage_sorted.sort_by(|a: (str, Vec<str>), b: (str, Vec<str>)| -> std.Ordering { std.text.cmp(a.0, b.0) })
+    let uidx: u64 = 0u64
+    while uidx < mut_usage_sorted.len() {
+        let sid: str = mut_usage_sorted[uidx].0.clone()
+        let slugs: Vec<str> = mut_usage_sorted[uidx].1.clone()
+        let sorted_slugs: Vec<str> = slugs
+        sorted_slugs.sort()
+        let arr: Vec<landnav_build.JValue> = Vec.new()
+        let ai: u64 = 0u64
+        while ai < sorted_slugs.len() {
+            arr.push(landnav_build.jstr(sorted_slugs[ai].clone()))
+            ai += 1u64
+        }
+        landnav_build.obj_put(mut usage_obj, sid, landnav_build.JValue.Arr(arr))
+        uidx += 1u64
+    }
+
+    let out: Vec<(str, landnav_build.JValue)> = landnav_build.obj_new()
+    landnav_build.obj_put(mut out, "registry", landnav_build.JValue.Obj(reg_obj))
+    landnav_build.obj_put(mut out, "public_sheets", landnav_build.JValue.Obj(pub_obj))
+    landnav_build.obj_put(mut out, "source_usage", landnav_build.JValue.Obj(usage_obj))
+    landnav_build.JValue.Obj(out)
+}
+
+priv fn find_usage_idx(usage: Vec<(str, Vec<str>)>, sid: str) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < usage.len() {
+        if usage[i].0 == sid { return Option.Some(i) }
+        i += 1u64
+    }
+    Option.None
+}

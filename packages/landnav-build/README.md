@@ -1,5 +1,8 @@
 # landnav-build
 
+Part of the [LandNav Field Kit documentation](../../docs/README.md); full subsystem page in
+[`docs/BUILD_COMMANDS.md`](../../docs/BUILD_COMMANDS.md).
+
 Pure-Blood (`caps: []`) port of the `landnav-maps` build command-stream:
 
 - ordered JSON value with Python-compatible `json.dumps` (`ensure_ascii=True`),
@@ -31,15 +34,16 @@ normalized.
 
 ## Limitations
 
-- `.rgis` project saving/portabilize is not in this package: it needs `rustgis-cli`
-  and is a host pipeline step (`landnav-kit build` requires `--dry-run`).
+- `.rgis` project saving/portabilize is not in this pure package: `landnav-kit` non-dry-run
+  `build` invokes `rustgis-cli` and portabilizes the saved project via `landnav-verify`;
+  `--dry-run` remains the fixture/parity path.
 - CRS handling in the graticule helpers is WGS 84 UTM (`EPSG:326zz`/`EPSG:327zz`),
   matching all current `landnav-maps` sheets; no UPS/generic CRS in the pure port.
 - `--data-dir` overrides are passed through as supplied (no host path canonicalize).
 
 ## Tests and parity
 
-`landnav_build_tests.blood` pins Python/JSON formatting, defaults/geometry,
+`landnav_build_tests.blood` (10 tests) pins Python/JSON formatting, defaults/geometry,
 config validation, DEM family, cartography math and normalization.
 
 Fixture parity (29/29 byte-exact; all 33 configs match the official binary):

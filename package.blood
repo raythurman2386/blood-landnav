@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
 /// `landnav-geo`: pure-Blood geodetic and land-navigation math for `landnav-maps`.
 ///
 /// WGS 84 latitude/longitude <-> UTM/UPS, MGRS 100 km squares and formatted references,

@@ -1,0 +1,56 @@
+# landnav-raster
+
+Pure-Blood (`caps: []`, no FFI, no runtime dependencies) raster model, classic GeoTIFF
+reader/writer, DEM preparation helpers, offline DEM source planning and GDAL-compatible
+resampling/warp. Hosts own all file and network I/O; bytes go in and out.
+
+## Layout
+
+| File | Contents |
+|---|---|
+| `landnav_raster.blood` | `DataType`, `RasterData`, `GeoTransform`, `Raster` (`cols`, `rows`, `data`, `nodata`, `epsg`, `transform`, `pixel_is_point`), `RasterError`, `Raster.data_type`, `Raster.values_f64`, `Raster.sample` |
+| `tiff_parse.blood` | `parse_geotiff(bytes) -> Raster fails { RasterError }`: classic single-band TIFF/GeoTIFF, strips or tiles, little/big endian, uncompressed or Adobe Deflate (8), predictor 1 and integer predictor 2, 8/16/32-bit integer and 32/64-bit float, `GDAL_NODATA`, `ModelPixelScale`/`ModelTiepoint`/`ModelTransformation`, EPSG GeoKeys, `GTRasterType` PixelIsPoint |
+| `tiff_write.blood` | `write_geotiff(r) -> Vec<u8>` and `write_geotiff_deflate(r) -> Vec<u8>`: classic little-endian single-band single-strip GeoTIFF |
+| `ops.blood` | `clamp_sea` (negative/NaN/nodata → 0, clears nodata), `round_half_up`, `raster_from_values`, `scale_linear`, `write_feet` (exact `landnav-maps` 0..1000 m → 0..3280.839895013 ft scale), `affine_values`, `translate_projwin` (GDAL `-projwin` nearest/bilinear semantics), `Resampling`, `OpError` |
+| `hgt.blood` | SRTM HGT tile reader: `base_name`, `hgt_origin`, `parse_hgt`, `parse_hgt_gz` (big-endian Int16, 3601²/1201² etc., pixel-is-point georeferencing), `HgtError` |
+| `dem_plan.blood` | Offline DEM source planning: `PlanError`, `family`, `vertical_datum`, `terrain_credit`, `is_legacy`, `in_us`, `candidates`, `DemRequest`, `planned_family`, `sea_mode`, `ns`/`ew`, `cells`, `cop_name`/`cop_url`, `skadi_url`, `usgs_url`, `url_basename`, `token_in_list`, `SourcePlan`, `plan_offline`, `dem_source_json` |
+| `mosaic.blood` | `VrtTile`, `VrtSpec`, `vrt_xml`, `mosaic_rasters`, `snap_bbox`, `crop_snap_nearest` |
+| `warp.blood` | `WarpKind`, `sample_nearest`, `sample_bilinear_four`, `sample_bilinear_scaled`, `axis_range_scale`, `is_hawaii`, `nad83_to_wgs84`, `wgs84_to_nad83`, `warp_geographic_to_utm`, `suggested_nad83_to_wgs84_grid`, `warp_nad83_to_wgs84` (GDAL 3.12 kernel scales, approximate row transformer, Hawaii Helmert / null NAD83→WGS84) |
+| Tests | `landnav_raster_tests.blood` (10), `prep_tests.blood` (10), `property_tests.blood` (3): 23 tests total |
+
+## Guarantees and parity
+
+- Reading/writing round-trips every `RasterData` type; arbitrary/mutated/truncated bytes and
+  random rasters are covered by properties and never trap.
+- `clamp_sea` / `write_feet` / `warp_nad83_to_wgs84` / `warp_utm` / `plan-dem` feed the
+  `landnav-kit` DEM prep commands; see measured parity in
+  [`packages/landnav-kit/README.md`](../landnav-kit/README.md):
+  feet 0 pixel diff on `slade`/`fort_sill`; clamp-sea 0 diff on `monte_capanne`/`rapa_nui`;
+  SRTM HGT 0 diff on five areas; `warp-nad83` 19/19 pixel-exact; `warp-utm` bilinear
+  bit-identical to terrio/GDAL; `plan-dem` 11/11 `dem_source.json` byte-exact.
+- `landnav-kit info`/`dump` and all 45 terrio terrain/viewshed fixtures exercise the reader;
+  see [`docs/RASTER.md`](../../docs/RASTER.md).
+
+## Limitations
+
+- Classic single-band TIFF/GeoTIFF only. BigTIFF, multi-band images, overviews, JPEG/WebP/
+  LZW/PackBits compression (reader), tiled/compressed writer output and rotated terrain inputs
+  are unsupported. The writer always emits one uncompressed strip, or one Deflate strip in
+  `write_geotiff_deflate` (used by the kit so DEM/terrain outputs are compact).
+- CRS support is limited to storing an optional EPSG code plus explicit WGS 84 / NAD83 warp
+  paths (geographic ↔ UTM, NAD83→WGS84 null/Hawaii). There is no EPSG catalog or arbitrary
+  projection engine.
+- `plan_offline` builds URLs/tile names from config and optional tile listings only; this
+  package performs no downloads/fetches. VRT/mosaic helpers are pure in-memory planning and
+  assembly, not a GDAL VRT reader.
+- `write_geotiff*` expects `cols * rows` samples matching the typed buffer; hostile dimensions
+  are the caller's responsibility.
+
+## Tests and lints
+
+```sh
+blood test packages/landnav-raster   # or `blood test .` at the workspace root
+blood lint landnav-raster
+```
+
+Both pass with 0 findings; workspace total is 223 tests.

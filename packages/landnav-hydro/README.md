@@ -1,5 +1,8 @@
 # landnav-hydro
 
+Part of the [LandNav Field Kit documentation](../../docs/README.md); subsystem overview in
+[`docs/TERRAIN.md`](../../docs/TERRAIN.md#hydrology-landnav-hydro).
+
 Pure-Blood port of `landnav-maps/src/hydro.rs` hydrology prototype. `caps: []`, no FFI,
 no runtime dependencies.
 
@@ -26,9 +29,11 @@ no runtime dependencies.
 ## Warp boundary
 
 `compute()` deliberately starts from the projected map-frame grid, matching the output of
-`terrio::ops::warp::warp_paths` in `hydro::prepare_with`. Full config-driven WGS 84 → UTM
-warping is owned by the shared `landnav-raster` warp work; until that lands the warped
-fixture for `stone_mountain` can be produced in scratch with:
+`terrio::ops::warp::warp_paths` in `hydro::prepare_with`. The kit CLI likewise expects a
+pre-warped projected DEM and does not chain config-driven warping automatically. Shared
+warping is available in `landnav-raster` (`warp_geographic_to_utm`) and `landnav-terrain`
+(`warp_dem_to_utm`); the warped fixture for `stone_mountain` can still be produced in scratch
+with:
 
 ```sh
 terrio warp /mnt/development/landnav-maps/data/stone_mountain/dem_wgs84.tif warp_stone.tif \
@@ -53,3 +58,21 @@ It emits the six outputs into `--out-dir`: `hydro_streams.geojson`,
 `hydro_basins.geojson`, `hydro_flow_accum.tif`, `hydro_twi.tif`, `hydro_hand.tif`,
 `hydro_stats.json`. `--resolution-m`, when supplied, must match the projected grid pixel
 size (the DEM is expected to be pre-warped at the processing resolution).
+
+## Tests, parity and limitations
+
+- 8 tests in `landnav_hydro_tests.blood`: options/frame/resolution, Strahler/tracing,
+  watershed labeling, TWI/HAND analytic slope, end-to-end compute/errors, and embedded
+  `hydro_richdem_reference.json` invariants (fill, max fill/volume/surface, D8 agreement,
+  flow-accumulation acyclicity).
+- Validated against fresh official Rust `stone_mountain` (recorded in
+  [`AGENTS.md`](../../AGENTS.md)): flow_accum bit-exact, TWI 4 cells/ULP, HAND 1 cell/ULP,
+  stats byte-exact, streams/basins properties/counts exact, coordinates ≤3e-14°.
+- Limits: projected north-up single-band DEMs only; no automatic config warp in the CLI;
+  no `.rgis`/cartography integration; no standalone `tools/verify_all.sh` gate for this
+  parity evidence.
+
+```sh
+blood test .               # workspace: 223 tests (this package: 8)
+blood lint landnav-hydro
+```

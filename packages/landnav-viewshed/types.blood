@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
 /// Shared DEM grid and error types for `landnav-terrain`.
 namespace landnav_viewshed
 

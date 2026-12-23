@@ -35,6 +35,8 @@ def main():
 
     L = []
     add = L.append
+    add("// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman")
+    add("// SPDX-License-Identifier: MIT")
     add("//! Generated parity tests pinned from landnav-maps (Rust audit + JS map-core.js) and")
     add("//! the Rust mgrs-convert oracle. Do not edit by hand: regenerate with")
     add("//!   python3 parity/generate_blood_parity.py")

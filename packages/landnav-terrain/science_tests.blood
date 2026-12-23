@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
 //! Pinned-formula and behavior tests for the `landnav-terrain` science pack.
 namespace landnav_terrain
 

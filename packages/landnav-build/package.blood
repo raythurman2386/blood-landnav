@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
 /// `landnav-build`: pure-Blood port of the `landnav-maps` build command-stream
 /// (config/extends validation, defaults, cartography surround and emit_project/emit_layout).
 ///

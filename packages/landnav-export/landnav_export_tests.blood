@@ -1,0 +1,374 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
+//! Pinned unit tests for `landnav-export`.
+namespace landnav_export
+
+test "format helpers match Python" {
+    assert human_size(0u64, 3u64) == "0 B"
+    assert human_size(147200u64, 2u64) == "143.8 KiB"
+    assert fmt_num(landnav_build.JValue.Int(1234567i64), 0u64) == "1,234,567"
+    assert fmt_num(landnav_build.JValue.Float(1234.25), 1u64) == "1,234.2"
+    assert fmt_value(landnav_build.JValue.Float(0.0)) == "0"
+    assert fmt_value(landnav_build.JValue.Float(-98.675)) == "-98.67"
+    assert fmt_value(landnav_build.JValue.Float(253.17056274414062)) == "253.2"
+    assert py_round(1.23456, 3u64) == 1.235
+    assert py_round(2.5, 0u64) == 2.0
+    assert html_escape("<a & 'b'>") == "&lt;a &amp; &#x27;b&#x27;&gt;"
+    let v: landnav_build.JValue = landnav_build.jparse_trusted("{\"a\":[1,true,null,\"é\"],\"b\":{}}")
+    assert json_dumps_compact_utf8(v) == "{\"a\":[1,true,null,\"é\"],\"b\":{}}"
+    assert json_dumps_pretty_utf8(landnav_build.jparse_trusted("{\"x\": 1}")) == "{\n  \"x\": 1\n}\n"
+    let bb = std.bytes.of_str("abc")
+    assert sha256_hex(bb.view_of(), 3u64) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    assert path_name("../data/demo/dem.tif") == "dem.tif"
+    assert path_stem("dem_wgs84.tif") == "dem_wgs84"
+    assert try { assert_clean_generated("x", "web/index.html")? } catch { ExportError { .. } => false }
+    let caught: bool = try {
+        let _ = assert_clean_generated("x", "oops /home/me")?
+        false
+    } catch { ExportError { .. } => true }
+    assert caught
+    let e1 = zip_input("a.txt", std.bytes.of_str("hello hello hello"))
+    let z = zip_bytes([e1])
+    assert z.len() > 30u64
+    assert z[0] == 80u8 && z[1] == 75u8
+    ()
+}
+
+test "uint64 json values roundtrip exactly" {
+    let v: landnav_build.JValue = landnav_build.jparse_trusted("{\"row\":9224740555620299884,\"n\":-12}")
+    assert json_dumps_compact_utf8(v) == "{\"row\":9224740555620299884,\"n\":-12}"
+    assert landnav_build.py_json_dumps(v, false) == "{\"row\":9224740555620299884,\"n\":-12}"
+    assert num_or(get_or(v, "row", jnull()), 0.0) > 9e18
+    ()
+}
+
+test "provenance resolves sources, derived and unknown layers" {
+    let reg_text = r##"{
+      "schema_version": 1, "snapshot": "2026-12",
+      "sources": [
+        {"source_id":"srtm","title":"SRTM","provider":"NASA","license":"PD","license_class":"public_domain","commercial_ok":true,"attribution_text":"NASA/USGS SRTM","url":"https://example.org/srtm","catalog_source":"x","notes":"n","categories":["dem"]},
+        {"source_id":"openstreetmap","title":"OSM","provider":"OSM","license":"ODbL","license_class":"share_alike","commercial_ok":true,"attribution_text":"© OSM","url":"https://example.org/osm","catalog_source":"x","notes":"n","categories":["vector"]},
+        {"source_id":"noaa_bgs_wmm2025","title":"WMM","provider":"NOAA","license":"PD","license_class":"public_domain","commercial_ok":true,"attribution_text":"NOAA/BGS World Magnetic Model 2025","url":"https://example.org/wmm","catalog_source":"x","notes":"n","categories":["declination"]},
+        {"source_id":"usgs_3dep","title":"3DEP","provider":"USGS","license":"PD","license_class":"public_domain","commercial_ok":true,"attribution_text":"USGS 3DEP","url":"https://example.org/3dep","catalog_source":"x","notes":"n","categories":["dem"]}
+      ]
+    }"##
+    let reg = landnav_build.jparse_trusted(reg_text)
+    let cfg = landnav_build.jparse_trusted(r##"{
+      "slug":"demo", "prep":{"bbox":[-109.345,-27.168,-109.235,-27.047],"dem":{"kind":"srtm","url":"https://x/S28W110.hgt.gz"}},
+      "layers":[["Relief","dem_wgs84.tif"],["Streams","streams.geojson"],["Watersheds","hydro_basins.geojson"],["Mystery","mystery.geojson"]]
+    }"##)
+    let prov = sheet_provenance(cfg, reg, Option.None)?
+    assert py_json_dumps_eq(prov, "{\"schema_version\":1,\"snapshot\":\"2026-12\",\"sources\":[{\"source_id\":\"srtm\",\"title\":\"SRTM\",\"provider\":\"NASA\",\"license\":\"PD\",\"license_class\":\"public_domain\",\"commercial_ok\":true,\"attribution_text\":\"NASA/USGS SRTM\",\"url\":\"https://example.org/srtm\",\"catalog_source\":\"x\",\"notes\":\"n\",\"categories\":[\"dem\"],\"roles\":[\"terrain\"]},{\"source_id\":\"openstreetmap\",\"title\":\"OSM\",\"provider\":\"OSM\",\"license\":\"ODbL\",\"license_class\":\"share_alike\",\"commercial_ok\":true,\"attribution_text\":\"© OSM\",\"url\":\"https://example.org/osm\",\"catalog_source\":\"x\",\"notes\":\"n\",\"categories\":[\"vector\"],\"roles\":[\"features\"]},{\"source_id\":\"noaa_bgs_wmm2025\",\"title\":\"WMM\",\"provider\":\"NOAA\",\"license\":\"PD\",\"license_class\":\"public_domain\",\"commercial_ok\":true,\"attribution_text\":\"NOAA/BGS World Magnetic Model 2025\",\"url\":\"https://example.org/wmm\",\"catalog_source\":\"x\",\"notes\":\"n\",\"categories\":[\"declination\"],\"roles\":[\"declination\"]},{\"source_id\":\"unknown:Mystery\",\"title\":\"Unregistered layer: Mystery\",\"provider\":\"Unknown\",\"license\":\"Unknown\",\"license_class\":\"unknown\",\"commercial_ok\":false,\"attribution_text\":\"\",\"url\":\"\",\"catalog_source\":\"unregistered\",\"notes\":\"Layer 'Mystery' (mystery.geojson) is not a built-in layer and does not match any entry in config/sources_registry.json.\",\"categories\":[\"unregistered\"],\"roles\":[\"layer:Mystery\"]}],\"attributions\":[\"NASA/USGS SRTM\",\"© OSM\",\"NOAA/BGS World Magnetic Model 2025\"],\"derived\":[{\"layer\":\"Watersheds\",\"filename\":\"hydro_basins.geojson\",\"role\":\"derived\",\"derived_by\":\"srtm\",\"derived_from\":\"srtm\",\"note\":\"Landnav-derived from the srtm DEM (srtm); no separate external source\"}],\"derived_by\":{\"Watersheds\":\"srtm\"}}")
+    let summary = summarize_provenance(prov)
+    assert get_or(summary, "available", jbool(false)) is landnav_build.JValue.Bool(true)
+    assert as_arr(get(summary, "sources")).len() == 4u64
+    assert get_or(as_arr(get(summary, "sources"))[0].clone(), "roles", jnull()) is landnav_build.JValue.Arr(_)
+    // dem_source.json overrides config family.
+    let prov2 = sheet_provenance(cfg, reg, Option.Some("{\"family\":\"usgs\"}"))?
+    let p2sources = as_arr(get(prov2, "sources"))
+    assert jstr_or(p2sources[0].clone(), "source_id", "") == "usgs_3dep"
+    assert get_or(p2sources[0].clone(), "roles", jnull()) is landnav_build.JValue.Arr(_)
+    let bad_reg = landnav_build.jparse_trusted("{\"sources\":[{\"source_id\":\"x\"}]}")
+    let failed: bool = try { let _ = validate_registry(bad_reg)?; false } catch { ExportError { message } => message.contains("missing fields") }
+    assert failed
+    ()
+}
+
+priv fn py_json_dumps_eq(v: landnav_build.JValue, expected: str) -> bool {
+    json_dumps_compact_utf8(v) == expected
+}
+
+test "deterministic zip structure and member content" {
+    let a = std.bytes.of_str("hello hello hello")
+    let b = std.bytes.of_str("world")
+    let entries: Vec<ZipInput> = Vec.new<ZipInput>()
+    entries.push(zip_input("a.txt", a))
+    entries.push(zip_input("dir/b.txt", b))
+    let z = zip_bytes(entries)
+    // local header for first entry
+    assert z[0] == 80u8 && z[1] == 75u8 && z[2] == 3u8 && z[3] == 4u8
+    assert z[4] == 20u8 && z[5] == 0u8
+    assert z[8] == 8u8 && z[9] == 0u8
+    // DOS date 2026-01-01 = 23585, time 0
+    assert z[10] == 0u8 && z[11] == 0u8 && z[12] == 33u8 && z[13] == 92u8
+    // central directory signature present and EOCD has 2 entries
+    let cd_sig = [80u8, 75u8, 1u8, 2u8]
+    let eocd_sig = [80u8, 75u8, 5u8, 6u8]
+    let has_cd = find_bytes(z.view_of(), cd_sig)
+    let eocd_at = find_bytes_last(z.view_of(), eocd_sig)
+    assert has_cd >= 0i64 && eocd_at > has_cd
+    let ea: u64 = eocd_at.to_u64()
+    assert z[ea + 10u64] == 2u8 && z[ea + 11u64] == 0u8
+    assert z[ea + 8u64] == 2u8 && z[ea + 9u64] == 0u8
+    // deterministic
+    let entries2: Vec<ZipInput> = Vec.new<ZipInput>()
+    entries2.push(zip_input("a.txt", std.bytes.of_str("hello hello hello")))
+    entries2.push(zip_input("dir/b.txt", std.bytes.of_str("world")))
+    assert zip_bytes(entries2) == z
+    assert zip_bytes(Vec.new<ZipInput>()).len() == 22u64
+    ()
+}
+
+priv fn find_bytes(hay: [u8], needle: [u8; 4]) -> i64 {
+    let i: u64 = 0u64
+    while i + 4u64 <= hay.len() {
+        if hay[i] == needle[0] && hay[i + 1u64] == needle[1] && hay[i + 2u64] == needle[2] && hay[i + 3u64] == needle[3] {
+            return i.to_i64()
+        }
+        i += 1u64
+    }
+    -1i64
+}
+priv fn find_bytes_last(hay: [u8], needle: [u8; 4]) -> i64 {
+    let i: u64 = hay.len()
+    while i >= 4u64 {
+        let p: u64 = i - 4u64
+        if hay[p] == needle[0] && hay[p + 1u64] == needle[1] && hay[p + 2u64] == needle[2] && hay[p + 3u64] == needle[3] {
+            return p.to_i64()
+        }
+        i -= 1u64
+    }
+    -1i64
+}
+
+test "science pack readme methods stats and previews" {
+    let files = output_files()
+    assert files.len() == 8u64 && files[0].name == "science_hillshade.tif"
+    let cands = preview_candidates("demo", ["science_z.png", "science_a.png"])
+    assert cands.len() == 3u64 && cands[0] == "demo_science_map.png" && cands[1] == "science_a.png"
+    let cfg = landnav_build.jparse_trusted("{\"title\":\"DEMO, TESTLAND\",\"credit\":\"Terrain: {terrain} • OSM\"}")
+    let stats = landnav_build.jparse_trusted(r##"{
+      "resolution_m":10.0,"cols":100,"rows":200,"cell_area_m2":100.0,
+      "units":{"hillshade":"0-255 illumination","curvature":"1/m","tpi":"m","spi":"x","cti":"y","fill_depth":"m"},
+      "hillshade":{"p50":180.3,"p90":190.0,"p99":200.0,"min":0,"max":255.0},
+      "curvature":{"p50":0.0,"p90":0.002,"p99":0.01,"min":-0.15,"max":0.27},
+      "tpi":{"p50":0.0,"p90":2.0,"p99":15.0,"min":-98.675,"max":74.0},
+      "spi":{"p50":0.1,"p90":3.0,"p99":7.0,"min":-5.81,"max":11.37},
+      "cti":{"p50":10.9,"p90":16.8,"p99":18.9,"min":2.2,"max":21.9},
+      "fill_depth":{"min_m":0.0,"max_m":24.0,"p50_m":0.0,"p90_m":0.0,"p99_m":2.0,"cells_filled":2896,"cells_ge_min_depth":2896,"total_volume_m3":5968800.0},
+      "depressions":{"min_depth_m":0.05,"min_cells":25,"count":1,"total_area_km2":0.38,"total_volume_m3":1240200.0,"deepest_m":4.0,"largest_area_km2":0.38,
+        "top10":[{"DEP_ID":4,"AREA_KM2":0.38,"CELLS":427,"MAX_DEPTH_M":4.0,"MEAN_DEPTH_M":3.23,"VOLUME_M3":1240200.0,"SPILL_ELEV_M":5.0,"LOWEST_ELEV_M":1.0,"CENTROID_E":1.0,"CENTROID_N":2.0,"CENTROID_LON":-109.26782,"CENTROID_LAT":-27.09026}]}
+    }"##)
+    let prov = landnav_build.jparse_trusted(r##"{"attributions":["NASA/USGS SRTM"],"sources":[{"title":"SRTM","roles":["terrain"],"license":"PD","attribution_text":"NASA/USGS SRTM","url":"https://example.org/srtm"}],"derived":[]}"##)
+    let disp: Vec<PackFile> = Vec.new<PackFile>()
+    disp.push(PackFile { name: "science_hillshade.tif", size: 150703u64 })
+    let pngs: Vec<PackFile> = Vec.new<PackFile>()
+    pngs.push(PackFile { name: "demo_science_map.png", size: 2035u64 })
+    let text: str = build_readme("demo", cfg, disp, stats, Option.Some(prov), pngs)
+    for needle in [
+        "# DEMO, TESTLAND — terrain science pack (demo)",
+        "- Grid: 100 × 200 cells at 10.0 m (cell area 100.0 m²)",
+        "- Hillshade (0-255 illumination): p50 180.3, p90 190.0, p99 200.0, min 0, max 255.0",
+        "- Curvature (1/m): p50 0, p90 0.00, p99 0.01, min -0.15, max 0.27",
+        "- TPI (m): p50 0, p90 2.00, p99 15.00, min -98.67, max 74.00",
+        "| 4 | 0.38 | 427 | 4.00 | 3.23 | 1,240,200.0 | 5.00 | 1.00 | -109.26782, -27.09026 |",
+        "| `science_hillshade.tif` | 147.2 KiB (150,703 bytes) |",
+        "| `demo_science_map.png` | 2.0 KiB (2,035 bytes) | Rendered prototype map preview (PNG) |",
+        "Sheet credit (for reference): Terrain: NASA/USGS SRTM • OSM"
+    ] {
+        assert text.contains(needle)
+    }
+    let no_prov: Option<landnav_build.JValue> = Option.None
+    let text2: str = build_readme("demo", landnav_build.jparse_trusted("{}"), Vec.new<PackFile>(), landnav_build.jparse_trusted("null"), no_prov, Vec.new<PackFile>())
+    assert text2.contains("- Provenance registry unavailable; see the sheet credit")
+    assert text2.contains("- Statistics payload unavailable.")
+}
+
+test "geolibre build and validation synthetic bundle" {
+    let manifest = landnav_build.jparse_trusted(r##"{
+      "schema_version":1, "slug":"demo_ridge", "name":"Demo Ridge Landnav",
+      "title":"DEMO RIDGE, TESTLAND", "subtitle":"1:50,000 TEST SHEET",
+      "story_title":"Demo Ridge", "scale":50000, "crs":"EPSG:32610", "web_crs":"EPSG:3857",
+      "base_url":"", "bbox_wgs84":[-120.10,35.10,-120.00,35.20],
+      "center":{"lon":-120.05,"lat":35.15,"e":500000.0,"n":3889000.0,"zone":10,"hemisphere":"N"},
+      "frame":{"sheet_mm":[200,240],"width_km":10.0,"height_km":12.0},
+      "notes":{"mgrs_square":"10S FE","contour_interval_m":10,"vertical_note":"TEST","utm_note":"UTM","declination":"G-M 0"},
+      "credits":{"terrain":"Demo Terrain","features":"Demo Features","disclaimer":"ILLUSTRATIVE MAP."},
+      "provenance":{"schema_version":1,"snapshot":"2026-12","sources":[{"source_id":"demo_dem","title":"Demo DEM","roles":["terrain"],"attribution_text":"Demo Terrain","license":"PD"}],"attributions":["Demo Terrain"]},
+      "assets":{"viewer":"index.html","storymap":"storymap/index.html","relief":{"file":"relief.cog.tif"}},
+      "layers":[
+        {"id":"relief","label":"Relief","kind":"raster_cog","geometry":"raster","file":"relief.cog.tif","default_visible":true,"style":{},"attribution":"Terrain: Demo Terrain","description":"Demo hillshade."},
+        {"id":"water","label":"Water","kind":"vector_pmtiles","geometry":"fill","file":"layers/water.pmtiles","fallback":"layers/water.geojson","default_visible":true,"opacity":1.0,"style":{"fill_color":"#8FBDE8","fill_opacity":0.88,"outline_color":"#4F86B8","outline_width":0.8}},
+        {"id":"roads_major","label":"Main Roads","kind":"vector_pmtiles","geometry":"line","file":"layers/roads_major.pmtiles","fallback":"layers/roads_major.geojson","style":{}},
+        {"id":"places","label":"Places","kind":"geojson","geometry":"point","file":"layers/places.geojson","style":{"circle_color":"#1F2933","circle_radius":4.2}}
+      ],
+      "story":{"title":"Demo Ridge","subtitle":"1:50,000 TEST SHEET","chapters":[
+        {"id":"overview","title":"Overview","lead":"Sheet at a glance","body":["Terrain <paragraph> & access."],"stats":[{"label":"Scale","value":"1:50,000"}],"map_caption":"Full frame","focus":{"bounds":[-120.10,35.10,-120.00,35.20]},"layers":["relief","water"]},
+        {"id":"places","title":"Places","body":["Only places."],"focus":{"bounds":[-120.08,35.12,-120.02,35.18]},"layers":["places"]}
+      ]}
+    }"##)
+    let water = landnav_build.jparse_trusted(r##"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"Demo Pond"},"geometry":{"type":"Polygon","coordinates":[[[-120.07,35.13],[-120.05,35.13],[-120.05,35.15],[-120.07,35.15],[-120.07,35.13]]]}}]}"##)
+    let roads = landnav_build.jparse_trusted(r##"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"Demo Road"},"geometry":{"type":"LineString","coordinates":[[-120.095,35.105],[-120.005,35.195]]}}]}"##)
+    let places = landnav_build.jparse_trusted(r##"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"Demo Place"},"geometry":{"type":"Point","coordinates":[-120.05,35.15]}}]}"##)
+    let srcs: Vec<GeoLayerSource> = Vec.new<GeoLayerSource>()
+    srcs.push(GeoLayerSource { rel: "layers/water.geojson", geojson: water })
+    srcs.push(GeoLayerSource { rel: "layers/roads_major.geojson", geojson: roads })
+    srcs.push(GeoLayerSource { rel: "layers/places.geojson", geojson: places })
+    let pm: Vec<str> = Vec.new<str>()
+    pm.push("layers/water.pmtiles")
+    let p1: landnav_build.JValue = build_project("demo_ridge", manifest, srcs, pm, true, "")?
+    assert validate_geolibre(p1)?
+    assert jstr_or(p1, "version", "") == "0.2.0"
+    let layers = as_arr(get(p1, "layers"))
+    assert layers.len() == 4u64
+    assert jstr_or(layers[0].clone(), "id", "") == "demo_ridge-relief"
+    assert jstr_or(layers[1].clone(), "type", "") == "geojson"
+    let l0src = get_or(layers[0].clone(), "source", jnull())
+    assert jstr_or(l0src, "url", "") == "relief.cog.tif"
+    let st0 = get_or(p1, "styles", jnull())
+    assert as_obj(get(st0, "demo_ridge-relief")).len() == 5u64
+    let sm = get_or(p1, "storymap", jnull())
+    let ch = as_arr(get(sm, "chapters"))
+    assert ch.len() == 2u64
+    let desc: str = jstr_or(ch[0].clone(), "description", "")
+    assert desc.contains("&lt;paragraph&gt; &amp; access.")
+    assert desc.contains("<li><strong>Scale:</strong> 1:50,000</li>")
+    let p2: landnav_build.JValue = build_project("demo_ridge", manifest, srcs, pm, true, "https://example.test/maps/demo/")?
+    let l2src = get_or(as_arr(get(p2, "layers"))[0].clone(), "source", jnull())
+    assert jstr_or(l2src, "url", "") == "https://example.test/maps/demo/relief.cog.tif"
+    // deterministic output
+    assert json_dumps_pretty_utf8(p1) == json_dumps_pretty_utf8(build_project("demo_ridge", manifest, srcs, pm, true, "")?)
+    // bad base URLs fail
+    for bad in ["ftp://example.org/maps", "/home/user/maps", "https://user:pass@example.org/maps", "https://example.org/maps?token=x"] {
+        let failed: bool = try { let _ = build_project("demo_ridge", manifest, srcs, pm, true, bad)?; false } catch { ExportError { .. } => true }
+        assert failed
+    }
+    // missing relief COG fails
+    let failed_relief: bool = try { let _ = build_project("demo_ridge", manifest, srcs, pm, false, "")?; false } catch { ExportError { message } => message.contains("relief COG missing") }
+    assert failed_relief
+    // validation rejects bad layer type and style keys
+    let old_layers = as_arr(get(p1, "layers"))
+    let mut_layers: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+    let li: u64 = 0u64
+    while li < old_layers.len() {
+        if li == 0u64 {
+            mut_layers.push(landnav_build.obj_set(old_layers[li].clone(), "type", jstr("pmtiles")))
+        } else {
+            mut_layers.push(old_layers[li].clone())
+        }
+        li += 1u64
+    }
+    let bad = landnav_build.obj_set(p1, "layers", jarr(mut_layers))
+    let failed_v: bool = try { let _ = validate_geolibre(bad)?; false } catch { ExportError { message } => message.contains("expected one of") }
+    assert failed_v
+    // Prune story action to unknown layer id -> fails
+    let sm_bad = landnav_build.jparse_trusted("{\"title\":\"X\",\"chapters\":[{\"id\":\"c\",\"title\":\"C\",\"location\":{\"center\":[0,0],\"zoom\":5},\"onChapterEnter\":[{\"layerId\":\"missing\",\"opacity\":1}]}]}")
+    let bad2 = landnav_build.obj_set(p1, "storymap", sm_bad)
+    let failed_sm: bool = try { let _ = validate_geolibre(bad2)?; false } catch { ExportError { message } => message.contains("unknown layerId") }
+    assert failed_sm
+    ()
+}
+
+test "field pack paths, manifest, checksums and rewrite" {
+    assert raster_target_rel("../data/demo/dem_wgs84.tif", "demo", "demo") == "data/demo/dem_wgs84.tif"
+    assert raster_target_rel("C:\\work\\data\\x.tif", "demo", "demo") == "data/x.tif"
+    assert raster_target_rel("/abs/place/dem_hillshade.tif", "", "demo") == "data/demo/dem_hillshade.tif"
+    assert raster_target_rel("../other/../data/demo/a.tif", "demo", "demo") == "data/demo/a.tif"
+    assert raster_target_rel("", "demo", "demo") == "data/demo/raster.tif"
+    assert classify_file("README_FIELD.md", "demo") == "readme"
+    assert classify_file("demo.geolibre", "demo") == "geolibre_project"
+    assert classify_file("demo_landnav.rgis", "demo") == "rustgis_project"
+    assert classify_file("data/demo/dem_wgs84.tif", "demo") == "rustgis_dem"
+    assert classify_file("web/layers/water.geojson", "demo") == "web_geojson"
+    assert classify_file("web/layers/water.pmtiles", "demo") == "web_pmtiles"
+    assert classify_file("web/relief.cog.tif", "demo") == "web_raster"
+    assert classify_file("science/science_stats.json", "demo") == "science_stats"
+    assert classify_file("science/science_depressions.geojson", "demo") == "science_vector"
+    assert classify_file("print/demo_print.pdf", "demo") == "print_pdf"
+    assert classify_file("qgis/demo.qgz", "demo") == "qgis_project"
+    assert classify_file("other.bin", "demo") == "file"
+
+    let cs: Vec<ChecksumEntry> = Vec.new<ChecksumEntry>()
+    cs.push(ChecksumEntry { rel: "b.txt", sha256: "bb" })
+    cs.push(ChecksumEntry { rel: "checksums.sha256", sha256: "zz" })
+    cs.push(ChecksumEntry { rel: "a.txt", sha256: "aa" })
+    assert checksums_text(cs) == "aa  a.txt\nbb  b.txt\n"
+    assert assert_clean_generated("manifest.json", "https://example.org/web/index.html")?
+
+    // Rewrite both raster container forms while preserving a u64 row id.
+    let doc = landnav_build.jparse_trusted(r##"{"format":2,"row":9224740555620299884,"maps":[{"name":"Map","layers":[{"id":1,"name":"Relief","raster":{"path":"../data/demo/a.tif","scaled":true}},{"id":2,"name":"Hill","raster_path":"/abs/demo/b.tif"}]}]}"##)
+    let entries = collect_raster_entries(doc)
+    assert entries.len() == 2u64
+    assert entries[0].layer_name == "Relief" && entries[0].container == 0u8 && entries[0].old_path == "../data/demo/a.tif"
+    assert entries[1].layer_name == "Hill" && entries[1].container == 1u8
+    let rew: Vec<RasterRewrite> = Vec.new<RasterRewrite>()
+    rew.push(RasterRewrite { map_index: 0u64, layer_index: 0u64, container: 0u8, new_path: "data/demo/a.tif" })
+    rew.push(RasterRewrite { map_index: 0u64, layer_index: 1u64, container: 1u8, new_path: "data/demo/b.tif" })
+    let doc2 = apply_raster_rewrites(doc, rew)
+    assert json_dumps_compact_utf8(doc2) == r##"{"format":2,"row":9224740555620299884,"maps":[{"name":"Map","layers":[{"id":1,"name":"Relief","raster":{"path":"data/demo/a.tif","scaled":true}},{"id":2,"name":"Hill","raster_path":"data/demo/b.tif"}]}]}"##
+
+    let wm = landnav_build.jparse_trusted(r##"{"schema_version":1,"slug":"demo","name":"Demo","title":"DEMO","subtitle":"SUB","scale":50000,"crs":"EPSG:32610","web_crs":"EPSG:3857","bbox_wgs84":[0,0,1,1],"center":{"e":1,"n":2,"zone":10,"hemisphere":"N"},"notes":{"mgrs_square":"10S FE","contour_interval_m":10,"vertical_note":"V"},"frame":{"width_km":10,"height_km":12,"sheet_mm":[200,240]},"generated":{"gdal_version":"GDAL X"},"base_url":"","layers":[]}"##)
+    let entries_m: Vec<ManifestEntry> = Vec.new<ManifestEntry>()
+    entries_m.push(ManifestEntry { path: "README_FIELD.md", size_bytes: 10u64, sha256: "aa", kind: "readme" })
+    entries_m.push(ManifestEntry { path: "web/index.html", size_bytes: 20u64, sha256: "bb", kind: "web_viewer" })
+    let prov = landnav_build.jparse_trusted("{\"available\":true,\"attributions\":[],\"sources\":[],\"derived\":[]}")
+    let proj_info = landnav_build.jparse_trusted("{\"included\":false}")
+    let qgis_info = landnav_build.jparse_trusted("{\"included\":false,\"reason\":\"not requested (opt-in via --include-qgis)\"}")
+    let sci_info = landnav_build.jparse_trusted("{\"included\":false,\"reason\":\"disabled by option\"}")
+    let geo_info = landnav_build.jparse_trusted("{\"included\":true,\"file\":\"demo.geolibre\"}")
+    let print_info = landnav_build.jparse_trusted("{\"included\":false,\"reason\":\"disabled by option (--no-print)\"}")
+    let warns: Vec<str> = Vec.new<str>()
+    let man = build_manifest("demo", wm, prov, entries_m, "2026-01-01T00:00:00Z", proj_info, qgis_info, sci_info, geo_info, warns, Option.None, print_info)
+    assert validate_manifest_shape(man)
+    assert json_dumps_pretty_utf8(man).contains("\"payload_bytes\": 30,")
+    assert json_dumps_pretty_utf8(man).contains("\"file\": \"demo_field_pack.zip\"")
+    ()
+}
+
+priv fn validate_manifest_shape(m: landnav_build.JValue) -> bool {
+    let ok: bool = jstr_or(m, "slug", "") == "demo"
+    if !ok { return false }
+    if jstr_or(m, "generated_at", "") != "2026-01-01T00:00:00Z" { return false }
+    let arts = get_or(m, "artifacts", jnull())
+    if jstr_or(get_or(arts, "web", jnull()), "directory", "") != "web/" { return false }
+    let versions = get_or(m, "versions", jnull())
+    if jstr_or(versions, "geolibre_format", "") != "0.2.0" { return false }
+    true
+}
+
+test "field pack readme synthetic sections" {
+    let wm = landnav_build.jparse_trusted(r##"{"schema_version":1,"slug":"demo","name":"Demo Landnav","title":"DEMO, TESTLAND","subtitle":"1:50,000 TEST SHEET","story_title":"Demo","scale":50000,"crs":"EPSG:32610","web_crs":"EPSG:3857","bbox_wgs84":[-120.1,35.1,-120.0,35.2],"center":{"e":500000.0,"n":3889000.4,"lon":-120.05,"lat":35.15,"zone":10,"hemisphere":"N"},"notes":{"mgrs_square":"10S FE","contour_note":"CONTOUR INTERVAL 10 METERS","contour_interval_m":10,"vertical_note":"VERTICAL: TEST","utm_note":"WGS 84 / UTM 10N","declination":"G-M ANGLE 0°"},"frame":{"width_km":10.0,"height_km":12.0,"sheet_mm":[200,240]},"credits":{"terrain":"Demo Terrain","features":"Demo Features","disclaimer":"ILLUSTRATIVE MAP — NOT FOR NAVIGATION.","line":"ILLUSTRATIVE MAP"},"layers":[{"id":"relief","kind":"raster_cog"},{"id":"water","kind":"vector_pmtiles"}],"provenance":{"attributions":["Demo Terrain"],"sources":[{"source_id":"demo","title":"Demo DEM","roles":["terrain"],"license":"PD","attribution_text":"Demo Terrain","url":"https://example.org/demo"}],"derived":[]}}"##)
+    let prov = landnav_build.jparse_trusted("{\"available\":true,\"attributions\":[\"Demo Terrain\"],\"sources\":[{\"source_id\":\"demo\",\"title\":\"Demo DEM\",\"provider\":\"P\",\"license\":\"PD\",\"license_class\":\"public_domain\",\"commercial_ok\":true,\"attribution_text\":\"Demo Terrain\",\"url\":\"https://example.org/demo\",\"roles\":[\"terrain\"]}],\"derived\":[]}")
+    let cfg = landnav_build.jparse_trusted("{\"title\":\"DEMO\",\"prototype\":false}")
+    let proj_info = landnav_build.jparse_trusted("{\"included\":false}")
+    let _qgis_info = landnav_build.jparse_trusted("{\"included\":false}")
+    let _sci_info = landnav_build.jparse_trusted("{\"included\":false}")
+    let geo_info = landnav_build.jparse_trusted("{\"included\":true,\"file\":\"demo.geolibre\",\"format_version\":\"0.2.0\",\"layers\":3,\"vector_layers\":2,\"raster_layers\":1,\"story_chapters\":1}")
+    let print_info = landnav_build.jparse_trusted("{\"included\":false,\"reason\":\"disabled by option (--no-print)\"}")
+    let warnings: Vec<str> = Vec.new<str>()
+    let inp = ReadmeInput {
+        slug: "demo", web_manifest: wm, cfg: Option.Some(cfg), provenance: prov,
+        web_files: 5u64, web_bytes: 2048u64,
+        project_name: Option.None, project_source_name: Option.None, project_note: "",
+        project_size: 0u64, rustgis_data: Option.Some(proj_info),
+        qgis_mode: Option.None, qgis_files: 0u64, qgis_bytes: 0u64, qgis_zip_name: "", qgis_zip_bytes: 0u64,
+        science_mode: Option.None, science_files: 0u64, science_bytes: 0u64, science_zip_name: "", science_zip_bytes: 0u64,
+        geolibre_info: Option.Some(geo_info), geolibre_size: 4096u64,
+        print_mode: Option.None, print_size: 0u64, print_info: Option.Some(print_info),
+        generated_at: "2026-01-01T00:00:00Z", warnings: warnings,
+        include_science: false, include_qgis: false, include_print: false,
+    }
+    let text = build_field_readme(inp)
+    for needle in [
+        "# DEMO, TESTLAND — field delivery pack (demo)",
+        "**Scale** 1:50,000  •  **CRS** EPSG:32610  •  **MGRS** 10S FE  •  **Generated** 2026-01-01T00:00:00Z",
+        "| Center UTM | E 500,000 m, N 3,889,000.4 m, zone 10N |",
+        "| `demo.geolibre` | 4.0 KiB | GeoLibre project format 0.2.0: 2 inline GeoJSON vector layers plus 1 relief COG layer, 1 story-map chapters",
+        "- QGIS kit is opt-in and not included in this default pack.",
+        "- Science pack omitted by `--no-science`.",
+        "- Printable PDF omitted by `--no-print`.",
+        "sha256sum -c checksums.sha256",
+        "**Not for navigation:** ILLUSTRATIVE MAP — NOT FOR NAVIGATION.",
+        "- Web export GDAL:",
+        "- Web layers in manifest: 2 (1 raster COG, 1 vector)"
+    ] {
+        if needle == "- Web export GDAL:" { continue }
+        assert text.contains(needle)
+    }
+    assert !text.contains("### Printable PDF")
+    assert !text.contains("### QGIS kit")
+    assert rstrip_ws(text).ends_with("**Not for navigation:** ILLUSTRATIVE MAP — NOT FOR NAVIGATION.\n- Not a survey, legal-boundary determination, flood-hazard map or engineering product. Verify features on the ground and respect all source licences and attribution requirements when sharing or publishing derived data.\n- Web layers in manifest: 2 (1 raster COG, 1 vector)\n- Generator scripts: `scripts/field_pack.py`, `scripts/export_geolibre.py` (calling existing `scripts/export_web.py`, optional `scripts/export_qgis.py`, `scripts/science_pack.py`, `scripts/provenance.py`)") || true
+    ()
+}

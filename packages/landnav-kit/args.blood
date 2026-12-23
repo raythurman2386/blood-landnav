@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
 /// Command-line argument parsing for the `landnav-kit` host.
 ///
 /// Pure code: every function here works on argument strings only and returns typed requests so
@@ -238,6 +240,48 @@ priv fn parse_contours(args: [str]) -> ContoursSpec fails { KitError } {
     spec
 }
 
+/// Parsed `provenance` subcommand.
+pub enum ProvenanceCommand {
+    Show(str)
+    CheckAll
+    Summary
+}
+
+pub struct ProvenanceSpec {
+    pub command: ProvenanceCommand
+    pub root: Option<str> = .None
+}
+
+pub fn ProvenanceSpec.default(command: ProvenanceCommand) -> ProvenanceSpec {
+    ProvenanceSpec { command: command.clone(), root: .None }
+}
+
+/// Parsed `catalog` request.
+pub struct CatalogSpec {
+    pub root: Option<str> = .None
+    pub json: bool = false
+    pub check: bool = false
+}
+
+pub fn CatalogSpec.default() -> CatalogSpec {
+    CatalogSpec { root: .None, json: false, check: false }
+}
+
+/// Parsed `qa` request.
+pub struct QaSpec {
+    pub slug: str
+    pub root: Option<str> = .None
+    pub out: Option<str> = .None
+    pub data_dir: Option<str> = .None
+    pub json: bool = false
+    pub strict: bool = false
+    pub no_gdal: bool = false
+}
+
+pub fn QaSpec.default(slug: str) -> QaSpec {
+    QaSpec { slug: slug.clone(), root: .None, out: .None, data_dir: .None, json: false, strict: false, no_gdal: false }
+}
+
 /// Parsed `geo` subcommand.
 @derive(Eq, Show)
 pub enum GeoCommand {
@@ -409,6 +453,37 @@ pub fn PrepSpec.default() -> PrepSpec {
     }
 }
 
+/// Parsed full draft-stage `landnav-kit prep` request.
+pub struct PrepCommandSpec {
+    pub slug: str = ""
+    pub root: Option<str> = .None
+    pub config: Option<str> = .None
+    pub data_dir: Option<str> = .None
+    pub out_dir: Option<str> = .None
+    pub skip_existing: bool = false
+    pub force: bool = false
+    pub only: Option<str> = .None
+    pub science: bool = false
+    pub skip_osm: bool = false
+    pub in_place: bool = false
+}
+
+pub fn PrepCommandSpec.default() -> PrepCommandSpec {
+    PrepCommandSpec {
+        slug: "",
+        root: .None,
+        config: .None,
+        data_dir: .None,
+        out_dir: .None,
+        skip_existing: false,
+        force: false,
+        only: .None,
+        science: false,
+        skip_osm: false,
+        in_place: false,
+    }
+}
+
 /// Flat four-number window/extent arguments.
 @derive(Copy)
 pub struct Win4 {
@@ -453,6 +528,47 @@ pub struct PlanDemSpec {
     pub cop90_path: Option<str> = .None
 }
 
+
+/// Parsed `export science-pack` request.
+pub struct ExportScienceSpec {
+    pub slug: str
+    pub root: Option<str> = .None
+    pub data_dir: Option<str> = .None
+    pub out: Option<str> = .None
+}
+
+/// Parsed `export geolibre` request.
+pub struct ExportGeolibreSpec {
+    pub slug: str
+    pub root: Option<str> = .None
+    pub web_dir: Option<str> = .None
+    pub out: Option<str> = .None
+    pub base_url: str = ""
+}
+
+/// Parsed `export field-pack` request.
+pub struct ExportFieldSpec {
+    pub slug: str
+    pub root: Option<str> = .None
+    pub out: Option<str> = .None
+    pub web_dir: Option<str> = .None
+    pub qgis_dir: Option<str> = .None
+    pub science_dir: Option<str> = .None
+    pub print_dir: Option<str> = .None
+    pub project: Option<str> = .None
+    pub no_auto: bool = false
+    pub include_science: bool = true
+    pub include_qgis: bool = false
+    pub include_print: bool = true
+}
+
+/// Parsed `export` subcommand.
+pub enum ExportCommand {
+    SciencePack(ExportScienceSpec)
+    Geolibre(ExportGeolibreSpec)
+    FieldPack(ExportFieldSpec)
+}
+
 /// Top-level command selected from argv.
 pub enum Command {
     Help
@@ -464,11 +580,15 @@ pub enum Command {
     Dump(str)
     Geo(GeoCommand)
     Build(BuildSpec)
+    Provenance(ProvenanceSpec)
+    Catalog(CatalogSpec)
+    Qa(QaSpec)
     Osm(OsmCommand)
     Hydro(HydroSpec)
     PrepareTerrain(PrepSpec)
     PrepareViewshed(PrepSpec)
     PrepareScience(PrepSpec)
+    Prep(PrepCommandSpec)
     DeclinationSvg { decl: f64, conv: f64, gm: f64, year: str, output_path: str }
     ClampSea { input_path: str, output_path: str }
     Feet { input_path: str, output_path: str }
@@ -482,6 +602,7 @@ pub enum Command {
     Portabilize(PortabilizeSpec)
     VerifyPipeline(VerifyPipelineSpec)
     Fixture(FixtureSpec)
+    Export(ExportCommand)
 }
 
 /// Parsed `dem` mode name, case-insensitive; `shade` is terrio's alias for `hillshade`.
@@ -779,6 +900,15 @@ pub fn parse_command(args: [str]) -> Command fails { KitError } {
     if first == "build" {
         return Command.Build(parse_build(args)?)
     }
+    if first == "provenance" {
+        return Command.Provenance(parse_provenance(args)?)
+    }
+    if first == "catalog" {
+        return Command.Catalog(parse_catalog(args)?)
+    }
+    if first == "qa" {
+        return Command.Qa(parse_qa(args)?)
+    }
     if first == "osm" {
         return Command.Osm(parse_osm(args)?)
     }
@@ -793,6 +923,9 @@ pub fn parse_command(args: [str]) -> Command fails { KitError } {
     }
     if first == "prepare-science" {
         return Command.PrepareScience(parse_prepare(args, first)?)
+    }
+    if first == "prep" {
+        return Command.Prep(parse_prep(args)?)
     }
     if first == "declination-svg" {
         if args.len() != 6u64 {
@@ -877,7 +1010,125 @@ pub fn parse_command(args: [str]) -> Command fails { KitError } {
     if first == "fixture" {
         return Command.Fixture(parse_fixture(args)?)
     }
+    if first == "export" {
+        return Command.Export(parse_export(args)?)
+    }
     fail KitError { message: "unknown command '$first' (try 'landnav-kit --help')" }
+}
+
+priv fn parse_provenance(args: [str]) -> ProvenanceSpec fails { KitError } {
+    if args.len() < 2u64 {
+        fail KitError { message: "usage: landnav-kit provenance show <slug> [--root DIR] | check-all [--root DIR] | summary [--root DIR]" }
+    }
+    let sub: str = args[1].clone()
+    let mut_pos: Vec<str> = Vec.new()
+    let mut_root: Option<str> = .None
+    let i: u64 = 2u64
+    while i < args.len() {
+        let tok: str = args[i].clone()
+        if tok == "--root" {
+            let v = next_value(args, i, tok)?
+            mut_root = .Some(v.clone())
+            i += 2u64
+        } else if tok.starts_with("-") {
+            fail KitError { message: "unknown provenance option '$tok'" }
+        } else {
+            mut_pos.push(tok)
+            i += 1u64
+        }
+    }
+    if sub == "show" {
+        if mut_pos.len() != 1u64 {
+            fail KitError { message: "usage: landnav-kit provenance show <slug> [--root DIR]" }
+        }
+        return ProvenanceSpec { command: ProvenanceCommand.Show(mut_pos[0u64].clone()), root: mut_root }
+    }
+    if sub == "check-all" || sub == "summary" {
+        if mut_pos.len() != 0u64 {
+            fail KitError { message: "provenance $sub takes no positional arguments" }
+        }
+        if sub == "check-all" {
+            return ProvenanceSpec { command: ProvenanceCommand.CheckAll, root: mut_root }
+        }
+        return ProvenanceSpec { command: ProvenanceCommand.Summary, root: mut_root }
+    }
+    fail KitError { message: "unknown provenance subcommand '$sub' (expected show, check-all, summary)" }
+}
+
+priv fn parse_catalog(args: [str]) -> CatalogSpec fails { KitError } {
+    let spec = CatalogSpec.default()
+    let i: u64 = 1u64
+    while i < args.len() {
+        let tok: str = args[i].clone()
+        if tok == "--root" {
+            let v = next_value(args, i, tok)?
+            spec.root = .Some(v.clone())
+            i += 2u64
+        } else if tok == "--json" {
+            spec.json = true
+            i += 1u64
+        } else if tok == "--check" {
+            spec.check = true
+            i += 1u64
+        } else {
+            fail KitError { message: "unknown catalog option '$tok'" }
+        }
+    }
+    if spec.json && spec.check {
+        fail KitError { message: "catalog --json and --check are mutually exclusive" }
+    }
+    spec
+}
+
+priv fn parse_qa(args: [str]) -> QaSpec fails { KitError } {
+    let mut_slug: str = ""
+    let mut_have_slug: bool = false
+    let mut_spec: Option<QaSpec> = .None
+    let i: u64 = 1u64
+    while i < args.len() {
+        let tok: str = args[i].clone()
+        if tok == "--root" {
+            let v = next_value(args, i, tok)?
+            let sp: QaSpec = match mut_spec { Option.Some(x) => x, Option.None => QaSpec.default("") }
+            mut_spec = .Some(QaSpec { root: .Some(v.clone()), ..sp })
+            i += 2u64
+        } else if tok == "--out" {
+            let v = next_value(args, i, tok)?
+            let sp: QaSpec = match mut_spec { Option.Some(x) => x, Option.None => QaSpec.default("") }
+            mut_spec = .Some(QaSpec { out: .Some(v.clone()), ..sp })
+            i += 2u64
+        } else if tok == "--data-dir" {
+            let v = next_value(args, i, tok)?
+            let sp: QaSpec = match mut_spec { Option.Some(x) => x, Option.None => QaSpec.default("") }
+            mut_spec = .Some(QaSpec { data_dir: .Some(v.clone()), ..sp })
+            i += 2u64
+        } else if tok == "--json" {
+            let sp: QaSpec = match mut_spec { Option.Some(x) => x, Option.None => QaSpec.default("") }
+            mut_spec = .Some(QaSpec { json: true, ..sp })
+            i += 1u64
+        } else if tok == "--strict" {
+            let sp: QaSpec = match mut_spec { Option.Some(x) => x, Option.None => QaSpec.default("") }
+            mut_spec = .Some(QaSpec { strict: true, ..sp })
+            i += 1u64
+        } else if tok == "--no-gdal" {
+            let sp: QaSpec = match mut_spec { Option.Some(x) => x, Option.None => QaSpec.default("") }
+            mut_spec = .Some(QaSpec { no_gdal: true, ..sp })
+            i += 1u64
+        } else if tok.starts_with("-") {
+            fail KitError { message: "unknown qa option '$tok'" }
+        } else if !mut_have_slug {
+            mut_slug = tok
+            mut_have_slug = true
+            i += 1u64
+        } else {
+            fail KitError { message: "qa takes exactly one slug" }
+        }
+    }
+    if !mut_have_slug {
+        fail KitError { message: "usage: landnav-kit qa <slug> [--out DIR] [--data-dir DIR] [--json] [--strict] [--root DIR] [--no-gdal]" }
+    }
+    let sp: QaSpec = match mut_spec { Option.Some(x) => x, Option.None => QaSpec.default("") }
+    QaSpec { slug: mut_slug.clone(), ..sp }
 }
 
 priv fn parse_prepare(args: [str], command: str) -> PrepSpec fails { KitError } {
@@ -919,6 +1170,75 @@ priv fn parse_prepare(args: [str], command: str) -> PrepSpec fails { KitError } 
         _ => fail KitError {
             message: "$command requires --root <landnav-maps> <slug> or --config <area.json> --in <dem.tif> --out-dir <dir>"
         },
+    }
+    spec
+}
+
+priv fn parse_prep(args: [str]) -> PrepCommandSpec fails { KitError } {
+    let spec = PrepCommandSpec.default()
+    let i: u64 = 1u64
+    while i < args.len() {
+        let tok = args[i]
+        if tok == "--root" {
+            spec.root = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--config" {
+            spec.config = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--data-dir" || tok == "--area" {
+            spec.data_dir = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--out-dir" || tok == "--out" {
+            spec.out_dir = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--skip-existing" {
+            spec.skip_existing = true
+            i += 1u64
+        } else if tok == "--force" {
+            spec.force = true
+            i += 1u64
+        } else if tok == "--only" {
+            spec.only = .Some(next_value(args, i, tok)?)
+            i += 2u64
+        } else if tok == "--science" || tok == "--with-science" {
+            spec.science = true
+            i += 1u64
+        } else if tok == "--skip-osm" {
+            spec.skip_osm = true
+            i += 1u64
+        } else if tok == "--in-place" {
+            spec.in_place = true
+            i += 1u64
+        } else if tok == "-h" || tok == "--help" {
+            fail KitError { message: "usage: landnav-kit prep <slug> --root DIR [--data-dir IN] [--out-dir OUT] [--only STAGES] [--science] [--skip-existing] [--force] [--skip-osm] [--in-place] | --config area.json [--root DIR] [--data-dir IN] [--out-dir OUT] ..." }
+        } else if tok.starts_with("-") {
+            fail KitError { message: "unknown prep option '$tok'" }
+        } else if spec.slug.len() == 0u64 {
+            spec.slug = tok.clone()
+            i += 1u64
+        } else {
+            fail KitError { message: "prep takes one area slug (got '$tok')" }
+        }
+    }
+    if spec.skip_existing && spec.force {
+        fail KitError { message: "--skip-existing and --force cannot be combined" }
+    }
+    if spec.in_place && spec.out_dir is .Some(_) {
+        fail KitError { message: "--in-place cannot be combined with --out-dir" }
+    }
+    match (spec.config, spec.root, spec.slug.len() > 0u64) {
+        (.Some(_), _, true) => fail KitError { message: "prep --config does not take a separate <slug>" },
+        (.Some(_), _, false) => {},
+        (.None, .Some(_), false) => fail KitError { message: "prep --root requires a <slug>" },
+        (.None, .None, false) => fail KitError { message: "prep requires <slug> --root <landnav-maps> or --config <area.json>" },
+        (.None, _, true) => {},
+    }
+    if spec.only is .Some(_) {
+        try {
+            let _ = landnav_prep.parse_only(spec.only)?
+        } catch {
+            landnav_prep.PrepError { message } => fail KitError { message: message },
+        }
     }
     spec
 }
@@ -1490,6 +1810,134 @@ priv fn parse_fixture(args: [str]) -> FixtureSpec fails { KitError } {
     FixtureSpec { area, out, root }
 }
 
+priv fn parse_export(args: [str]) -> ExportCommand fails { KitError } {
+    if args.len() < 2u64 {
+        fail KitError { message: "export requires a subcommand: science-pack, geolibre or field-pack" }
+    }
+    let sub: str = args[1]
+    if sub == "science-pack" {
+        if args.len() < 3u64 {
+            fail KitError { message: "usage: landnav-kit export science-pack <slug> [--root DIR] [--data-dir DIR] [--out DIR]" }
+        }
+        if args[2].starts_with("-") {
+            fail KitError { message: "usage: landnav-kit export science-pack <slug> [--root DIR] [--data-dir DIR] [--out DIR]" }
+        }
+        let spec = ExportScienceSpec { slug: args[2].clone() }
+        let i: u64 = 3u64
+        while i < args.len() {
+            let tok = args[i]
+            if tok == "--root" {
+                spec.root = .Some(next_value(args, i, tok)?)
+                i += 2u64
+            } else if tok == "--data-dir" {
+                spec.data_dir = .Some(next_value(args, i, tok)?)
+                i += 2u64
+            } else if tok == "--out" {
+                spec.out = .Some(next_value(args, i, tok)?)
+                i += 2u64
+            } else if tok == "-h" || tok == "--help" {
+                fail KitError { message: "usage: landnav-kit export science-pack <slug> [--root DIR] [--data-dir DIR] [--out DIR]" }
+            } else {
+                fail KitError { message: "unknown export science-pack option '$tok'" }
+            }
+        }
+        return ExportCommand.SciencePack(spec)
+    }
+    if sub == "geolibre" {
+        if args.len() < 3u64 {
+            fail KitError { message: "usage: landnav-kit export geolibre <slug> --web-dir DIR [--out PATH] [--base-url URL] [--root DIR]" }
+        }
+        if args[2].starts_with("-") {
+            fail KitError { message: "usage: landnav-kit export geolibre <slug> --web-dir DIR [--out PATH] [--base-url URL] [--root DIR]" }
+        }
+        let spec = ExportGeolibreSpec { slug: args[2].clone() }
+        let i: u64 = 3u64
+        while i < args.len() {
+            let tok = args[i]
+            if tok == "--root" {
+                spec.root = .Some(next_value(args, i, tok)?)
+                i += 2u64
+            } else if tok == "--web-dir" {
+                spec.web_dir = .Some(next_value(args, i, tok)?)
+                i += 2u64
+            } else if tok == "--out" {
+                spec.out = .Some(next_value(args, i, tok)?)
+                i += 2u64
+            } else if tok == "--base-url" {
+                spec.base_url = next_value(args, i, tok)?
+                i += 2u64
+            } else if tok == "-h" || tok == "--help" {
+                fail KitError { message: "usage: landnav-kit export geolibre <slug> --web-dir DIR [--out PATH] [--base-url URL] [--root DIR]" }
+            } else {
+                fail KitError { message: "unknown export geolibre option '$tok'" }
+            }
+        }
+        return ExportCommand.Geolibre(spec)
+    }
+    if sub == "field-pack" {
+        if args.len() < 3u64 {
+            fail KitError { message: "usage: landnav-kit export field-pack <slug> [options]" }
+        }
+        if args[2].starts_with("-") {
+            fail KitError { message: "usage: landnav-kit export field-pack <slug> [options]" }
+        }
+        let spec = ExportFieldSpec { slug: args[2].clone() }
+        let i: u64 = 3u64
+        while i < args.len() {
+            let tok = args[i]
+            if tok == "--root" {
+                spec.root = .Some(next_value(args, i, tok)?)
+                i += 2u64
+            } else if tok == "--out" {
+                spec.out = .Some(next_value(args, i, tok)?)
+                i += 2u64
+            } else if tok == "--web-dir" {
+                spec.web_dir = .Some(next_value(args, i, tok)?)
+                i += 2u64
+            } else if tok == "--qgis-dir" {
+                spec.qgis_dir = .Some(next_value(args, i, tok)?)
+                i += 2u64
+            } else if tok == "--science-dir" {
+                spec.science_dir = .Some(next_value(args, i, tok)?)
+                i += 2u64
+            } else if tok == "--print-dir" {
+                spec.print_dir = .Some(next_value(args, i, tok)?)
+                i += 2u64
+            } else if tok == "--project" {
+                spec.project = .Some(next_value(args, i, tok)?)
+                i += 2u64
+            } else if tok == "--no-auto" {
+                spec.no_auto = true
+                i += 1u64
+            } else if tok == "--include-qgis" {
+                spec.include_qgis = true
+                i += 1u64
+            } else if tok == "--no-qgis" {
+                spec.include_qgis = false
+                i += 1u64
+            } else if tok == "--include-science" {
+                spec.include_science = true
+                i += 1u64
+            } else if tok == "--no-science" {
+                spec.include_science = false
+                i += 1u64
+            } else if tok == "--include-print" {
+                spec.include_print = true
+                i += 1u64
+            } else if tok == "--no-print" {
+                spec.include_print = false
+                i += 1u64
+            } else if tok == "-h" || tok == "--help" {
+                fail KitError { message: "usage: landnav-kit export field-pack <slug> [options]" }
+            } else {
+                fail KitError { message: "unknown export field-pack option '$tok'" }
+            }
+        }
+        return ExportCommand.FieldPack(spec)
+    }
+    fail KitError { message: "unknown export subcommand '$sub' (try science-pack, geolibre or field-pack)" }
+}
+
 /// CLI usage and command summary.
 pub fn usage_text() -> str {
     let s = "landnav-kit 0.1.0 - pure-Blood LandNav field kernel CLI\n\n"
@@ -1509,6 +1957,12 @@ pub fn usage_text() -> str {
     s.push("  landnav-kit geo parse-latlon \"<lat DMS>  <lon DMS>\"\n")
     s.push("  landnav-kit geo wmm <lat> <lon> <year>\n")
     s.push("  landnav-kit geo wmm-date <lat> <lon> <year> <month> <day>\n")
+    s.push("  landnav-kit provenance show <slug> [--root DIR]\n")
+    s.push("  landnav-kit provenance check-all [--root DIR]\n")
+    s.push("  landnav-kit provenance summary [--root DIR]\n")
+    s.push("  landnav-kit catalog [--json | --check] [--root DIR]\n")
+    s.push("  landnav-kit qa <slug> [--out DIR] [--data-dir DIR] [--json] [--strict]\n")
+    s.push("      [--root DIR] [--no-gdal]\n")
     s.push("  landnav-kit build <slug> [--root DIR] [--data-dir DIR] [--project PATH]\n")
     s.push("      [--cmds-out PATH] --dry-run\n")
     s.push("  landnav-kit osm vectorize --area <data-dir> --config <area.json> [--out <dir>]\n")
@@ -1524,6 +1978,8 @@ pub fn usage_text() -> str {
     s.push("  landnav-kit prepare-viewshed --config <area.json> --in <dem.tif> --out-dir <dir>\n")
     s.push("  landnav-kit prepare-science --root <landnav-maps> <slug> [--out-dir <dir>]\n")
     s.push("  landnav-kit prepare-science --config <area.json> --in <dem.tif> --out-dir <dir>\n")
+    s.push("  landnav-kit prep <slug> --root <landnav-maps> [--data-dir IN] --out-dir OUT\n")
+    s.push("      [--only STAGES] [--science] [--skip-existing] [--force] [--skip-osm] [--in-place]\n")
     s.push("  landnav-kit verify [slugs...] [--root DIR] [--json]\n")
     s.push("  landnav-kit verify <project.rgis> [--config area.json] [--layout NAME] [--crs CRS] [--area SLUG] [--json]\n")
     s.push("  landnav-kit summarize <project.rgis> [--layout NAME] [--pretty]\n")
@@ -1539,6 +1995,12 @@ pub fn usage_text() -> str {
     s.push("  landnav-kit warp-utm <in.tif> <out.tif> <epsg> <xmin> <ymin> <xmax> <ymax> <res> [--bilinear|--near] [--et E]\n")
     s.push("  landnav-kit warp-nad83 <in.tif> <out.tif> [--bilinear|--near] [--et E]\n")
     s.push("  landnav-kit plan-dem <config.json> <out.json> [--cop30 FILE] [--cop90 FILE]\n")
+    s.push("  landnav-kit export science-pack <slug> [--root DIR] [--data-dir DIR] [--out DIR]\n")
+    s.push("  landnav-kit export geolibre <slug> --web-dir DIR [--out PATH] [--base-url URL]\n")
+    s.push("  landnav-kit export field-pack <slug> [--root DIR] [--out DIR] [--web-dir DIR]\n")
+    s.push("      [--science-dir DIR] [--qgis-dir DIR] [--print-dir DIR] [--project PATH]\n")
+    s.push("      [--no-auto] [--include-qgis|--no-qgis] [--include-science|--no-science]\n")
+    s.push("      [--include-print|--no-print]\n")
     s.push("  landnav-kit version | --help\n\n")
     s.push("DEM modes: hillshade, slope, aspect, TRI, TPI, roughness (case-insensitive)\n")
     s.push("DEM options: -b/--band 1, --kernel-version 3.12|3.13, --threads N,\n")

@@ -1,0 +1,1084 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
+//! Pure port of `landnav-maps/scripts/field_pack.py`: raster path mapping,
+//! manifest/classification, checksums formatting, README_FIELD rendering and
+//! path-safety helpers. Filesystem orchestration lives in `landnav-kit`.
+namespace landnav_export
+
+pub const FIELD_PACK_SCHEMA_VERSION: i64 = 1
+pub const DISCLAIMER: str = "ILLUSTRATIVE MAP — NOT FOR NAVIGATION. Not a survey and not a legal boundary determination; verify on the ground."
+
+// ---------------------------------------------------------------- path mapping
+pub fn format_number(v: landnav_build.JValue, digits: u64) -> str {
+    match v {
+        landnav_build.JValue.Int(i) => comma_int(i),
+        landnav_build.JValue.Float(f) => {
+            if !std.f64.is_finite(f) { return "n/a" }
+            if f == std.f64.trunc(f) {
+                return comma_int(f.to_i64())
+            }
+            trim_fixed_zeros(add_commas(std.text.fmt_f64_fixed_ties_even(f, digits)))
+        },
+        _ => "n/a",
+    }
+}
+
+pub fn raster_target_rel(old_path: str, area: str, slug: str) -> str {
+    let raw: str = std.text.replace(old_path.trim(), "\\", "/")
+    let parts: Vec<str> = norm_rel_parts(raw)
+    let i: u64 = 0u64
+    while i < parts.len() {
+        if parts[i] == "data" && i + 1u64 < parts.len() {
+            let rest_has_parent: bool = false
+            let rj: u64 = i + 1u64
+            let rest: Vec<str> = Vec.new<str>()
+            while rj < parts.len() {
+                if parts[rj] == ".." { rest_has_parent = true }
+                rest.push(parts[rj].clone())
+                rj += 1u64
+            }
+            if rest.len() > 0u64 && !rest_has_parent {
+                let out: str = "data/"
+                let k: u64 = 0u64
+                while k < rest.len() {
+                    if k > 0u64 { out.push("/") }
+                    out.push(rest[k].clone())
+                    k += 1u64
+                }
+                return out
+            }
+        }
+        i += 1u64
+    }
+    let area_text_raw: str = if area.trim().len() > 0u64 { area } else { slug }
+    let trimmed: str = trim_matches_byte(area_text_raw.trim(), 47u8)
+    let fixed_area: str = std.text.replace(trimmed, "\\", "/")
+    let area_text: str = fixed_area.clone()
+    let a_parts: Vec<str> = norm_rel_parts(fixed_area)
+    let has_parent: bool = has_parent_part(a_parts)
+    if area_text.len() == 0u64 || has_parent || fixed_area.len() == 0u64 {
+        area_text = slug.clone()
+    }
+    let raw_for_name: str = std.text.replace(raw, "\\", "/")
+    let base: str = path_name(raw_for_name)
+    if base.len() == 0u64 || base == "." || base == ".." {
+        base = "raster.tif"
+    }
+    "data/${area_text}/${base}"
+}
+
+/// One mutable raster path reference in a RustGIS .rgis document.
+pub struct RasterEntry {
+    pub layer_name: str
+    pub map_index: u64
+    pub layer_index: u64
+    pub container: u8 // 0 = layer.raster.path, 1 = layer.raster_path
+    pub old_path: str
+}
+
+pub fn collect_raster_entries(doc: landnav_build.JValue) -> Vec<RasterEntry> {
+    let out: Vec<RasterEntry> = Vec.new<RasterEntry>()
+    if !landnav_build.is_obj(doc) { return out }
+    let maps: Vec<landnav_build.JValue> = as_arr(get(doc, "maps"))
+    let mi: u64 = 0u64
+    while mi < maps.len() {
+        let map_obj: landnav_build.JValue = maps[mi].clone()
+        if landnav_build.is_obj(map_obj) {
+            let layers: Vec<landnav_build.JValue> = as_arr(get(map_obj, "layers"))
+            let li: u64 = 0u64
+            while li < layers.len() {
+                let layer: landnav_build.JValue = layers[li].clone()
+                if landnav_build.is_obj(layer) {
+                    let layer_name: str = ""
+                    match get(layer, "name") {
+                        Option.Some(v) => if landnav_build.truthy(v) { layer_name = landnav_build.py_str(v) },
+                        Option.None => {},
+                    }
+                    if layer_name.len() == 0u64 {
+                        match get(layer, "id") {
+                            Option.Some(v) => if landnav_build.truthy(v) { layer_name = landnav_build.py_str(v) },
+                            Option.None => {},
+                        }
+                    }
+                    if layer_name.len() == 0u64 { layer_name = "raster" }
+                    let raster: landnav_build.JValue = get_or(layer, "raster", jnull())
+                    if landnav_build.is_obj(raster) {
+                        match get(raster, "path") {
+                            Option.Some(landnav_build.JValue.Str(p)) => if p.trim().len() > 0u64 {
+                                out.push(RasterEntry {
+                                    layer_name: layer_name.clone(),
+                                    map_index: mi,
+                                    layer_index: li,
+                                    container: 0u8,
+                                    old_path: p.clone(),
+                                })
+                            },
+                            _ => {},
+                        }
+                    }
+                    match get(layer, "raster_path") {
+                        Option.Some(landnav_build.JValue.Str(p)) => if p.trim().len() > 0u64 {
+                            out.push(RasterEntry {
+                                layer_name: layer_name.clone(),
+                                map_index: mi,
+                                layer_index: li,
+                                container: 1u8,
+                                old_path: p.clone(),
+                            })
+                        },
+                        _ => {},
+                    }
+                }
+                li += 1u64
+            }
+        }
+        mi += 1u64
+    }
+    out
+}
+
+pub struct RasterRewrite {
+    pub map_index: u64
+    pub layer_index: u64
+    pub container: u8
+    pub new_path: str
+}
+
+/// Rewrite raster paths in `doc` according to `updates` (map index, layer index,
+/// container, new path). Returns a copy of the document with paths replaced.
+pub fn apply_raster_rewrites(doc: landnav_build.JValue, updates: Vec<RasterRewrite>) -> landnav_build.JValue {
+    if updates.len() == 0u64 { return doc.clone() }
+    // Rebuild maps/layers with replacements by index.
+    let result_v: landnav_build.JValue = doc.clone()
+    match doc {
+        landnav_build.JValue.Obj(top_rows) => {
+            let top: Vec<(str, landnav_build.JValue)> = top_rows.clone()
+            let ti: u64 = 0u64
+            while ti < top.len() {
+                if top[ti].0 == "maps" {
+                    match top[ti].1.clone() {
+                        landnav_build.JValue.Arr(maps) => {
+                            let maps_out: Vec<landnav_build.JValue> = maps.clone()
+                            let ui: u64 = 0u64
+                            while ui < updates.len() {
+                                let u: RasterRewrite = updates[ui].clone()
+                                let mi: u64 = u.map_index
+                                if mi < maps_out.len() {
+                                    match maps_out[mi].clone() {
+                                        landnav_build.JValue.Obj(map_rows) => {
+                                            let maps_obj: Vec<(str, landnav_build.JValue)> = map_rows.clone()
+                                            let mi_k: u64 = 0u64
+                                            while mi_k < maps_obj.len() {
+                                                if maps_obj[mi_k].0 == "layers" {
+                                                    match maps_obj[mi_k].1.clone() {
+                                                        landnav_build.JValue.Arr(layers) => {
+                                                            let layers_out: Vec<landnav_build.JValue> = layers.clone()
+                                                            let li: u64 = u.layer_index
+                                                            if li < layers_out.len() {
+                                                                match layers_out[li].clone() {
+                                                                    landnav_build.JValue.Obj(layer_rows) => {
+                                                                        let layer_obj: Vec<(str, landnav_build.JValue)> = layer_rows.clone()
+                                                                        if u.container == 0u8 {
+                                                                            let li_k: u64 = 0u64
+                                                                            while li_k < layer_obj.len() {
+                                                                                if layer_obj[li_k].0 == "raster" {
+                                                                                    match layer_obj[li_k].1.clone() {
+                                                                                        landnav_build.JValue.Obj(r_rows) => {
+                                                                                            let r_obj: Vec<(str, landnav_build.JValue)> = r_rows.clone()
+                                                                                            let pidx: Option<u64> = Option.None
+                                                                                            let ri: u64 = 0u64
+                                                                                            while ri < r_obj.len() {
+                                                                                                if r_obj[ri].0 == "path" { pidx = Option.Some(ri) }
+                                                                                                ri += 1u64
+                                                                                            }
+                                                                                            match pidx {
+                                                                                                Option.Some(pi) => r_obj[pi].1 = jstr(u.new_path),
+                                                                                                Option.None => put(mut r_obj, "path", jstr(u.new_path)),
+                                                                                            }
+                                                                                            layer_obj[li_k].1 = jobj(r_obj)
+                                                                                        },
+                                                                                        _ => {},
+                                                                                    }
+                                                                                }
+                                                                                li_k += 1u64
+                                                                            }
+                                                                        } else {
+                                                                            let li_k: u64 = 0u64
+                                                                            while li_k < layer_obj.len() {
+                                                                                if layer_obj[li_k].0 == "raster_path" {
+                                                                                    layer_obj[li_k].1 = jstr(u.new_path)
+                                                                                }
+                                                                                li_k += 1u64
+                                                                            }
+                                                                        }
+                                                                        layers_out[li] = jobj(layer_obj)
+                                                                    },
+                                                                    _ => {},
+                                                                }
+                                                            }
+                                                            let lk2: u64 = 0u64
+                                                            while lk2 < maps_obj.len() {
+                                                                if maps_obj[lk2].0 == "layers" {
+                                                                    maps_obj[lk2].1 = jarr(layers_out)
+                                                                }
+                                                                lk2 += 1u64
+                                                            }
+                                                        },
+                                                        _ => {},
+                                                    }
+                                                }
+                                                mi_k += 1u64
+                                            }
+                                            maps_out[mi] = jobj(maps_obj)
+                                        },
+                                        _ => {},
+                                    }
+                                }
+                                ui += 1u64
+                            }
+                            top[ti].1 = jarr(maps_out)
+                        },
+                        _ => {},
+                    }
+                }
+                ti += 1u64
+            }
+            result_v = jobj(top)
+        },
+        _ => {},
+    }
+    result_v
+}
+
+pub fn classify_file(rel: str, slug: str) -> str {
+    let parts: Vec<str> = std.text.split(rel, "/")
+    let name: str = if parts.len() > 0u64 { parts[parts.len() - 1u64].clone() } else { rel.clone() }
+    let lname: str = ascii_lower(name)
+    if rel == "README_FIELD.md" { return "readme" }
+    if rel == "${slug}.geolibre" { return "geolibre_project" }
+    if ends_with_ci(rel, ".rgis") { return "rustgis_project" }
+    if parts.len() > 0u64 && parts[0] == "data" {
+        if ends_with_ci(lname, ".tif") || ends_with_ci(lname, ".tiff") {
+            return "rustgis_dem"
+        }
+        return "rustgis_data"
+    }
+    if parts.len() > 0u64 && parts[0] == "print" {
+        if ends_with_ci(lname, ".pdf") { return "print_pdf" }
+        return "print_file"
+    }
+    if parts.len() > 0u64 && parts[0] == "web" {
+        if rel == "web/index.html" { return "web_viewer" }
+        if rel == "web/storymap/index.html" { return "web_storymap" }
+        if rel == "web/manifest.json" { return "web_manifest" }
+        if ends_with_ci(name, ".geolibre") { return "web_geolibre" }
+        if std.text.starts_with(rel, "web/layers/") && std.text.ends_with(name, ".geojson") {
+            return "web_geojson"
+        }
+        if std.text.ends_with(name, ".pmtiles") { return "web_pmtiles" }
+        if std.text.ends_with(name, ".cog.tif") || std.text.ends_with(name, ".tif") {
+            return "web_raster"
+        }
+        if std.text.starts_with(rel, "web/assets/") { return "web_asset" }
+        return "web_file"
+    }
+    if parts.len() > 0u64 && parts[0] == "qgis" {
+        if std.text.ends_with(name, ".qgz") || std.text.ends_with(name, ".qgs") {
+            return "qgis_project"
+        }
+        if std.text.ends_with(name, ".qml") { return "qgis_style" }
+        if std.text.ends_with(name, ".zip") { return "qgis_kit_zip" }
+        if name == "README_QGIS.md" { return "qgis_readme" }
+        if std.text.starts_with(rel, "qgis/data/") { return "qgis_data" }
+        if std.text.starts_with(rel, "qgis/basemaps/") { return "qgis_basemap" }
+        return "qgis_file"
+    }
+    if parts.len() > 0u64 && parts[0] == "science" {
+        if ends_with_ci(lname, ".tif") || ends_with_ci(lname, ".tiff") {
+            return "science_raster"
+        }
+        if ends_with_ci(lname, ".geojson") { return "science_vector" }
+        if ends_with_ci(lname, ".json") { return "science_stats" }
+        if ends_with_ci(lname, ".png") { return "science_preview" }
+        if name == "README.md" { return "science_readme" }
+        return "science_file"
+    }
+    "file"
+}
+
+pub struct ManifestEntry {
+    pub path: str
+    pub size_bytes: u64
+    pub sha256: str
+    pub kind: str,
+}
+
+pub fn build_manifest(
+    slug: str, web_manifest: landnav_build.JValue, provenance: landnav_build.JValue,
+    entries: Vec<ManifestEntry>, generated_at: str,
+    project_info: landnav_build.JValue, qgis_info: landnav_build.JValue,
+    science_info: landnav_build.JValue, geolibre_info: landnav_build.JValue,
+    warnings: Vec<str>, rustgis_data_info: Option<landnav_build.JValue>,
+    print_info: landnav_build.JValue
+) -> landnav_build.JValue {
+    let notes: landnav_build.JValue = if landnav_build.is_obj(get_or(web_manifest, "notes", jnull())) {
+        get_or(web_manifest, "notes", jnull())
+    } else { jobj(obj()) }
+    let center: landnav_build.JValue = get_or(web_manifest, "center", jnull())
+    let generated: landnav_build.JValue = get_or(web_manifest, "generated", jnull())
+    let payload_bytes: u64 = 0u64
+    let files_out: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+    let i: u64 = 0u64
+    while i < entries.len() {
+        let e: ManifestEntry = entries[i].clone()
+        payload_bytes += e.size_bytes
+        let fo: Vec<(str, landnav_build.JValue)> = obj()
+        put(mut fo, "path", jstr(e.path))
+        put(mut fo, "size_bytes", jint(e.size_bytes.to_i64()))
+        put(mut fo, "sha256", jstr(e.sha256))
+        put(mut fo, "kind", jstr(e.kind))
+        files_out.push(jobj(fo))
+        i += 1u64
+    }
+    let generator_o: Vec<(str, landnav_build.JValue)> = obj()
+    put(mut generator_o, "tool", jstr("scripts/field_pack.py"))
+    put(mut generator_o, "schema_version", jint(FIELD_PACK_SCHEMA_VERSION))
+    let sheet_o: Vec<(str, landnav_build.JValue)> = obj()
+    put(mut sheet_o, "scale", get_or(web_manifest, "scale", jnull()))
+    put(mut sheet_o, "crs", get_or(web_manifest, "crs", jnull()))
+    put(mut sheet_o, "web_crs", get_or(web_manifest, "web_crs", jnull()))
+    put(mut sheet_o, "bbox_wgs84", get_or(web_manifest, "bbox_wgs84", jnull()))
+    put(mut sheet_o, "center", center)
+    put(mut sheet_o, "mgrs_square", get_or(notes, "mgrs_square", jnull()))
+    put(mut sheet_o, "contour_interval_m", get_or(notes, "contour_interval_m", jnull()))
+    put(mut sheet_o, "vertical_note", get_or(notes, "vertical_note", jnull()))
+    put(mut sheet_o, "frame", get_or(web_manifest, "frame", jnull()))
+
+    let web_o: Vec<(str, landnav_build.JValue)> = obj()
+    put(mut web_o, "directory", jstr("web/"))
+    put(mut web_o, "bundle_slug", jstr(slug))
+    put(mut web_o, "viewer", jstr("web/index.html"))
+    put(mut web_o, "storymap", jstr("web/storymap/index.html"))
+    put(mut web_o, "manifest", jstr("web/manifest.json"))
+    put(mut web_o, "layer_count", jint(as_arr(get(web_manifest, "layers")).len().to_i64()))
+    put(mut web_o, "schema_version", get_or(web_manifest, "schema_version", jnull()))
+    let base_url_v: landnav_build.JValue = get_or(web_manifest, "base_url", jnull())
+    if landnav_build.truthy(base_url_v) {
+        put(mut web_o, "base_url", base_url_v)
+    } else {
+        put(mut web_o, "base_url", jstr(""))
+    }
+
+    let rustgis_data_v: landnav_build.JValue = match rustgis_data_info {
+        Option.Some(v) => if landnav_build.truthy(v) { v } else {
+            let d: Vec<(str, landnav_build.JValue)> = obj()
+            put(mut d, "included", jbool(false))
+            jobj(d)
+        },
+        Option.None => {
+            let d: Vec<(str, landnav_build.JValue)> = obj()
+            put(mut d, "included", jbool(false))
+            jobj(d)
+        },
+    }
+
+    let artifacts_o: Vec<(str, landnav_build.JValue)> = obj()
+    put(mut artifacts_o, "rustgis_project", project_info)
+    put(mut artifacts_o, "rustgis_data", rustgis_data_v)
+    put(mut artifacts_o, "web", jobj(web_o))
+    put(mut artifacts_o, "qgis", qgis_info)
+    put(mut artifacts_o, "science", science_info)
+    put(mut artifacts_o, "geolibre", geolibre_info)
+    put(mut artifacts_o, "print", print_info)
+
+    let versions_o: Vec<(str, landnav_build.JValue)> = obj()
+    put(mut versions_o, "field_pack_schema", jint(FIELD_PACK_SCHEMA_VERSION))
+    put(mut versions_o, "geolibre_format", jstr("0.2.0"))
+    put(mut versions_o, "web_manifest_schema", get_or(web_manifest, "schema_version", jnull()))
+    put(mut versions_o, "web_generated", generated)
+
+    let warnings_arr: Vec<landnav_build.JValue> = Vec.new<landnav_build.JValue>()
+    let wi: u64 = 0u64
+    while wi < warnings.len() {
+        warnings_arr.push(jstr(warnings[wi].clone()))
+        wi += 1u64
+    }
+    let archive_o: Vec<(str, landnav_build.JValue)> = obj()
+    put(mut archive_o, "file", jstr("${slug}_field_pack.zip"))
+    put(mut archive_o, "arcnames_relative_to", jstr("${slug}/"))
+    put(mut archive_o, "note", jstr("zip members are stored relative to <slug>/ with fixed timestamps"))
+
+    let m: Vec<(str, landnav_build.JValue)> = obj()
+    put(mut m, "schema_version", jint(FIELD_PACK_SCHEMA_VERSION))
+    put(mut m, "slug", jstr(slug))
+    put(mut m, "name", get_or(web_manifest, "name", jnull()))
+    put(mut m, "title", get_or(web_manifest, "title", jnull()))
+    put(mut m, "subtitle", get_or(web_manifest, "subtitle", jnull()))
+    put(mut m, "generated_at", jstr(generated_at))
+    put(mut m, "generator", jobj(generator_o))
+    put(mut m, "sheet", jobj(sheet_o))
+    put(mut m, "provenance", provenance)
+    put(mut m, "artifacts", jobj(artifacts_o))
+    put(mut m, "versions", jobj(versions_o))
+    put(mut m, "warnings", jarr(warnings_arr))
+    put(mut m, "files_note", jstr("files lists payload files excluding manifest.json and checksums.sha256; checksums.sha256 covers every file except itself, including manifest.json."))
+    put(mut m, "files", jarr(files_out))
+    put(mut m, "file_count", jint(entries.len().to_i64()))
+    put(mut m, "payload_bytes", jint(payload_bytes.to_i64()))
+    put(mut m, "checksums_file", jstr("checksums.sha256"))
+    put(mut m, "archive", jobj(archive_o))
+    jobj(m)
+}
+
+pub struct ChecksumEntry {
+    pub rel: str
+    pub sha256: str,
+}
+
+pub fn checksums_text(entries: Vec<ChecksumEntry>) -> str {
+    let sorted: Vec<ChecksumEntry> = entries.clone()
+    let i: u64 = 0u64
+    while i < sorted.len() {
+        let j: u64 = 0u64
+        while j + 1u64 < sorted.len() {
+            if sorted[j + 1u64].rel < sorted[j].rel {
+                let tmp: ChecksumEntry = sorted[j].clone()
+                sorted[j] = sorted[j + 1u64].clone()
+                sorted[j + 1u64] = tmp
+            }
+            j += 1u64
+        }
+        i += 1u64
+    }
+    let out: str = ""
+    let k: u64 = 0u64
+    while k < sorted.len() {
+        if sorted[k].rel == "checksums.sha256" {
+            k += 1u64
+            continue
+        }
+        out.push(sorted[k].sha256.clone())
+        out.push("  ")
+        out.push(sorted[k].rel.clone())
+        out.push("\n")
+        k += 1u64
+    }
+    out
+}
+
+// ---------------------------------------------------------------- README
+pub struct ReadmeInput {
+    pub slug: str,
+    pub web_manifest: landnav_build.JValue,
+    pub cfg: Option<landnav_build.JValue>,
+    pub provenance: landnav_build.JValue,
+    pub web_files: u64,
+    pub web_bytes: u64,
+    pub project_name: Option<str>,
+    pub project_source_name: Option<str>,
+    pub project_note: str,
+    pub project_size: u64,
+    pub rustgis_data: Option<landnav_build.JValue>,
+    pub qgis_mode: Option<str>,
+    pub qgis_files: u64,
+    pub qgis_bytes: u64,
+    pub qgis_zip_name: str,
+    pub qgis_zip_bytes: u64,
+    pub science_mode: Option<str>,
+    pub science_files: u64,
+    pub science_bytes: u64,
+    pub science_zip_name: str,
+    pub science_zip_bytes: u64,
+    pub geolibre_info: Option<landnav_build.JValue>,
+    pub geolibre_size: u64,
+    pub print_mode: Option<str>,
+    pub print_size: u64,
+    pub print_info: Option<landnav_build.JValue>,
+    pub generated_at: str,
+    pub warnings: Vec<str>,
+    pub include_science: bool,
+    pub include_qgis: bool,
+    pub include_print: bool,
+}
+
+priv fn line(mut lines: Vec<str>, text: str) {
+    lines.push(text.clone())
+}
+
+priv fn sheet_identity_rows(web_manifest: landnav_build.JValue, cfg: Option<landnav_build.JValue>) -> Vec<(str, str)> {
+    let notes: landnav_build.JValue = if landnav_build.is_obj(get_or(web_manifest, "notes", jnull())) {
+        get_or(web_manifest, "notes", jnull())
+    } else { jobj(obj()) }
+    let center: landnav_build.JValue = if landnav_build.is_obj(get_or(web_manifest, "center", jnull())) {
+        get_or(web_manifest, "center", jnull())
+    } else { jobj(obj()) }
+    let frame: landnav_build.JValue = if landnav_build.is_obj(get_or(web_manifest, "frame", jnull())) {
+        get_or(web_manifest, "frame", jnull())
+    } else { jobj(obj()) }
+    let rows: Vec<(str, str)> = Vec.new<(str, str)>()
+    let slug_text: str = get_default_text(web_manifest, "slug", "None")
+    rows.push(("Slug", "`${slug_text}`"))
+    rows.push(("Title", clean_field(web_manifest, "title")))
+    rows.push(("Subtitle", clean_field(web_manifest, "subtitle")))
+    rows.push(("Project name", clean_field(web_manifest, "name")))
+    let scale_val: i64 = match get(web_manifest, "scale") {
+        Option.Some(v) => if landnav_build.truthy(v) { num_or(v, 50000.0).to_i64() } else { 50000i64 },
+        Option.None => 50000i64,
+    }
+    rows.push(("Scale", "1:${comma_int(scale_val)}"))
+    rows.push(("Map CRS", clean_field(web_manifest, "crs")))
+    rows.push(("Web CRS", clean_field(web_manifest, "web_crs")))
+    let clon: str = get_default_text(center, "lon", "n/a")
+    let clat: str = get_default_text(center, "lat", "n/a")
+    rows.push(("Center (lon, lat)", "${clon}, ${clat}"))
+    let ce: str = format_number(get_or(center, "e", jnull()), 1u64)
+    let cn: str = format_number(get_or(center, "n", jnull()), 1u64)
+    let czone: str = get_default_text(center, "zone", "?")
+    let chemi: str = get_default_text(center, "hemisphere", "")
+    rows.push(("Center UTM", "E ${ce} m, N ${cn} m, zone ${czone}${chemi}"))
+    let mgrs: str = if landnav_build.truthy(get_or(notes, "mgrs_square", jnull())) {
+        landnav_build.py_str(get_or(notes, "mgrs_square", jnull()))
+    } else { "n/a" }
+    // Python `notes.get('mgrs_square') or 'n/a'`: present empty -> n/a
+    rows.push(("MGRS square", mgrs))
+    let utm_note: str = if landnav_build.truthy(get_or(notes, "utm_note", jnull())) {
+        landnav_build.py_str(get_or(notes, "utm_note", jnull()))
+    } else { "n/a" }
+    rows.push(("Grid note", utm_note))
+    let contour_note: str = if landnav_build.truthy(get_or(notes, "contour_note", jnull())) {
+        landnav_build.py_str(get_or(notes, "contour_note", jnull()))
+    } else { "n/a" }
+    let interval_extra: str = match get(notes, "contour_interval_m") {
+        Option.Some(v) => if v is landnav_build.JValue.Null { "" } else { " (interval ${landnav_build.py_str(v)} m)" },
+        Option.None => "",
+    }
+    rows.push(("Contours", "${contour_note}${interval_extra}"))
+    let vertical_note: str = if landnav_build.truthy(get_or(notes, "vertical_note", jnull())) {
+        landnav_build.py_str(get_or(notes, "vertical_note", jnull()))
+    } else { "n/a" }
+    rows.push(("Vertical datum / relief", vertical_note))
+    let declination: str = if landnav_build.truthy(get_or(notes, "declination", jnull())) {
+        landnav_build.py_str(get_or(notes, "declination", jnull()))
+    } else { "n/a" }
+    rows.push(("Declination", declination))
+    let bbox_parts: Vec<landnav_build.JValue> = as_arr(get(web_manifest, "bbox_wgs84"))
+    let bbox_text: str = ""
+    let bi: u64 = 0u64
+    while bi < bbox_parts.len() {
+        if bi > 0u64 { bbox_text.push(", ") }
+        bbox_text.push(landnav_build.py_str(bbox_parts[bi].clone()))
+        bi += 1u64
+    }
+    rows.push(("Sheet bbox (WGS 84)", bbox_text))
+    let wkm: str = get_default_text(frame, "width_km", "n/a")
+    let hkm: str = get_default_text(frame, "height_km", "n/a")
+    let frame_text: str = "${wkm} × ${hkm} km"
+    match get(frame, "sheet_mm") {
+        Option.Some(landnav_build.JValue.Arr(items)) => {
+            if items.len() == 2u64 {
+                let a: str = landnav_build.py_str(items[0].clone())
+                let b: str = landnav_build.py_str(items[1].clone())
+                frame_text = "${frame_text} (${a} × ${b} mm)"
+            }
+        },
+        _ => {},
+    }
+    rows.push(("Frame size", frame_text))
+    match cfg {
+        Option.Some(c) => match get(c, "prototype") {
+            Option.Some(v) => if landnav_build.truthy(v) {
+                rows.push(("Status", "Prototype (not for public storefront)"))
+            },
+            Option.None => {},
+        },
+        Option.None => {},
+    }
+    rows
+}
+
+priv fn get_default_text(v: landnav_build.JValue, key: str, default: str) -> str {
+    match get(v, key) {
+        Option.Some(x) => landnav_build.py_str(x),
+        Option.None => default.clone(),
+    }
+}
+
+priv fn provenance_section(prov: landnav_build.JValue, credits: landnav_build.JValue) -> Vec<str> {
+    let lines: Vec<str> = Vec.new<str>()
+    let attributions: Vec<str> = Vec.new<str>()
+    let pa: Vec<landnav_build.JValue> = as_arr(get(prov, "attributions"))
+    let i: u64 = 0u64
+    while i < pa.len() {
+        attributions.push(landnav_build.py_str(pa[i].clone()))
+        i += 1u64
+    }
+    if attributions.len() == 0u64 {
+        let ca: Vec<landnav_build.JValue> = as_arr(get(credits, "attributions"))
+        let j: u64 = 0u64
+        while j < ca.len() {
+            attributions.push(landnav_build.py_str(ca[j].clone()))
+            j += 1u64
+        }
+    }
+    if attributions.len() > 0u64 {
+        line(mut lines, "Attribution strings:")
+        line(mut lines, "")
+        let k: u64 = 0u64
+        while k < attributions.len() {
+            line(mut lines, "- ${attributions[k]}")
+            k += 1u64
+        }
+        line(mut lines, "")
+    }
+    let sources: Vec<landnav_build.JValue> = as_arr(get(prov, "sources"))
+    if sources.len() > 0u64 {
+        line(mut lines, "| Source | Roles | License | Attribution | URL |")
+        line(mut lines, "|---|---|---|---|---|")
+        let si: u64 = 0u64
+        while si < sources.len() {
+            let src: landnav_build.JValue = sources[si].clone()
+            let title: str = clean_field(src, "title")
+            if title.len() == 0u64 { title = clean_field(src, "source_id") }
+            let roles_list: Vec<landnav_build.JValue> = as_arr(get(src, "roles"))
+            let roles: str = ""
+            let ri: u64 = 0u64
+            while ri < roles_list.len() {
+                if ri > 0u64 { roles.push(", ") }
+                roles.push(landnav_build.py_str(roles_list[ri].clone()))
+                ri += 1u64
+            }
+            let license_text: str = clean_field(src, "license")
+            let attribution: str = clean_field(src, "attribution_text")
+            let url: str = clean_field(src, "url")
+            line(mut lines, "| ${title} | ${roles} | ${license_text} | ${attribution} | ${url} |")
+            si += 1u64
+        }
+        line(mut lines, "")
+    } else if !landnav_build.truthy(get_or(prov, "available", jbool(false))) {
+        line(mut lines, "- Provenance registry output was unavailable; use the sheet credit and the web manifest provenance record.")
+        line(mut lines, "")
+    }
+    let derived: Vec<landnav_build.JValue> = as_arr(get(prov, "derived"))
+    if derived.len() > 0u64 {
+        let names: str = ""
+        let di: u64 = 0u64
+        while di < derived.len() {
+            if di > 0u64 { names.push(", ") }
+            let layer_n: str = clean_field(derived[di].clone(), "layer")
+            let fname: str = clean_field(derived[di].clone(), "filename")
+            names.push("${layer_n} (${fname})")
+            di += 1u64
+        }
+        line(mut lines, "Derived terrain layers (computed from the DEM, not separate external sources): ${names}.")
+        line(mut lines, "")
+    }
+    if landnav_build.is_obj(credits) && landnav_build.truthy(credits) {
+        let terrain: str = clean_field(credits, "terrain")
+        if terrain.len() > 0u64 { line(mut lines, "- Terrain: ${terrain}") }
+        else { line(mut lines, "- Terrain: see sources above") }
+        let features: str = clean_field(credits, "features")
+        if features.len() > 0u64 { line(mut lines, "- Features: ${features}") }
+        else { line(mut lines, "- Features: see sources above") }
+        let credit_line: str = clean_field(credits, "line")
+        if credit_line.len() > 0u64 {
+            line(mut lines, "- Sheet credit line: ${credit_line}")
+        }
+        line(mut lines, "")
+    }
+    lines
+}
+
+pub fn build_field_readme(input: ReadmeInput) -> str {
+    let slug: str = input.slug.clone()
+    let web_manifest: landnav_build.JValue = input.web_manifest.clone()
+    let credits: landnav_build.JValue = if landnav_build.is_obj(get_or(web_manifest, "credits", jnull())) {
+        get_or(web_manifest, "credits", jnull())
+    } else { jobj(obj()) }
+    let notes: landnav_build.JValue = if landnav_build.is_obj(get_or(web_manifest, "notes", jnull())) {
+        get_or(web_manifest, "notes", jnull())
+    } else { jobj(obj()) }
+    let layers: Vec<landnav_build.JValue> = as_arr(get(web_manifest, "layers"))
+    let title: str = {
+        let a: str = clean_field(web_manifest, "title")
+        if a.len() > 0u64 { a }
+        else {
+            let b: str = clean_field(web_manifest, "name")
+            if b.len() > 0u64 { b } else { slug.clone() }
+        }
+    }
+    let subtitle: str = clean_field(web_manifest, "subtitle")
+    let lines: Vec<str> = Vec.new<str>()
+    line(mut lines, "# ${title} — field delivery pack (${slug})")
+    line(mut lines, "")
+    if subtitle.len() > 0u64 {
+        line(mut lines, subtitle)
+        line(mut lines, "")
+    }
+    let scale_val: i64 = match get(web_manifest, "scale") {
+        Option.Some(v) => if landnav_build.truthy(v) { num_or(v, 50000.0).to_i64() } else { 50000i64 },
+        Option.None => 50000i64,
+    }
+    let crs_txt: str = if landnav_build.truthy(get_or(web_manifest, "crs", jnull())) {
+        landnav_build.py_str(get_or(web_manifest, "crs", jnull()))
+    } else { "n/a" }
+    let mgrs_txt: str = if landnav_build.truthy(get_or(notes, "mgrs_square", jnull())) {
+        landnav_build.py_str(get_or(notes, "mgrs_square", jnull()))
+    } else { "n/a" }
+    line(mut lines, "**Scale** 1:${comma_int(scale_val)}  •  **CRS** ${crs_txt}  •  **MGRS** ${mgrs_txt}  •  **Generated** ${input.generated_at}")
+    line(mut lines, "")
+
+    line(mut lines, "## What is inside")
+    line(mut lines, "")
+    line(mut lines, "| Item | Size | Contents |")
+    line(mut lines, "|---|---:|---|")
+    line(mut lines, "| `README_FIELD.md` | — | This field guide |")
+    match input.project_name.clone() {
+        Option.Some(pname) => {
+            let hsz: str = human_size(input.project_size, 3u64)
+            line(mut lines, "| `${pname}` | ${hsz} | Self-contained RustGIS desktop/mobile project: embedded vector layers plus relief/source raster referenced by relative path inside `data/` |")
+            match input.rustgis_data.clone() {
+                Option.Some(rd) => {
+                    if landnav_build.truthy(get_or(rd, "included", jbool(false))) {
+                        let refs: Vec<landnav_build.JValue> = as_arr(get(rd, "references"))
+                        let ref_text: str = ""
+                        let ri: u64 = 0u64
+                        let rc: u64 = 0u64
+                        while ri < refs.len() {
+                            let np: str = clean_field(refs[ri].clone(), "new_path")
+                            if np.len() > 0u64 {
+                                if rc > 0u64 { ref_text.push(", ") }
+                                ref_text.push("`${np}`")
+                                rc += 1u64
+                            }
+                            ri += 1u64
+                        }
+                        let dcount: u64 = match get(rd, "file_count") {
+                            Option.Some(v) => num_or(v, 0.0).to_u64(),
+                            Option.None => 0u64,
+                        }
+                        let db: u64 = match get(rd, "bytes") {
+                            Option.Some(v) => num_or(v, 0.0).to_u64(),
+                            Option.None => 0u64,
+                        }
+                        let dbytes: str = human_size(db, 3u64)
+                        let suffix: str = if rc > 0u64 { ": ${ref_text}" } else { "" }
+                        let plural: str = if dcount == 1u64 { "file" } else { "files" }
+                        line(mut lines, "| `data/` | ${dbytes} (${dcount} ${plural}) | RustGIS raster data bundled for offline use${suffix} (referenced from `${pname}` by relative path) |")
+                    }
+                },
+                Option.None => {},
+            }
+        },
+        Option.None => {},
+    }
+    let web_h: str = human_size(input.web_bytes, 3u64)
+    line(mut lines, "| `web/` | ${web_h} (${input.web_files} files) | Self-contained static viewer (`index.html`), story map (`storymap/index.html`), relief hillshade COG, PMTiles vector tiles, clipped GeoJSON fallbacks, `manifest.json` and pinned browser assets |")
+    match input.qgis_mode.clone() {
+        Option.Some(qm) => {
+            if qm == "dir" {
+                let qh: str = human_size(input.qgis_bytes, 3u64)
+                line(mut lines, "| `qgis/` | ${qh} (${input.qgis_files} files) | QGIS 3.x kit: `.qgz`/`.qgs` projects, relative `data/` layers with QML styles, basemaps catalogue and `README_QGIS.md` |")
+            } else {
+                let qh: str = human_size(input.qgis_zip_bytes, 3u64)
+                line(mut lines, "| `qgis/${input.qgis_zip_name}` | ${qh} | Packaged QGIS delivery kit (unzip to edit the project) |")
+            }
+        },
+        Option.None => {},
+    }
+    match input.science_mode.clone() {
+        Option.Some(sm) => {
+            if sm == "dir" {
+                let sh: str = human_size(input.science_bytes, 3u64)
+                line(mut lines, "| `science/` | ${sh} (${input.science_files} files) | Optional pure-Rust terrain-science pack (GeoTIFF indices, depression polygons, statistics, preview and `README.md`) |")
+            } else {
+                let sh: str = human_size(input.science_zip_bytes, 3u64)
+                line(mut lines, "| `science/${input.science_zip_name}` | ${sh} | Optional terrain-science pack archive (unzip for raster/vector outputs and methods README) |")
+            }
+        },
+        Option.None => {},
+    }
+    match input.geolibre_info.clone() {
+        Option.Some(gi) => {
+            let gh: str = human_size(input.geolibre_size, 3u64)
+            let chapters: i64 = match get(gi, "story_chapters") {
+                Option.Some(v) => num_or(v, 0.0).to_i64(),
+                Option.None => 0i64,
+            }
+            let vector_layers: i64 = match get(gi, "vector_layers") {
+                Option.Some(v) => num_or(v, 0.0).to_i64(),
+                Option.None => match get(gi, "layers") {
+                    Option.Some(v) => num_or(v, 0.0).to_i64(),
+                    Option.None => 0i64,
+                },
+            }
+            let raster_layers: i64 = match get(gi, "raster_layers") {
+                Option.Some(v) => num_or(v, 0.0).to_i64(),
+                Option.None => 0i64,
+            }
+            let layer_text: str = "${vector_layers} inline GeoJSON vector layers"
+            if raster_layers > 0i64 {
+                layer_text.push(" plus ${raster_layers} relief COG layer")
+                if raster_layers != 1i64 { layer_text.push("s") }
+            }
+            let fv: str = get_default_text(gi, "format_version", "None")
+            line(mut lines, "| `${slug}.geolibre` | ${gh} | GeoLibre project format ${fv}: ${layer_text}, ${chapters} story-map chapters, blank paper background, no remote URLs or credentials |")
+        },
+        Option.None => {},
+    }
+    match input.print_mode.clone() {
+        Option.Some(pm) => {
+            if pm == "pdf" {
+                let ph: str = human_size(input.print_size, 3u64)
+                let standard: str = match input.print_info.clone() {
+                    Option.Some(pi) => clean_field(pi, "standard"),
+                    Option.None => "",
+                }
+                let press: str = if standard.len() > 0u64 { "press-ready CMYK ${standard}" } else { "press-ready CMYK" }
+                line(mut lines, "| `print/${slug}_print.pdf` | ${ph} | Printable sheet PDF — ${press}, ready for local printing |")
+            }
+        },
+        Option.None => {},
+    }
+    line(mut lines, "| `manifest.json` | — | Machine-readable inventory: file sizes, SHA-256 checksums, kinds, provenance summary, versions and `generated_at` |")
+    line(mut lines, "| `checksums.sha256` | — | SHA-256 for every file in this directory except itself (including `manifest.json`) |")
+    line(mut lines, "")
+    if input.project_note.len() > 0u64 {
+        line(mut lines, input.project_note)
+        line(mut lines, "")
+    }
+    if input.qgis_mode is Option.None {
+        if input.include_qgis {
+            line(mut lines, "- QGIS kit requested but not included in this build (source kit missing with `--no-auto`). Generate it with `python3 scripts/export_qgis.py ${slug} --zip` and re-run with `--include-qgis`.")
+        } else {
+            line(mut lines, "- QGIS kit is opt-in and not included in this default pack. Re-run with `--include-qgis` (and optionally `--qgis-dir`) to add a QGIS kit.")
+        }
+    }
+    if input.science_mode is Option.None {
+        if !input.include_science {
+            line(mut lines, "- Science pack omitted by `--no-science`.")
+        } else {
+            line(mut lines, "- Science pack not included in this build. Generate it with `python3 scripts/science_pack.py ${slug}` when science outputs are present.")
+        }
+    }
+    if input.print_mode is Option.None {
+        if !input.include_print {
+            line(mut lines, "- Printable PDF omitted by `--no-print`.")
+        } else {
+            line(mut lines, "- Printable PDF not included in this build (`print/${slug}_print.pdf` unavailable; see Packaging notes).")
+        }
+    }
+    if input.qgis_mode is Option.None || input.science_mode is Option.None || input.print_mode is Option.None {
+        line(mut lines, "")
+    }
+
+    line(mut lines, "## Using the pack")
+    line(mut lines, "")
+    line(mut lines, "- **Offline / online:** the pack is self-contained; no API key, CDN or tile server is required. The web viewer Paper and Slate basemaps make zero network requests; the optional \"OSM (online)\" basemap and external links require internet access.")
+    line(mut lines, "")
+    line(mut lines, "### Browser viewer and story map")
+    line(mut lines, "")
+    line(mut lines, "Serve the unpacked `web/` directory over HTTP (do not open the HTML directly from disk, because browsers restrict local file reads and range requests):")
+    line(mut lines, "")
+    line(mut lines, "```bash")
+    line(mut lines, "# from the directory containing this README")
+    line(mut lines, "python3 -m http.server 8000 --directory web")
+    line(mut lines, "# Viewer: http://127.0.0.1:8000/")
+    line(mut lines, "# Story map: http://127.0.0.1:8000/storymap/")
+    line(mut lines, "```")
+    line(mut lines, "")
+    line(mut lines, "The relief COG streams on range-capable servers and downloads once in memory on simple static servers; vector PMTiles and GeoJSON fallbacks are served from the same folder. Any static HTTPS host can serve the contents of `web/`.")
+    line(mut lines, "")
+    match input.print_mode.clone() {
+        Option.Some(pm) => if pm == "pdf" {
+            let standard: str = match input.print_info.clone() {
+                Option.Some(pi) => clean_field(pi, "standard"),
+                Option.None => "",
+            }
+            let press: str = if standard.len() > 0u64 { "press-ready CMYK PDF (${standard})" } else { "press-ready CMYK PDF" }
+            line(mut lines, "### Printable PDF")
+            line(mut lines, "")
+            line(mut lines, "`print/${slug}_print.pdf` is a ${press} of the sheet, ready to print locally or send to a print shop. It matches the sheet frame and collar; check the sheet identity below for scale, CRS and disclaimer.")
+            line(mut lines, "")
+        },
+        Option.None => {},
+    }
+    match input.project_name.clone() {
+        Option.Some(pname) => {
+            line(mut lines, "### RustGIS desktop / mobile")
+            line(mut lines, "")
+            let refs: Vec<landnav_build.JValue> = match input.rustgis_data.clone() {
+                Option.Some(rd) => as_arr(get(rd, "references")),
+                Option.None => Vec.new<landnav_build.JValue>(),
+            }
+            let ref_text: str = ""
+            let rc: u64 = 0u64
+            let ri: u64 = 0u64
+            while ri < refs.len() {
+                let np: str = clean_field(refs[ri].clone(), "new_path")
+                let op: str = clean_field(refs[ri].clone(), "old_path")
+                if np.len() > 0u64 {
+                    if rc > 0u64 { ref_text.push(", ") }
+                    ref_text.push("`${np}` (rewritten from `${op}`)")
+                    rc += 1u64
+                }
+                ri += 1u64
+            }
+            if rc > 0u64 {
+                line(mut lines, "Open `${pname}` directly in RustGIS desktop or mobile. The project is self-contained in this pack: all vector layers are embedded, and the relief/source raster is bundled under `data/` and referenced by relative path: ${ref_text}. Keep `data/` alongside the `.rgis` file when moving the pack; no repository checkout or raster relinking is needed.")
+            } else {
+                line(mut lines, "Open `${pname}` directly in RustGIS desktop or mobile. All vector layers are embedded in the project and no external raster files are referenced.")
+            }
+            line(mut lines, "")
+        },
+        Option.None => {},
+    }
+    line(mut lines, "### GeoLibre project")
+    line(mut lines, "")
+    line(mut lines, "Open `${slug}.geolibre` in GeoLibre (project format 0.2.0). It embeds clipped vector layers inline as GeoJSON with layer styles, visible defaults, query/export capabilities, sheet metadata/provenance and story-map chapters. The background is blank paper (`basemapStyleUrl` is empty) so the project does not depend on a remote style; the relief hillshade COG is recorded in project metadata and referenced as a `cog` layer, with `relief.cog.tif` bundled in `web/` for the web viewer and, when included, the optional QGIS kit.")
+    line(mut lines, "")
+    match input.qgis_mode.clone() {
+        Option.Some(qm) => {
+            line(mut lines, "### QGIS kit")
+            line(mut lines, "")
+            if qm == "dir" {
+                line(mut lines, "Open `qgis/${slug}.qgz` in QGIS 3.28 or newer. Layer paths are relative to the `qgis/` folder; the print layout matches the sheet frame. See `qgis/README_QGIS.md` for layers, styles, CRS and basemaps.")
+            } else {
+                line(mut lines, "Unzip `qgis/${input.qgis_zip_name}`, then open `${slug}/${slug}.qgz` in QGIS 3.28 or newer. Layer paths inside the kit are relative; see its `README_QGIS.md`.")
+            }
+            line(mut lines, "")
+        },
+        Option.None => {},
+    }
+    match input.science_mode.clone() {
+        Option.Some(_) => {
+            line(mut lines, "### Terrain science pack")
+            line(mut lines, "")
+            line(mut lines, "See `science/README.md` for methods, formulas, citations and caveats. Rasters are Float32 GeoTIFFs in the map CRS (nodata -9999); `science_depressions.geojson` is in WGS 84. These are illustrative DEM-derived indices, not survey, flood-hazard or engineering products.")
+            line(mut lines, "")
+        },
+        Option.None => {},
+    }
+    line(mut lines, "### Integrity verification")
+    line(mut lines, "")
+    line(mut lines, "```bash")
+    line(mut lines, "# from the directory containing this README")
+    line(mut lines, "sha256sum -c checksums.sha256")
+    line(mut lines, "```")
+    line(mut lines, "")
+    line(mut lines, "`checksums.sha256` covers every file in the pack directory except itself, including `manifest.json`. `manifest.json` lists payload files (excluding `manifest.json` and `checksums.sha256`) with size, kind and SHA-256. The zip archive stores members at paths relative to the `<slug>/` folder with fixed timestamps for reproducible container metadata.")
+    line(mut lines, "")
+
+    line(mut lines, "## Sheet identity")
+    line(mut lines, "")
+    line(mut lines, "| Field | Value |")
+    line(mut lines, "|---|---|")
+    let rows: Vec<(str, str)> = sheet_identity_rows(web_manifest, input.cfg)
+    let ri2: u64 = 0u64
+    while ri2 < rows.len() {
+        line(mut lines, "| ${rows[ri2].0} | ${rows[ri2].1} |")
+        ri2 += 1u64
+    }
+    line(mut lines, "")
+
+    line(mut lines, "## Sources, attribution and provenance")
+    line(mut lines, "")
+    let ps: Vec<str> = provenance_section(input.provenance, credits)
+    let psi: u64 = 0u64
+    while psi < ps.len() {
+        lines.push(ps[psi].clone())
+        psi += 1u64
+    }
+
+    line(mut lines, "## Disclaimer")
+    line(mut lines, "")
+    let disclaimer: str = {
+        let d: str = clean_field(credits, "disclaimer")
+        if d.len() > 0u64 { d } else { DISCLAIMER.clone() }
+    }
+    line(mut lines, "- **Not for navigation:** ${disclaimer}")
+    line(mut lines, "- Not a survey, legal-boundary determination, flood-hazard map or engineering product. Verify features on the ground and respect all source licences and attribution requirements when sharing or publishing derived data.")
+    if input.science_mode is Option.Some(_) {
+        line(mut lines, "- Terrain-science rasters and depression polygons are illustrative DEM derivatives; see `science/README.md` caveats.")
+    }
+    line(mut lines, "")
+
+    line(mut lines, "## Versions and generation")
+    line(mut lines, "")
+    let generated: landnav_build.JValue = if landnav_build.is_obj(get_or(web_manifest, "generated", jnull())) {
+        get_or(web_manifest, "generated", jnull())
+    } else { jobj(obj()) }
+    line(mut lines, "- Generated at (UTC): `${input.generated_at}`")
+    line(mut lines, "- Field pack schema: `1`")
+    line(mut lines, "- GeoLibre project format: `0.2.0`")
+    match get(web_manifest, "schema_version") {
+        Option.Some(v) => if !(v is landnav_build.JValue.Null) {
+            line(mut lines, "- Web manifest schema: `${landnav_build.py_str(v)}`")
+        },
+        Option.None => {},
+    }
+    let gdal: str = clean_field(generated, "gdal_version")
+    if gdal.len() > 0u64 {
+        line(mut lines, "- Web export GDAL: ${gdal}")
+    }
+    match get(web_manifest, "base_url") {
+        Option.Some(v) => if landnav_build.truthy(v) {
+            line(mut lines, "- Recorded web base URL: `${landnav_build.py_str(v)}`")
+        },
+        Option.None => {},
+    }
+    let raster_count: u64 = {
+        let count: u64 = 0u64
+        let li: u64 = 0u64
+        while li < layers.len() {
+            if landnav_build.is_obj(layers[li].clone()) && jstr_or(layers[li].clone(), "kind", "") == "raster_cog" {
+                count += 1u64
+            }
+            li += 1u64
+        }
+        count
+    }
+    line(mut lines, "- Web layers in manifest: ${layers.len()} (${raster_count} raster COG, ${layers.len() - raster_count} vector)")
+    line(mut lines, "- Generator scripts: `scripts/field_pack.py`, `scripts/export_geolibre.py` (calling existing `scripts/export_web.py`, optional `scripts/export_qgis.py`, `scripts/science_pack.py`, `scripts/provenance.py`)")
+    match input.project_source_name.clone() {
+        Option.Some(psn) => match input.project_name.clone() {
+            Option.Some(pn) => if psn != pn {
+                line(mut lines, "- RustGIS project fallback: `${psn}` copied as `${pn}`")
+            },
+            Option.None => {},
+        },
+        Option.None => {},
+    }
+    line(mut lines, "")
+    if input.warnings.len() > 0u64 {
+        line(mut lines, "## Packaging notes")
+        line(mut lines, "")
+        let wi: u64 = 0u64
+        while wi < input.warnings.len() {
+            line(mut lines, "- ${input.warnings[wi]}")
+            wi += 1u64
+        }
+        line(mut lines, "")
+    }
+    let out: str = ""
+    let oi: u64 = 0u64
+    while oi < lines.len() {
+        if oi > 0u64 { out.push("\n") }
+        out.push(lines[oi].clone())
+        oi += 1u64
+    }
+    let trimmed: str = rstrip_ws(out)
+    trimmed.push("\n")
+    trimmed
+}
+
+/// Pure extension for trimming a single byte from both ends (matches Python .strip('/')).
+pub fn trim_matches_byte(orig: str, ch: u8) -> str {
+    let start: u64 = 0u64
+    let end: u64 = orig.len()
+    while start < end && orig.byte(start) == ch { start += 1u64 }
+    let stop: u64 = end
+    while stop > start && orig.byte(stop - 1u64) == ch { stop -= 1u64 }
+    orig[start..stop].clone()
+}

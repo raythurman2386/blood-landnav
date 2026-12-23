@@ -1,0 +1,17 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
+/// `landnav-qa`: pure-Blood ports of the official `landnav-maps` provenance registry/gate,
+/// sheet/delivery catalog and local OSM/vector QA report. No I/O, no FFI, `caps: []`.
+Package {
+    name: "landnav-qa"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    deps: [
+        Dep { name: "landnav-build", source: .Path { path: "../landnav-build" } }
+        Dep { name: "landnav-raster", source: .Path { path: "../landnav-raster" } }
+    ]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

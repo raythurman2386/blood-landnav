@@ -1,0 +1,546 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
+//! Host-side `export science-pack`, `export geolibre` and `export field-pack`
+//! commands. Pure transformation logic lives in `landnav-export`; this module
+//! owns filesystem/stdio/env capability and orchestration.
+namespace landnav_kit
+
+priv fn ex_export_fail(e: landnav_export.ExportError) -> KitError {
+    KitError { message: landnav_export.ExportError.message(e) }
+}
+
+priv fn ex_join(dir: str, name: str) -> str {
+    let out: str = dir.clone()
+    if out.len() == 0u64 || !out.ends_with("/") {
+        out.push("/")
+    }
+    out.push(name)
+    out
+}
+
+priv fn ex_dir_of(path: str) -> str {
+    let idx: u64 = try {
+        std.text.rfind(path, "/")?
+    } catch {
+        NotFound { .. } => return ".",
+    }
+    if idx == 0u64 { "/" } else { path[0u64..idx].clone() }
+}
+
+priv fn ex_exists(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn ex_is_file(path: str) -> bool needs { std.sys.Fs } {
+    let st: Option<std.sys.Stat> = try { Option.Some(std.sys.Fs.stat(path)?) } catch { std.sys.IoError { .. } => Option.None }
+    match st {
+        Option.Some(s) => s.kind is std.sys.FileKind.File,
+        Option.None => false,
+    }
+}
+
+priv fn ex_is_dir(path: str) -> bool needs { std.sys.Fs } {
+    let st: Option<std.sys.Stat> = try { Option.Some(std.sys.Fs.stat(path)?) } catch { std.sys.IoError { .. } => Option.None }
+    match st {
+        Option.Some(s) => s.kind is std.sys.FileKind.Dir,
+        Option.None => false,
+    }
+}
+
+priv fn ex_is_symlink(path: str) -> bool needs { std.sys.Fs } {
+    let st: Option<std.sys.Stat> = try { Option.Some(std.sys.Fs.stat(path)?) } catch { std.sys.IoError { .. } => Option.None }
+    match st {
+        Option.Some(s) => s.kind is std.sys.FileKind.Symlink,
+        Option.None => false,
+    }
+}
+
+priv fn ex_file_size(path: str) -> u64 needs { std.sys.Fs } {
+    let st: Option<std.sys.Stat> = try { Option.Some(std.sys.Fs.stat(path)?) } catch { std.sys.IoError { .. } => Option.None }
+    match st {
+        Option.Some(s) => s.len,
+        Option.None => 0u64,
+    }
+}
+
+priv fn ex_read_text(path: str) -> str needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    try {
+        std.sys.Fs.read_text(path)?
+    } catch {
+        std.Malformed { .. } => fail KitError { message: "file '$path' is not valid UTF-8" },
+        _ => ?,
+    }
+}
+
+priv fn ex_read_optional_text(path: str) -> Option<str> needs { std.sys.Fs } {
+    if !ex_exists(path) { return Option.None }
+    try { Option.Some(std.sys.Fs.read_text(path)?) } catch { std.sys.IoError { .. } | std.Malformed { .. } => Option.None }
+}
+
+priv fn ex_ensure_parent(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let parent: str = ex_dir_of(path)
+    if parent.len() > 0u64 && parent != "." {
+        std.sys.Fs.make_dir_all(parent)?
+    }
+}
+
+priv fn ex_write_text(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    ex_ensure_parent(path)?
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+priv fn ex_write_bytes(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    ex_ensure_parent(path)?
+    std.sys.Fs.write(path, bytes)?
+}
+
+priv fn ex_read_bytes(path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.read(path)?
+}
+
+priv fn ex_copy_file_raw(src: str, dst: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.sys.Fs.read(src)?
+    ex_ensure_parent(dst)?
+    std.sys.Fs.write(dst, bytes)?
+}
+
+priv fn ex_mkdir(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(path)?
+}
+
+priv fn ex_remove_path(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.remove_tree(path)?
+}
+
+priv fn ex_sha256_file(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.sys.Fs.read(path)?
+    landnav_export.sha256_hex(bytes.view_of(), bytes.len())
+}
+
+priv fn ex_parse_json(text: str, what: str) -> landnav_build.JValue fails { KitError } {
+    try {
+        landnav_build.jparse(text)?
+    } catch {
+        landnav_build.BuildError { message } => fail KitError { message: "invalid JSON in $what: $message" },
+    }
+}
+
+priv fn ex_load_areas(root: str) -> Vec<landnav_build.AreaSource> needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let dir: str = landnav_build.areas_dir_for(root)
+    let entries: Vec<std.sys.DirEntry> = try {
+        std.sys.Fs.list(dir)?
+    } catch {
+        std.sys.IoError { kind, path: _ } => fail KitError { message: "cannot list areas directory '$dir': $kind" },
+    }
+    let out: Vec<landnav_build.AreaSource> = Vec.new<landnav_build.AreaSource>()
+    for e in entries {
+        if e.name.ends_with(".json") {
+            let path: str = std.path.join(dir, e.name)
+            let text: str = ex_read_text(path)?
+            let cut: u64 = e.name.len() - 5u64
+            let slug: str = e.name[0u64..cut].clone()
+            out.push(landnav_build.AreaSource { slug, text })
+        }
+    }
+    out
+}
+
+priv fn ex_load_cfg(root: str, slug: str) -> landnav_build.JValue needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let areas: Vec<landnav_build.AreaSource> = ex_load_areas(root)?
+    let areas_dir: str = landnav_build.areas_dir_for(root)
+    try {
+        landnav_build.load(slug, areas, areas_dir)?
+    } catch {
+        landnav_build.BuildError { message } => fail KitError { message },
+    }
+}
+
+priv fn ex_find_root_upwards(start: str) -> Option<str> needs { std.sys.Fs } {
+    let cur: str = start.clone()
+    let i: u64 = 0u64
+    while i < 64u64 {
+        let a: bool = ex_exists(std.path.join(cur, "areas"))
+        let b: bool = ex_exists(std.path.join(cur, "scripts"))
+        if a && b { return Option.Some(cur) }
+        let parent: Option<str> = try {
+            Option.Some(std.path.parent(cur)?)
+        } catch {
+            NotFound { .. } => Option.None,
+        }
+        match parent {
+            Option.Some(p) => if p == cur { return Option.None } else { cur = p },
+            Option.None => return Option.None,
+        }
+        i += 1u64
+    }
+    Option.None
+}
+
+priv fn ex_resolve_root(root_opt: Option<str>) -> str needs { std.sys.Fs, std.sys.Env } {
+    let found: str = match root_opt {
+        Option.Some(r) => r.clone(),
+        Option.None => match std.sys.Env.var_non_empty("LANDNAV_REPO_ROOT") {
+            Option.Some(r) => r.clone(),
+            Option.None => {
+                let cwd_opt: Option<str> = try { Option.Some(std.sys.Fs.resolve(".")?) } catch { std.sys.IoError { .. } => Option.None }
+                match cwd_opt {
+                    Option.Some(cwd) => match ex_find_root_upwards(cwd) {
+                        Option.Some(v) => v,
+                        Option.None => ".",
+                    },
+                    Option.None => ".",
+                }
+            },
+        },
+    }
+    try { std.sys.Fs.resolve(found)? } catch { std.sys.IoError { .. } => found }
+}
+
+priv fn ex_resolve_opt_path(path: str) -> str needs { std.sys.Fs } {
+    let p: str = if std.text.starts_with(path, "/") { path } else {
+        let cwd_opt: Option<str> = try { Option.Some(std.sys.Fs.resolve(".")?) } catch { std.sys.IoError { .. } => Option.None }
+        match cwd_opt {
+            Option.Some(cwd) => ex_join(cwd, path),
+            Option.None => path,
+        }
+    }
+    // Lexical normalization via std.path.normalize where available.
+    std.path.normalize(p)
+}
+
+priv fn ex_load_registry(root: str) -> landnav_build.JValue needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let path: str = ex_join(ex_join(root, "config"), "sources_registry.json")
+    let text: str = ex_read_text(path)?
+    ex_parse_json(text, path)?
+}
+
+/// Resolve sheet provenance from config + registry + data dem_source.json; fails -> None.
+priv fn ex_provenance_or_none(root: str, slug: str, cfg: landnav_build.JValue, data_dir: str) -> Option<landnav_build.JValue> needs { std.sys.Fs } {
+    let registry_opt: Option<landnav_build.JValue> = try {
+        Option.Some(ex_load_registry(root)?)
+    } catch {
+        KitError { .. } | std.sys.IoError { .. } => Option.None,
+    }
+    match registry_opt {
+        Option.None => Option.None,
+        Option.Some(registry) => {
+            let dem_text: Option<str> = ex_read_optional_text(ex_join(data_dir, "dem_source.json"))
+            let prov: Option<landnav_build.JValue> = try {
+                Option.Some(landnav_export.sheet_provenance(cfg, registry, dem_text)?)
+            } catch {
+                landnav_export.ExportError { .. } => Option.None,
+            }
+            prov
+        },
+    }
+}
+
+priv fn ex_science_load_provenance(root: str, slug: str, cfg: landnav_build.JValue, data_dir: str) -> Option<landnav_build.JValue> needs { std.sys.Fs } {
+    ex_provenance_or_none(root, slug, cfg, data_dir)
+}
+
+// ---------------------------------------------------------------- science pack
+pub fn run_export_science_pack(spec: ExportScienceSpec) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { KitError, std.sys.IoError } {
+    let slug: str = spec.slug.clone()
+    let root: str = ex_resolve_root(spec.root)
+    let cfg: landnav_build.JValue = ex_load_cfg(root, slug)?
+    let data_dir: str = match spec.data_dir.clone() {
+        Option.Some(d) => ex_resolve_opt_path(d),
+        Option.None => landnav_build.data_dir(cfg, root, Option.None),
+    }
+    let out_root: str = match spec.out.clone() {
+        Option.Some(o) => ex_resolve_opt_path(o),
+        Option.None => ex_join(ex_join(root, "dist"), "science"),
+    }
+    let out_dir: str = ex_join(out_root, slug)
+    let required: Vec<str> = landnav_export.required_names()
+    let missing: Vec<str> = Vec.new<str>()
+    let i: u64 = 0u64
+    while i < required.len() {
+        if !ex_is_file(ex_join(data_dir, required[i].clone())) {
+            missing.push(required[i].clone())
+        }
+        i += 1u64
+    }
+    if missing.len() > 0u64 {
+        let list: str = ""
+        let mi: u64 = 0u64
+        while mi < missing.len() {
+            if mi > 0u64 { list.push(", ") }
+            list.push(missing[mi].clone())
+            mi += 1u64
+        }
+        fail KitError {
+            message: "science_pack: missing science outputs for ${slug} in ${data_dir}: ${list}\nscience_pack: run `target/release/landnav science ${slug}` first"
+        }
+    }
+    ex_mkdir(out_dir)?
+    i = 0u64
+    while i < required.len() {
+        let name: str = required[i].clone()
+        ex_copy_file_raw(ex_join(data_dir, name), ex_join(out_dir, name))?
+        i += 1u64
+    }
+    let stats_text: str = ex_read_text(ex_join(data_dir, "science_stats.json"))?
+    let stats: landnav_build.JValue = ex_parse_json(stats_text, "science_stats.json")?
+    let prov: Option<landnav_build.JValue> = ex_science_load_provenance(root, slug, cfg, data_dir)
+
+    // Preview PNG candidates: `<slug>_science_map.png` then sorted `science_*.png`.
+    let png_names: Vec<str> = Vec.new<str>()
+    let data_entries: Vec<std.sys.DirEntry> = try {
+        std.sys.Fs.list(data_dir)?
+    } catch {
+        std.sys.IoError { .. } => Vec.new<std.sys.DirEntry>(),
+    }
+    let ei: u64 = 0u64
+    while ei < data_entries.len() {
+        let nm: str = data_entries[ei].name.clone()
+        if std.text.starts_with(nm, "science_") && std.text.ends_with(nm, ".png") {
+            png_names.push(nm)
+        }
+        ei += 1u64
+    }
+    let candidates: Vec<str> = landnav_export.preview_candidates(slug, png_names)
+    let pngs: Vec<landnav_export.PackFile> = Vec.new<landnav_export.PackFile>()
+    let ci: u64 = 0u64
+    while ci < candidates.len() {
+        let name: str = candidates[ci].clone()
+        let src: str = ex_join(data_dir, name)
+        let dst: str = ex_join(out_dir, name)
+        if ex_is_file(src) {
+            let same: bool = {
+                let rs: Option<str> = try { Option.Some(std.sys.Fs.resolve(src)?) } catch { std.sys.IoError { .. } => Option.None }
+                let rd: Option<str> = try { Option.Some(std.sys.Fs.resolve(dst)?) } catch { std.sys.IoError { .. } => Option.None }
+                match (rs, rd) {
+                    (Option.Some(a), Option.Some(b)) => a == b,
+                    _ => false,
+                }
+            }
+            if !same {
+                ex_copy_file_raw(src, dst)?
+            }
+        }
+        if ex_is_file(dst) {
+            pngs.push(landnav_export.PackFile { name: name.clone(), size: ex_file_size(dst) })
+        }
+        ci += 1u64
+    }
+    let displayed: Vec<landnav_export.PackFile> = Vec.new<landnav_export.PackFile>()
+    i = 0u64
+    while i < required.len() {
+        let name: str = required[i].clone()
+        let p: str = ex_join(out_dir, name)
+        if ex_is_file(p) {
+            displayed.push(landnav_export.PackFile { name: name.clone(), size: ex_file_size(p) })
+        }
+        i += 1u64
+    }
+    let readme: str = landnav_export.build_readme(
+        slug, cfg, displayed, stats, prov, pngs)
+    ex_write_text(ex_join(out_dir, "README.md"), readme)?
+
+    let entries: Vec<landnav_export.PackFileBytes> = Vec.new<landnav_export.PackFileBytes>()
+    i = 0u64
+    while i < required.len() {
+        let name: str = required[i].clone()
+        entries.push(landnav_export.PackFileBytes { name: name.clone(), data: ex_read_bytes(ex_join(out_dir, name))? })
+        i += 1u64
+    }
+    ci = 0u64
+    while ci < pngs.len() {
+        let name: str = pngs[ci].name.clone()
+        entries.push(landnav_export.PackFileBytes { name: name.clone(), data: ex_read_bytes(ex_join(out_dir, name))? })
+        ci += 1u64
+    }
+    entries.push(landnav_export.PackFileBytes { name: "README.md", data: std.bytes.of_str(readme) })
+    let zip_data: Vec<u8> = landnav_export.build_zip(entries)
+    let zip_path: str = ex_join(out_root, "${slug}_science_pack.zip")
+    ex_write_bytes(zip_path, zip_data)?
+    let count: u64 = required.len() + pngs.len()
+    let out_line: str = "science_pack: ${count} files + README.md -> ${out_dir}\n"
+    let hs: str = landnav_export.human_size(ex_file_size(zip_path), 2u64)
+    let zip_line: str = "science_pack: ${zip_path} (${hs})\n"
+    std.sys.Stdio.write_out(std.text.concat(out_line, zip_line))?
+    ()
+}
+
+// ---------------------------------------------------------------- geolibre
+priv fn ex_path_within(path_abs: str, root_abs: str) -> bool {
+    if path_abs == root_abs { return true }
+    let prefix: str = "${root_abs}/"
+    std.text.starts_with(path_abs, prefix)
+}
+
+priv fn ex_has_parent_part_str(rel: str) -> bool {
+    let parts: Vec<str> = std.text.split(rel, "/")
+    let i: u64 = 0u64
+    while i < parts.len() {
+        if parts[i] == ".." { return true }
+        i += 1u64
+    }
+    false
+}
+
+/// Build a validated GeoLibre project from a prepared web bundle directory.
+pub fn ex_build_geolibre(slug: str, bundle: str, manifest: landnav_build.JValue, base_url: str) -> landnav_build.JValue needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let bundle_abs: str = try { std.sys.Fs.resolve(bundle)? } catch { std.sys.IoError { .. } => bundle.clone() }
+    let relief_exists: bool = false
+    match landnav_export.relief_file_of(manifest) {
+        Option.Some(raw) => {
+            let rel: str = try {
+                landnav_export.safe_bundle_rel_path(raw, "relief COG path")?
+            } catch {
+                landnav_export.ExportError { message } => fail KitError { message },
+            }
+            let path: str = ex_join(bundle, rel)
+            if ex_is_file(path) {
+                let file_abs: str = try { std.sys.Fs.resolve(path)? } catch { std.sys.IoError { .. } => path.clone() }
+                if !ex_path_within(file_abs, bundle_abs) {
+                    fail KitError { message: "relief COG path escapes web bundle: ${landnav_build.py_repr_str(raw)}" }
+                }
+                relief_exists = true
+            }
+        },
+        Option.None => {},
+    }
+
+    let geo_sources: Vec<landnav_export.GeoLayerSource> = Vec.new<landnav_export.GeoLayerSource>()
+    let pmtiles: Vec<str> = Vec.new<str>()
+    let raw_layers: Vec<landnav_build.JValue> = landnav_export.as_arr(landnav_export.get(manifest, "layers"))
+    let li: u64 = 0u64
+    while li < raw_layers.len() {
+        let raw_layer: landnav_build.JValue = raw_layers[li].clone()
+        if landnav_build.is_obj(raw_layer) {
+            match landnav_export.geojson_rel_for_layer(raw_layer) {
+                Option.Some(raw_rel) => {
+                    let is_abs: bool = raw_rel.len() > 0u64 && raw_rel.byte(0u64) == 47u8
+                    if !is_abs && !ex_has_parent_part_str(raw_rel) {
+                        let rel_posix: str = landnav_export.normalize_rel_posix(raw_rel)
+                        let path: str = ex_join(bundle, rel_posix)
+                        if ex_is_file(path) {
+                            let file_abs: str = try { std.sys.Fs.resolve(path)? } catch { std.sys.IoError { .. } => path.clone() }
+                            if !ex_path_within(file_abs, bundle_abs) {
+                                fail KitError { message: "GeoJSON path escapes web bundle: ${landnav_build.py_repr_str(raw_rel)}" }
+                            }
+                            let text: str = ex_read_text(path)?
+                            let geojson: landnav_build.JValue = try {
+                                landnav_build.jparse(text)?
+                            } catch {
+                                landnav_build.BuildError { message } => fail KitError { message: "cannot read GeoJSON layer ${landnav_build.py_repr_str(landnav_export.clean_field(raw_layer, "id"))}: $message" },
+                            }
+                            geo_sources.push(landnav_export.GeoLayerSource { rel: rel_posix, geojson })
+                        }
+                    }
+                },
+                Option.None => {},
+            }
+            match landnav_export.get(raw_layer, "file") {
+                Option.Some(landnav_build.JValue.Str(file_field)) => {
+                    if landnav_export.ends_with_ci(file_field, ".pmtiles") {
+                        let safe_opt: Option<str> = try {
+                            Option.Some(landnav_export.safe_bundle_rel_path(file_field, "PMTiles path")?)
+                        } catch {
+                            landnav_export.ExportError { .. } => Option.None,
+                        }
+                        match safe_opt {
+                            Option.Some(pr) => {
+                                let path: str = ex_join(bundle, pr)
+                                if ex_is_file(path) {
+                                    let abs_opt: Option<str> = try { Option.Some(std.sys.Fs.resolve(path)?) } catch { std.sys.IoError { .. } => Option.None }
+                                    match abs_opt {
+                                        Option.Some(file_abs) => if ex_path_within(file_abs, bundle_abs) {
+                                            pmtiles.push(pr)
+                                        },
+                                        Option.None => {},
+                                    }
+                                }
+                            },
+                            Option.None => {},
+                        }
+                    }
+                },
+                _ => {},
+            }
+        }
+        li += 1u64
+    }
+    try {
+        landnav_export.build_project(
+            slug, manifest, geo_sources, pmtiles, relief_exists, base_url)?
+    } catch {
+        landnav_export.ExportError { message } => fail KitError { message },
+    }
+}
+
+pub fn run_export_geolibre(spec: ExportGeolibreSpec) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { KitError, std.sys.IoError } {
+    let slug: str = spec.slug.clone()
+    try {
+        let _ = landnav_export.validate_slug(slug)?
+    } catch {
+        landnav_export.ExportError { message } => fail KitError { message },
+    }
+    let root: str = ex_resolve_root(spec.root)
+    let web_root: str = match spec.web_dir.clone() {
+        Option.Some(d) => ex_resolve_opt_path(d),
+        Option.None => ex_join(ex_join(root, "dist"), "web"),
+    }
+    let bundle: str = ex_join(web_root, slug)
+    if !ex_is_dir(bundle) {
+        fail KitError { message: "web bundle not found: ${bundle}; run `python3 scripts/export_web.py ${slug}` first" }
+    }
+    let manifest_path: str = ex_join(bundle, "manifest.json")
+    if !ex_is_file(manifest_path) {
+        fail KitError { message: "web manifest not found: ${manifest_path}" }
+    }
+    let manifest_text: str = ex_read_text(manifest_path)?
+    let manifest: landnav_build.JValue = ex_parse_json(manifest_text, manifest_path)?
+    if !landnav_build.is_obj(manifest) {
+        fail KitError { message: "web manifest is not a JSON object: ${manifest_path}" }
+    }
+    let project: landnav_build.JValue = ex_build_geolibre(slug, bundle, manifest, spec.base_url)?
+    let out_path: str = match spec.out.clone() {
+        Option.None => {
+            let root_out: str = ex_join(ex_join(ex_join(ex_join(root, "dist"), "field_packs"), slug), "${slug}.geolibre")
+            root_out
+        },
+        Option.Some(raw_out) => {
+            let candidate: str = ex_resolve_opt_path(raw_out)
+            if ex_is_dir(candidate) || std.text.ends_with(raw_out, "/") {
+                ex_join(candidate, "${slug}.geolibre")
+            } else {
+                candidate
+            }
+        },
+    }
+    let text: str = landnav_export.json_dumps_pretty_utf8(project)
+    ex_write_text(out_path, text)?
+    let layers: Vec<landnav_build.JValue> = landnav_export.as_arr(landnav_export.get(project, "layers"))
+    let vectors: u64 = {
+        let n: u64 = 0u64
+        let i: u64 = 0u64
+        while i < layers.len() {
+            if landnav_export.jstr_or(layers[i].clone(), "type", "") == "geojson" { n += 1u64 }
+            i += 1u64
+        }
+        n
+    }
+    let rasters: u64 = {
+        let n: u64 = 0u64
+        let i: u64 = 0u64
+        while i < layers.len() {
+            if landnav_export.jstr_or(layers[i].clone(), "type", "") == "cog" { n += 1u64 }
+            i += 1u64
+        }
+        n
+    }
+    let chapters: u64 = {
+        let sm: landnav_build.JValue = landnav_export.get_or(project, "storymap", landnav_export.jnull())
+        landnav_export.as_arr(landnav_export.get(sm, "chapters")).len()
+    }
+    let line: str = "export_geolibre: ${slug} -> ${out_path} (${vectors} inline vector layers, ${rasters} relief COG layer(s), ${chapters} story chapters, format 0.2.0)\n"
+    std.sys.Stdio.write_out(line)?
+    ()
+}
+

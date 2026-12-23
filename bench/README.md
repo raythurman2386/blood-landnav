@@ -1,5 +1,8 @@
 # Benchmarks
 
+Part of the [LandNav Field Kit documentation](../docs/README.md); overall validation and
+caveats in [`docs/PARITY.md`](../docs/PARITY.md).
+
 Two reproducible benchmark drivers live here:
 
 - `full.js` — the full comparison matrix across **Blood native**, **Blood WASM + JS glue**,
@@ -86,6 +89,12 @@ equivalent (map-core.js only exposes 5 pure helpers).
 |---|---:|---|
 | Blood native exe (`bench/native/bench-native`) | 297,912 | spawn median 1.75 ms (min 1.10); full matrix wall 1540 ms |
 | Blood WASM (`landnav_geo.wasm`) | 114,620 | first compile+instantiate 18.84 ms; cached in-process median 0.24 ms |
+
+> **Artifact note:** the sizes/load timings above are from the committed `bench/results.json`
+> run, which predates the WMM declination and declination-SVG additions. The current
+> `landnav_geo.wasm` is **186,930 bytes** (28 `lg_*` exports, 0 imports) and
+> `wasm/landnav_geo.js` is **12,100 bytes**; rerun `node bench/full.js` to refresh the matrix
+> for the current artifacts.
 | WASM glue (`wasm/landnav_geo.js`) | 11,697 | require 0.011 ms |
 | JS `map-core.js` | 46,423 | first `vm` load+eval 1.34 ms; later median 0.33 ms |
 | Rust native exe (`bench/rust-oracle/target/...`) | 459,928 | spawn median 1.69 ms (min 1.07); full matrix wall 1192 ms |

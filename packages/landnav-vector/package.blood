@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
 /// `landnav-vector`: pure-Blood contour extraction, GeoPackage writer and vector helpers
 /// matching terrio/GDAL semantics used by `landnav-maps`. No I/O, no FFI, `caps: []`.
 Package {

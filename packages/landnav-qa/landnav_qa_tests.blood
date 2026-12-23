@@ -1,0 +1,432 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
+//! Pinned unit tests for the pure `landnav-qa` ports.
+namespace landnav_qa
+
+const BASE_AREA_JSON: str = r##"{
+    "name": "Demo",
+    "layout": "Demo",
+    "project": "demo.rgis",
+    "crs": "EPSG:32617",
+    "zone": 17,
+    "center": {"e": 500000, "n": 4000000, "lon": -81.0, "lat": 36.0},
+    "corner_labels": ["a", "b", "c", "d"],
+    "mgrs_square": "17S AB",
+    "title": "DEMO",
+    "subtitle": "SUB",
+    "layers": [["Relief", "dem_wgs84.tif"], ["Water", "water.geojson"]],
+    "relief": {"shadow": 0.2},
+    "declination": {"asset": "d.png", "gm_text": "G-M ANGLE"},
+    "credit": "Terrain: {terrain}",
+    "prep": {"bbox": [-81.0, 36.0, -80.5, 36.5], "dem": {"kind": "usgs_single"}},
+    "storefront": {"public": true}
+}"##
+
+priv fn areas_one() -> Vec<AreaFile> {
+    let a: Vec<AreaFile> = Vec.new()
+    a.push(AreaFile { slug: "demo", text: BASE_AREA_JSON.clone() })
+    a
+}
+
+priv fn demo_cfg() -> landnav_build.JValue fails { QaError } {
+    load_catalog_config("demo", areas_one(), "/repo/areas")?
+}
+
+priv fn ids_of(prov: landnav_build.JValue) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    match landnav_build.obj_get(prov, "sources") {
+        Option.Some(landnav_build.JValue.Arr(items)) => {
+            let i: u64 = 0u64
+            while i < items.len() {
+                match landnav_build.obj_get(items[i].clone(), "source_id") {
+                    Option.Some(landnav_build.JValue.Str(s)) => out.push(s),
+                    _ => {},
+                }
+                i += 1u64
+            }
+        },
+        _ => {},
+    }
+    out
+}
+
+priv fn vstr(items: [str]) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    let i: u64 = 0u64
+    while i < items.len() {
+        out.push(items[i].clone())
+        i += 1u64
+    }
+    out
+}
+
+priv fn has_text(items: Vec<str>, wanted: str) -> bool {
+    let i: u64 = 0u64
+    while i < items.len() {
+        if items[i] == wanted { return true }
+        i += 1u64
+    }
+    false
+}
+
+test "json parser accepts Python constants and pretty serializer matches json.dumps" {
+    let v = parse_json(r##"{"z": NaN, "a": [1, 2.0, true, null], "b": "é"}"##)?
+    let pretty = py_pretty(v.clone(), true)
+    assert pretty == "{\n  \"a\": [\n    1,\n    2.0,\n    true,\n    null\n  ],\n  \"b\": \"é\",\n  \"z\": null\n}"
+    assert dumps_sorted(v).ends_with("\n")
+    let inf = parse_json("[Infinity, -Infinity, NaN]")?
+    match inf {
+        landnav_build.JValue.Arr(items) => {
+            assert items.len() == 3u64
+            match items[0u64].clone() {
+                landnav_build.JValue.Float(f) => assert std.f64.is_infinite(f),
+                _ => assert false,
+            }
+        },
+        _ => assert false,
+    }
+    let bad: bool = try { let _ = parse_json("{broken")?; false } catch { QaError { .. } => true }
+    assert bad
+    assert clip("abcdef", 5u64) == "ab..."
+    assert clip("é😀abcd", 5u64) == "é😀..."
+    assert clip("short", 10u64) == "short"
+}
+
+test "provenance registry validates packaged schema and rejects broken registries" {
+    let reg = packaged_registry()?
+    let srcs = match landnav_build.obj_get(reg.clone(), "sources") {
+        Option.Some(landnav_build.JValue.Arr(items)) => items,
+        _ => Vec.new(),
+    }
+    assert srcs.len() == 17u64
+    let bad: bool = try {
+        let _ = load_registry_text(r##"{"sources": []}"##, "x.json")?;
+        false
+    } catch {
+        QaError { message } => message.contains("non-empty \"sources\" list"),
+    }
+    assert bad
+    let bad2: bool = try {
+        let _ = load_registry_text(
+            r##"{"sources":[{"source_id":"a","title":"t","provider":"p","license":"l","license_class":"bogus","commercial_ok":"yes","attribution_text":"x","url":"u","catalog_source":"c","notes":"n","categories":["x"]}]}"##,
+            "r.json",
+        )?;
+        false
+    } catch {
+        QaError { message } => message.contains("license_class") && message.contains("commercial_ok must be a boolean"),
+    }
+    assert bad2
+}
+
+test "provenance resolves families, optional sources, derived layers and gate" {
+    let reg = packaged_registry()?
+    let cfg = demo_cfg()?
+    let prov = sheet_provenance(cfg.clone(), Option.None, "/repo/data/demo", reg.clone())?
+    assert ids_of(prov.clone()) == vstr(["usgs_3dep", "openstreetmap", "noaa_bgs_wmm2025"])
+    assert validate_for_publish(cfg.clone(), Option.None, "/repo/data/demo", reg.clone())?.len() == 0u64
+
+    // dem_source.json overrides planned family
+    let prov_cop = sheet_provenance(cfg.clone(), Option.Some(r##"{"family":"copernicus"}"##), "/repo/data/demo", reg.clone())?
+    assert ids_of(prov_cop.clone())[0u64] == "copernicus_glo30"
+
+    // derived layers and optional sources in layer order
+    let layers_json = r##"[
+        ["Relief","dem_wgs84.tif"],
+        ["Watersheds","hydro_basins.geojson"],
+        ["Viewshed","viewshed_visible.geojson"],
+        ["Cliffs","terrain_cliffs.geojson"],
+        ["Derived Streams","hydro_streams.geojson"],
+        ["Depression Basins","science_depressions.geojson"],
+        ["Land Cover","esa_worldcover.tif"],
+        ["Census Housing","census_housing.geojson"],
+        ["Wetlands","wetlands.geojson"],
+        ["Historical Topo","historical_topo.tif"],
+        ["Bathymetry","bathymetry.tif"],
+        ["Flood Zones","flood_zones.geojson"],
+        ["Wildfire History","wildfire_history.geojson"],
+        ["Faults","faults.geojson"],
+        ["Overture Buildings","overture_buildings.geojson"],
+        ["JRC Surface Water","jrc_surface_water.tif"],
+        ["Maxar Open Data","maxar_open_data.geojson"]
+    ]"##
+    let cfg2 = landnav_build.obj_set(cfg.clone(), "layers", parse_json(layers_json)?)
+    let prov2 = sheet_provenance(cfg2.clone(), Option.None, "/repo/data/demo", reg.clone())?
+    let ids2 = ids_of(prov2.clone())
+    assert has_text(ids2.clone(), "esa_worldcover")
+    assert has_text(ids2.clone(), "us_census_grid_2026")
+    assert has_text(ids2.clone(), "usfws_nwi")
+    assert has_text(ids2.clone(), "usgs_historical_topo")
+    assert has_text(ids2.clone(), "gebco")
+    assert has_text(ids2.clone(), "fema_nfhl")
+    assert has_text(ids2.clone(), "mtbs_wildfire")
+    assert has_text(ids2.clone(), "usgs_faults")
+    assert has_text(ids2.clone(), "overture_buildings")
+    assert has_text(ids2.clone(), "jrc_surface_water")
+    assert has_text(ids2.clone(), "maxar_open_data")
+    match landnav_build.obj_get(prov2.clone(), "derived") {
+        Option.Some(landnav_build.JValue.Arr(d)) => assert d.len() == 5u64,
+        _ => assert false,
+    }
+    assert landnav_build.py_repr(landnav_build.obj_get_or(prov2.clone(), "derived_by", landnav_build.jnull())).contains("Depression Basins")
+    let blocked = validate_for_publish(cfg2, Option.None, "/repo/data/demo", reg.clone())?
+    assert blocked.len() == 1u64
+    assert landnav_build.py_str(landnav_build.obj_get_or(blocked[0u64].clone(), "source_id", landnav_build.jnull())) == "maxar_open_data"
+    assert landnav_build.py_str(landnav_build.obj_get_or(blocked[0u64].clone(), "reason", landnav_build.jnull())).contains("commercial_ok is false")
+
+    // unknown source
+    let cfg3 = landnav_build.obj_set(cfg, "layers", parse_json(r##"[["Relief","dem_wgs84.tif"],["Expedition Fuel","expedition_fuel.geojson"]]"##)?)
+    let prov3 = sheet_provenance(cfg3.clone(), Option.None, "/repo/data/demo", reg.clone())?
+    assert has_text(ids_of(prov3.clone()), "unknown:Expedition Fuel")
+    assert validate_for_publish(cfg3, Option.None, "/repo/data/demo", reg)?.len() == 1u64
+}
+
+test "provenance layer name rules and weak matching" {
+    assert is_derived_layer("Derived Streams", "x.geojson")
+    assert is_derived_layer("Watersheds", "hydro_basins.geojson")
+    assert is_derived_layer("Viewshed", "v.geojson")
+    assert is_derived_layer("Cliffs", "terrain_cliffs.geojson")
+    assert is_derived_layer("Depression Basins", "d.geojson")
+    assert is_derived_layer("Cliffs View", "x.geojson")
+    assert !is_derived_layer("Water", "water.geojson")
+    assert is_builtin_layer("Relief", "dem_wgs84.tif")
+    assert is_builtin_layer("Intermediate Contours", "contours40.gpkg")
+    assert !is_builtin_layer("Contours", "contours40.gpkg")
+    assert is_builtin_layer("Places", "places.geojson")
+    let reg = packaged_registry()?
+    let cfg = demo_cfg()?
+    // NLCD default vs ESA via credit, without overrides
+    let c_nlcd = landnav_build.obj_set(cfg.clone(), "layers", parse_json(r##"[["Relief","dem_wgs84.tif"],["Land Cover","land_cover.tif"]]"##)?)
+    assert has_text(ids_of(sheet_provenance(c_nlcd, Option.None, "/repo/data/demo", reg.clone())?), "nlcd_mrlc")
+    let c_esa = landnav_build.obj_set(
+        landnav_build.obj_set(cfg.clone(), "layers", parse_json(r##"[["Relief","dem_wgs84.tif"],["Land Cover","land_cover.tif"]]"##)?),
+        "credit", landnav_build.jstr("Land cover: ESA WorldCover"),
+    )
+    let ids = ids_of(sheet_provenance(c_esa, Option.None, "/repo/data/demo", reg)?)
+    assert has_text(ids.clone(), "esa_worldcover") && !has_text(ids, "nlcd_mrlc")
+}
+
+test "provenance check-all report semantics" {
+    let reg = packaged_registry()?
+    let cfg_ok = demo_cfg()?
+    let cfg_blocked = landnav_build.obj_set(cfg_ok.clone(), "layers", parse_json(r##"[["Relief","dem_wgs84.tif"],["Maxar Open Data","maxar_open_data.geojson"]]"##)?)
+    let cfg_proto = landnav_build.obj_set(cfg_ok.clone(), "prototype", landnav_build.jbool(true))
+    let cfg_off = landnav_build.obj_set(cfg_ok.clone(), "storefront", parse_json(r##"{"public": false}"##)?)
+    let entries: Vec<AuditEntry> = Vec.new()
+    entries.push(AuditEntry { slug: "a_ok", cfg: Option.Some(cfg_ok), load_error: "", dem_source_text: Option.None, data_dir_path: "/repo/data/demo" })
+    entries.push(AuditEntry { slug: "b_blocked", cfg: Option.Some(cfg_blocked), load_error: "", dem_source_text: Option.None, data_dir_path: "/repo/data/demo" })
+    entries.push(AuditEntry { slug: "c_proto", cfg: Option.Some(cfg_proto), load_error: "", dem_source_text: Option.None, data_dir_path: "/repo/data/demo" })
+    entries.push(AuditEntry { slug: "d_off", cfg: Option.Some(cfg_off), load_error: "", dem_source_text: Option.None, data_dir_path: "/repo/data/demo" })
+    entries.push(AuditEntry { slug: "e_bad", cfg: Option.None, load_error: "boom", dem_source_text: Option.None, data_dir_path: "/repo/data/demo" })
+    let report = check_all_report(entries.clone(), reg.clone())
+    assert landnav_build.obj_get(report.clone(), "ok") is Option.Some(landnav_build.JValue.Bool(false))
+    match landnav_build.obj_get(report.clone(), "checked") {
+        Option.Some(landnav_build.JValue.Arr(xs)) => assert xs.len() == 2u64,
+        _ => assert false,
+    }
+    match landnav_build.obj_get(report, "counts") {
+        Option.Some(c) => {
+            assert landnav_build.obj_get(c.clone(), "blocked") is Option.Some(landnav_build.JValue.Int(1i64))
+            assert landnav_build.obj_get(c.clone(), "errors") is Option.Some(landnav_build.JValue.Int(1i64))
+            assert landnav_build.obj_get(c, "skipped") is Option.Some(landnav_build.JValue.Int(3i64))
+        },
+        _ => assert false,
+    }
+    // summary report includes usage lists per source
+    let summary = summary_report(entries, reg)?
+    assert py_pretty(summary, false).contains("\"checked\": 2")
+}
+
+test "catalog build and invariants" {
+    let reg_state = catalog_registry(false, "", "/repo/config/sources_registry.json", "/repo")
+    let projects: Vec<(str, ProjectSlot)> = Vec.new()
+    let pbytes = std.bytes.of_str(r##"{"maps":[{"layers":[{"name":"Relief"},{"name":"Water"}]},{"layers":[{"name":"Ignored"}]}]}"##)
+    projects.push(("demo.rgis", ProjectSlot { exists: true, is_lfs: false, bytes: pbytes }))
+    let existing = vstr(["dist/web/demo/index.html"])
+    let cat = build_catalog_for_tests(areas_one(), reg_state, projects.clone(), existing.clone(), Vec.new())?
+    assert landnav_build.obj_get(cat.clone(), "schema") is Option.Some(landnav_build.JValue.Int(1i64))
+    match landnav_build.obj_get(cat.clone(), "counts") {
+        Option.Some(c) => {
+            assert landnav_build.obj_get(c, "total") is Option.Some(landnav_build.JValue.Int(1i64))
+            assert landnav_build.obj_get(c, "public") is Option.Some(landnav_build.JValue.Int(1i64))
+        },
+        _ => assert false,
+    }
+    let sheets = match landnav_build.obj_get(cat.clone(), "sheets") {
+        Option.Some(landnav_build.JValue.Arr(xs)) => xs,
+        _ => Vec.new(),
+    }
+    let sheet = sheets[0u64].clone()
+    assert landnav_build.py_str(landnav_build.obj_get_or(sheet.clone(), "category", landnav_build.jnull())) == "public"
+    assert landnav_build.py_str(landnav_build.obj_get_or(sheet.clone(), "project_path", landnav_build.jnull())) == "projects/demo.rgis"
+    assert landnav_build.obj_get(sheet.clone(), "project_exists") is Option.Some(landnav_build.JValue.Bool(true))
+    assert py_pretty(landnav_build.obj_get_or(sheet.clone(), "layers", landnav_build.jnull()), false).contains("Water")
+    assert landnav_build.obj_get(sheet.clone(), "artifacts_present") is Option.Some(landnav_build.JValue.Int(1i64))
+    assert landnav_build.obj_get(sheet.clone(), "delivery_complete") is Option.Some(landnav_build.JValue.Bool(false))
+    let checks: Vec<(str, bool, Vec<str>)> = Vec.new()
+    checks.push(("demo", true, vstr(["Relief", "Water"])))
+    let errs = check_catalog(cat.clone(), areas_one(), "/repo", existing, checks.clone())
+    assert errs.len() == 0u64
+    // mutation checks
+    let bad_schema = landnav_build.obj_set(cat.clone(), "schema", landnav_build.jint(2i64))
+    let e1 = check_catalog(bad_schema, areas_one(), "/repo", vstr(["dist/web/demo/index.html"]), checks.clone())
+    assert e1.len() > 0u64 && e1[0u64].contains("schema")
+    let bad_counts = landnav_build.obj_set(cat.clone(), "counts", parse_json(r##"{"total":9,"public":9,"off_storefront":0,"prototype":0}"##)?)
+    let e2 = check_catalog(bad_counts, areas_one(), "/repo", vstr(["dist/web/demo/index.html"]), checks.clone())
+    let mut_found_counts: bool = false
+    let mut_ei: u64 = 0u64
+    while mut_ei < e2.len() {
+        if e2[mut_ei].contains("counts {") { mut_found_counts = true }
+        mut_ei += 1u64
+    }
+    assert mut_found_counts
+    let bad_checks: Vec<(str, bool, Vec<str>)> = Vec.new()
+    bad_checks.push(("demo", true, vstr(["Relief"])))
+    let e3 = check_catalog(cat, areas_one(), "/repo", vstr(["dist/web/demo/index.html"]), bad_checks)
+    assert e3.len() == 1u64 && e3[0u64].contains("layers do not match project first map")
+    assert !format_catalog_summary(cat).contains("33")
+}
+
+test "catalog fast scanner, LFS and fallback layers" {
+    let text = r##"{"maps":[{"name":"Map","layers":[{"id":1,"name":"Relief","visible":true,"dataset":{}},{"id":2,"name":"Water","visible":false,"raster":{}}]}]}"##
+    let bytes = std.bytes.of_str(text)
+    match fast_first_map_layers(bytes.view_of()) {
+        Option.Some(names) => assert names == vstr(["Relief", "Water"]),
+        Option.None => assert false,
+    }
+    let empty = std.bytes.of_str(r##"{"maps":[{"name":"Map","layers":[]}]}"##)
+    match fast_first_map_layers(empty.view_of()) {
+        Option.Some(names) => assert names.len() == 0u64,
+        Option.None => assert false,
+    }
+    let weird = std.bytes.of_str(r##"{"maps":[{"layers":[{"name":"Relief"}]}]}"##)
+    assert fast_first_map_layers(weird.view_of()) is Option.None
+    let small = std.bytes.of_str(r##"{"maps":[{"layers":[{"name":"Relief"}]}]}"##)
+    assert project_layer_names(small.view_of(), false, vstr(["Fallback"])) == vstr(["Relief"])
+    assert project_layer_names(small.view_of(), true, vstr(["A", "B"])) == vstr(["A", "B"])
+    let lfs = std.bytes.of_str("version https://git-lfs.github.com/spec/v1\noid sha256:abc\nsize 10\n")
+    assert is_lfs_pointer_bytes(lfs.view_of())
+    assert !is_lfs_pointer_bytes(small.view_of())
+}
+
+test "qa geojson inspection matches official invalid geometry counts" {
+    let fc = r##"{
+      "type":"FeatureCollection","features":[
+        {"type":"Feature","properties":{"name":"Alpha"},"geometry":{"type":"Point","coordinates":[1.0,2.0]}},
+        {"type":"Feature","properties":{"name":"BadLon"},"geometry":{"type":"Point","coordinates":[200.0,10.0]}},
+        {"type":"Feature","properties":{"name":"BadLat"},"geometry":{"type":"Point","coordinates":[10.0,95.0]}},
+        {"type":"Feature","properties":{"name":"BadNaN"},"geometry":{"type":"Point","coordinates":[NaN,10.0]}},
+        {"type":"Feature","properties":{"name":"BadInf"},"geometry":{"type":"Point","coordinates":[Infinity,10.0]}},
+        {"type":"Feature","properties":{"name":"NoGeom"},"geometry":null},
+        {"type":"Feature","properties":{"name":"EmptyLine"},"geometry":{"type":"LineString","coordinates":[]}},
+        {"type":"Feature","properties":{"name":"Alpha"},"geometry":{"type":"LineString","coordinates":[[0.0,0.0],[1.0,1.0]]}}
+      ]}"##
+    let entry = inspect_geojson_text(fc.clone(), fc.len(), "places.geojson", "Places", true, "/data", "/repo")?
+    assert landnav_build.obj_get(entry.clone(), "parsed") is Option.Some(landnav_build.JValue.Bool(true))
+    assert landnav_build.obj_get(entry.clone(), "feature_count") is Option.Some(landnav_build.JValue.Int(8i64))
+    assert landnav_build.obj_get(entry.clone(), "null_geometry_count") is Option.Some(landnav_build.JValue.Int(1i64))
+    assert landnav_build.obj_get(entry.clone(), "empty_geometry_count") is Option.Some(landnav_build.JValue.Int(1i64))
+    assert landnav_build.obj_get(entry.clone(), "invalid_coordinate_count") is Option.Some(landnav_build.JValue.Int(4i64))
+    assert landnav_build.obj_get(entry.clone(), "named_feature_count") is Option.Some(landnav_build.JValue.Int(8i64))
+    assert landnav_build.py_json_dumps(landnav_build.obj_get_or(entry.clone(), "bbox", landnav_build.jnull()), true) == "[0.0, 0.0, 1.0, 2.0]"
+    assert landnav_build.py_json_dumps(landnav_build.obj_get_or(entry.clone(), "geometry_types", landnav_build.jnull()), true) == "{\"LineString\": 2, \"Point\": 5, \"null\": 1}"
+    assert py_pretty(landnav_build.obj_get_or(entry.clone(), "duplicate_names", landnav_build.jnull()), false).contains("Alpha")
+    assert landnav_build.obj_get(entry, "duplicate_name_groups") is Option.Some(landnav_build.JValue.Int(1i64))
+
+    let broken = inspect_geojson_text("{broken json", 12u64, "places.geojson", "Places", true, "/data", "/repo")?
+    assert landnav_build.obj_get(broken.clone(), "parsed") is Option.Some(landnav_build.JValue.Bool(false))
+    assert landnav_build.obj_get(broken.clone(), "inspected") is Option.Some(landnav_build.JValue.Bool(true))
+    let err = landnav_build.py_str(landnav_build.obj_get_or(broken, "error", landnav_build.jnull()))
+    assert err.contains("JSONDecodeError") && !err.contains("/data")
+    let not_fc = inspect_geojson_text(r##"{"type":"Feature"}"##, 18u64, "x.geojson", "X", false, "/data", "/repo")?
+    assert landnav_build.py_str(landnav_build.obj_get_or(not_fc, "error", landnav_build.jnull())) == "expected a GeoJSON FeatureCollection"
+    let missing = missing_geojson_entry("p.geojson", "Places", true)
+    assert landnav_build.py_str(landnav_build.obj_get_or(missing, "error", landnav_build.jnull())) == "file not found"
+}
+
+test "qa checks name coverage core fail versus noncore warn" {
+    let cfg = demo_cfg()?
+    let empty_pt = r##"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{},"geometry":{"type":"Point","coordinates":[0.0,0.0]}}]}"##
+    let named_pt = r##"{"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"Place"},"geometry":{"type":"Point","coordinates":[0.0,0.0]}}]}"##
+    let water = inspect_geojson_text(empty_pt.clone(), empty_pt.len(), "water.geojson", "Water", true, "/data", "/repo")?
+    let places = inspect_geojson_text(named_pt.clone(), named_pt.len(), "places.geojson", "Places", true, "/data", "/repo")?
+    let layers: Vec<landnav_build.JValue> = Vec.new()
+    layers.push(water)
+    layers.push(places)
+    let prov = parse_json(r##"{"publishable":true,"blocking":[],"attributions":["a"],"sources":[{"source_id":"x"}],"derived_by":{}}"##)?
+    let report = build_qa_report("demo", cfg.clone(), layers, prov.clone())
+    assert landnav_qa_check_status(report.clone(), "name_coverage") == "warn"
+    assert landnav_qa_check_status(report.clone(), "empty_names") == "info"
+    assert landnav_qa_check_status(report, "coordinates_valid") == "pass"
+
+    let empty_places = inspect_geojson_text(empty_pt.clone(), empty_pt.len(), "places.geojson", "Places", true, "/data", "/repo")?
+    let layers2: Vec<landnav_build.JValue> = Vec.new()
+    layers2.push(empty_places)
+    let report2 = build_qa_report("demo", cfg, layers2, prov)
+    assert landnav_qa_check_status(report2.clone(), "name_coverage") == "fail"
+    // malformed provenance blocks
+    let bad_prov = parse_json(r##"{"publishable":false,"blocking":[{"source_id":"unknown:Foo"}],"attributions":[],"sources":[],"derived_by":{}}"##)?
+    let report3 = build_qa_report("demo", demo_cfg()?, Vec.new(), bad_prov)
+    assert landnav_qa_check_status(report3, "provenance_publishable") == "fail"
+}
+
+priv fn landnav_qa_check_status(report: landnav_build.JValue, wanted: str) -> str {
+    match landnav_build.obj_get(report, "checks") {
+        Option.Some(landnav_build.JValue.Arr(checks)) => {
+            let i: u64 = 0u64
+            while i < checks.len() {
+                let id = landnav_build.py_str(landnav_build.obj_get_or(checks[i].clone(), "id", landnav_build.jnull()))
+                if id == wanted {
+                    return landnav_build.py_str(landnav_build.obj_get_or(checks[i].clone(), "status", landnav_build.jnull()))
+                }
+                i += 1u64
+            }
+            ""
+        },
+        _ => "",
+    }
+}
+
+test "qa helpers, tiff metadata and report formatting" {
+    assert format_for("places.geojson") == "geojson"
+    assert format_for("contours.gpkg") == "gpkg"
+    assert format_for("DEM.TIF") == "geotiff"
+    assert format_for("x.xyz") == "xyz"
+    assert expected_name_for("Main Roads", "roads_major.geojson")
+    assert expected_name_for("Water", "whatever.json")
+    assert !expected_name_for("Relief", "dem_wgs84.tif")
+    assert is_safe_source("water.geojson")
+    assert !is_safe_source("../water.geojson")
+    assert !is_safe_source("/tmp/water.geojson")
+    match base_entry("Places", "places.geojson") {
+        landnav_build.JValue.Obj(_) => {},
+        _ => assert false,
+    }
+
+    // synthetic WGS84 GeoTIFF bbox and gdalinfo-style 7-decimal rounding
+    let vals: Vec<u8> = Vec.new()
+    let i: u64 = 0u64
+    while i < 9u64 { vals.push(10u8); i += 1u64 }
+    let r = landnav_raster.Raster {
+        cols: 3u64, rows: 3u64,
+        data: landnav_raster.RasterData.U8(vals),
+        nodata: Option.None,
+        epsg: Option.Some(4326u32),
+        transform: landnav_raster.GeoTransform { x0: -84.21407407386573, dx: 0.1, rx: 0.0, y0: 33.87500000010451, ry: 0.0, dy: -0.1 },
+        pixel_is_point: false,
+    }
+    let bytes = landnav_raster.write_geotiff(r)
+    let meta = tiff_metadata(bytes)?
+    assert landnav_build.py_str(landnav_build.obj_get_or(meta.clone(), "driver", landnav_build.jnull())) == "GTiff"
+    assert landnav_build.obj_get(meta.clone(), "width") is Option.Some(landnav_build.JValue.Int(3i64))
+    assert landnav_build.py_json_dumps(landnav_build.obj_get_or(meta, "bbox", landnav_build.jnull()), true) == "[-84.2140741, 33.575, -83.9140741, 33.875]"
+
+    let cfg = demo_cfg()?
+    let prov = parse_json(r##"{"publishable":true,"blocking":[],"attributions":["USGS 3DEP"],"sources":[{"source_id":"usgs_3dep"}],"derived_by":{}}"##)?
+    let report = build_qa_report("demo", cfg, Vec.new(), prov.clone())
+    let text = render_report(report.clone())
+    assert text.ends_with("\n")
+    assert format_summary(report, Option.Some("dist/qa/demo/osm_qa.json")).contains("osm_qa: demo")
+    assert qa_sanitize("/tmp/x/data/y", "/tmp/x/data", "/tmp/x") == "<data>/y"
+}

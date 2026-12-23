@@ -1,5 +1,9 @@
 # landnav-verify
 
+Part of the [LandNav Field Kit documentation](../../docs/README.md); subsystem page in
+[`docs/VERIFY.md`](../../docs/VERIFY.md), parity gate in
+[`tools/verify/README.md`](../../tools/verify/README.md).
+
 Pure-Blood (`caps: []`) verification, structural summary/diff, command-fixture gate and
 `.rgis` project portabilize for `landnav-maps`.
 
@@ -48,7 +52,7 @@ raster path, layout names and layout elements with `image` replaced by `image_sh
 ## CLI (`landnav-kit`)
 
 ```sh
-# Official-compatible batch audit (20 official rows pass/fail identically; + raster row)
+# Official-compatible batch audit (official rows pass/fail identically; + raster row)
 landnav-kit verify --root /mnt/development/landnav-maps [slug...] [--json]
 
 # Single project audit with an explicit area config (or --area <slug>)
@@ -61,6 +65,7 @@ landnav-kit summarize projects/rapa_nui_landnav.rgis [--layout NAME] [--pretty]
 # Rewrite/verify a portabilized project (input may be unportabilized or already portable)
 landnav-kit portabilize in.rgis out.rgis --area rapa_nui \
   --root /mnt/development/landnav-maps [--data-dir DIR]
+# or: --config areas/rapa_nui.json instead of --area/--root
 
 # Golden command fixture gate and fixture regeneration
 landnav-kit verify-pipeline --commands --root /mnt/development/landnav-maps
@@ -117,7 +122,7 @@ The direct parser replaced the previous `std.json.Value` two-pass parse (`~1.9â€
 
 ## Tests
 
-`landnav_verify_tests.blood` covers the passing minimal project, synthetic broken projects for
+`landnav_verify_tests.blood` (12 tests) covers the passing minimal project, synthetic broken projects for
 each audit check (frame/grid/measured/MGRS/edges/CRS/GZD/hillshade/picture/grid-box/G-M/datum,
 vector source + data, packaged DEM/absolute/wrong name, raster overlay, legend/exclude/spot/
 class labels, sidebar panel/content/legend-inside/ladder exclusion, detail/full profile,

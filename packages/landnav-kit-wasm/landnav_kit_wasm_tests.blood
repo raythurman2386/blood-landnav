@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
 //! Behavior tests for the LandNav field-kit WASM adapter exports.
 namespace landnav_kit_wasm
 

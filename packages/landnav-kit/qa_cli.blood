@@ -1,0 +1,600 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
+//! Host-side `provenance`, `catalog` and `qa` commands. Pure logic lives in `landnav-qa`;
+//! this module owns filesystem/stdio/env access and the landnav-maps repo layout.
+namespace landnav_kit
+
+priv fn qa_dir_of(path: str) -> str {
+    let idx: u64 = try {
+        std.text.rfind(path, "/")?
+    } catch {
+        NotFound { .. } => return ".",
+    }
+    if idx == 0u64 { "/" } else { path[0u64..idx].clone() }
+}
+
+priv fn qa_path(root: str, tail: str) -> str {
+    std.path.join(root, tail)
+}
+
+priv fn qa_is_file(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        let st = std.sys.Fs.stat(path)?
+        st.kind is std.sys.FileKind.File
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}
+
+priv fn qa_read_opt_text(path: str) -> Option<str> needs { std.sys.Fs } {
+    if !qa_is_file(path) { return Option.None }
+    try {
+        Option.Some(std.sys.Fs.read_text(path)?)
+    } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => Option.None,
+    }
+}
+
+priv fn qa_looks_like_root(path: str) -> bool needs { std.sys.Fs } {
+    let a: bool = try { std.sys.Fs.exists(std.path.join(path, "areas"))? } catch { std.sys.IoError { .. } => false }
+    let b: bool = try { std.sys.Fs.exists(std.path.join(path, "scripts"))? } catch { std.sys.IoError { .. } => false }
+    let c: bool = try { std.sys.Fs.exists(std.path.join(std.path.join(path, "tests"), "fixtures"))? } catch { std.sys.IoError { .. } => false }
+    a && b && c
+}
+
+priv fn qa_find_root_upwards(start: str) -> Option<str> needs { std.sys.Fs } {
+    let cur: str = start.clone()
+    let i: u64 = 0u64
+    while i < 64u64 {
+        if qa_looks_like_root(cur.clone()) { return Option.Some(cur) }
+        let parent: Option<str> = try { Option.Some(std.path.parent(cur)?) } catch { NotFound { .. } => Option.None }
+        match parent {
+            Option.Some(p) => if p == cur { return Option.None } else { cur = p },
+            Option.None => return Option.None,
+        }
+        i += 1u64
+    }
+    Option.None
+}
+
+priv fn qa_resolve_root(root_opt: Option<str>) -> str needs { std.sys.Env, std.sys.Fs } {
+    match root_opt {
+        Option.Some(r) => {
+            try { std.sys.Fs.resolve(r)? } catch { std.sys.IoError { .. } => r.clone() }
+        },
+        Option.None => match std.sys.Env.var_non_empty("LANDNAV_REPO_ROOT") {
+            Option.Some(r) => r,
+            Option.None => {
+                let cwd_opt: Option<str> = try { Option.Some(std.sys.Fs.resolve(".")?) } catch { std.sys.IoError { .. } => Option.None }
+                match cwd_opt {
+                    Option.Some(cwd) => match qa_find_root_upwards(cwd) {
+                        Option.Some(found) => found,
+                        Option.None => ".",
+                    },
+                    Option.None => ".",
+                }
+            },
+        },
+    }
+}
+
+priv fn qa_read_areas(root: str) -> Vec<landnav_qa.AreaFile> needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let out: Vec<landnav_qa.AreaFile> = Vec.new()
+    let dir: str = std.path.join(root, "areas")
+    let entries: Option<Vec<std.sys.DirEntry>> = try {
+        Option.Some(std.sys.Fs.list(dir.clone())?)
+    } catch {
+        std.sys.IoError { .. } => Option.None,
+    }
+    match entries {
+        Option.Some(items) => {
+            let i: u64 = 0u64
+            while i < items.len() {
+                let name: str = items[i].name.clone()
+                if name.ends_with(".json") {
+                    let path: str = std.path.join(dir.clone(), name.clone())
+                    let text: str = try {
+                        std.sys.Fs.read_text(path)?
+                    } catch {
+                        std.Malformed { .. } => fail KitError { message: "area config '$path' is not valid UTF-8" },
+                        _ => ?,
+                    }
+                    let cut: u64 = name.len() - 5u64
+                    out.push(landnav_qa.AreaFile { slug: name[0u64..cut].clone(), text })
+                }
+                i += 1u64
+            }
+        },
+        Option.None => {},
+    }
+    out
+}
+
+priv fn qa_write_stdout(text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(text)?
+}
+
+priv fn qa_err(msg: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(msg)
+}
+
+priv fn qa_ensure_dir(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let exists: bool = try { std.sys.Fs.exists(path.clone())? } catch { std.sys.IoError { .. } => false }
+    if exists { return () }
+    if path == "/" || path == "." || path.len() == 0u64 { return () }
+    let parent: str = qa_dir_of(path.clone())
+    if parent != path && parent.len() != 0u64 {
+        qa_ensure_dir(parent)?
+    }
+    let now: bool = try { std.sys.Fs.exists(path.clone())? } catch { std.sys.IoError { .. } => false }
+    if !now {
+        std.sys.Fs.create_dir(path)?
+    }
+    ()
+}
+
+pub fn qa_usage_text() -> str {
+    "provenance show <slug> | check-all | summary [--root DIR]; catalog [--json|--check] [--root DIR]; qa <slug> ..."
+}
+
+// ------------------------------------------------------------------ provenance
+
+priv fn qa_data_area(cfg: landnav_build.JValue, slug: str) -> str {
+    match landnav_build.obj_get(cfg, "data_area") {
+        Option.Some(landnav_build.JValue.Str(s)) => if s.len() != 0u64 { s } else { slug.clone() },
+        _ => slug.clone(),
+    }
+}
+
+priv fn qa_load_registry(root: str) -> landnav_build.JValue needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let path: str = std.path.join(std.path.join(root, "config"), "sources_registry.json")
+    if !qa_is_file(path.clone()) {
+        fail KitError { message: "$path: cannot read provenance registry (No such file or directory)" }
+    }
+    let text: str = try {
+        std.sys.Fs.read_text(path.clone())?
+    } catch {
+        std.sys.IoError { kind, .. } => fail KitError { message: "$path: cannot read provenance registry ($kind)" },
+        std.Malformed { .. } => fail KitError { message: "$path: cannot read provenance registry (invalid UTF-8)" },
+    }
+    try {
+        landnav_qa.load_registry_text(text, path)?
+    } catch {
+        landnav_qa.QaError { message } => fail KitError { message },
+    }
+}
+
+priv fn qa_audit_entries(root: str, areas: Vec<landnav_qa.AreaFile>) -> Vec<landnav_qa.AuditEntry> needs { std.sys.Fs } {
+    let out: Vec<landnav_qa.AuditEntry> = Vec.new()
+    let sorted: Vec<landnav_qa.AreaFile> = areas.clone()
+    sorted.sort_by(|a: landnav_qa.AreaFile, b: landnav_qa.AreaFile| -> std.Ordering { std.text.cmp(a.slug, b.slug) })
+    let areas_dir: str = std.path.join(root, "areas")
+    let i: u64 = 0u64
+    while i < sorted.len() {
+        let slug: str = sorted[i].slug.clone()
+        let mut_err: str = ""
+        let cfg_opt: Option<landnav_build.JValue> = try {
+            Option.Some(landnav_qa.load_catalog_config(slug.clone(), areas.clone(), areas_dir.clone())?)
+        } catch {
+            landnav_qa.QaError { message } => {
+                mut_err = message
+                Option.None
+            },
+        }
+        let mut_data_area: str = slug.clone()
+        let mut_dem: Option<str> = Option.None
+        match cfg_opt.clone() {
+            Option.Some(cfg) => {
+                mut_data_area = qa_data_area(cfg, slug.clone())
+                let dd: str = std.path.join(std.path.join(root, "data"), mut_data_area.clone())
+                mut_dem = qa_read_opt_text(std.path.join(dd, "dem_source.json"))
+            },
+            Option.None => {},
+        }
+        let data_dir: str = std.path.join(std.path.join(root, "data"), mut_data_area)
+        out.push(landnav_qa.AuditEntry {
+            slug,
+            cfg: cfg_opt,
+            load_error: mut_err,
+            dem_source_text: mut_dem,
+            data_dir_path: data_dir,
+        })
+        i += 1u64
+    }
+    out
+}
+
+pub fn run_provenance(spec: ProvenanceSpec) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let root: str = qa_resolve_root(spec.root)
+    let areas: Vec<landnav_qa.AreaFile> = try {
+        qa_read_areas(root.clone())?
+    } catch {
+        KitError { message } => { qa_err("error: $message"); return 1u8 },
+        _ => ?,
+    }
+    let registry: landnav_build.JValue = try {
+        qa_load_registry(root.clone())?
+    } catch {
+        KitError { message } => { qa_err("error: $message"); return 1u8 },
+        _ => ?,
+    }
+    match spec.command {
+        ProvenanceCommand.Show(slug) => {
+            let cfg: Option<landnav_build.JValue> = try {
+                Option.Some(landnav_qa.load_catalog_config(slug.clone(), areas.clone(), std.path.join(root.clone(), "areas"))?)
+            } catch {
+                landnav_qa.QaError { message } => { qa_err("error: $message"); Option.None },
+            }
+            let c: landnav_build.JValue = match cfg { Option.Some(x) => x, Option.None => return 1u8 }
+            let data_area: str = qa_data_area(c.clone(), slug.clone())
+            let dd: str = std.path.join(std.path.join(root.clone(), "data"), data_area)
+            let dem: Option<str> = qa_read_opt_text(std.path.join(dd.clone(), "dem_source.json"))
+            let payload: Option<landnav_build.JValue> = try {
+                Option.Some(landnav_qa.show_payload(slug, c, dem, dd, registry)?)
+            } catch {
+                landnav_qa.QaError { message } => { qa_err("error: $message"); Option.None },
+            }
+            match payload {
+                Option.Some(p) => {
+                    let text: str = landnav_qa.py_pretty(p, false)
+                    qa_write_stdout("$text\n")?
+                    0u8
+                },
+                Option.None => 1u8,
+            }
+        },
+        ProvenanceCommand.CheckAll => {
+            let entries = qa_audit_entries(root.clone(), areas)
+            let report: landnav_build.JValue = landnav_qa.check_all_report(entries, registry)
+            let text: str = landnav_qa.py_pretty(report.clone(), false)
+            qa_write_stdout("$text\n")?
+            let ok: bool = match landnav_build.obj_get(report, "ok") {
+                Option.Some(landnav_build.JValue.Bool(true)) => true,
+                _ => false,
+            }
+            if ok { 0u8 } else { 1u8 }
+        },
+        ProvenanceCommand.Summary => {
+            let entries = qa_audit_entries(root.clone(), areas)
+            let report: Option<landnav_build.JValue> = try {
+                Option.Some(landnav_qa.summary_report(entries, registry)?)
+            } catch {
+                landnav_qa.QaError { message } => { qa_err("error: $message"); Option.None },
+            }
+            match report {
+                Option.Some(r) => {
+                    let text: str = landnav_qa.py_pretty(r, false)
+                    qa_write_stdout("$text\n")?
+                    0u8
+                },
+                Option.None => 1u8,
+            }
+        },
+    }
+}
+
+// ------------------------------------------------------------------ catalog
+
+struct CatalogBuilt {
+    pub catalog: landnav_build.JValue
+    pub project_checks: Vec<(str, bool, Vec<str>)>
+    pub existing_paths: Vec<str>
+}
+
+priv fn qa_catalog_build(root: str, areas: Vec<landnav_qa.AreaFile>) -> CatalogBuilt needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let reg_path: str = std.path.join(std.path.join(root.clone(), "config"), "sources_registry.json")
+    let local_exists: bool = qa_is_file(reg_path.clone())
+    let local_text: str = if local_exists {
+        match qa_read_opt_text(reg_path.clone()) { Option.Some(t) => t, Option.None => "" }
+    } else { "" }
+    let reg_state: landnav_qa.CatalogRegistry = landnav_qa.catalog_registry(local_exists, local_text, reg_path, root.clone())
+    let sorted: Vec<landnav_qa.AreaFile> = areas.clone()
+    sorted.sort_by(|a: landnav_qa.AreaFile, b: landnav_qa.AreaFile| -> std.Ordering { std.text.cmp(a.slug, b.slug) })
+    let sheets: Vec<landnav_build.JValue> = Vec.new()
+    let checks: Vec<(str, bool, Vec<str>)> = Vec.new()
+    let existing: Vec<str> = Vec.new()
+    let areas_dir: str = std.path.join(root.clone(), "areas")
+    let i: u64 = 0u64
+    while i < sorted.len() {
+        let slug: str = sorted[i].slug.clone()
+        let cfg: landnav_build.JValue = try {
+            landnav_qa.load_catalog_config(slug.clone(), areas.clone(), areas_dir.clone())?
+        } catch {
+            landnav_qa.QaError { message } => fail KitError { message: landnav_qa.sanitize_error(message, vec_of_root(root.clone())) },
+        }
+        let project_val = landnav_build.obj_get_or(cfg.clone(), "project", landnav_build.jnull())
+        let project_name: str = match project_val {
+            landnav_build.JValue.Str(s) => landnav_qa.base_name(s),
+            _ => "",
+        }
+        let project_path: str = if project_name.len() == 0u64 { "" } else { "projects/$project_name" }
+        let rel_disk: str = if project_path.len() != 0u64 { std.path.join(root.clone(), project_path.clone()) } else { "" }
+        let exists: bool = if project_path.len() != 0u64 { qa_is_file(rel_disk.clone()) } else { false }
+        let bytes: Vec<u8> = if exists { std.sys.Fs.read(rel_disk)? } else { Vec.new() }
+        let is_lfs: bool = if exists { landnav_qa.is_lfs_pointer_bytes(bytes.view_of()) } else { false }
+        let arts: Vec<bool> = Vec.new()
+        let ai: u64 = 0u64
+        while ai < 6u64 {
+            let tpl: str = landnav_qa.artifact_template(ai)
+            let rel: str = tpl.replace("{slug}", slug.clone())
+            let present: bool = qa_is_file(std.path.join(root.clone(), rel.clone()))
+            if present { existing.push(rel) }
+            arts.push(present)
+            ai += 1u64
+        }
+        let data_area: str = qa_data_area(cfg.clone(), slug.clone())
+        let dd: str = std.path.join(std.path.join(root.clone(), "data"), data_area)
+        let dem: Option<str> = qa_read_opt_text(std.path.join(dd.clone(), "dem_source.json"))
+        let entry: landnav_build.JValue = landnav_qa.catalog_sheet_entry(landnav_qa.SheetInput {
+            slug: slug.clone(),
+            cfg,
+            registry_state: landnav_qa.CatalogRegistry { registry: reg_state.registry.clone(), error: reg_state.error.clone() },
+            dem_source_text: dem,
+            data_area_path_label: dd,
+            root: root.clone(),
+            project_path: project_path.clone(),
+            project: landnav_qa.ProjectSlot { exists, is_lfs, bytes },
+            artifact_exists: arts,
+        })
+        let layer_names: Vec<str> = Vec.new()
+        match landnav_build.obj_get(entry.clone(), "layers") {
+            Option.Some(landnav_build.JValue.Arr(items)) => {
+                let li: u64 = 0u64
+                while li < items.len() {
+                    match items[li].clone() {
+                        landnav_build.JValue.Str(s) => layer_names.push(s),
+                        _ => {},
+                    }
+                    li += 1u64
+                }
+            },
+            _ => {},
+        }
+        checks.push((slug.clone(), exists, layer_names))
+        sheets.push(entry)
+        i += 1u64
+    }
+    let catalog = landnav_qa.build_catalog_from_sheets(sheets)
+    CatalogBuilt { catalog, project_checks: checks, existing_paths: existing }
+}
+
+priv fn vec_of_root(root: str) -> Vec<str> {
+    let out: Vec<str> = Vec.new()
+    out.push(root.clone())
+    out.push("/mnt/development/landnav-maps")
+    out
+}
+
+pub fn run_catalog(spec: CatalogSpec) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let root: str = qa_resolve_root(spec.root.clone())
+    let areas: Vec<landnav_qa.AreaFile> = try {
+        qa_read_areas(root.clone())?
+    } catch {
+        KitError { message } => {
+            qa_err("sheet_catalog: ${landnav_qa.sanitize_error(message, vec_of_root(root))}")
+            return 1u8
+        },
+        _ => ?,
+    }
+    let built: Option<CatalogBuilt> = try {
+        Option.Some(qa_catalog_build(root.clone(), areas.clone())?)
+    } catch {
+        KitError { message } => {
+            qa_err("sheet_catalog: ${landnav_qa.sanitize_error(message, vec_of_root(root))}")
+            Option.None
+        },
+        _ => ?,
+    }
+    let b: CatalogBuilt = match built { Option.Some(x) => x, Option.None => return 1u8 }
+    if spec.check {
+        let errors: Vec<str> = landnav_qa.check_catalog(b.catalog.clone(), areas.clone(), root.clone(), b.existing_paths, b.project_checks)
+        let second: Option<CatalogBuilt> = try {
+            Option.Some(qa_catalog_build(root.clone(), areas.clone())?)
+        } catch {
+            KitError { message } => {
+                errors.push("repeat build failed: ${landnav_qa.sanitize_error(message, vec_of_root(root.clone()))}")
+                Option.None
+            },
+            _ => ?,
+        }
+        match second {
+            Option.Some(s) => {
+                if landnav_qa.dumps_catalog(b.catalog.clone()) != landnav_qa.dumps_catalog(s.catalog) {
+                    errors.push("repeated catalog builds differ")
+                }
+            },
+            Option.None => {},
+        }
+        if errors.len() != 0u64 {
+            let i: u64 = 0u64
+            while i < errors.len() {
+                qa_err("catalog check failed: ${errors[i]}")
+                i += 1u64
+            }
+            return 1u8
+        }
+        let counts = landnav_build.obj_get_or(b.catalog, "counts", landnav_build.jnull())
+        let total: str = landnav_build.py_str(landnav_build.obj_get_or(counts.clone(), "total", landnav_build.jint(0i64)))
+        let pub_n: str = landnav_build.py_str(landnav_build.obj_get_or(counts.clone(), "public", landnav_build.jint(0i64)))
+        let off_n: str = landnav_build.py_str(landnav_build.obj_get_or(counts.clone(), "off_storefront", landnav_build.jint(0i64)))
+        let proto_n: str = landnav_build.py_str(landnav_build.obj_get_or(counts, "prototype", landnav_build.jint(0i64)))
+        qa_write_stdout("catalog check passed: $total sheets ($pub_n public, $off_n off-storefront, $proto_n prototype)\n")?
+        return 0u8
+    }
+    if spec.json {
+        qa_write_stdout(landnav_qa.dumps_catalog(b.catalog))?
+    } else {
+        let text = landnav_qa.format_catalog_summary(b.catalog)
+        qa_write_stdout("$text\n")?
+    }
+    0u8
+}
+
+// ------------------------------------------------------------------ qa
+
+priv fn qa_inspect_layer(
+    name: str, source: str, data_dir: str, root: str, no_gdal: bool,
+) -> landnav_build.JValue needs { std.sys.Fs } fails { std.sys.IoError } {
+    let base = landnav_qa.base_entry(name.clone(), source.clone())
+    if !landnav_qa.is_safe_source(source.clone()) {
+        return landnav_build.obj_set(base, "error", landnav_build.jstr("invalid configured filename"))
+    }
+    let path: str = std.path.join(data_dir.clone(), source.clone())
+    if !qa_is_file(path.clone()) {
+        return base
+    }
+    let bytes: Vec<u8> = try {
+        std.sys.Fs.read(path.clone())?
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            let msg: str = landnav_qa.qa_sanitize("OSError: $kind", data_dir.clone(), root.clone())
+            return landnav_build.obj_set(base, "error", landnav_build.jstr(msg))
+        },
+    }
+    let by_len: u64 = bytes.len()
+    let entry = landnav_build.obj_set(base, "exists", landnav_build.jbool(true))
+    let entry = landnav_build.obj_set(entry, "bytes", landnav_build.jint(by_len.to_i64()))
+    let fmt: str = landnav_qa.format_for(source.clone())
+    if fmt == "geojson" {
+        let text: Option<str> = try {
+            Option.Some(std.bytes.to_str(bytes.view_of())?)
+        } catch {
+            std.Malformed { .. } => {
+                let e = landnav_build.obj_set(entry, "parsed", landnav_build.jbool(false))
+                let e = landnav_build.obj_set(e, "error", landnav_build.jstr(landnav_qa.qa_sanitize("UnicodeDecodeError: invalid UTF-8", data_dir.clone(), root.clone())))
+                return landnav_build.obj_set(e, "inspected", landnav_build.jbool(true))
+            },
+        }
+        match text {
+            Option.Some(t) => {
+                let expected: bool = landnav_qa.expected_name_for(name.clone(), source.clone())
+                let checked: Option<landnav_build.JValue> = try {
+                    Option.Some(landnav_qa.inspect_geojson_text(t, by_len, source.clone(), name.clone(), expected, data_dir.clone(), root.clone())?)
+                } catch {
+                    landnav_qa.QaError { message } => {
+                        let e = landnav_build.obj_set(entry, "parsed", landnav_build.jbool(false))
+                        let e = landnav_build.obj_set(e, "error", landnav_build.jstr(landnav_qa.qa_sanitize(message, data_dir.clone(), root.clone())))
+                        Option.Some(landnav_build.obj_set(e, "inspected", landnav_build.jbool(true)))
+                    },
+                }
+                let out: landnav_build.JValue = match checked { Option.Some(v) => v, Option.None => entry }
+                let out = landnav_build.obj_set(out, "name", landnav_build.jstr(landnav_qa.clip(name, 200u64)))
+                landnav_build.obj_set(out, "source", landnav_build.jstr(landnav_qa.clip(source, 260u64)))
+            },
+            Option.None => entry,
+        }
+    } else if fmt == "gpkg" {
+        if no_gdal { landnav_qa.mark_gdal_unavailable(entry, "gpkg") }
+        else { landnav_qa.fill_gpkg_entry(entry, bytes, data_dir.clone(), root.clone()) }
+    } else if fmt == "geotiff" {
+        if no_gdal { landnav_qa.mark_gdal_unavailable(entry, "geotiff") }
+        else { landnav_qa.fill_raster_entry(entry, bytes, data_dir.clone(), root.clone()) }
+    } else {
+        let e = landnav_build.obj_set(entry, "inspected", landnav_build.jbool(false))
+        landnav_build.obj_set(e, "note", landnav_build.jstr("unsupported format; metadata skipped"))
+    }
+}
+
+priv fn qa_report_has_fail(report: landnav_build.JValue) -> bool {
+    match landnav_build.obj_get(report, "checks") {
+        Option.Some(landnav_build.JValue.Arr(checks)) => {
+            let i: u64 = 0u64
+            while i < checks.len() {
+                match landnav_build.obj_get(checks[i].clone(), "status") {
+                    Option.Some(landnav_build.JValue.Str(s)) => if s == "fail" { return true },
+                    _ => {},
+                }
+                i += 1u64
+            }
+            false
+        },
+        _ => false,
+    }
+}
+
+pub fn run_qa(spec: QaSpec) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
+    let root: str = qa_resolve_root(spec.root.clone())
+    let areas: Vec<landnav_qa.AreaFile> = try {
+        qa_read_areas(root.clone())?
+    } catch {
+        KitError { message } => { qa_err("osm_qa: $message"); return 2u8 },
+        _ => ?,
+    }
+    let mut_known: bool = false
+    let i: u64 = 0u64
+    while i < areas.len() {
+        if areas[i].slug == spec.slug { mut_known = true }
+        i += 1u64
+    }
+    if !mut_known {
+        qa_err("osm_qa: unknown slug: ${spec.slug}")
+        return 2u8
+    }
+    let cfg_opt: Option<landnav_build.JValue> = try {
+        Option.Some(landnav_qa.load_catalog_config(spec.slug.clone(), areas.clone(), std.path.join(root.clone(), "areas"))?)
+    } catch {
+        landnav_qa.QaError { message } => { qa_err("osm_qa: ${landnav_qa.qa_sanitize(message, "", root.clone())}"); Option.None },
+    }
+    let cfg: landnav_build.JValue = match cfg_opt { Option.Some(c) => c, Option.None => return 2u8 }
+    let data_area: str = qa_data_area(cfg.clone(), spec.slug.clone())
+    let raw_data_dir: str = match spec.data_dir {
+        Option.Some(p) => p.clone(),
+        Option.None => std.path.join(std.path.join(root.clone(), "data"), data_area.clone()),
+    }
+    let data_dir: str = try { std.sys.Fs.resolve(raw_data_dir.clone())? } catch { std.sys.IoError { .. } => raw_data_dir.clone() }
+    let mut_layers: Vec<landnav_build.JValue> = Vec.new()
+    match landnav_build.obj_get(cfg.clone(), "layers") {
+        Option.Some(landnav_build.JValue.Arr(pairs)) => {
+            let pi: u64 = 0u64
+            while pi < pairs.len() {
+                match landnav_build.as_arr_opt(pairs[pi].clone()) {
+                    Option.Some(pair) => if pair.len() == 2u64 {
+                        match (pair[0u64].clone(), pair[1u64].clone()) {
+                            (landnav_build.JValue.Str(n), landnav_build.JValue.Str(s)) => {
+                                let entry = qa_inspect_layer(n, s, data_dir.clone(), root.clone(), spec.no_gdal)?
+                                mut_layers.push(entry)
+                            },
+                            _ => {},
+                        }
+                    },
+                    Option.None => {},
+                }
+                pi += 1u64
+            }
+        },
+        _ => {},
+    }
+    let reg_path: str = std.path.join(std.path.join(root.clone(), "config"), "sources_registry.json")
+    let reg_text: Option<str> = qa_read_opt_text(reg_path.clone())
+    let reg_read_err: Option<str> = if reg_text is Option.Some(_) { Option.None } else {
+        Option.Some("$reg_path: cannot read provenance registry (No such file or directory)")
+    }
+    let dem_text: Option<str> = qa_read_opt_text(std.path.join(data_dir.clone(), "dem_source.json"))
+    let prov: landnav_build.JValue = landnav_qa.qa_provenance_summary(cfg.clone(), landnav_qa.QaProvInput {
+        registry_text: reg_text,
+        registry_label: reg_path,
+        read_error: reg_read_err,
+        dem_source_text: dem_text,
+        data_dir_label: data_dir.clone(),
+        root: root.clone(),
+    })
+    let report: landnav_build.JValue = landnav_qa.build_qa_report(spec.slug.clone(), cfg, mut_layers, prov)
+    let out_root: str = match spec.out {
+        Option.Some(p) => p.clone(),
+        Option.None => std.path.join(std.path.join(root.clone(), "dist"), "qa"),
+    }
+    let out_dir: str = std.path.join(out_root, spec.slug.clone())
+    qa_ensure_dir(out_dir.clone())?
+    let report_path: str = std.path.join(out_dir, "osm_qa.json")
+    let text: str = landnav_qa.render_report(report.clone())
+    std.sys.Fs.write(report_path.clone(), std.bytes.of_str(text.clone()))?
+    if spec.json {
+        qa_write_stdout(text)?
+    } else {
+        let summary = landnav_qa.format_summary(report.clone(), Option.Some(report_path))
+        qa_write_stdout("$summary\n")?
+    }
+    if spec.strict && qa_report_has_fail(report) { 1u8 } else { 0u8 }
+}

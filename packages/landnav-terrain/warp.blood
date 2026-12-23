@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
 //! Pure-Blood warp/resample API on [[DemGrid]]: WGS 84 geographic DEM grids onto a
 //! target UTM frame using `landnav-raster`'s GDAL-compatible bilinear/nearest warp.
 namespace landnav_terrain

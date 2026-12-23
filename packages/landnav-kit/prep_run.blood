@@ -1,0 +1,1156 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Ported from or matched against the MIT-licensed landnav-maps reference implementation.
+// See THIRD_PARTY_NOTICES.md.
+/// Full `landnav-kit prep` host orchestration: config -> cached DEM/contours/OSM ->
+/// optional hydro/terrain/viewshed/science outputs. All computation is pure Blood;
+/// this file owns filesystem I/O and never performs live network fetches.
+namespace landnav_kit
+
+// ---------------------------------------------------------------- path/text helpers
+
+priv fn po_join(dir: str, name: str) -> str {
+    let out: str = dir.clone()
+    if out.len() == 0u64 || !out.ends_with("/") {
+        out.push("/")
+    }
+    out.push(name)
+    out
+}
+
+priv fn po_dir_of(path: str) -> str {
+    let idx: u64 = try {
+        std.text.rfind(path, "/")?
+    } catch {
+        NotFound { .. } => return ".",
+    }
+    if idx == 0u64 { "/" } else { path[0u64..idx].clone() }
+}
+
+priv fn po_base_name(path: str) -> str {
+    let idx: u64 = try {
+        std.text.rfind(path, "/")?
+    } catch {
+        NotFound { .. } => return path.clone(),
+    }
+    path[idx + 1u64..path.len()].clone()
+}
+
+priv fn po_exists(path: str) -> bool needs { std.sys.Fs } {
+    let ok: bool = try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+    ok
+}
+
+priv fn po_read_text(path: str, what: str) -> str needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let bytes = std.sys.Fs.read(path)?
+    try {
+        std.bytes.to_str(bytes.view_of())?
+    } catch {
+        std.Malformed { .. } => fail KitError { message: "file '$path' ($what) is not valid UTF-8" },
+    }
+}
+
+priv fn po_read_optional_text(path: str) -> Option<str> needs { std.sys.Fs } {
+    if !po_exists(path) { return Option.None }
+    let t: Option<str> = try {
+        Option.Some(std.sys.Fs.read_text(path)?)
+    } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => Option.None,
+    }
+    t
+}
+
+priv fn po_list(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = Vec.new<str>()
+    let entries: Option<Vec<std.sys.DirEntry>> = try {
+        Option.Some(std.sys.Fs.list(dir)?)
+    } catch {
+        std.sys.IoError { .. } => Option.None,
+    }
+    match entries {
+        Option.Some(items) => for e in items { out.push(e.name.clone()) },
+        Option.None => {},
+    }
+    out
+}
+
+priv fn po_write_bytes(path: str, data: Vec<u8>, skip_existing: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if skip_existing && po_exists(path) { return }
+    std.sys.Fs.write(path, data)?
+}
+
+priv fn po_write_text(path: str, text: str, skip_existing: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if skip_existing && po_exists(path) { return }
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+priv fn po_write_raster(path: str, r: landnav_raster.Raster, skip_existing: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if skip_existing && po_exists(path) { return }
+    let bytes: Vec<u8> = landnav_raster.write_geotiff_deflate(r)
+    std.sys.Fs.write(path, bytes)?
+}
+
+priv fn po_read_raster(path: str) -> landnav_raster.Raster needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let bytes = std.sys.Fs.read(path)?
+    let r: landnav_raster.Raster = try {
+        landnav_raster.parse_geotiff(bytes.view_of())?
+    } catch {
+        e => fail KitError { message: "cannot read TIFF '$path': ${landnav_raster.RasterError.message(e)}" },
+    }
+    r
+}
+
+priv fn po_copy_file(src: str, dst: str, skip_existing: bool) needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    if src == dst { return }
+    if skip_existing && po_exists(dst) { return }
+    if !po_exists(src) { fail KitError { message: "missing cached input: '$src'" } }
+    let bytes = std.sys.Fs.read(src)?
+    std.sys.Fs.write(dst, bytes)?
+}
+
+priv fn po_remove_if_exists(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if po_exists(path) {
+        std.sys.Fs.remove(path)?
+    }
+}
+
+// ---------------------------------------------------------------- config loading
+
+priv fn po_looks_like_repo_root(path: str) -> bool needs { std.sys.Fs } {
+    po_exists(std.path.join(path, "areas")) && po_exists(std.path.join(path, "scripts"))
+}
+
+priv fn po_find_root_upwards(start: str) -> Option<str> needs { std.sys.Fs } {
+    let cur: str = start.clone()
+    let i: u64 = 0u64
+    while i < 64u64 {
+        if po_exists(std.path.join(cur, "areas")) && po_exists(std.path.join(cur, "scripts")) {
+            return Option.Some(cur)
+        }
+        let parent: Option<str> = try { Option.Some(std.path.parent(cur)?) } catch { NotFound { .. } => Option.None }
+        match parent {
+            Option.Some(p) => if p == cur { return Option.None } else { cur = p },
+            Option.None => return Option.None,
+        }
+        i += 1u64
+    }
+    Option.None
+}
+
+priv fn po_resolve_root(root_opt: Option<str>) -> str needs { std.sys.Env, std.sys.Fs } {
+    match root_opt {
+        Option.Some(r) => r.clone(),
+        Option.None => match std.sys.Env.var_non_empty("LANDNAV_REPO_ROOT") {
+            Option.Some(r) => r.clone(),
+            Option.None => {
+                let cwd: Option<str> = try { Option.Some(std.sys.Fs.resolve(".")?) } catch { std.sys.IoError { .. } => Option.None }
+                match cwd {
+                    Option.Some(c) => match po_find_root_upwards(c) {
+                        Option.Some(found) => found,
+                        Option.None => ".",
+                    },
+                    Option.None => ".",
+                }
+            },
+        },
+    }
+}
+
+priv fn po_read_area_sources(dir: str) -> Vec<landnav_build.AreaSource> needs { std.sys.Fs } fails { KitError } {
+    let entries: Vec<std.sys.DirEntry> = try {
+        std.sys.Fs.list(dir)?
+    } catch {
+        std.sys.IoError { kind, path: _ } => fail KitError { message: "cannot list areas directory '$dir': $kind" },
+    }
+    let out: Vec<landnav_build.AreaSource> = Vec.new()
+    for e in entries {
+        if e.name.ends_with(".json") {
+            let path: str = std.path.join(dir, e.name)
+            let text: str = try {
+                std.sys.Fs.read_text(path)?
+            } catch {
+                std.sys.IoError { kind, path: _ } => fail KitError { message: "cannot read area config '$path': $kind" },
+                std.Malformed { .. } => fail KitError { message: "area config '$path' is not valid UTF-8" },
+            }
+            let cut: u64 = e.name.len() - 5u64
+            let slug: str = e.name[0u64..cut].clone()
+            out.push(landnav_build.AreaSource { slug: slug, text: text })
+        }
+    }
+    out
+}
+
+priv fn po_load_config_root(root: str, slug: str) -> landnav_build.JValue needs { std.sys.Fs } fails { KitError } {
+    let areas_dir: str = landnav_build.areas_dir_for(root)
+    let areas: Vec<landnav_build.AreaSource> = po_read_area_sources(areas_dir)?
+    try {
+        landnav_build.load(slug, areas, areas_dir)?
+    } catch {
+        landnav_build.BuildError { message } => fail KitError { message: message },
+    }
+}
+
+priv fn po_load_config_file(path: str) -> (landnav_build.JValue, str) needs { std.sys.Fs } fails { KitError } {
+    let dir: str = po_dir_of(path)
+    let base: str = po_base_name(path)
+    let slug: str = if base.ends_with(".json") {
+        base[0u64..base.len() - 5u64].clone()
+    } else {
+        base.clone()
+    }
+    let areas: Vec<landnav_build.AreaSource> = po_read_area_sources(dir)?
+    let cfg = try {
+        landnav_build.load(slug, areas, dir)?
+    } catch {
+        landnav_build.BuildError { message } => fail KitError { message: message },
+    }
+    (cfg, slug)
+}
+
+// ---------------------------------------------------------------- DEM stage
+
+priv fn po_plan_error(e: landnav_raster.PlanError) -> KitError {
+    KitError { message: landnav_raster.PlanError.message(e) }
+}
+
+priv fn po_op_error(e: landnav_raster.OpError) -> KitError {
+    KitError { message: landnav_raster.OpError.message(e) }
+}
+
+priv fn po_read_hgt(path: str) -> landnav_raster.Raster needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let bytes = std.sys.Fs.read(path)?
+    let r: landnav_raster.Raster = try {
+        if std.text.ends_with(path, ".gz") || std.text.ends_with(path, ".GZ") || std.text.ends_with(path, ".Gz") {
+            landnav_raster.parse_hgt_gz(path, bytes.view_of())?
+        } else {
+            landnav_raster.parse_hgt(path, bytes.view_of())?
+        }
+    } catch {
+        e => fail KitError { message: landnav_raster.HgtError.message(e) },
+    }
+    r
+}
+
+priv fn po_sea_for(opts: landnav_prep.PrepOptions, fam: Option<str>) -> str fails { KitError } {
+    try {
+        landnav_prep.sea_mode_for(opts, fam)?
+    } catch {
+        landnav_prep.PrepError { message } => fail KitError { message: message },
+    }
+}
+
+priv fn po_dem_from_prepared(in_dem: str, out_dem: str, sea: str, skip: bool) needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    if !po_exists(in_dem) {
+        fail KitError { message: "missing cached input: prepared DEM '$in_dem' not found" }
+    }
+    if sea == "clamp" {
+        let r = po_read_raster(in_dem)?
+        let clamped = landnav_raster.clamp_sea(r)
+        po_write_raster(out_dem, clamped, skip)?
+    } else {
+        let bytes = std.sys.Fs.read(in_dem)?
+        if !(skip && po_exists(out_dem)) {
+            std.sys.Fs.write(out_dem, bytes)?
+        }
+    }
+}
+
+priv fn po_write_dem_raster(r: landnav_raster.Raster, out_dem: str, sea: str, skip: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if sea == "clamp" {
+        po_write_raster(out_dem, landnav_raster.clamp_sea(r), skip)?
+    } else {
+        po_write_raster(out_dem, r, skip)?
+    }
+}
+
+priv fn po_prepare_legacy_dem(
+    opts: landnav_prep.PrepOptions,
+    in_dir: str,
+    out_dem: str,
+    skip: bool,
+) needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let kind: str = match opts.dem_kind { Option.Some(k) => k.clone(), Option.None => "" }
+    let sea: str = po_sea_for(opts, .None)?
+    if kind == "srtm" {
+        let url: str = match opts.dem_url { Option.Some(u) => u.clone(), Option.None => "" }
+        if url.len() == 0u64 {
+            fail KitError { message: "DEM 'srtm' requires 'url'" }
+        }
+        let (gz_name, hgt_name) = landnav_prep.srtm_cache_names(url)
+        let hgt_path = po_join(in_dir, hgt_name)
+        let gz_path = po_join(in_dir, gz_name)
+        if po_exists(hgt_path) || po_exists(gz_path) {
+            let src_path: str = if po_exists(hgt_path) { hgt_path.clone() } else { gz_path.clone() }
+            let r = po_read_hgt(src_path)?
+            let cropped: landnav_raster.Raster = try {
+                landnav_raster.translate_projwin(
+                    r, opts.bbox[0], opts.bbox[3], opts.bbox[2], opts.bbox[1], .Nearest,
+                )?
+            } catch {
+                e => fail po_op_error(e),
+            }
+            po_write_dem_raster(cropped, out_dem, sea, skip)?
+            return ()
+        }
+        let prepared = po_join(in_dir, "dem_wgs84.tif")
+        if po_exists(prepared) {
+            po_dem_from_prepared(prepared, out_dem, sea, skip)?
+            return ()
+        }
+        fail KitError {
+            message: "missing cached input: expected '$hgt_name' or '$gz_name' (or prepared dem_wgs84.tif) in '$in_dir'; live DEM download is disabled"
+        }
+    }
+    if kind == "usgs_single" || kind == "usgs_tiles" {
+        let nad = po_join(in_dir, "dem_nad83.tif")
+        if po_exists(nad) {
+            let r = po_read_raster(nad)?
+            let wgs: landnav_raster.Raster = try {
+                landnav_raster.warp_nad83_to_wgs84(r, .Nearest, 0.125)?
+            } catch {
+                e => fail po_op_error(e),
+            }
+            po_write_dem_raster(wgs, out_dem, sea, skip)?
+            return ()
+        }
+        // Optional cached raw USGS tile(s): full NAD83 source file cropped/warped.
+        if kind == "usgs_single" {
+            let url: str = match opts.dem_url { Option.Some(u) => u.clone(), Option.None => "" }
+            let fname = landnav_raster.url_basename(url)
+            let rawp = po_join(in_dir, fname)
+            if po_exists(rawp) {
+                let r = po_read_raster(rawp)?
+                let nad_r: landnav_raster.Raster = try {
+                    landnav_raster.translate_projwin(
+                        r, opts.bbox[0], opts.bbox[3], opts.bbox[2], opts.bbox[1], .Nearest,
+                    )?
+                } catch {
+                    e => fail po_op_error(e),
+                }
+                let wgs: landnav_raster.Raster = try {
+                    landnav_raster.warp_nad83_to_wgs84(nad_r, .Nearest, 0.125)?
+                } catch {
+                    e => fail po_op_error(e),
+                }
+                po_write_dem_raster(wgs, out_dem, sea, skip)?
+                return ()
+            }
+        }
+        let prepared = po_join(in_dir, "dem_wgs84.tif")
+        if po_exists(prepared) {
+            po_dem_from_prepared(prepared, out_dem, sea, skip)?
+            return ()
+        }
+        fail KitError {
+            message: "missing cached input: expected dem_nad83.tif (or cached source tiles / prepared dem_wgs84.tif) in '$in_dir'; live DEM download is disabled"
+        }
+    }
+    fail KitError { message: "unknown DEM kind: $kind" }
+}
+
+priv fn po_all_tiles_present(in_dir: str, tiles: Vec<str>, ext: str) -> bool needs { std.sys.Fs } {
+    if tiles.len() == 0u64 { return false }
+    for url in tiles {
+        let base = landnav_raster.url_basename(url)
+        let cand = if ext.len() > 0u64 {
+            if base.ends_with(ext) { po_join(in_dir, base) } else { po_join(in_dir, "${base}${ext}") }
+        } else {
+            po_join(in_dir, base)
+        }
+        if !po_exists(cand) { return false }
+    }
+    true
+}
+
+priv fn po_srtm_tiles_present(in_dir: str, tiles: Vec<str>) -> bool needs { std.sys.Fs } {
+    if tiles.len() == 0u64 { return false }
+    for url in tiles {
+        let (gz_name, hgt_name) = landnav_prep.srtm_cache_names(url)
+        let hp = po_join(in_dir, hgt_name)
+        let gp = po_join(in_dir, gz_name)
+        if !po_exists(hp) && !po_exists(gp) { return false }
+    }
+    true
+}
+
+priv fn po_read_mosaic_and_crop(
+    in_dir: str,
+    tiles: Vec<str>,
+    opts: landnav_prep.PrepOptions,
+    hgt_mode: bool,
+) -> landnav_raster.Raster needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let rasters: Vec<landnav_raster.Raster> = Vec.new<landnav_raster.Raster>()
+    for url in tiles {
+        let base = landnav_raster.url_basename(url)
+        if hgt_mode {
+            let (gz_name, hgt_name) = landnav_prep.srtm_cache_names(url)
+            let hp = po_join(in_dir, hgt_name)
+            let gp = po_join(in_dir, gz_name)
+            let src = if po_exists(hp) { hp } else { gp }
+            rasters.push(po_read_hgt(src)?)
+        } else {
+            let src = po_join(in_dir, base)
+            rasters.push(po_read_raster(src)?)
+        }
+    }
+    let template = rasters[0u64].clone()
+    let fill: Option<f64> = if hgt_mode { .Some(-32768.0) } else { .None }
+    let m: landnav_raster.Raster = try {
+        landnav_raster.mosaic_rasters(rasters, template, fill)?
+    } catch {
+        e => fail po_op_error(e),
+    }
+    let cropped: landnav_raster.Raster = try {
+        landnav_raster.crop_snap_nearest(m, opts.bbox, true)?
+    } catch {
+        e => fail po_op_error(e),
+    }
+    cropped
+}
+
+priv fn po_prepare_nonlegacy_dem(
+    plan: landnav_prep.PrepPlan,
+    in_dir: str,
+    out_dem: str,
+    out_dir: str,
+    skip: bool,
+) needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let opts = plan.opts.clone()
+    let cop30: Option<str> = po_read_optional_text(po_join(in_dir, "cop30_tileList.txt"))
+    let cop90: Option<str> = po_read_optional_text(po_join(in_dir, "cop90_tileList.txt"))
+    let kind_cfg: str = match opts.dem_kind { Option.Some(k) => k.clone(), Option.None => "auto" }
+    if (kind_cfg == "copernicus" || kind_cfg == "auto") && cop30 is .None && landnav_raster.in_us(opts.bbox) == false {
+        // auto outside the US starts with copernicus; fail with a precise offline boundary
+        if kind_cfg == "copernicus" || opts.dem_fallback == false {
+            fail KitError {
+                message: "missing cached input: cop30_tileList.txt in '$in_dir' is required to plan a Copernicus DEM offline; live tile-list download is disabled"
+            }
+        }
+    }
+    let dp: landnav_raster.SourcePlan = try {
+        landnav_prep.plan_dem_offline(opts, cop30, cop90)?
+    } catch {
+        landnav_prep.PrepError { message } => fail KitError { message: message },
+    }
+    let kind: str = dp.kind.clone()
+    let sea: str = dp.sea.clone()
+    let tiles: Vec<str> = dp.tiles.clone()
+    let source_json: str = landnav_raster.dem_source_json(dp)
+    let prepared = po_join(in_dir, "dem_wgs84.tif")
+    let mut_used_raw = false
+    if kind == "usgs_auto" {
+        let nad = po_join(in_dir, "dem_nad83.tif")
+        if po_exists(nad) {
+            let r = po_read_raster(nad)?
+            let wgs: landnav_raster.Raster = try {
+                landnav_raster.warp_nad83_to_wgs84(r, .Nearest, 0.125)?
+            } catch {
+                e => fail po_op_error(e),
+            }
+            po_write_dem_raster(wgs, out_dem, sea, skip)?
+            mut_used_raw = true
+        } else if po_exists(prepared) {
+            po_dem_from_prepared(prepared, out_dem, sea, skip)?
+            mut_used_raw = true
+        } else {
+            fail KitError {
+                message: "missing cached input: expected dem_nad83.tif or prepared dem_wgs84.tif (USGS 3DEP offline) in '$in_dir'"
+            }
+        }
+    } else if kind == "srtm_auto" {
+        if po_srtm_tiles_present(in_dir, tiles) {
+            // tiles check also accepts .hgt when URL basename ends .hgt.gz; verify explicitly below
+            let r = po_read_mosaic_and_crop(in_dir, tiles, opts, true)?
+            po_write_dem_raster(r, out_dem, sea, skip)?
+            mut_used_raw = true
+        } else if po_exists(prepared) {
+            po_dem_from_prepared(prepared, out_dem, sea, skip)?
+            mut_used_raw = true
+        } else {
+            fail KitError {
+                message: "missing cached input: expected cached SRTM .hgt/.hgt.gz tile(s) or prepared dem_wgs84.tif in '$in_dir'"
+            }
+        }
+    } else if kind == "copernicus" {
+        if po_all_tiles_present(in_dir, tiles, "") {
+            let r = po_read_mosaic_and_crop(in_dir, tiles, opts, false)?
+            po_write_dem_raster(r, out_dem, sea, skip)?
+            mut_used_raw = true
+        } else if po_exists(prepared) {
+            po_dem_from_prepared(prepared, out_dem, sea, skip)?
+            mut_used_raw = true
+        } else {
+            fail KitError {
+                message: "missing cached input: expected cached Copernicus GLO-30 tile(s) or prepared dem_wgs84.tif in '$in_dir'"
+            }
+        }
+    } else {
+        fail KitError { message: "unsupported non-legacy DEM source '$kind'" }
+    }
+    let _ = mut_used_raw
+    let ds_path = po_join(out_dir, "dem_source.json")
+    po_write_text(ds_path, source_json, skip)?
+}
+
+priv fn po_prepare_dem_stage(
+    plan: landnav_prep.PrepPlan,
+    in_dir: str,
+    out_dir: str,
+    skip: bool,
+) needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let dem_out = po_join(out_dir, "dem_wgs84.tif")
+    let skip_dem: bool = skip && po_exists(dem_out)
+    if !skip_dem {
+        if plan.opts.dem_legacy {
+            po_prepare_legacy_dem(plan.opts, in_dir, dem_out, skip)?
+        } else {
+            po_prepare_nonlegacy_dem(plan, in_dir, dem_out, out_dir, skip)?
+        }
+    }
+    if plan.opts.dem_legacy {
+        let ds = po_join(out_dir, "dem_source.json")
+        if !skip { po_remove_if_exists(ds)? }
+    }
+    if plan.opts.units == "feet" {
+        let ft_out = po_join(out_dir, "dem_ft.tif")
+        if !(skip && po_exists(ft_out)) {
+            let r = po_read_raster(dem_out)?
+            let ft = landnav_raster.write_feet(r)
+            po_write_raster(ft_out, ft, skip)?
+        }
+    }
+}
+
+// ---------------------------------------------------------------- contours stage
+
+priv fn po_contours_source(plan: landnav_prep.PrepPlan, in_dir: str, out_dir: str) -> str needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let feet = plan.opts.units == "feet"
+    let out_dem = po_join(out_dir, if feet { "dem_ft.tif" } else { "dem_wgs84.tif" })
+    if po_exists(out_dem) { return out_dem }
+    if feet {
+        let in_ft = po_join(in_dir, "dem_ft.tif")
+        if po_exists(in_ft) { return in_ft }
+        let in_wgs = po_join(in_dir, "dem_wgs84.tif")
+        if po_exists(in_wgs) {
+            // derive feet into out for downstream analyses/parity
+            let r = po_read_raster(in_wgs)?
+            let ft = landnav_raster.write_feet(r)
+            let bytes = landnav_raster.write_geotiff_deflate(ft)
+            let target = po_join(out_dir, "dem_ft.tif")
+            std.sys.Fs.write(target, bytes)?
+            return po_join(out_dir, "dem_ft.tif")
+        }
+    }
+    let in_dem = po_join(in_dir, if feet { "dem_ft.tif" } else { "dem_wgs84.tif" })
+    if po_exists(in_dem) { return in_dem }
+    fail KitError { message: "missing prepared DEM for contours: expected '$out_dem' or '$in_dem' (run prep --only dem first)" }
+}
+
+priv fn po_prepare_contours(
+    plan: landnav_prep.PrepPlan,
+    in_dir: str,
+    out_dir: str,
+    skip: bool,
+) needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let cs = match plan.contours {
+        Option.Some(c) => c.clone(),
+        Option.None => fail KitError { message: "prep contours settings missing" },
+    }
+    let src_path: str = po_contours_source(plan, in_dir, out_dir)?
+    let r = po_read_raster(src_path)?
+    let inter_bytes: Vec<u8> = try {
+        landnav_vector.contour_gpkg(r, landnav_vector.ContourOptions {
+            interval: .Some(cs.interval),
+            offset: 0.0,
+            levels: Vec.new<f64>(),
+            field_name: "ELEV",
+            layer_name: "contour",
+            nodata: .None,
+            ignore_nodata: false,
+        })?
+    } catch {
+        e => fail KitError { message: "contours: ${landnav_vector.VectorError.message(e)}" },
+    }
+    po_write_bytes(po_join(out_dir, cs.intermediate_filename), inter_bytes, skip)?
+    let index_bytes: Vec<u8> = try {
+        landnav_vector.contour_gpkg(r, landnav_vector.ContourOptions {
+            interval: .None,
+            offset: 0.0,
+            levels: cs.index_levels.clone(),
+            field_name: "ELEV",
+            layer_name: "contour",
+            nodata: .None,
+            ignore_nodata: false,
+        })?
+    } catch {
+        e => fail KitError { message: "contours index: ${landnav_vector.VectorError.message(e)}" },
+    }
+    po_write_bytes(po_join(out_dir, cs.index_filename), index_bytes, skip)?
+}
+
+// ---------------------------------------------------------------- OSM stage
+
+priv fn po_osm_cfg(cfg: landnav_build.JValue) -> landnav_osm.JVal fails { KitError } {
+    let txt: str = landnav_build.py_json_dumps(cfg, false)
+    try {
+        landnav_osm.jval_parse(txt)?
+    } catch {
+        e => fail KitError { message: "cannot prepare OSM config: ${landnav_osm.OsmError.message(e)}" },
+    }
+}
+
+priv fn po_cache_ok_file(path: str) -> bool needs { std.sys.Fs } {
+    if !po_exists(path) { return false }
+    let text: Option<str> = try {
+        Option.Some(std.sys.Fs.read_text(path)?)
+    } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => Option.None,
+    }
+    match text {
+        Option.Some(t) => landnav_osm.cache_ok_text(t),
+        Option.None => false,
+    }
+}
+
+priv fn po_valid_file_names(dir: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = Vec.new<str>()
+    for name in po_list(dir) {
+        if (name.starts_with("os_") && name.ends_with(".json"))
+            || name.starts_with("osm_api_") && name.ends_with(".xml")
+        {
+            if name.ends_with(".json") {
+                if po_cache_ok_file(po_join(dir, name)) { out.push(name.clone()) }
+            } else {
+                out.push(name.clone())
+            }
+        }
+    }
+    out
+}
+
+priv fn po_list_has(names: Vec<str>, name: str) -> bool {
+    for n in names {
+        if n == name { return true }
+    }
+    false
+}
+
+priv fn po_find_cache_path(in_dir: str, out_dir: str, name: str) -> Option<str> needs { std.sys.Fs } {
+    let op = po_join(out_dir, name)
+    if po_cache_ok_file(op) { return Option.Some(op) }
+    let ip = po_join(in_dir, name)
+    if po_cache_ok_file(ip) { return Option.Some(ip) }
+    Option.None
+}
+
+priv fn po_copy_cache(src: str, dst: str, skip: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if src == dst { return }
+    if skip && po_exists(dst) { return }
+    let bytes = std.sys.Fs.read(src)?
+    std.sys.Fs.write(dst, bytes)?
+}
+
+priv fn po_parse_tile_filename(name: str) -> Option<landnav_osm.Tile> {
+    if !name.starts_with("osm_api_") || !name.ends_with(".xml") { return .None }
+    let key: str = name[8u64..name.len() - 4u64].clone()
+    let parts = std.text.split(key, "_")
+    if parts.len() != 4u64 { return .None }
+    let w = try { std.num.parse_f64(parts[0].clone())? } catch { std.Malformed { .. } => return .None }
+    let s = try { std.num.parse_f64(parts[1].clone())? } catch { std.Malformed { .. } => return .None }
+    let e = try { std.num.parse_f64(parts[2].clone())? } catch { std.Malformed { .. } => return .None }
+    let n = try { std.num.parse_f64(parts[3].clone())? } catch { std.Malformed { .. } => return .None }
+    .Some(landnav_osm.Tile { w: w, s: s, e: e, n: n })
+}
+
+priv fn po_leaf_within(t: landnav_osm.Tile, root: landnav_osm.Tile) -> bool {
+    let eps: f64 = 1.0e-9
+    t.w >= root.w - eps && t.e <= root.e + eps && t.s >= root.s - eps && t.n <= root.n + eps
+}
+
+priv fn po_any_leaf_within(t: landnav_osm.Tile, leaves: Vec<landnav_osm.Tile>) -> bool {
+    for l in leaves {
+        if po_leaf_within(l, t) { return true }
+    }
+    false
+}
+
+priv fn po_missing_tile_name(
+    data_dir: str,
+    t: landnav_osm.Tile,
+    depth: u64,
+    leaves: Vec<landnav_osm.Tile>,
+) -> Option<str> needs { std.sys.Fs } {
+    let fname = landnav_osm.tile_filename(t)
+    let path = po_join(data_dir, fname)
+    if po_exists(path) {
+        let sz: Option<u64> = try {
+            let bs = std.sys.Fs.read(path)?
+            Option.Some(bs.len())
+        } catch {
+            std.sys.IoError { .. } => Option.None,
+        }
+        match sz {
+            Option.Some(n) => if n > 100u64 { return Option.None },
+            Option.None => {},
+        }
+    }
+    if depth <= 12u64 && po_any_leaf_within(t, leaves) {
+        for child in landnav_osm.split_tile(t) {
+            match po_missing_tile_name(data_dir, child, depth + 1u64, leaves) {
+                Option.Some(miss) => return Option.Some(miss),
+                Option.None => {},
+            }
+        }
+        return Option.None
+    }
+    Option.Some(fname)
+}
+
+priv fn po_collect_xml_tile(
+    data_dir: str,
+    t: landnav_osm.Tile,
+    depth: u64,
+    leaves: Vec<landnav_osm.Tile>,
+    mut acc: landnav_osm.OsmAccumulator,
+) needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let path = po_join(data_dir, landnav_osm.tile_filename(t))
+    if po_exists(path) {
+        let text = po_read_text(path, "OSM XML cache")?
+        if text.len() > 100u64 {
+            let parsed = try {
+                landnav_osm.parse_osm_xml(text)?
+            } catch {
+                e => fail KitError { message: "OSM XML cache: ${landnav_osm.OsmError.message(e)}" },
+            }
+            acc.merge(move parsed)
+            return ()
+        }
+    }
+    if depth <= 12u64 && po_any_leaf_within(t, leaves) {
+        for child in landnav_osm.split_tile(t) {
+            po_collect_xml_tile(data_dir, child, depth + 1u64, leaves, mut acc)?
+        }
+    }
+}
+
+priv fn po_import_core_xml(
+    cfg_osm: landnav_osm.JVal,
+    in_dir: str,
+    out_dir: str,
+    skip: bool,
+) needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let bb: (f64, f64, f64, f64) = try {
+        landnav_osm.config_bbox(cfg_osm)?
+    } catch {
+        e => fail KitError { message: landnav_osm.OsmError.message(e) },
+    }
+    let entries = po_list(in_dir)
+    let leaves: Vec<landnav_osm.Tile> = Vec.new<landnav_osm.Tile>()
+    for name in entries {
+        match po_parse_tile_filename(name) {
+            Option.Some(t) => leaves.push(t),
+            Option.None => {},
+        }
+    }
+    // Validate that every 5x5 base tile is covered by cached XML (base or split leaves).
+    let bases = landnav_osm.five_by_five_tiles(bb.0, bb.1, bb.2, bb.3)
+    for t in bases.clone() {
+        match po_missing_tile_name(in_dir, t, 0u64, leaves) {
+            Option.Some(miss) => fail KitError {
+                message: "missing cached input: missing OSM API XML tile '$miss' in '$in_dir' (live network fetch is disabled)"
+            },
+            Option.None => {},
+        }
+    }
+    let acc = landnav_osm.OsmAccumulator.new()
+    for t in bases {
+        po_collect_xml_tile(in_dir, t, 0u64, leaves, mut acc)?
+    }
+    let merged = landnav_osm.ParsedXml { nodes: acc.nodes.into_entries(), ways: acc.ways.into_entries() }
+    for f in landnav_osm.build_cache_files(merged) {
+        let fname: str = "os_${f.name}.json"
+        let target = po_join(out_dir, fname)
+        if skip && po_exists(target) { continue }
+        if po_cache_ok_file(target) { continue }
+        std.sys.Fs.write(target, std.bytes.of_str(f.json))?
+    }
+}
+
+priv fn po_osm_mode(cfg_osm: landnav_osm.JVal) -> str {
+    landnav_osm.config_osm_mode(cfg_osm)
+}
+
+priv fn po_prep_truthy(cfg: landnav_build.JValue, key: str) -> bool {
+    match landnav_build.obj_get(cfg, "prep") {
+        Option.Some(p) => match landnav_build.obj_get(p, key) {
+            Option.Some(v) => landnav_build.truthy(v),
+            Option.None => false,
+        },
+        Option.None => false,
+    }
+}
+
+priv fn po_osm_stage(
+    plan: landnav_prep.PrepPlan,
+    cfg: landnav_build.JValue,
+    in_dir: str,
+    out_dir: str,
+    skip: bool,
+    skip_osm: bool,
+) needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let cfg_osm = po_osm_cfg(cfg)?
+    let names = landnav_osm.standard_cache_names()
+    let mode = po_osm_mode(cfg_osm)
+    // Required cache set: the six core caches, plus sites only when configured.
+    let required: Vec<str> = []
+    for n in ["os_lines.json", "os_water.json", "os_veg.json", "os_buildings.json", "os_places.json", "os_peaks.json"] {
+        required.push(n.clone())
+    }
+    if po_prep_truthy(cfg, "sites") { required.push("os_sites.json") }
+    // Preserve any valid cached os_*.json files from the input data dir.
+    for name in names.clone() {
+        let src = po_join(in_dir, name)
+        if po_cache_ok_file(src) {
+            po_copy_cache(src, po_join(out_dir, name), skip)?
+        }
+    }
+    // 1. Full prepared cache set already present in input? Use it directly.
+    let mut_all_present = true
+    for name in required.clone() {
+        if !po_cache_ok_file(po_join(in_dir, name)) { mut_all_present = false }
+    }
+    if mut_all_present {
+        // already copied above
+    } else if skip_osm {
+        let missing: Vec<str> = Vec.new<str>()
+        for name in required.clone() {
+            if !po_cache_ok_file(po_join(in_dir, name)) { missing.push(name.clone()) }
+        }
+        let msg = "missing cached input: --skip-osm set but os_*.json caches missing in '$in_dir': "
+        for m in missing { msg.push(m); msg.push(" ") }
+        fail KitError { message: msg }
+    } else if mode == "core_api" {
+        po_import_core_xml(cfg_osm, in_dir, out_dir, skip)?
+    } else {
+        // Overpass caches / parts replay, with optional core_api fallback.
+        let valid_files: Vec<str> = []
+        for n in po_valid_file_names(in_dir) { valid_files.push(n.clone()) }
+        for n in po_valid_file_names(out_dir) {
+            if !po_list_has(valid_files, n) { valid_files.push(n.clone()) }
+        }
+        let op = try {
+            landnav_osm.plan_overpass(cfg_osm, valid_files)?
+        } catch {
+            e => fail KitError { message: landnav_osm.OsmError.message(e) },
+        }
+        let mut_overpass_failed = false
+        let mut_missing_part: str = ""
+        for layer in op.layers.clone() {
+            let fname: str = "os_${layer.name}.json"
+            if layer.cached {
+                match po_find_cache_path(in_dir, out_dir, fname) {
+                    Option.Some(src) => po_copy_cache(src, po_join(out_dir, fname), skip)?,
+                    Option.None => { mut_overpass_failed = true },
+                }
+            } else {
+                let all_parts = true
+                let part_replies: Vec<landnav_osm.JVal> = Vec.new<landnav_osm.JVal>()
+                for part in layer.parts.clone() {
+                    match po_find_cache_path(in_dir, out_dir, part.filename) {
+                        Option.Some(ppath) => {
+                            let text = po_read_text(ppath, "Overpass part cache")?
+                            let reply = try {
+                                landnav_osm.jval_parse(text)?
+                            } catch {
+                                e => fail KitError { message: "cannot parse $ppath: ${landnav_osm.OsmError.message(e)}" },
+                            }
+                            part_replies.push(reply)
+                        },
+                        Option.None => {
+                            all_parts = false
+                            mut_missing_part = part.filename.clone()
+                        },
+                    }
+                }
+                if all_parts {
+                    let els = try {
+                        landnav_osm.dedupe_overpass_replies(part_replies)?
+                    } catch {
+                        e => fail KitError { message: landnav_osm.OsmError.message(e) },
+                    }
+                    let text = landnav_osm.overpass_cache_json(els)
+                    let target = po_join(out_dir, fname)
+                    if !(skip && po_exists(target)) {
+                        std.sys.Fs.write(target, std.bytes.of_str(text))?
+                    }
+                } else {
+                    mut_overpass_failed = true
+                    if layer.parts.len() > 0u64 && mut_missing_part.len() == 0u64 {
+                        mut_missing_part = layer.parts[0u64].filename.clone()
+                    }
+                }
+            }
+        }
+        if mut_overpass_failed {
+            if mode == "overpass+core_api" {
+                po_import_core_xml(cfg_osm, in_dir, out_dir, skip)?
+            } else {
+                fail KitError {
+                    message: "missing cached input: missing Overpass cache/part '$mut_missing_part' in '$in_dir' (live network fetch is disabled)"
+                }
+            }
+        } else if mode == "overpass+core_api" {
+            // Official fill_caches still runs and fills any missing standard cache from XML.
+            let all_now = true
+            for name in names.clone() {
+                if !po_cache_ok_file(po_join(out_dir, name)) { all_now = false }
+            }
+            if !all_now {
+                po_import_core_xml(cfg_osm, in_dir, out_dir, skip)?
+            }
+        }
+    }
+    // Vectorize the caches found in out_dir (with fallback to input for --only osm cases).
+    let caches: Vec<(str, Vec<landnav_osm.JVal>)> = Vec.new<(str, Vec<landnav_osm.JVal>)>()
+    let cache_keys: [str; 7] = ["lines", "water", "veg", "buildings", "places", "peaks", "sites"]
+    for key in cache_keys {
+        let fname = "os_${key}.json"
+        let path_opt: Option<str> = match po_find_cache_path(in_dir, out_dir, fname) {
+            Option.Some(p) => Option.Some(p),
+            Option.None => Option.None,
+        }
+        match path_opt {
+            Option.Some(p) => if po_cache_ok_file(p) {
+                let text = po_read_text(p, "OSM cache")?
+                let els = try {
+                    landnav_osm.parse_cache_elements(text)?
+                } catch {
+                    e => fail KitError { message: landnav_osm.OsmError.message(e) },
+                }
+                caches.push((key.clone(), els))
+            },
+            Option.None => {},
+        }
+    }
+    let layers = try {
+        landnav_osm.vectorize_caches(caches, cfg_osm)?
+    } catch {
+        e => fail KitError { message: landnav_osm.OsmError.message(e) },
+    }
+    for layer in layers {
+        let fname = "${layer.name}.geojson"
+        po_write_text(po_join(out_dir, fname), layer.content, skip)?
+    }
+}
+
+// ---------------------------------------------------------------- analyses
+
+priv fn po_load_dem_for_analysis(in_dir: str, out_dir: str) -> landnav_raster.Raster needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let op = po_join(out_dir, "dem_wgs84.tif")
+    if po_exists(op) { return po_read_raster(op)? }
+    let ip = po_join(in_dir, "dem_wgs84.tif")
+    if po_exists(ip) { return po_read_raster(ip)? }
+    fail KitError { message: "missing prepared DEM dem_wgs84.tif in '$out_dir' or '$in_dir' (run prep --only dem first)" }
+}
+
+priv fn po_hydro_stage(
+    plan: landnav_prep.PrepPlan,
+    cfg: landnav_build.JValue,
+    in_dir: str,
+    out_dir: str,
+    skip: bool,
+) needs { std.sys.Fs, std.sys.Stdio } fails { KitError, std.sys.IoError } {
+    let opts = match plan.hydro { Option.Some(o) => o, Option.None => landnav_hydro.HydroOptions.default() }
+    let dem = po_load_dem_for_analysis(in_dir, out_dir)?
+    let res = try {
+        landnav_prep.prepare_hydro(cfg, dem, opts)?
+    } catch {
+        landnav_prep.PrepError { message } => fail KitError { message: message },
+    }
+    po_write_raster(po_join(out_dir, "hydro_flow_accum.tif"), res.flow_accum, skip)?
+    po_write_raster(po_join(out_dir, "hydro_twi.tif"), res.twi, skip)?
+    po_write_raster(po_join(out_dir, "hydro_hand.tif"), res.hand, skip)?
+    po_write_text(po_join(out_dir, res.streams_filename), res.streams_geojson, skip)?
+    po_write_text(po_join(out_dir, res.basins_filename), res.basins_geojson, skip)?
+    po_write_text(po_join(out_dir, "hydro_stats.json"), res.stats_json, skip)?
+    let msg: str = "hydro: ${res.cols}x${res.rows} at ${res.resolution_m} m; ${res.stream_segments} streams, ${res.basins} basins -> hydro_*.tif, ${res.streams_filename}, ${res.basins_filename}\n"
+    std.sys.Stdio.write_out(msg)?
+}
+
+priv fn po_terrain_stage(
+    plan: landnav_prep.PrepPlan,
+    cfg: landnav_build.JValue,
+    in_dir: str,
+    out_dir: str,
+    skip: bool,
+) needs { std.sys.Fs, std.sys.Stdio } fails { KitError, std.sys.IoError } {
+    let dem = po_load_dem_for_analysis(in_dir, out_dir)?
+    let out_opt = try {
+        landnav_analysis.prepare_terrain(cfg, dem)?
+    } catch {
+        e => fail KitError { message: landnav_analysis.AnalysisError.message(e) },
+    }
+    let out = match out_opt {
+        Option.Some(o) => o,
+        Option.None => try {
+            landnav_analysis.prepare_terrain_force(cfg, dem)?
+        } catch {
+            e => fail KitError { message: landnav_analysis.AnalysisError.message(e) },
+        },
+    }
+    po_write_raster(po_join(out_dir, "terrain_slope.tif"), out.slope, skip)?
+    po_write_raster(po_join(out_dir, "terrain_aspect.tif"), out.aspect, skip)?
+    po_write_raster(po_join(out_dir, "terrain_tri.tif"), out.tri, skip)?
+    po_write_text(po_join(out_dir, out.cliffs_filename), out.cliffs_geojson, skip)?
+    po_write_text(po_join(out_dir, "terrain_stats.json"), out.stats_json, skip)?
+    let _ = plan
+    let msg: str = "terrain: ${out.cols}x${out.rows} at ${out.resolution_m} m; ${out.cliff_features} cliffs -> terrain_*.tif, ${out.cliffs_filename}\n"
+    std.sys.Stdio.write_out(msg)?
+}
+
+priv fn po_viewshed_stage(
+    plan: landnav_prep.PrepPlan,
+    cfg: landnav_build.JValue,
+    in_dir: str,
+    out_dir: str,
+    skip: bool,
+) needs { std.sys.Fs, std.sys.Stdio } fails { KitError, std.sys.IoError } {
+    let dem = po_load_dem_for_analysis(in_dir, out_dir)?
+    let peaks: Option<str> = match po_read_optional_text(po_join(out_dir, "peaks.geojson")) {
+        Option.Some(t) => Option.Some(t),
+        Option.None => po_read_optional_text(po_join(in_dir, "peaks.geojson")),
+    }
+    let out_opt = try {
+        landnav_analysis.prepare_viewshed(cfg, dem, peaks)?
+    } catch {
+        e => fail KitError { message: landnav_analysis.AnalysisError.message(e) },
+    }
+    let out = match out_opt {
+        Option.Some(o) => o,
+        Option.None => try {
+            landnav_analysis.prepare_viewshed_force(cfg, dem, peaks)?
+        } catch {
+            e => fail KitError { message: landnav_analysis.AnalysisError.message(e) },
+        },
+    }
+    po_write_raster(po_join(out_dir, "viewshed.tif"), out.viewshed, skip)?
+    po_write_text(po_join(out_dir, out.filename), out.visible_geojson, skip)?
+    po_write_text(po_join(out_dir, "viewshed_stats.json"), out.stats_json, skip)?
+    let _ = plan
+    let msg: str = "viewshed (${out.mode}): ${out.observer_label}; ${out.visible_cells} visible cells -> viewshed.tif, ${out.filename}\n"
+    std.sys.Stdio.write_out(msg)?
+}
+
+priv fn po_science_stage(
+    cfg: landnav_build.JValue,
+    in_dir: str,
+    out_dir: str,
+    skip: bool,
+) needs { std.sys.Fs, std.sys.Stdio } fails { KitError, std.sys.IoError } {
+    let dem = po_load_dem_for_analysis(in_dir, out_dir)?
+    let out = try {
+        landnav_analysis.prepare_science(cfg, dem)?
+    } catch {
+        e => fail KitError { message: landnav_analysis.AnalysisError.message(e) },
+    }
+    po_write_raster(po_join(out_dir, "science_hillshade.tif"), out.hillshade, skip)?
+    po_write_raster(po_join(out_dir, "science_curvature.tif"), out.curvature, skip)?
+    po_write_raster(po_join(out_dir, "science_tpi.tif"), out.tpi, skip)?
+    po_write_raster(po_join(out_dir, "science_spi.tif"), out.spi, skip)?
+    po_write_raster(po_join(out_dir, "science_cti.tif"), out.cti, skip)?
+    po_write_raster(po_join(out_dir, "science_fill_depth.tif"), out.fill_depth, skip)?
+    po_write_text(po_join(out_dir, landnav_analysis.DEPRESSIONS_FILENAME), out.depressions_geojson, skip)?
+    po_write_text(po_join(out_dir, landnav_analysis.STATS_FILENAME), out.stats_json, skip)?
+    let msg: str = "science: ${out.cols}x${out.rows} at ${out.resolution_m} m; ${out.depression_count} depressions -> science_*.tif, ${landnav_analysis.DEPRESSIONS_FILENAME}\n"
+    std.sys.Stdio.write_out(msg)?
+}
+
+priv fn po_census_stage(in_dir: str, out_dir: str, skip: bool) needs { std.sys.Fs } fails { KitError, std.sys.IoError } {
+    let src = po_join(in_dir, "census_housing.geojson")
+    if !po_exists(src) {
+        fail KitError {
+            message: "missing cached input: prep.census_grid needs census_housing.geojson in '$in_dir' (raw Census ACLF/GPKG cache generation is not implemented offline)"
+        }
+    }
+    po_copy_file(src, po_join(out_dir, "census_housing.geojson"), skip)?
+}
+
+// ---------------------------------------------------------------- entry point
+
+pub fn run_prep(spec: PrepCommandSpec) needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { KitError, std.sys.IoError } {
+    let mut_root: Option<str> = spec.root.clone()
+    let cfg: landnav_build.JValue = landnav_build.jnull()
+    let slug: str = ""
+    match spec.config.clone() {
+        Option.Some(cfg_path) => {
+            let loaded = po_load_config_file(cfg_path)?
+            cfg = loaded.0
+            slug = loaded.1
+            if mut_root is .None {
+                let dir = po_dir_of(cfg_path)
+                if po_base_name(dir) == "areas" {
+                    mut_root = .Some(po_dir_of(dir))
+                }
+            }
+        },
+        Option.None => {
+            let root = po_resolve_root(spec.root)
+            mut_root = .Some(root.clone())
+            slug = spec.slug.clone()
+            cfg = po_load_config_root(root, slug)?
+        },
+    }
+    let in_dir: str = match spec.data_dir.clone() {
+        Option.Some(d) => d,
+        Option.None => match mut_root.clone() {
+            Option.Some(root) => landnav_build.data_dir(cfg, root, .None),
+            Option.None => fail KitError { message: "prep needs --data-dir <dir> when the config is outside a repo root" },
+        },
+    }
+    let out_dir: str = if spec.in_place {
+        in_dir.clone()
+    } else {
+        match spec.out_dir.clone() {
+            Option.Some(o) => o,
+            Option.None => match spec.data_dir.clone() {
+                Option.Some(d) => d,
+                Option.None => fail KitError {
+                    message: "prep requires --out-dir <dir> (or --in-place / explicit --data-dir) so '<root>/data' is never modified implicitly"
+                },
+            },
+        }
+    }
+    let plan = try {
+        landnav_prep.make_plan(cfg, spec.only, spec.science)?
+    } catch {
+        landnav_prep.PrepError { message } => fail KitError { message: message },
+    }
+    std.sys.Fs.make_dir_all(out_dir)?
+    let skip: bool = spec.skip_existing
+    if plan.stages.dem {
+        po_prepare_dem_stage(plan, in_dir, out_dir, skip)?
+    }
+    if plan.stages.contours {
+        po_prepare_contours(plan, in_dir, out_dir, skip)?
+    }
+    if plan.stages.osm {
+        po_osm_stage(plan, cfg, in_dir, out_dir, skip, spec.skip_osm)?
+    }
+    if plan.census {
+        po_census_stage(in_dir, out_dir, skip)?
+    }
+    if plan.stages.hydro {
+        po_hydro_stage(plan, cfg, in_dir, out_dir, skip)?
+    }
+    if plan.stages.terrain {
+        po_terrain_stage(plan, cfg, in_dir, out_dir, skip)?
+    }
+    if plan.stages.viewshed {
+        po_viewshed_stage(plan, cfg, in_dir, out_dir, skip)?
+    }
+    if plan.science {
+        po_science_stage(cfg, in_dir, out_dir, skip)?
+    }
+    let msg: str = "prep $slug: done -> $out_dir\n"
+    std.sys.Stdio.write_out(msg)?
+}

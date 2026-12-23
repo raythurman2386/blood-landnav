@@ -1,9 +1,13 @@
 # landnav-kit
 
+Part of the [LandNav Field Kit documentation](../../docs/README.md); complete command/option
+reference in [`docs/CLI.md`](../../docs/CLI.md).
+
 Native command-line host for the pure-Blood LandNav field kernel (`landnav-geo`,
 `landnav-raster`, `landnav-terrain`, `landnav-viewshed`, `landnav-build`, `landnav-vector`,
-`landnav-osm`, `landnav-hydro`, `landnav-analysis`, `landnav-verify`). This package is the only layer with filesystem/stdio/env capabilities; the
-core packages stay `caps: []` and FFI-free.
+`landnav-osm`, `landnav-hydro`, `landnav-analysis`, `landnav-verify`). This package is the
+only layer with filesystem/stdio/env capabilities; the core packages stay `caps: []` and
+FFI-free.
 
 ## Layout
 
@@ -17,9 +21,17 @@ core packages stay `caps: []` and FFI-free.
   host commands over the pure `landnav-verify` package
 - `prepare_cli.blood` — `prepare-terrain`/`prepare-viewshed`/`prepare-science` host commands over
   the pure `landnav-analysis` package
+- `export_cli.blood`, `field_cli.blood` — host orchestration for `export science-pack`,
+  `export geolibre` and `export field-pack` over the pure `landnav-export` package
+- `qa_cli.blood` — host wiring for `provenance show|check-all|summary`, `catalog` and `qa`
+  over the pure `landnav-qa` package
+- `prep_run.blood` — staged host orchestration for `prep <slug>` / `prep --config` over the
+  pure `landnav-prep`, `landnav-raster`, `landnav-vector`, `landnav-osm`, `landnav-hydro`
+  and `landnav-analysis` packages (cached local inputs only)
 - `main.blood` — CLI dispatch, filesystem I/O (`build` config/asset loading, raster/vector
   writers), error reporting
-- `kit_tests.blood`, `prep_tests.blood`, `osm_cli_tests.blood` — pure unit tests
+- `kit_tests.blood`, `prep_tests.blood`, `osm_cli_tests.blood`, `prepare_cli_tests.blood` —
+  pure unit tests (26 total)
 
 ## Build
 
@@ -39,9 +51,12 @@ blood build landnav_kit.main -o /tmp/opencode/bin/landnav-kit
 landnav-kit dem <mode> [options] <input.tif> <output.tif>
 landnav-kit viewshed [options] <input.tif> <output.tif>
 landnav-kit contours <input.tif> (--interval M | --levels A,B) --out <out.gpkg> \
-  [--index-levels A,B --index-out <index.gpkg>] [--field ELEV] [--layer contour]
+  [--index-levels A,B --index-out <index.gpkg>] [--field ELEV] [--layer contour] \
+  [--nodata V] [--ignore-nodata]
 landnav-kit osm vectorize --root <landnav-maps> <slug> [--out <dir>]
+landnav-kit osm vectorize --area <data-dir> --config <area.json> [--out <dir>]
 landnav-kit osm import-cache --root <landnav-maps> <slug> [--out <dir>]
+landnav-kit osm import-cache --area <data-dir> --config <area.json> [--out <dir>]
 landnav-kit hydro --in <projected-dem.tif> --out-dir <dir> \
   [--crs EPSG:32616] [--center-e E] [--center-n N] \
   [--stream-threshold-km2 0.2] [--min-basin-km2 1.0] [--resolution-m 10]
@@ -51,6 +66,9 @@ landnav-kit prepare-viewshed --root <landnav-maps> <slug> [--out-dir <dir>]
 landnav-kit prepare-viewshed --config <area.json> --in <dem.tif> --out-dir <dir>
 landnav-kit prepare-science  --root <landnav-maps> <slug> [--out-dir <dir>]
 landnav-kit prepare-science  --config <area.json> --in <dem.tif> --out-dir <dir>
+landnav-kit prep <slug> --root <landnav-maps> [--data-dir IN] --out-dir OUT \
+  [--only STAGES] [--science] [--skip-existing] [--force] [--skip-osm] [--in-place]
+landnav-kit prep --config <area.json> [--root DIR] [--data-dir IN] [--out-dir OUT] ...
 landnav-kit clamp-sea <in.tif> <out.tif>
 landnav-kit feet <in.tif> <out.tif>
 landnav-kit translate-projwin <in.tif> <out.tif> ULX ULY LRX LRY
@@ -71,15 +89,28 @@ landnav-kit geo parse-latlon "<lat DMS>  <lon DMS>"
 landnav-kit geo wmm <lat> <lon> <year>
 landnav-kit geo wmm-date <lat> <lon> <year> <month> <day>
 landnav-kit build <slug> [--root DIR] [--data-dir DIR] [--project PATH] \
-  [--cmds-out PATH] --dry-run
-landnav-kit verify [slugs...] [--root DIR] [--json]
-landnav-kit verify <project.rgis> [--config area.json] [--layout NAME] [--crs CRS] [--area SLUG] [--json]
+  [--cmds-out PATH] [--dry-run]
+landnav-kit verify [slugs...] [--root DIR] [--json] [--data-dir DIR]
+landnav-kit verify <project.rgis> [--config area.json] [--layout NAME] [--crs CRS] \
+  [--scale S] [--area SLUG] [--project PATH] [--root DIR] [--data-dir DIR] [--json]
 landnav-kit summarize <project.rgis> [--layout NAME] [--pretty]
-landnav-kit portabilize <in.rgis> <out.rgis> --area <slug> [--root DIR] [--data-dir DIR]
+landnav-kit portabilize <in.rgis> <out.rgis> --area <slug>|--config <area.json> \
+  [--root DIR] [--data-dir DIR]
 landnav-kit verify-pipeline --commands [--root DIR]
 landnav-kit verify-pipeline --area <slug> --project <file> [--reference <file>] [--root DIR]
 landnav-kit fixture <area> [--out FILE] [--root DIR]
 landnav-kit declination-svg <decl> <conv> <gm> <year> <out.svg>
+landnav-kit export science-pack <slug> [--root DIR] [--data-dir DIR] [--out DIR]
+landnav-kit export geolibre <slug> --web-dir DIR [--out PATH] [--base-url URL] [--root DIR]
+landnav-kit export field-pack <slug> [--root DIR] [--out DIR] [--web-dir DIR] \
+  [--science-dir DIR] [--qgis-dir DIR] [--print-dir DIR] [--project PATH] \
+  [--no-auto] [--include-qgis|--no-qgis] [--include-science|--no-science] \
+  [--include-print|--no-print]
+landnav-kit provenance show <slug> [--root DIR]
+landnav-kit provenance check-all [--root DIR]
+landnav-kit provenance summary [--root DIR]
+landnav-kit catalog [--json | --check] [--root DIR]
+landnav-kit qa <slug> [--out DIR] [--data-dir DIR] [--json] [--strict] [--root DIR] [--no-gdal]
 landnav-kit version | --help
 ```
 
@@ -91,7 +122,8 @@ Modes (case-insensitive): `hillshade` (`shade`), `slope`, `aspect`, `TRI`, `TPI`
 
 Options:
 
-- `-b, --band 1` (only band 1), `--kernel-version 3.12|3.13`, `--threads N`
+- `-b, --band 1` (only band 1), `--kernel-version 3.12|3.13` (3.13 accepted, arithmetic
+  remains 3.12), `--threads N` (accepted, computation is single-threaded)
 - `--compute-edges`, `--alg Horn|ZevenbergenThorne|Riley|Wilson`
 - `-z, --z-factor Z`, `-s, --scale S`, `--xscale X --yscale Y`
 - `--az DEG`, `--alt DEG`, `--combined`
@@ -180,9 +212,11 @@ landnav-kit build slade --root /mnt/development/landnav-maps --dry-run \
 - `--cmds-out PATH` writes the normalized command stream (`<DATA>`, `<SCRIPTS>`,
   `<PROJECT>` placeholders); without it the stream prints to stdout.
 - `--data-dir` and `--project` override the prepared data directory / output path.
-- `--dry-run` is required. Saving/portabilizing the `.rgis` project needs `rustgis-cli`
-  and is intentionally left as a separate host step; without `--dry-run` the command
-  fails with that explanation.
+- `--dry-run` emits only the normalized command stream. Without it, the host runs the raw
+  command stream through `rustgis-cli` (`--save <project>`, requires `rustgis-cli` on PATH),
+  prints exit/command summary/stdout/stderr, then portabilizes the saved project in place
+  with `landnav-verify` and prints `saved <project>`. The default project path is under
+  `<root>/projects`, so pass `--project` outside `landnav-maps` to keep it untouched.
 - Parity: 29/29 `tests/fixtures/*_commands.txt` are byte-exact and all 33 area configs
   (including 4 prototypes) match the official Rust binary via
   `python3 parity/build_commands.py --kit <landnav-kit> --root /mnt/development/landnav-maps --all-configs`.
@@ -192,7 +226,11 @@ landnav-kit build slade --root /mnt/development/landnav-maps --dry-run \
 
 ```sh
 landnav-kit contours data/rapa_nui/dem_wgs84.tif --interval 20 --out contours20.gpkg
+landnav-kit contours data/rapa_nui/dem_wgs84.tif --levels 5,15,35 --out levels.gpkg \
+  [--index-levels 100,200 --index-out index.gpkg] [--field ELEV] [--layer contour] \
+  [--nodata V] [--ignore-nodata]
 landnav-kit osm vectorize --root /mnt/development/landnav-maps rapa_nui --out /tmp/osm-rapa
+landnav-kit osm vectorize --area data/rapa_nui --config areas/rapa_nui.json --out /tmp/osm-rapa
 landnav-kit osm import-cache --root /mnt/development/landnav-maps rapa_nui --out /tmp/osm-cache
 landnav-kit feet data/fort_sill/dem_wgs84.tif /tmp/fort_sill_ft.tif
 landnav-kit clamp-sea data/rapa_nui/dem_wgs84.tif /tmp/rapa_clamped.tif
@@ -215,12 +253,15 @@ With the workspace including this package:
 
 ```sh
 blood check
-blood test .          # workspace: 196 tests
+blood test .          # workspace: 223 tests (this package: 26)
 blood lint landnav_kit
 ```
 
-Results in this environment: `blood check` ok; workspace `blood test .` 196/196 passed;
+Results in this environment: `blood check` ok; workspace `blood test .` 223/223 passed;
 `blood lint landnav_kit` 0 findings.
+
+> Note: both CI and `tools/verify_all.sh` currently lint all 16 targets, including
+> `landnav-verify`, `landnav-export`, `landnav-qa` and `landnav-prep`.
 
 ## Terrio parity
 
@@ -245,7 +286,17 @@ The Float32 aspect parity gap was fixed additively by `landnav-terrain.aspect_f3
 - `dem` requires a north-up raster (positive dx, negative dy, zero rotation).
 - `--kernel-version 3.13` is accepted but terrain arithmetic remains the 3.12 kernel (the core
   terrain package implements 3.12; `--multidirectional`/`--igor` are not exposed). `roughness`
-  ignores `--compute-edges` because the core API has no edge option for it.
+  ignores `--compute-edges` because the core API has no edge option for it. `--threads` is
+  parsed but computation is single-threaded.
 - Geographic scale derivation assumes the WGS 84 ellipsoid and degree unit for any geographic EPSG
   because the raster model stores only the EPSG code, not full CRS WKT.
 - `geo` uses WGS 84 only; `geo mgrs` defaults to precision 5.
+- `export science-pack`/`geolibre`/`field-pack` require prepared inputs and do not run
+  Python/QGIS/PDF generators; ZIP DEFLATE member streams are valid but do not byte-match
+  zlib container bytes (see [`docs/EXPORT.md`](../../docs/EXPORT.md)).
+- QA GeoPackage metadata covers the pipeline's feature-table subset and TIFF metadata assumes
+  north-up single-band WGS 84 rasters; `--no-gdal` reproduces the GDAL-unavailable QA path
+  (see [`docs/QA.md`](../../docs/QA.md)).
+- `prep` is offline-only over cached inputs (no live network fetch or raw Census grid
+  generation); export/QA/prep parity scripts are not committed `verify_all.sh` gates yet
+  (see [`docs/PREP.md`](../../docs/PREP.md)).

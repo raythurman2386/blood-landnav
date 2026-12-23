@@ -1,3 +1,8 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Qiusheng Wu and Terrio contributors
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Written to match terrio 0.15.0 src/ops/polygonize.rs and GDAL gdal_polygonize behavior;
+// terrio notes no GDAL code is translated. See THIRD_PARTY_NOTICES.md.
 //! Pure-Blood raster polygonization matching terrio 0.15.0 / GDAL 3.13 `gdal_polygonize`.
 //!
 //! Regions of equal valid pixel values are labeled with a union-find, boundary edges on the

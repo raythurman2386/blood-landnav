@@ -1,0 +1,17 @@
+LandNav Field Kit (Blood)
+Copyright (c) 2026 Raymond Thurman
+
+This product includes software and behavior derived from third-party open-source
+projects. Full third-party notices, copyright lines and license texts are in
+THIRD_PARTY_NOTICES.md and the LICENSES/ directory.
+
+Key components:
+- terrio 0.15.0 / terrio-crs 0.5.0 (MIT; Copyright (c) 2026 Qiusheng Wu and Terrio contributors)
+- GDAL (MIT-style; OSGeo and contributors)
+- PROJ (MIT-style; PROJ contributors and contributors listed in THIRD_PARTY_NOTICES.md)
+- world_magnetic_model 1.2025.0 (MIT OR Apache-2.0; MIT selected)
+- NOAA NCEI / BGS World Magnetic Model (public domain / U.S. Government work)
+- mgrs-convert 0.1.0 (MIT OR Apache-2.0; MIT selected; Copyright (c) 2026 Justin Jones)
+- landnav-maps reference implementation (MIT; Copyright (c) 2026 Raymond Thurman)
+
+The project itself is licensed under the MIT License; see LICENSE.

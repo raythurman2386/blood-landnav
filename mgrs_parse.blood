@@ -1,3 +1,7 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Justin Jones (mgrs-convert)
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+// Mirrors mgrs-convert 0.1.0 behavior (MIT OR Apache-2.0; MIT selected). See THIRD_PARTY_NOTICES.md.
 /// MGRS reference parsing, canonical formatting and cell-center conversion.
 ///
 /// Mirrors `mgrs-convert 0.1.0` `Mgrs::from_str`, `Display`, `to_utmups` and `to_latlon`.
