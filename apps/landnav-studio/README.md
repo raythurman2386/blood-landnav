@@ -7,6 +7,8 @@ window is the native `pkg/ui` toolkit over owned wgpu-native, driven by Blood ap
 
 ![LandNav Studio preview](docs/preview.jpg)
 
+**Demo video:** [`docs/landnav-studio-demo.mp4`](docs/landnav-studio-demo.mp4) — a silent 16.5 s capture of the live native window: Choctaw County builds from the blood drop through grid, ink and seal, then Badlands National Park is selected from the catalog and auto-builds on its own portrait sheet.
+
 ## Run it
 
 From this directory:
@@ -93,6 +95,7 @@ showing cached or procedural ink.
 | `catalog.blood` / `world_data.blood` | Generated catalog and locator geometry |
 | `assets/previews/` | Checked-in cached sheet previews |
 | `studio_tests.blood` | Model, timeline, formatting and preview-decode tests |
+| `docs/landnav-studio-demo.mp4` | Captured live-app demo (1560×960, 30 fps, H.264) |
 | `vendor/blood/` | Vendored Blood 0.0.19 UI/image subset (MIT; see `vendor/blood/VENDORED.md`) |
 | `tools/` | Build/run/screenshot/test wrappers and the asset generator |
 

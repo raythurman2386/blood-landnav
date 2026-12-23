@@ -205,7 +205,8 @@ fn run_live(mut app: Studio, mut sh: ui.Window) -> u8 needs { ui.WindowHost, std
 
     let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32u64, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
     let last_wall: u64 = now_ms()
-    let last_frame: u64 = last_wall
+    // Frame pacing shares the studio clock domain (wall-clock ms is ~1.9e8 while now_ms starts at 9e6).
+    let last_frame: u64 = app.now_ms
     let open: bool = true
     while open {
         open = {

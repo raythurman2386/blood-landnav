@@ -251,6 +251,10 @@ pub fn draw_studio(s: Studio, mut v: ui.View<Msg>) {
                         let nm: str = truncate(SITES[idx].title, 30)
                         let rg: str = truncate("${SITES[idx].area} · ${SITES[idx].country}", 34)
                         let zn: str = zone_text(SITES[idx].zone, SITES[idx].south)
+                        let row_hit = v.style(ui.Style {
+                            bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.from_rgb(0xffffffu32, 0.055)), pressed_bg: .Some(ui.Color.from_rgb(0x000000u32, 0.16))
+                            radius: 8.0, pad: ui.Insets.zero(), color: .Some(ui.Color.clear()), font: ui.Font.sized(0.0, ui.FACE_REGULAR)
+                        })
                         v.stack("cat-$k", ui.Box { w: .Fill, h: .Fixed(46.0), style: row_st }) { mut v =>
                             v.row("c", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 7.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
                                 v.text("ix", pad2(idx + 1u64), iidx)
@@ -260,8 +264,8 @@ pub fn draw_studio(s: Studio, mut v: ui.View<Msg>) {
                                 }
                                 v.text("zn", zn, izn)
                             }
+                            v.button_box("hit", SITES[idx].title, .Fill, .Fill, row_hit, .Select(idx))
                         }
-                        v.on_click(.Select(idx))
                     }
                 })
             }
