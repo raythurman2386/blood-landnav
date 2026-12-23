@@ -205,6 +205,80 @@ priv fn read_text_file(path: str) -> str needs { std.sys.Fs } fails { KitError, 
     text
 }
 
+priv fn parse_epsg_crs(text: str) -> u32 fails { KitError } {
+    if !text.starts_with("EPSG:") {
+        fail KitError { message: "hydro --crs must be EPSG:<code> (got '$text')" }
+    }
+    let tail: str = text[5u64..text.len()].clone()
+    let code: i64 = try {
+        std.num.parse_i64(tail)?
+    } catch {
+        std.Malformed { .. } | std.Overflow { .. } => fail KitError { message: "invalid EPSG code in '$text'" },
+    }
+    if code <= 0i64 || code > 999999i64 {
+        fail KitError { message: "invalid EPSG code in '$text'" }
+    }
+    code.to_u32()
+}
+
+priv fn hydro_path(dir: str, name: str) -> str {
+    let out: str = dir.clone()
+    if out.len() == 0u64 || !out.ends_with("/") {
+        out.push("/")
+    }
+    out.push(name)
+    out
+}
+
+priv fn run_hydro(spec: HydroSpec) -> () needs { std.sys.Fs, std.sys.Stdio } fails { KitError, std.sys.IoError } {
+    let r = read_raster(spec.input_path)?
+    let epsg: u32 = if spec.crs.len() > 0u64 {
+        parse_epsg_crs(spec.crs)?
+    } else {
+        match r.epsg {
+            Option.Some(code) => code,
+            Option.None => fail KitError { message: "hydro requires --crs EPSG:326xx because the input raster has no EPSG code" },
+        }
+    }
+    r.epsg = .Some(epsg)
+    let opts = landnav_hydro.HydroOptions {
+        stream_threshold_km2: spec.stream_threshold_km2,
+        min_basin_km2: spec.min_basin_km2,
+        resolution_m: spec.resolution_m,
+    }
+    let res = try {
+        landnav_hydro.compute(r, opts)?
+    } catch {
+        e => fail KitError { message: landnav_hydro.HydroError.message(e) },
+    }
+    let streams_text = try {
+        landnav_hydro.streams_geojson(res)?
+    } catch {
+        e => fail KitError { message: landnav_hydro.HydroError.message(e) },
+    }
+    let basins_text = try {
+        landnav_hydro.basins_geojson(res)?
+    } catch {
+        e => fail KitError { message: landnav_hydro.HydroError.message(e) },
+    }
+    let stats_text = landnav_hydro.stats_json(res)
+    let acc_bytes = landnav_raster.write_geotiff_deflate(landnav_hydro.flow_accum_raster(res))
+    let twi_bytes = landnav_raster.write_geotiff_deflate(landnav_hydro.twi_raster(res))
+    let hand_bytes = landnav_raster.write_geotiff_deflate(landnav_hydro.hand_raster(res))
+    let exists: bool = try { std.sys.Fs.exists(spec.out_dir)? } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if !exists {
+        std.sys.Fs.create_dir(spec.out_dir)?
+    }
+    std.sys.Fs.write(hydro_path(spec.out_dir, "hydro_streams.geojson"), std.bytes.of_str(streams_text))?
+    std.sys.Fs.write(hydro_path(spec.out_dir, "hydro_basins.geojson"), std.bytes.of_str(basins_text))?
+    std.sys.Fs.write(hydro_path(spec.out_dir, "hydro_stats.json"), std.bytes.of_str(stats_text))?
+    std.sys.Fs.write(hydro_path(spec.out_dir, "hydro_flow_accum.tif"), acc_bytes)?
+    std.sys.Fs.write(hydro_path(spec.out_dir, "hydro_twi.tif"), twi_bytes)?
+    std.sys.Fs.write(hydro_path(spec.out_dir, "hydro_hand.tif"), hand_bytes)?
+    write_line("hydro: wrote 6 outputs to ${spec.out_dir}")?
+}
 
 priv fn execute(cmd: Command) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } fails { KitError, std.sys.IoError } {
     match cmd {
@@ -298,6 +372,10 @@ priv fn execute(cmd: Command) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.E
         },
         .Build(spec) => {
             build_exec(spec)?
+            0u8
+        },
+        .Hydro(spec) => {
+            run_hydro(spec)?
             0u8
         },
         .DeclinationSvg { decl, conv, gm, year, output_path } => {

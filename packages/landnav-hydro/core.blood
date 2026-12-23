@@ -1,0 +1,793 @@
+//! Hydrology core matching `landnav-maps/src/hydro.rs`.
+//!
+//! Conditioning, D8 receivers, accumulation and descending sort reuse the verified
+//! `landnav-terrain` primitives; Strahler ordering, segment tracing, watershed labeling with
+//! sliver BFS merge, TWI and HAND follow `hydro.rs` exactly on a projected grid.
+namespace landnav_hydro
+
+/// A projected coordinate in metres (UTM).
+@derive(Copy, Eq, Show)
+pub struct HydroCoord {
+    pub x: f64
+    pub y: f64
+}
+
+/// One traced stream reach in projected metres.
+@derive(Eq, Show)
+pub struct HydroSegment {
+    pub start: u64
+    pub order: u8
+    pub acc: u64
+    pub len_m: f64
+    pub coords: Vec<HydroCoord>
+}
+
+/// One major watershed polygon in projected metres.
+@derive(Eq, Show)
+pub struct HydroBasin {
+    pub basin: u64
+    pub label: str
+    pub area_km2: f64
+    pub cells: u64
+    pub max_order: u8
+    pub outlet_e: f64
+    pub outlet_n: f64
+    pub exterior: Vec<HydroCoord>
+    pub holes: Vec<Vec<HydroCoord>>
+}
+
+/// Quantile summary of a Float32 raster (finite samples only).
+@derive(Copy, Eq, Show)
+pub struct HydroQuantiles {
+    pub p50: Option<f64>
+    pub p90: Option<f64>
+    pub p99: Option<f64>
+}
+
+/// Run summary matching `hydro_stats.json`.
+@derive(Eq, Show)
+pub struct HydroStats {
+    pub resolution_m: f64
+    pub cols: u64
+    pub rows: u64
+    pub cell_area_m2: f64
+    pub filled_cells: u64
+    pub max_fill_m: f64
+    pub stream_threshold_km2: f64
+    pub threshold_cells: u64
+    pub stream_cells: u64
+    pub max_stream_order: u64
+    pub stream_segments: u64
+    pub stream_length_km: f64
+    pub drainage_density_km_per_km2: f64
+    pub max_accumulation_cells: u64
+    pub max_contributing_area_km2: f64
+    pub min_basin_km2: f64
+    pub basins: u64
+    pub twi: HydroQuantiles
+    pub hand_m: HydroQuantiles
+}
+
+/// Complete result of the hydrology core on one projected DEM grid.
+@derive(Eq, Show)
+pub struct HydroResult {
+    pub cols: u64
+    pub rows: u64
+    pub transform: landnav_raster.GeoTransform
+    pub epsg: Option<u32>
+    pub resolution_m: f64
+    pub cell_area_m2: f64
+    pub elev: Vec<f64>
+    pub filled: Vec<f64>
+    pub receivers: Vec<u64>
+    pub order_desc: Vec<u64>
+    pub acc: Vec<u64>
+    pub is_stream: Vec<bool>
+    pub stream_order: Vec<u8>
+    pub segments: Vec<HydroSegment>
+    pub final_label: Vec<i32>
+    pub final_outlets: Vec<u64>
+    pub basin_count: u64
+    pub basins: Vec<HydroBasin>
+    pub twi: Vec<f32>
+    pub hand: Vec<f32>
+    pub stats: HydroStats
+}
+
+// Neighbour order matches `hydro.rs`: E, SE, S, SW, W, NW, N, NE.
+const D8_SQRT2: f64 = 1.4142135623730951
+const D8_DX: [i64; 8] = [1i64, 1i64, 0i64, -1i64, -1i64, -1i64, 0i64, 1i64]
+const D8_DY: [i64; 8] = [0i64, 1i64, 1i64, 1i64, 0i64, -1i64, -1i64, -1i64]
+const D8_DIST: [f64; 8] = [1.0, D8_SQRT2, 1.0, D8_SQRT2, 1.0, D8_SQRT2, 1.0, D8_SQRT2]
+
+priv fn hydro_near_res(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+/// Cell-center coordinate for row-major index `idx` under geotransform `gt`.
+pub fn cell_center(gt: landnav_raster.GeoTransform, cols: u64, idx: u64) -> HydroCoord {
+    let r: f64 = (idx / cols).to_f64()
+    let c: f64 = (idx % cols).to_f64()
+    HydroCoord {
+        x: gt.x0 + (c + 0.5) * gt.dx,
+        y: gt.y0 + (r + 0.5) * gt.dy,
+    }
+}
+
+/// Strahler stream ordering on the descending-order routing graph.
+///
+/// Returns `(is_stream, order, stream_cells)`. Cells with accumulation at least
+/// `threshold_cells` are stream cells; a junction of two or more equal-maximum branches
+/// raises the order, otherwise the maximum inflow order is carried downstream.
+pub fn stream_orders(
+    order_desc: Vec<u64>,
+    receivers: Vec<u64>,
+    acc: Vec<u64>,
+    threshold_cells: u64,
+) -> (Vec<bool>, Vec<u8>, u64) {
+    let n: u64 = receivers.len()
+    let is_stream: Vec<bool> = Vec.with_capacity<bool>(n)
+    let stream_cells: u64 = 0u64
+    let ai: u64 = 0u64
+    while ai < n {
+        let s: bool = acc[ai] >= threshold_cells
+        if s { stream_cells += 1u64 }
+        is_stream.push(s)
+        ai += 1u64
+    }
+    let order: Vec<u8> = Vec.filled<u8>(n, 0u8)
+    let max_in: Vec<u8> = Vec.filled<u8>(n, 0u8)
+    let count_in: Vec<u8> = Vec.filled<u8>(n, 0u8)
+    let oi: u64 = 0u64
+    while oi < order_desc.len() {
+        let i = order_desc[oi]
+        if is_stream[i] {
+            let my: u8 = if max_in[i] == 0u8 {
+                1u8
+            } else if count_in[i] >= 2u8 {
+                max_in[i].saturating_add(1u8)
+            } else {
+                max_in[i]
+            }
+            order[i] = my
+            let r = receivers[i]
+            if r != NO_RECEIVER && r < n && is_stream[r] {
+                if my > max_in[r] {
+                    max_in[r] = my
+                    count_in[r] = 1u8
+                } else if my == max_in[r] {
+                    count_in[r] = count_in[r].saturating_add(1u8)
+                }
+            }
+        }
+        oi += 1u64
+    }
+    (is_stream, order, stream_cells)
+}
+
+priv fn segment_before(a: HydroSegment, b: HydroSegment) -> std.Ordering {
+    if a.order > b.order { return std.Ordering.Less }
+    if a.order < b.order { return std.Ordering.Greater }
+    if a.acc > b.acc { return std.Ordering.Less }
+    if a.acc < b.acc { return std.Ordering.Greater }
+    if a.coords.len() < b.coords.len() { return std.Ordering.Less }
+    if a.coords.len() > b.coords.len() { return std.Ordering.Greater }
+    // Rust `sort_by` is stable; generation order is ascending start cell.
+    if a.start < b.start { return std.Ordering.Less }
+    if a.start > b.start { return std.Ordering.Greater }
+    std.Ordering.Equal
+}
+
+/// Trace stream reaches between sources/junctions/outlets, excluding the terminal
+/// confluence cell from a reach's order and accumulation attributes.
+pub fn trace_streams(
+    cols: u64,
+    rows: u64,
+    gt: landnav_raster.GeoTransform,
+    receivers: Vec<u64>,
+    is_stream: Vec<bool>,
+    order: Vec<u8>,
+    acc: Vec<u64>,
+) -> Vec<HydroSegment> {
+    let n: u64 = cols * rows
+    let in_deg: Vec<u8> = Vec.filled<u8>(n, 0u8)
+    let i: u64 = 0u64
+    while i < n {
+        if is_stream[i] {
+            let r = receivers[i]
+            if r != NO_RECEIVER && r < n && is_stream[r] {
+                in_deg[r] = in_deg[r].saturating_add(1u8)
+            }
+        }
+        i += 1u64
+    }
+    let segments: Vec<HydroSegment> = Vec.new<HydroSegment>()
+    let start_i: u64 = 0u64
+    while start_i < n {
+        if is_stream[start_i] && in_deg[start_i] != 1u8 {
+            let cells: Vec<u64> = Vec.new<u64>()
+            cells.push(start_i)
+            let cur: u64 = start_i
+            let tracing: bool = true
+            while tracing {
+                let r = receivers[cur]
+                if r == NO_RECEIVER || r >= n || !is_stream[r] {
+                    tracing = false
+                } else {
+                    cells.push(r)
+                    if in_deg[r] != 1u8 {
+                        tracing = false
+                    } else {
+                        cur = r
+                    }
+                }
+            }
+            if cells.len() >= 2u64 {
+                let last_idx = cells[cells.len() - 1u64]
+                let attr_len: u64 = cells.len()
+                if in_deg[last_idx] > 1u8 {
+                    attr_len -= 1u64
+                }
+                let seg_order: u8 = 1u8
+                let seg_acc: u64 = 0u64
+                let saw_order: bool = false
+                let a: u64 = 0u64
+                while a < attr_len {
+                    let ci = cells[a]
+                    if !saw_order || order[ci] > seg_order {
+                        seg_order = order[ci]
+                        saw_order = true
+                    }
+                    if acc[ci] > seg_acc { seg_acc = acc[ci] }
+                    a += 1u64
+                }
+                let points: Vec<HydroCoord> = Vec.with_capacity<HydroCoord>(cells.len())
+                let li: u64 = 0u64
+                while li < cells.len() {
+                    points.push(cell_center(gt, cols, cells[li]))
+                    li += 1u64
+                }
+                let length_m: f64 = 0.0
+                let wi: u64 = 0u64
+                while wi + 1u64 < points.len() {
+                    let dx: f64 = points[wi + 1u64].x - points[wi].x
+                    let dy: f64 = points[wi + 1u64].y - points[wi].y
+                    length_m += std.f64.sqrt(dx * dx + dy * dy)
+                    wi += 1u64
+                }
+                segments.push(HydroSegment {
+                    start: start_i,
+                    order: seg_order,
+                    acc: seg_acc,
+                    len_m: length_m,
+                    coords: points,
+                })
+            }
+        }
+        start_i += 1u64
+    }
+    segments.sort_unstable_by(|seg_a: HydroSegment, seg_b: HydroSegment| -> std.Ordering {
+        segment_before(seg_a, seg_b)
+    })
+    segments
+}
+
+/// Assign every cell to its terminal boundary outlet, keep basins at least `min_cells`,
+/// and grow major basins over smaller slivers with multi-source BFS (left, right, up, down).
+pub fn label_watersheds(
+    cols: u64,
+    rows: u64,
+    order_desc: Vec<u64>,
+    receivers: Vec<u64>,
+    min_cells: u64,
+) -> (Vec<i32>, Vec<u64>, u64) fails { HydroError } {
+    let n: u64 = cols * rows
+    let no_basin: u32 = 0xffff_ffffu32
+    let basin_cell: Vec<u32> = Vec.filled<u32>(n, no_basin)
+    let basin_outlets: Vec<u64> = Vec.new<u64>()
+    let oi: u64 = order_desc.len()
+    while oi > 0u64 {
+        oi -= 1u64
+        let i = order_desc[oi]
+        let r = receivers[i]
+        if r == NO_RECEIVER || r >= n {
+            let id: u32 = basin_outlets.len().to_u32()
+            basin_outlets.push(i)
+            basin_cell[i] = id
+        } else {
+            basin_cell[i] = basin_cell[r]
+        }
+    }
+    if basin_outlets.len() == 0u64 {
+        fail HydroError { message: "hydro: flow routing produced no outlets" }
+    }
+    let basin_cells: Vec<u64> = Vec.filled<u64>(basin_outlets.len(), 0u64)
+    let bi: u64 = 0u64
+    while bi < basin_cell.len() {
+        let b = basin_cell[bi]
+        if b == no_basin {
+            fail HydroError { message: "hydro: internal error assigning basin labels" }
+        }
+        basin_cells[b.to_u64()] += 1u64
+        bi += 1u64
+    }
+    let major: Vec<u32> = Vec.new<u32>()
+    let mi: u64 = 0u64
+    while mi < basin_outlets.len() {
+        if basin_cells[mi] >= min_cells {
+            major.push(mi.to_u32())
+        }
+        mi += 1u64
+    }
+    major.sort_unstable_by(|a: u32, b: u32| -> std.Ordering {
+        let ca = basin_cells[a.to_u64()]
+        let cb = basin_cells[b.to_u64()]
+        if ca > cb { std.Ordering.Less }
+        else if ca < cb { std.Ordering.Greater }
+        else if a < b { std.Ordering.Less }
+        else if a > b { std.Ordering.Greater }
+        else { std.Ordering.Equal }
+    })
+    if major.len() == 0u64 {
+        let best: u32 = 0u32
+        let best_cells: u64 = basin_cells[0]
+        let bj: u64 = 1u64
+        while bj < basin_cells.len() {
+            if basin_cells[bj] > best_cells {
+                best_cells = basin_cells[bj]
+                best = bj.to_u32()
+            }
+            bj += 1u64
+        }
+        major.push(best)
+    }
+    let basin_to_final: Vec<i32> = Vec.filled<i32>(basin_outlets.len(), 0i32)
+    let final_outlets: Vec<u64> = Vec.with_capacity<u64>(major.len())
+    let mj: u64 = 0u64
+    while mj < major.len() {
+        let b = major[mj]
+        basin_to_final[b.to_u64()] = (mj + 1u64).to_i32()
+        final_outlets.push(basin_outlets[b.to_u64()])
+        mj += 1u64
+    }
+    let final_label: Vec<i32> = Vec.with_capacity<i32>(n)
+    let li: u64 = 0u64
+    while li < n {
+        final_label.push(basin_to_final[basin_cell[li].to_u64()])
+        li += 1u64
+    }
+    let queue: Vec<u64> = Vec.with_capacity<u64>(n)
+    let si: u64 = 0u64
+    while si < n {
+        if final_label[si] > 0i32 { queue.push(si) }
+        si += 1u64
+    }
+    let head: u64 = 0u64
+    while head < queue.len() {
+        let i = queue[head]
+        head += 1u64
+        let label = final_label[i]
+        let r = i / cols
+        let c = i % cols
+        if c > 0u64 {
+            let j = i - 1u64
+            if final_label[j] == 0i32 {
+                final_label[j] = label
+                queue.push(j)
+            }
+        }
+        if c + 1u64 < cols {
+            let j = i + 1u64
+            if final_label[j] == 0i32 {
+                final_label[j] = label
+                queue.push(j)
+            }
+        }
+        if r > 0u64 {
+            let j = i - cols
+            if final_label[j] == 0i32 {
+                final_label[j] = label
+                queue.push(j)
+            }
+        }
+        if r + 1u64 < rows {
+            let j = i + cols
+            if final_label[j] == 0i32 {
+                final_label[j] = label
+                queue.push(j)
+            }
+        }
+    }
+    (final_label, final_outlets, major.len())
+}
+
+/// Topographic Wetness Index on the conditioned surface:
+/// `ln(max(ACC * cell_width, 1e-6) / max(tan_slope, 1e-4))` as Float32 values.
+pub fn compute_twi(
+    cols: u64,
+    rows: u64,
+    gt: landnav_raster.GeoTransform,
+    filled: Vec<f64>,
+    acc: Vec<u64>,
+) -> Vec<f32> {
+    let n: u64 = cols * rows
+    let twi: Vec<f32> = Vec.with_capacity<f32>(n)
+    let r: u64 = 0u64
+    while r < rows {
+        let c: u64 = 0u64
+        while c < cols {
+            let i = r * cols + c
+            let z = filled[i]
+            let zl: f64 = if c > 0u64 { filled[i - 1u64] } else { z }
+            let zr: f64 = if c + 1u64 < cols { filled[i + 1u64] } else { z }
+            let zu: f64 = if r > 0u64 { filled[i - cols] } else { z }
+            let zd: f64 = if r + 1u64 < rows { filled[i + cols] } else { z }
+            let dx: f64 = if c > 0u64 && c + 1u64 < cols { 2.0 * gt.dx } else { gt.dx }
+            let ady: f64 = std.f64.abs(gt.dy)
+            let dy: f64 = if r > 0u64 && r + 1u64 < rows { 2.0 * ady } else { ady }
+            let gx: f64 = (zr - zl) / dx
+            let gy: f64 = (zd - zu) / dy
+            let slope_raw: f64 = std.f64.sqrt(gx * gx + gy * gy)
+            let tan_slope: f64 = if slope_raw > 1e-4 { slope_raw } else { 1e-4 }
+            let area_raw: f64 = acc[i].to_f64() * gt.dx
+            let specific_area: f64 = if area_raw > 1e-6 { area_raw } else { 1e-6 }
+            twi.push((specific_area / tan_slope).ln().to_f32())
+            c += 1u64
+        }
+        r += 1u64
+    }
+    twi
+}
+
+/// Height Above Nearest Drainage in metres as Float32 values.
+///
+/// Stream cells and outlets are drainage (HAND 0); every other cell inherits its receiver's
+/// drainage elevation along the D8 flow path.
+pub fn compute_hand(
+    order_desc: Vec<u64>,
+    receivers: Vec<u64>,
+    filled: Vec<f64>,
+    is_stream: Vec<bool>,
+) -> Vec<f32> {
+    let n: u64 = receivers.len()
+    let drain_elev: Vec<f64> = Vec.filled<f64>(n, std.f64.NAN)
+    let hand: Vec<f32> = Vec.filled<f32>(n, 0.0_f32)
+    let oi: u64 = order_desc.len()
+    while oi > 0u64 {
+        oi -= 1u64
+        let i = order_desc[oi]
+        if is_stream[i] || receivers[i] == NO_RECEIVER || receivers[i] >= n {
+            drain_elev[i] = filled[i]
+            hand[i] = 0.0_f32
+        } else {
+            let r = receivers[i]
+            let de = drain_elev[r]
+            if std.f64.is_finite(de) {
+                drain_elev[i] = de
+                let diff: f64 = filled[i] - de
+                hand[i] = (if diff > 0.0 { diff } else { 0.0 }).to_f32()
+            } else {
+                drain_elev[i] = filled[i]
+                hand[i] = 0.0_f32
+            }
+        }
+    }
+    hand
+}
+
+priv fn make_dem_grid(
+    cols: u64,
+    rows: u64,
+    cell_x: f64,
+    cell_y: f64,
+    move values: Vec<f64>,
+    nodata: Option<f64>,
+) -> landnav_terrain.DemGrid {
+    landnav_terrain.DemGrid { cols, rows, cell_x, cell_y, values, nodata }
+}
+
+/// Sort Float32 samples as f64 (finite samples only), matching `hydro::sorted_f64`.
+pub fn sorted_f64(vals: Vec<f32>) -> Vec<f64> {
+    let out: Vec<f64> = Vec.with_capacity<f64>(vals.len())
+    let i: u64 = 0u64
+    while i < vals.len() {
+        let x: f64 = vals[i].to_f64()
+        if std.f64.is_finite(x) { out.push(x) }
+        i += 1u64
+    }
+    out.sort_unstable_by(|a: f64, b: f64| -> std.Ordering {
+        if a < b { std.Ordering.Less }
+        else if a > b { std.Ordering.Greater }
+        else { std.Ordering.Equal }
+    })
+    out
+}
+
+/// Rust `hydro::percentile_sorted`: nearest-rank with half-away-from-zero rounding.
+pub fn percentile_index(n: u64, q: f64) -> u64 {
+    if n == 0u64 { return 0u64 }
+    let x: f64 = (n - 1u64).to_f64() * q
+    let rounded: f64 = std.f64.round(x)
+    if rounded <= 0.0 || std.f64.is_nan(rounded) {
+        0u64
+    } else if rounded >= (n - 1u64).to_f64() {
+        n - 1u64
+    } else {
+        rounded.to_u64()
+    }
+}
+
+pub fn quantiles_sorted(sorted: Vec<f64>) -> HydroQuantiles {
+    let n = sorted.len()
+    if n == 0u64 {
+        return HydroQuantiles { p50: .None, p90: .None, p99: .None }
+    }
+    let p50 = sorted[percentile_index(n, 0.5)]
+    let p90 = sorted[percentile_index(n, 0.9)]
+    let p99 = sorted[percentile_index(n, 0.99)]
+    HydroQuantiles {
+        p50: if std.f64.is_finite(p50) { .Some(p50) } else { .None },
+        p90: if std.f64.is_finite(p90) { .Some(p90) } else { .None },
+        p99: if std.f64.is_finite(p99) { .Some(p99) } else { .None },
+    }
+}
+
+/// Run the full hydrology core on a projected, north-up DEM raster.
+///
+/// The grid is expected to be the already-warpt map-frame DEM (bilinear WGS84 -> UTM at the
+/// processing resolution). No nodata/non-finite sample may remain in the frame.
+pub fn compute(r: landnav_raster.Raster, opts: HydroOptions) -> HydroResult fails { HydroError } {
+    let t = r.transform
+    if r.cols == 0u64 || r.rows == 0u64 {
+        fail HydroError { message: "hydro: warped DEM is empty" }
+    }
+    if t.rx != 0.0 || t.ry != 0.0 {
+        fail HydroError { message: "hydro: projected DEM must be north-up" }
+    }
+    if !(t.dx > 0.0) || !(t.dy < 0.0) {
+        fail HydroError { message: "hydro: projected DEM must have positive east and negative north pixel steps" }
+    }
+    match opts.resolution_m {
+        Option.Some(v) => {
+            let tol: f64 = 1e-9 * std.f64.max(1.0, std.f64.abs(t.dx))
+            if !hydro_near_res(v, t.dx, tol) {
+                fail HydroError {
+                    message: "hydro: resolution_m $v does not match projected DEM cell size ${t.dx}; pre-warp the DEM to the requested resolution"
+                }
+            }
+        },
+        Option.None => {},
+    }
+    let cols = r.cols
+    let rows = r.rows
+    let n: u64 = cols * rows
+    let elev: Vec<f64> = landnav_raster.Raster.values_f64(r)
+    if elev.len() != n {
+        fail HydroError { message: "hydro: projected DEM sample count does not match dimensions" }
+    }
+    let nodata_count: u64 = 0u64
+    let i: u64 = 0u64
+    while i < n {
+        let v = elev[i]
+        let is_nd = match r.nodata {
+            Option.Some(nd) => v == nd,
+            Option.None => false,
+        }
+        if !std.f64.is_finite(v) || is_nd { nodata_count += 1u64 }
+        i += 1u64
+    }
+    if nodata_count > 0u64 {
+        fail HydroError {
+            message: "hydro: DEM has $nodata_count nodata cells inside the map frame; fill or crop the DEM first"
+        }
+    }
+    let resolution_m: f64 = match opts.resolution_m {
+        Option.Some(v) => v,
+        Option.None => t.dx,
+    }
+    let cell_area: f64 = t.dx * std.f64.abs(t.dy)
+    let cell_x: f64 = t.dx
+    let cell_y: f64 = std.f64.abs(t.dy)
+
+    // Condition with the shared landnav-terrain Priority-Flood + epsilon primitive.
+    let dem_grid = make_dem_grid(cols, rows, cell_x, cell_y, move elev.clone(), r.nodata)
+    let filled: Vec<f64> = try {
+        landnav_terrain.priority_flood(dem_grid)?
+    } catch {
+        e => fail HydroError { message: "hydro: ${landnav_terrain.TerrainError.message(e)}" },
+    }
+    let filled_cells: u64 = 0u64
+    let max_fill: f64 = 0.0
+    i = 0u64
+    while i < n {
+        let d: f64 = filled[i] - elev[i]
+        if d > 1e-6 {
+            filled_cells += 1u64
+            max_fill = std.f64.max(max_fill, d)
+        }
+        i += 1u64
+    }
+    let filled_grid = make_dem_grid(cols, rows, cell_x, cell_y, move filled.clone(), r.nodata)
+    let receivers: Vec<u64> = try {
+        landnav_terrain.d8_receivers(filled_grid)?
+    } catch {
+        e => fail HydroError { message: "hydro: ${landnav_terrain.TerrainError.message(e)}" },
+    }
+    let order_desc: Vec<u64> = landnav_terrain.sorted_descending(filled)
+    let acc: Vec<u64> = landnav_terrain.flow_accumulation(order_desc, receivers)
+    let max_acc: u64 = 0u64
+    i = 0u64
+    while i < n {
+        if acc[i] > max_acc { max_acc = acc[i] }
+        i += 1u64
+    }
+    let threshold_f: f64 = (opts.stream_threshold_km2 * 1e6) / cell_area
+    let threshold_ceil: f64 = std.f64.ceil(threshold_f)
+    let threshold_cells: u64 = if threshold_ceil < 1.0 { 1u64 } else { threshold_ceil.to_u64() }
+    let (is_stream, stream_order, stream_cells) =
+        stream_orders(order_desc, receivers, acc, threshold_cells)
+    if stream_cells == 0u64 {
+        let max_area: f64 = max_acc.to_f64() * cell_area / 1e6
+        let area_text: str = std.text.fmt_f64_fixed_ties_even(max_area, 2u64)
+        fail HydroError {
+            message: "hydro: no stream cells at threshold ${opts.stream_threshold_km2} km² (max contributing area $area_text km²); lower prep.hydro.stream_threshold_km2"
+        }
+    }
+    let max_order: u64 = 0u64
+    i = 0u64
+    while i < n {
+        if stream_order[i].to_u64() > max_order { max_order = stream_order[i].to_u64() }
+        i += 1u64
+    }
+    let segments = trace_streams(cols, rows, t, receivers, is_stream, stream_order, acc)
+    let total_len: f64 = 0.0
+    let si: u64 = 0u64
+    while si < segments.len() {
+        total_len += segments[si].len_m
+        si += 1u64
+    }
+    let total_stream_km: f64 = total_len / 1000.0
+
+    let min_f: f64 = (opts.min_basin_km2 * 1e6) / cell_area
+    let min_ceil: f64 = std.f64.ceil(min_f)
+    let min_cells: u64 = if min_ceil < 1.0 { 1u64 } else { min_ceil.to_u64() }
+    let (final_label, final_outlets, basin_count) =
+        label_watersheds(cols, rows, order_desc, receivers, min_cells)?
+    let final_cells: Vec<u64> = Vec.filled<u64>(basin_count + 1u64, 0u64)
+    let final_max_order: Vec<u8> = Vec.filled<u8>(basin_count + 1u64, 0u8)
+    i = 0u64
+    while i < n {
+        let f = final_label[i].to_u64()
+        final_cells[f] += 1u64
+        if stream_order[i] > final_max_order[f] {
+            final_max_order[f] = stream_order[i]
+        }
+        i += 1u64
+    }
+
+    let twi: Vec<f32> = compute_twi(cols, rows, t, filled, acc)
+    let hand: Vec<f32> = compute_hand(order_desc, receivers, filled, is_stream)
+
+    // Polygonize final watershed labels and enrich with basin metadata.
+    let label_raster = landnav_raster.Raster {
+        cols,
+        rows,
+        data: landnav_raster.RasterData.I32(final_label.clone()),
+        nodata: .Some(0.0),
+        epsg: r.epsg,
+        transform: t,
+        pixel_is_point: false,
+    }
+    let poly_opts = landnav_vector.PolygonizeOptions {
+        field_name: "BASIN",
+        layer_name: BASINS_LAYER,
+        connectedness8: true,
+        ignore_nodata: false,
+    }
+    let poly = try {
+        landnav_vector.polygonize_raster(label_raster, poly_opts)?
+    } catch {
+        e => fail HydroError { message: "hydro: polygonizing watersheds: ${landnav_vector.VectorError.message(e)}" },
+    }
+    let poly_feats: Vec<landnav_vector.PolygonFeature> = Vec.with_capacity<landnav_vector.PolygonFeature>(poly.features.len())
+    let pfi: u64 = 0u64
+    while pfi < poly.features.len() {
+        poly_feats.push(poly.features[pfi].clone())
+        pfi += 1u64
+    }
+    poly_feats.sort_unstable_by(|a: landnav_vector.PolygonFeature, b: landnav_vector.PolygonFeature| -> std.Ordering {
+        if a.value < b.value { std.Ordering.Less }
+        else if a.value > b.value { std.Ordering.Greater }
+        else { std.Ordering.Equal }
+    })
+    let basins: Vec<HydroBasin> = Vec.with_capacity<HydroBasin>(poly_feats.len())
+    let fi: u64 = 0u64
+    while fi < poly_feats.len() {
+        let id_i: i64 = poly_feats[fi].value.to_i64()
+        if id_i > 0i64 && id_i.to_u64() <= basin_count {
+            let id: u64 = id_i.to_u64()
+            let outlet = cell_center(t, cols, final_outlets[id - 1u64])
+            let ext_src = poly_feats[fi].exterior.view_of()
+            let exterior: Vec<HydroCoord> = Vec.with_capacity<HydroCoord>(ext_src.len())
+            let ei: u64 = 0u64
+            while ei < ext_src.len() {
+                exterior.push(HydroCoord { x: ext_src[ei].x, y: ext_src[ei].y })
+                ei += 1u64
+            }
+            let holes_src = poly_feats[fi].holes
+            let holes: Vec<Vec<HydroCoord>> = Vec.with_capacity<Vec<HydroCoord>>(holes_src.len())
+            let hi: u64 = 0u64
+            while hi < holes_src.len() {
+                let hr = holes_src[hi].view_of()
+                let hc: Vec<HydroCoord> = Vec.with_capacity<HydroCoord>(hr.len())
+                let hk: u64 = 0u64
+                while hk < hr.len() {
+                    hc.push(HydroCoord { x: hr[hk].x, y: hr[hk].y })
+                    hk += 1u64
+                }
+                holes.push(hc)
+                hi += 1u64
+            }
+            basins.push(HydroBasin {
+                basin: id,
+                label: "W$id",
+                area_km2: final_cells[id].to_f64() * cell_area / 1e6,
+                cells: final_cells[id],
+                max_order: final_max_order[id],
+                outlet_e: outlet.x,
+                outlet_n: outlet.y,
+                exterior,
+                holes,
+            })
+        }
+        fi += 1u64
+    }
+
+    // Stats for docs/tests and quick sanity checks.
+    let twi_sorted: Vec<f64> = sorted_f64(twi)
+    let hand_sorted: Vec<f64> = sorted_f64(hand)
+    let stats = HydroStats {
+        resolution_m,
+        cols,
+        rows,
+        cell_area_m2: cell_area,
+        filled_cells,
+        max_fill_m: max_fill,
+        stream_threshold_km2: opts.stream_threshold_km2,
+        threshold_cells,
+        stream_cells,
+        max_stream_order: max_order,
+        stream_segments: segments.len(),
+        stream_length_km: total_stream_km,
+        drainage_density_km_per_km2: total_stream_km / (n.to_f64() * cell_area / 1e6),
+        max_accumulation_cells: max_acc,
+        max_contributing_area_km2: max_acc.to_f64() * cell_area / 1e6,
+        min_basin_km2: opts.min_basin_km2,
+        basins: basin_count,
+        twi: quantiles_sorted(twi_sorted),
+        hand_m: quantiles_sorted(hand_sorted),
+    }
+    HydroResult {
+        cols,
+        rows,
+        transform: t,
+        epsg: r.epsg,
+        resolution_m,
+        cell_area_m2: cell_area,
+        elev: elev.clone(),
+        filled,
+        receivers,
+        order_desc,
+        acc,
+        is_stream,
+        stream_order,
+        segments,
+        final_label,
+        final_outlets,
+        basin_count,
+        basins,
+        twi,
+        hand,
+        stats,
+    }
+}

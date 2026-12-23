@@ -273,6 +273,32 @@ pub fn BuildSpec.default(slug: str) -> BuildSpec {
     }
 }
 
+
+/// Parsed `hydro` request for a pre-projected (already warped) DEM grid.
+pub struct HydroSpec {
+    pub input_path: str = ""
+    pub out_dir: str = ""
+    pub crs: str = ""
+    pub center_e: Option<f64> = .None
+    pub center_n: Option<f64> = .None
+    pub stream_threshold_km2: f64 = 0.2
+    pub min_basin_km2: f64 = 1.0
+    pub resolution_m: Option<f64> = .None
+}
+
+pub fn HydroSpec.default() -> HydroSpec {
+    HydroSpec {
+        input_path: "",
+        out_dir: "",
+        crs: "",
+        center_e: .None,
+        center_n: .None,
+        stream_threshold_km2: 0.2,
+        min_basin_km2: 1.0,
+        resolution_m: .None,
+    }
+}
+
 /// OSM cache/data locations accepted by `osm vectorize` and `osm import-cache`.
 @derive(Eq, Show)
 pub struct OsmSpec {
@@ -355,6 +381,7 @@ pub enum Command {
     Geo(GeoCommand)
     Build(BuildSpec)
     Osm(OsmCommand)
+    Hydro(HydroSpec)
     DeclinationSvg { decl: f64, conv: f64, gm: f64, year: str, output_path: str }
     ClampSea { input_path: str, output_path: str }
     Feet { input_path: str, output_path: str }
@@ -663,6 +690,9 @@ pub fn parse_command(args: [str]) -> Command fails { KitError } {
     if first == "osm" {
         return Command.Osm(parse_osm(args)?)
     }
+    if first == "hydro" {
+        return Command.Hydro(parse_hydro(args)?)
+    }
     if first == "declination-svg" {
         if args.len() != 6u64 {
             fail KitError { message: "usage: landnav-kit declination-svg <decl> <conv> <gm> <year> <out.svg>" }
@@ -886,6 +916,59 @@ priv fn parse_geo(args: [str]) -> GeoCommand fails { KitError } {
     fail KitError { message: "unknown geo subcommand '$sub' (expected utm, mgrs, dms, measure, convergence, gm, parse-latlon, wmm or wmm-date)" }
 }
 
+
+priv fn parse_hydro(args: [str]) -> HydroSpec fails { KitError } {
+    let spec = HydroSpec.default()
+    let i: u64 = 1u64
+    while i < args.len() {
+        let tok = args[i]
+        if tok == "--in" || tok == "-i" {
+            spec.input_path = next_value(args, i, tok)?
+            i += 2u64
+        } else if tok == "--out-dir" || tok == "-o" {
+            spec.out_dir = next_value(args, i, tok)?
+            i += 2u64
+        } else if tok == "--crs" {
+            spec.crs = next_value(args, i, tok)?
+            i += 2u64
+        } else if tok == "--center-e" {
+            spec.center_e = .Some(parse_f64_arg(tok, next_value(args, i, tok)?)?)
+            i += 2u64
+        } else if tok == "--center-n" {
+            spec.center_n = .Some(parse_f64_arg(tok, next_value(args, i, tok)?)?)
+            i += 2u64
+        } else if tok == "--stream-threshold-km2" {
+            let v = parse_f64_arg(tok, next_value(args, i, tok)?)?
+            if v <= 0.0 { fail KitError { message: "--stream-threshold-km2 must be positive" } }
+            spec.stream_threshold_km2 = v
+            i += 2u64
+        } else if tok == "--min-basin-km2" {
+            let v = parse_f64_arg(tok, next_value(args, i, tok)?)?
+            if v <= 0.0 { fail KitError { message: "--min-basin-km2 must be positive" } }
+            spec.min_basin_km2 = v
+            i += 2u64
+        } else if tok == "--resolution-m" {
+            let v = parse_f64_arg(tok, next_value(args, i, tok)?)?
+            if v <= 0.0 { fail KitError { message: "--resolution-m must be positive" } }
+            spec.resolution_m = .Some(v)
+            i += 2u64
+        } else if tok == "-h" || tok == "--help" {
+            fail KitError { message: "run 'landnav-kit --help' for usage" }
+        } else if tok.starts_with("-") {
+            fail KitError { message: "unknown hydro option '$tok'" }
+        } else {
+            fail KitError { message: "unexpected hydro argument '$tok'" }
+        }
+    }
+    if spec.input_path.len() == 0u64 {
+        fail KitError { message: "hydro requires --in <projected-dem.tif>" }
+    }
+    if spec.out_dir.len() == 0u64 {
+        fail KitError { message: "hydro requires --out-dir <dir>" }
+    }
+    spec
+}
+
 priv fn parse_osm(args: [str]) -> OsmCommand fails { KitError } {
     if args.len() < 2u64 {
         fail KitError { message: "osm requires a subcommand: vectorize or import-cache" }
@@ -1070,6 +1153,9 @@ pub fn usage_text() -> str {
     s.push("  landnav-kit osm vectorize --root <landnav-maps> <slug> [--out <dir>]\n")
     s.push("  landnav-kit osm import-cache --area <data-dir> --config <area.json> [--out <dir>]\n")
     s.push("  landnav-kit osm import-cache --root <landnav-maps> <slug> [--out <dir>]\n")
+    s.push("  landnav-kit hydro --in <projected-dem.tif> --out-dir <dir> [--crs EPSG:32616]\n")
+    s.push("      [--center-e E --center-n N] [--stream-threshold-km2 K] [--min-basin-km2 K]\n")
+    s.push("      [--resolution-m M]\n")
     s.push("  landnav-kit declination-svg <decl> <conv> <gm> <year> <out.svg>\n")
     s.push("  landnav-kit clamp-sea <in.tif> <out.tif>\n")
     s.push("  landnav-kit feet <in.tif> <out.tif>\n")

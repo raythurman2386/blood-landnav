@@ -7,7 +7,7 @@ C-ABI WASM adapters, parity fixtures, and an offline browser demo.
 
 - Preserve the capability boundary:
   - `landnav-geo` (root), `packages/landnav-raster`, `packages/landnav-terrain`,
-    `packages/landnav-viewshed`, `packages/landnav-build`, `packages/landnav-vector`, `packages/landnav-osm`: `caps: []`, no FFI, no
+    `packages/landnav-viewshed`, `packages/landnav-build`, `packages/landnav-vector`, `packages/landnav-osm`, `packages/landnav-hydro`: `caps: []`, no FFI, no
     runtime deps; `verify` is test-only.
   - `packages/landnav-kit`: native host with `[.Fs, .Stdio, .Env]`; keep parsing/conversion
     helpers pure and tested.
@@ -34,7 +34,7 @@ Blood 0.0.19 source/docs: `/tmp/opencode/blood-src` (`docs/guide/`, `blood guide
 ```sh
 blood pkg fetch
 blood check
-blood test .          # 165 tests across all members (some cached)
+blood test .          # 174 tests across all members (some cached)
 blood lint landnav-geo
 blood lint landnav-geo.wasm
 blood lint landnav-raster
@@ -43,6 +43,7 @@ blood lint landnav-viewshed
 blood lint landnav-build
 blood lint landnav-vector
 blood lint landnav-osm
+blood lint landnav-hydro
 blood lint landnav_kit
 blood lint landnav-kit-wasm
 ```
@@ -78,6 +79,7 @@ sh tools/verify_all.sh   # full local validation chain
   `docs/BUILD_COMMANDS.md`.
 - **`packages/landnav-vector`**: exact contour tracing + polygonize + GeoJSON + pure SQLite/GeoPackage writer; `contour_tests.blood`, `gpkg_tests.blood`, `polygonize_tests.blood`. 58/58 committed contour GPKGs match feature/coordinate/geometry blobs exactly.
 - **`packages/landnav-osm`**: pure XML parser + OSM cache/Overpass/core-API planning + military filter + vectorization; 195/195 `os_*.json` cache files and 305/311 committed GeoJSONs byte-exact (remaining 6 differ only ≤2 ULP in Python-compensated averaged `sites` points).
+- **`packages/landnav-hydro`**: official hydrology prototype on projected DEMs (priority flood/D8/accumulation, Strahler/reach tracing, sliver BFS watershed merge, TWI/HAND, GeoJSON/stats). Validated against fresh official Rust stone_mountain: flow_accum bit-exact, TWI 4 cells/ULP, HAND 1 cell/ULP, stats byte-exact, streams/basins properties & counts exact (coords ≤3e-14°).
 - **`packages/landnav-kit`**: `args.blood`, `transform.blood`, `report.blood`, `main.blood`,
   `kit_tests.blood`. CLI host only. `build <slug> --root DIR --dry-run --cmds-out FILE`
   wires `landnav-build` (no `.rgis` save). `viewshed --md` crop and geographic scale

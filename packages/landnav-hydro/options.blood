@@ -1,0 +1,307 @@
+//! Options and config helper parsing matching `landnav-maps/src/hydro.rs`.
+namespace landnav_hydro
+
+/// A user-facing hydrology failure with the same message text as the official Rust core.
+pub struct HydroError {
+    pub message: str
+}
+
+/// Human-readable explanation for a [[HydroError]].
+pub fn HydroError.message(e: HydroError) -> str {
+    e.message.clone()
+}
+
+priv fn hydro_fail(msg: str) -> () fails { HydroError } {
+    fail HydroError { message: msg.clone() }
+}
+
+/// GeoJSON layer/display name for stream segments (`STREAMS_LAYER` in `hydro.rs`).
+pub const STREAMS_LAYER: str = "Derived Streams"
+/// GeoJSON layer/display name for watershed polygons (`BASINS_LAYER` in `hydro.rs`).
+pub const BASINS_LAYER: str = "Watersheds"
+/// Default stream output filename.
+pub const STREAMS_FILENAME: str = "hydro_streams.geojson"
+/// Default basin output filename.
+pub const BASINS_FILENAME: str = "hydro_basins.geojson"
+/// Default minimum contributing area for stream cells, km².
+pub const DEFAULT_STREAM_THRESHOLD_KM2: f64 = 0.2
+/// Default minimum area for a major basin, km².
+pub const DEFAULT_MIN_BASIN_KM2: f64 = 1.0
+/// Priority-Flood epsilon gradient across flats, metres.
+pub const FLAT_EPS: f64 = 1e-4
+/// Sentinel D8 receiver index marking an outlet.
+pub const NO_RECEIVER: u64 = std.u64.MAX
+
+/// Parsed `prep.hydro` tuning options.
+@derive(Copy, Eq, Show)
+pub struct HydroOptions {
+    pub stream_threshold_km2: f64
+    pub min_basin_km2: f64
+    pub resolution_m: Option<f64>
+}
+
+/// Default options (`stream_threshold_km2 = 0.2`, `min_basin_km2 = 1.0`, auto resolution).
+pub fn HydroOptions.default() -> HydroOptions {
+    HydroOptions {
+        stream_threshold_km2: DEFAULT_STREAM_THRESHOLD_KM2,
+        min_basin_km2: DEFAULT_MIN_BASIN_KM2,
+        resolution_m: .None,
+    }
+}
+
+priv fn find_key(rows: Vec<(str, landnav_build.JValue)>, key: str) -> Option<landnav_build.JValue> {
+    let i: u64 = 0u64
+    while i < rows.len() {
+        if rows[i].0 == key {
+            return Option.Some(rows[i].1.clone())
+        }
+        i += 1u64
+    }
+    Option.None
+}
+
+priv fn option_number(key: str, val: landnav_build.JValue) -> f64 fails { HydroError } {
+    let x = match landnav_build.as_f64_opt(val) {
+        Option.Some(v) => v,
+        Option.None => {
+            hydro_fail("prep.hydro.$key must be a number")?
+            0.0
+        },
+    }
+    if !std.f64.is_finite(x) || x <= 0.0 {
+        hydro_fail("prep.hydro.$key must be positive")?
+    }
+    x
+}
+
+/// Parse `prep.hydro`: `true`/`false` or an object with tuning options.
+///
+/// Mirrors `hydro::options` exactly:
+/// - missing/absent `prep.hydro`, `null` or `false` -> `Option.None`
+/// - `true` -> default options
+/// - object -> validated `stream_threshold_km2`, `min_basin_km2`, `resolution_m`;
+///   unknown keys are refused.
+pub fn options(cfg: landnav_build.JValue) -> Option<HydroOptions> fails { HydroError } {
+    let prep_val: Option<landnav_build.JValue> = landnav_build.obj_get(cfg, "prep")
+    let prep = match prep_val {
+        Option.Some(v) => match landnav_build.as_obj_opt(v) {
+            Option.Some(rows) => rows,
+            Option.None => return Option.None,
+        },
+        Option.None => return Option.None,
+    }
+    let hydro_val: Option<landnav_build.JValue> = find_key(prep, "hydro")
+    let v = match hydro_val {
+        Option.Some(x) => x,
+        Option.None => return Option.None,
+    }
+    if landnav_build.is_null(v) {
+        return Option.None
+    }
+    match v {
+        landnav_build.JValue.Bool(b) => {
+            if !b { return Option.None }
+            return Option.Some(HydroOptions.default())
+        },
+        landnav_build.JValue.Obj(rows) => {
+            let o = HydroOptions.default()
+            let i: u64 = 0u64
+            while i < rows.len() {
+                let key: str = rows[i].0.clone()
+                let val: landnav_build.JValue = rows[i].1.clone()
+                if key == "stream_threshold_km2" {
+                    o.stream_threshold_km2 = option_number(key, val)?
+                } else if key == "min_basin_km2" {
+                    o.min_basin_km2 = option_number(key, val)?
+                } else if key == "resolution_m" {
+                    o.resolution_m = .Some(option_number(key, val)?)
+                } else {
+                    hydro_fail("unknown prep.hydro option: $key")?
+                }
+                i += 1u64
+            }
+            Option.Some(o)
+        },
+        _ => {
+            hydro_fail("prep.hydro must be true, false, or an object")?
+            Option.None
+        },
+    }
+}
+
+/// Map-frame rectangle `[xmin, ymin, xmax, ymax]` from `center.e/n`,
+/// `defaults::geometry_for(cfg).frame.w/h` and `scale` (default 50,000).
+pub fn frame_rect(cfg: landnav_build.JValue) -> [f64; 4] fails { HydroError } {
+    let center_val: Option<landnav_build.JValue> = landnav_build.obj_get(cfg, "center")
+    let center = match center_val {
+        Option.Some(v) => match landnav_build.as_obj_opt(v) {
+            Option.Some(rows) => rows,
+            Option.None => {
+                hydro_fail("config missing center")?
+                Vec.new<(str, landnav_build.JValue)>()
+            },
+        },
+        Option.None => {
+            hydro_fail("config missing center")?
+            Vec.new<(str, landnav_build.JValue)>()
+        },
+    }
+    let ce: f64 = match find_key(center, "e") {
+        Option.Some(v) => match landnav_build.as_f64_opt(v) {
+            Option.Some(x) => x,
+            Option.None => {
+                hydro_fail("center.e missing")?
+                0.0
+            },
+        },
+        Option.None => {
+            hydro_fail("center.e missing")?
+            0.0
+        },
+    }
+    let cn: f64 = match find_key(center, "n") {
+        Option.Some(v) => match landnav_build.as_f64_opt(v) {
+            Option.Some(x) => x,
+            Option.None => {
+                hydro_fail("center.n missing")?
+                0.0
+            },
+        },
+        Option.None => {
+            hydro_fail("center.n missing")?
+            0.0
+        },
+    }
+    let geom: landnav_build.JValue = landnav_build.geometry_for(cfg)
+    let frame_val: Option<landnav_build.JValue> = landnav_build.obj_get(geom, "frame")
+    let frame = match frame_val {
+        Option.Some(v) => match landnav_build.as_obj_opt(v) {
+            Option.Some(rows) => rows,
+            Option.None => {
+                hydro_fail("geometry missing frame")?
+                Vec.new<(str, landnav_build.JValue)>()
+            },
+        },
+        Option.None => {
+            hydro_fail("geometry missing frame")?
+            Vec.new<(str, landnav_build.JValue)>()
+        },
+    }
+    let w_mm: f64 = match find_key(frame, "w") {
+        Option.Some(v) => match landnav_build.as_f64_opt(v) {
+            Option.Some(x) => x,
+            Option.None => {
+                hydro_fail("frame.w missing")?
+                0.0
+            },
+        },
+        Option.None => {
+            hydro_fail("frame.w missing")?
+            0.0
+        },
+    }
+    let h_mm: f64 = match find_key(frame, "h") {
+        Option.Some(v) => match landnav_build.as_f64_opt(v) {
+            Option.Some(x) => x,
+            Option.None => {
+                hydro_fail("frame.h missing")?
+                0.0
+            },
+        },
+        Option.None => {
+            hydro_fail("frame.h missing")?
+            0.0
+        },
+    }
+    let scale_val: Option<landnav_build.JValue> = landnav_build.obj_get(cfg, "scale")
+    let scale: f64 = match scale_val {
+        Option.Some(v) => match landnav_build.as_f64_opt(v) {
+            Option.Some(x) => x,
+            Option.None => landnav_build.SCALE,
+        },
+        Option.None => landnav_build.SCALE,
+    }
+    let half_w: f64 = w_mm * scale / 2000.0
+    let half_h: f64 = h_mm * scale / 2000.0
+    [ce - half_w, cn - half_h, ce + half_w, cn + half_h]
+}
+
+/// Look up a configured layer filename in `cfg.layers`.
+///
+/// Mirrors `hydro::layer_filename`: the layer must appear as a `[name, filename]` pair.
+pub fn layer_filename(cfg: landnav_build.JValue, name: str, default_name: str) -> str fails { HydroError } {
+    let layers_val: Option<landnav_build.JValue> = landnav_build.obj_get(cfg, "layers")
+    let layers: Vec<landnav_build.JValue> = match layers_val {
+        Option.Some(v) => match landnav_build.as_arr_opt(v) {
+            Option.Some(a) => a,
+            Option.None => {
+                hydro_fail("config missing layers")?
+                Vec.new<landnav_build.JValue>()
+            },
+        },
+        Option.None => {
+            hydro_fail("config missing layers")?
+            Vec.new<landnav_build.JValue>()
+        },
+    }
+    let i: u64 = 0u64
+    while i < layers.len() {
+        match landnav_build.as_arr_opt(layers[i].clone()) {
+            Option.Some(arr) => {
+                if arr.len() >= 2u64 {
+                    let n = match landnav_build.as_str_opt(arr[0].clone()) {
+                        Option.Some(s) => s,
+                        Option.None => "",
+                    }
+                    if n == name {
+                        match landnav_build.as_str_opt(arr[1].clone()) {
+                            Option.Some(filename) => return filename,
+                            Option.None => {},
+                        }
+                    }
+                }
+            },
+            Option.None => {},
+        }
+        i += 1u64
+    }
+    hydro_fail("prep.hydro requires [\"$name\", \"$default_name\"] in layers")?
+    ""
+}
+
+/// True for a geographic source CRS recognized by `source_resolution_m`
+/// (`EPSG:4326`, `4269`, `4258` in `hydro.rs`).
+pub fn is_geographic_source_epsg(epsg: Option<u32>) -> bool {
+    match epsg {
+        .Some(code) => code == 4326u32 || code == 4269u32 || code == 4258u32,
+        .None => false,
+    }
+}
+
+/// Ground resolution estimate in metres matching `hydro::source_resolution_m`.
+///
+/// `cell_x`/`cell_y` are source pixel steps (degrees for geographic sources, CRS units
+/// otherwise). Geographic sources average east (times cos latitude) and north ground
+/// cells grounded at 111,320 m/degree, floored at 1 m and rounded to 5 m when at least
+/// 5 m; projected sources use max(|dx|, |dy|) floored at 1 m.
+pub fn source_resolution_cells(epsg: Option<u32>, cell_x: f64, cell_y: f64, lat: f64) -> f64 {
+    if is_geographic_source_epsg(epsg) {
+        let d2r: f64 = std.f64.PI / 180.0
+        let mx: f64 = cell_x * 111_320.0 * std.f64.cos(lat * d2r)
+        let my: f64 = cell_y * 111_320.0
+        let avg: f64 = std.f64.max((std.f64.abs(mx) + std.f64.abs(my)) / 2.0, 1.0)
+        if avg >= 5.0 {
+            std.f64.max(std.f64.round(avg / 5.0) * 5.0, 5.0)
+        } else {
+            avg
+        }
+    } else {
+        std.f64.max(std.f64.max(std.f64.abs(cell_x), std.f64.abs(cell_y)), 1.0)
+    }
+}
+
+/// Ground resolution estimate for a source raster and center latitude.
+pub fn source_resolution_m(r: landnav_raster.Raster, lat: f64) -> f64 {
+    let t = r.transform
+    source_resolution_cells(r.epsg, t.dx, t.dy, lat)
+}

@@ -1,0 +1,19 @@
+/// `landnav-hydro`: pure-Blood hydrology prototype matching `landnav-maps/src/hydro.rs`.
+///
+/// Priority-Flood conditioning, steepest-descent D8 routing, flow accumulation, Strahler
+/// stream order, stream-segment tracing, watershed labeling with sliver BFS merge, TWI/HAND
+/// and GeoJSON/GeoTIFF/stats output builders. Pure (`caps: []`), no FFI or runtime deps.
+Package {
+    name: "landnav-hydro"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    deps: [
+        Dep { name: "landnav-geo", source: .Path { path: "../.." } }
+        Dep { name: "landnav-raster", source: .Path { path: "../landnav-raster" } }
+        Dep { name: "landnav-terrain", source: .Path { path: "../landnav-terrain" } }
+        Dep { name: "landnav-vector", source: .Path { path: "../landnav-vector" } }
+        Dep { name: "landnav-build", source: .Path { path: "../landnav-build" } }
+    ]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

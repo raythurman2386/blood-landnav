@@ -1,0 +1,308 @@
+//! Output builders for hydrology rasters, WGS 84 GeoJSON and `hydro_stats.json`.
+namespace landnav_hydro
+
+priv fn geo_error_msg(e: landnav_geo.GeoError) -> str {
+    match e {
+        .BadLatitude => "bad latitude",
+        .BadLongitude => "bad longitude",
+        .BadZone => "bad zone",
+        .BadPrecision => "bad precision",
+        .BadEasting => "bad easting",
+        .BadNorthing => "bad northing",
+        .OutsideMgrsExtent => "outside MGRS extent",
+        .BadMgrs => "bad MGRS",
+        .BadDate => "bad date",
+        .NonFinite => "non-finite coordinate",
+    }
+}
+
+priv fn reproject_point(x: f64, y: f64, epsg: Option<u32>) -> HydroCoord fails { HydroError } {
+    match epsg {
+        Option.Some(code) => {
+            if code == 4326u32 {
+                return HydroCoord { x, y }
+            }
+            if code >= 32601u32 && code <= 32660u32 {
+                let zone: u8 = (code - 32600u32).to_u8()
+                let ll = try {
+                    landnav_geo.utm_inverse_fixed_zone(zone, true, x, y)?
+                } catch {
+                    e => fail HydroError {
+                        message: "hydro: reprojecting to WGS 84 failed: ${geo_error_msg(e)}"
+                    },
+                }
+                return HydroCoord { x: ll.lon, y: ll.lat }
+            }
+            if code >= 32701u32 && code <= 32760u32 {
+                let zone: u8 = (code - 32700u32).to_u8()
+                let ll = try {
+                    landnav_geo.utm_inverse_fixed_zone(zone, false, x, y)?
+                } catch {
+                    e => fail HydroError {
+                        message: "hydro: reprojecting to WGS 84 failed: ${geo_error_msg(e)}"
+                    },
+                }
+                return HydroCoord { x: ll.lon, y: ll.lat }
+            }
+            fail HydroError {
+                message: "hydro: reprojection to WGS 84 supports WGS 84 UTM EPSG:326xx/327xx and EPSG:4326 (got EPSG:$code)"
+            }
+        },
+        Option.None => fail HydroError { message: "hydro: missing CRS EPSG code for WGS 84 reprojection" },
+    }
+}
+
+priv fn coord_json(lon: f64, lat: f64) -> landnav_build.JValue {
+    let arr: Vec<landnav_build.JValue> = Vec.with_capacity<landnav_build.JValue>(2u64)
+    arr.push(landnav_build.JValue.Float(lon))
+    arr.push(landnav_build.JValue.Float(lat))
+    landnav_build.JValue.Arr(arr)
+}
+
+priv fn ring_json(ring: Vec<HydroCoord>, epsg: Option<u32>) -> landnav_build.JValue fails { HydroError } {
+    let out: Vec<landnav_build.JValue> = Vec.with_capacity<landnav_build.JValue>(ring.len() + 1u64)
+    let first_x: f64 = 0.0
+    let first_y: f64 = 0.0
+    let last_x: f64 = 0.0
+    let last_y: f64 = 0.0
+    let i: u64 = 0u64
+    while i < ring.len() {
+        let p = reproject_point(ring[i].x, ring[i].y, epsg)?
+        out.push(coord_json(p.x, p.y))
+        if i == 0u64 {
+            first_x = p.x
+            first_y = p.y
+        }
+        last_x = p.x
+        last_y = p.y
+        i += 1u64
+    }
+    if ring.len() > 0u64 && (first_x != last_x || first_y != last_y) {
+        out.push(coord_json(first_x, first_y))
+    }
+    landnav_build.JValue.Arr(out)
+}
+
+/// WGS 84 GeoJSON FeatureCollection for traced stream segments, matching
+/// `write_layer_geojson` key order, field types and Python float formatting.
+pub fn streams_geojson(res: HydroResult) -> str fails { HydroError } {
+    let features: Vec<landnav_build.JValue> = Vec.with_capacity<landnav_build.JValue>(res.segments.len())
+    let si: u64 = 0u64
+    while si < res.segments.len() {
+        let seg = res.segments[si]
+        let props: Vec<(str, landnav_build.JValue)> = Vec.new<(str, landnav_build.JValue)>()
+        landnav_build.obj_put(mut props, "STREAM_ORDER", landnav_build.JValue.Int(seg.order.to_i64()))
+        landnav_build.obj_put(mut props, "ACC", landnav_build.JValue.Int(seg.acc.to_i64()))
+        landnav_build.obj_put(mut props, "LEN_M", landnav_build.JValue.Float(seg.len_m))
+        let coords: Vec<landnav_build.JValue> = Vec.with_capacity<landnav_build.JValue>(seg.coords.len())
+        let ci: u64 = 0u64
+        while ci < seg.coords.len() {
+            let p = reproject_point(seg.coords[ci].x, seg.coords[ci].y, res.epsg)?
+            coords.push(coord_json(p.x, p.y))
+            ci += 1u64
+        }
+        let geom: Vec<(str, landnav_build.JValue)> = Vec.new<(str, landnav_build.JValue)>()
+        landnav_build.obj_put(mut geom, "type", landnav_build.JValue.Str("LineString"))
+        landnav_build.obj_put(mut geom, "coordinates", landnav_build.JValue.Arr(coords))
+        let feat: Vec<(str, landnav_build.JValue)> = Vec.new<(str, landnav_build.JValue)>()
+        landnav_build.obj_put(mut feat, "type", landnav_build.JValue.Str("Feature"))
+        landnav_build.obj_put(mut feat, "properties", landnav_build.JValue.Obj(props))
+        landnav_build.obj_put(mut feat, "geometry", landnav_build.JValue.Obj(geom))
+        features.push(landnav_build.JValue.Obj(feat))
+        si += 1u64
+    }
+    let root: Vec<(str, landnav_build.JValue)> = Vec.new<(str, landnav_build.JValue)>()
+    landnav_build.obj_put(mut root, "type", landnav_build.JValue.Str("FeatureCollection"))
+    landnav_build.obj_put(mut root, "name", landnav_build.JValue.Str(STREAMS_LAYER))
+    landnav_build.obj_put(mut root, "features", landnav_build.JValue.Arr(features))
+    landnav_build.py_json_dumps(landnav_build.JValue.Obj(root), false)
+}
+
+/// WGS 84 GeoJSON FeatureCollection for major watershed polygons, matching
+/// `write_layer_geojson` key order, field types and Python float formatting.
+pub fn basins_geojson(res: HydroResult) -> str fails { HydroError } {
+    let features: Vec<landnav_build.JValue> = Vec.with_capacity<landnav_build.JValue>(res.basins.len())
+    let bi: u64 = 0u64
+    while bi < res.basins.len() {
+        let b = res.basins[bi]
+        let outlet_ll = reproject_point(b.outlet_e, b.outlet_n, res.epsg)?
+        let props: Vec<(str, landnav_build.JValue)> = Vec.new<(str, landnav_build.JValue)>()
+        landnav_build.obj_put(mut props, "BASIN", landnav_build.JValue.Int(b.basin.to_i64()))
+        landnav_build.obj_put(mut props, "LABEL", landnav_build.JValue.Str(b.label.clone()))
+        landnav_build.obj_put(mut props, "AREA_KM2", landnav_build.JValue.Float(b.area_km2))
+        landnav_build.obj_put(mut props, "CELLS", landnav_build.JValue.Int(b.cells.to_i64()))
+        landnav_build.obj_put(mut props, "MAX_ORDER", landnav_build.JValue.Int(b.max_order.to_i64()))
+        landnav_build.obj_put(mut props, "OUTLET_E", landnav_build.JValue.Float(b.outlet_e))
+        landnav_build.obj_put(mut props, "OUTLET_N", landnav_build.JValue.Float(b.outlet_n))
+        landnav_build.obj_put(mut props, "OUTLET_LON", landnav_build.JValue.Float(outlet_ll.x))
+        landnav_build.obj_put(mut props, "OUTLET_LAT", landnav_build.JValue.Float(outlet_ll.y))
+        let rings: Vec<landnav_build.JValue> = Vec.with_capacity<landnav_build.JValue>(1u64 + b.holes.len())
+        rings.push(ring_json(b.exterior, res.epsg)?)
+        let hi: u64 = 0u64
+        while hi < b.holes.len() {
+            rings.push(ring_json(b.holes[hi].clone(), res.epsg)?)
+            hi += 1u64
+        }
+        let geom: Vec<(str, landnav_build.JValue)> = Vec.new<(str, landnav_build.JValue)>()
+        landnav_build.obj_put(mut geom, "type", landnav_build.JValue.Str("Polygon"))
+        landnav_build.obj_put(mut geom, "coordinates", landnav_build.JValue.Arr(rings))
+        let feat: Vec<(str, landnav_build.JValue)> = Vec.new<(str, landnav_build.JValue)>()
+        landnav_build.obj_put(mut feat, "type", landnav_build.JValue.Str("Feature"))
+        landnav_build.obj_put(mut feat, "properties", landnav_build.JValue.Obj(props))
+        landnav_build.obj_put(mut feat, "geometry", landnav_build.JValue.Obj(geom))
+        features.push(landnav_build.JValue.Obj(feat))
+        bi += 1u64
+    }
+    let root: Vec<(str, landnav_build.JValue)> = Vec.new<(str, landnav_build.JValue)>()
+    landnav_build.obj_put(mut root, "type", landnav_build.JValue.Str("FeatureCollection"))
+    landnav_build.obj_put(mut root, "name", landnav_build.JValue.Str(BASINS_LAYER))
+    landnav_build.obj_put(mut root, "features", landnav_build.JValue.Arr(features))
+    landnav_build.py_json_dumps(landnav_build.JValue.Obj(root), false)
+}
+
+/// Flow accumulation in cells as a Float32 raster (nodata -9999, map CRS).
+pub fn flow_accum_raster(res: HydroResult) -> landnav_raster.Raster {
+    let floats: Vec<f32> = Vec.with_capacity<f32>(res.acc.len())
+    let i: u64 = 0u64
+    while i < res.acc.len() {
+        floats.push(res.acc[i].to_f32())
+        i += 1u64
+    }
+    landnav_raster.Raster {
+        cols: res.cols,
+        rows: res.rows,
+        data: landnav_raster.RasterData.F32(floats),
+        nodata: .Some(-9999.0),
+        epsg: res.epsg,
+        transform: res.transform,
+        pixel_is_point: false,
+    }
+}
+
+/// Topographic Wetness Index as a Float32 raster (nodata -9999, map CRS).
+pub fn twi_raster(res: HydroResult) -> landnav_raster.Raster {
+    landnav_raster.Raster {
+        cols: res.cols,
+        rows: res.rows,
+        data: landnav_raster.RasterData.F32(res.twi.clone()),
+        nodata: .Some(-9999.0),
+        epsg: res.epsg,
+        transform: res.transform,
+        pixel_is_point: false,
+    }
+}
+
+/// Height Above Nearest Drainage as a Float32 raster (nodata -9999, map CRS).
+pub fn hand_raster(res: HydroResult) -> landnav_raster.Raster {
+    landnav_raster.Raster {
+        cols: res.cols,
+        rows: res.rows,
+        data: landnav_raster.RasterData.F32(res.hand.clone()),
+        nodata: .Some(-9999.0),
+        epsg: res.epsg,
+        transform: res.transform,
+        pixel_is_point: false,
+    }
+}
+
+priv fn push_quantile_block(mut out: str, key: str, q: HydroQuantiles, last: bool) {
+    let entries: Vec<(str, f64)> = Vec.new<(str, f64)>()
+    match q.p50 {
+        Option.Some(v) => entries.push(("p50", v)),
+        Option.None => {},
+    }
+    match q.p90 {
+        Option.Some(v) => entries.push(("p90", v)),
+        Option.None => {},
+    }
+    match q.p99 {
+        Option.Some(v) => entries.push(("p99", v)),
+        Option.None => {},
+    }
+    out.push("  \"")
+    out.push(key)
+    out.push("\": ")
+    if entries.len() == 0u64 {
+        out.push("{}")
+    } else {
+        out.push("{\n")
+        let i: u64 = 0u64
+        while i < entries.len() {
+            out.push("    \"")
+            out.push(entries[i].0.clone())
+            out.push("\": ")
+            out.push(landnav_build.py_float_str(entries[i].1))
+            if i + 1u64 < entries.len() {
+                out.push(",")
+            }
+            out.push("\n")
+            i += 1u64
+        }
+        out.push("  }")
+    }
+    if !last {
+        out.push(",")
+    }
+    out.push("\n")
+}
+
+/// Pretty JSON text for `hydro_stats.json` (serde_json 2-space formatting + final newline).
+pub fn stats_json(res: HydroResult) -> str {
+    let s = res.stats.clone()
+    let out: str = "{\n"
+    out.push("  \"resolution_m\": ")
+    out.push(landnav_build.py_float_str(s.resolution_m))
+    out.push(",\n")
+    out.push("  \"cols\": ")
+    out.push_u64(s.cols)
+    out.push(",\n")
+    out.push("  \"rows\": ")
+    out.push_u64(s.rows)
+    out.push(",\n")
+    out.push("  \"cell_area_m2\": ")
+    out.push(landnav_build.py_float_str(s.cell_area_m2))
+    out.push(",\n")
+    out.push("  \"filled_cells\": ")
+    out.push_u64(s.filled_cells)
+    out.push(",\n")
+    out.push("  \"max_fill_m\": ")
+    out.push(landnav_build.py_float_str(s.max_fill_m))
+    out.push(",\n")
+    out.push("  \"stream_threshold_km2\": ")
+    out.push(landnav_build.py_float_str(s.stream_threshold_km2))
+    out.push(",\n")
+    out.push("  \"threshold_cells\": ")
+    out.push_u64(s.threshold_cells)
+    out.push(",\n")
+    out.push("  \"stream_cells\": ")
+    out.push_u64(s.stream_cells)
+    out.push(",\n")
+    out.push("  \"max_stream_order\": ")
+    out.push_u64(s.max_stream_order)
+    out.push(",\n")
+    out.push("  \"stream_segments\": ")
+    out.push_u64(s.stream_segments)
+    out.push(",\n")
+    out.push("  \"stream_length_km\": ")
+    out.push(landnav_build.py_float_str(s.stream_length_km))
+    out.push(",\n")
+    out.push("  \"drainage_density_km_per_km2\": ")
+    out.push(landnav_build.py_float_str(s.drainage_density_km_per_km2))
+    out.push(",\n")
+    out.push("  \"max_accumulation_cells\": ")
+    out.push_u64(s.max_accumulation_cells)
+    out.push(",\n")
+    out.push("  \"max_contributing_area_km2\": ")
+    out.push(landnav_build.py_float_str(s.max_contributing_area_km2))
+    out.push(",\n")
+    out.push("  \"min_basin_km2\": ")
+    out.push(landnav_build.py_float_str(s.min_basin_km2))
+    out.push(",\n")
+    out.push("  \"basins\": ")
+    out.push_u64(s.basins)
+    out.push(",\n")
+    push_quantile_block(mut out, "twi", s.twi, false)
+    push_quantile_block(mut out, "hand_m", s.hand_m, true)
+    out.push("}\n")
+    out
+}

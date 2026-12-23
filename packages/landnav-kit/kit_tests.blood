@@ -507,3 +507,38 @@ test "contours parser accepts interval, levels and index options" {
     assert parse_failure(["contours", "in.tif", "--levels", "1", "--out", "out.gpkg", "--nodata", "0", "--ignore-nodata"])
     assert parse_failure(["contours", "in.tif", "--levels", "1", "--out", "out.gpkg", "--bogus"])
 }
+
+test "hydro parser accepts tuning flags and validates required options" {
+    match parse_command([
+        "hydro", "--in", "dem_utm.tif", "--out-dir", "/tmp/hydro-out",
+        "--crs", "EPSG:32616", "--center-e", "764500", "--center-n", "3744500",
+        "--stream-threshold-km2", "0.5", "--min-basin-km2", "2.5",
+        "--resolution-m", "10",
+    ])? {
+        .Hydro(spec) => {
+            assert spec.input_path == "dem_utm.tif" && spec.out_dir == "/tmp/hydro-out"
+            assert spec.crs == "EPSG:32616"
+            assert spec.center_e is .Some(x) && (spec.center_e ?? 0.0) == 764500.0
+            assert spec.center_n is .Some(y) && (spec.center_n ?? 0.0) == 3744500.0
+            assert spec.stream_threshold_km2 == 0.5 && spec.min_basin_km2 == 2.5
+            assert spec.resolution_m is .Some(r) && (spec.resolution_m ?? 0.0) == 10.0
+        },
+        _ => assert false,
+    }
+    match parse_command(["hydro", "--in", "dem.tif", "--out-dir", "out"])? {
+        .Hydro(spec) => {
+            assert spec.crs == "" && spec.center_e is .None
+            assert spec.stream_threshold_km2 == 0.2 && spec.min_basin_km2 == 1.0
+            assert spec.resolution_m is .None
+        },
+        _ => assert false,
+    }
+    assert parse_failure(["hydro"])
+    assert parse_failure(["hydro", "--in", "dem.tif"])
+    assert parse_failure(["hydro", "--out-dir", "out"])
+    assert parse_failure(["hydro", "--in", "dem.tif", "--out-dir", "out", "--stream-threshold-km2", "0"])
+    assert parse_failure(["hydro", "--in", "dem.tif", "--out-dir", "out", "--min-basin-km2", "-1"])
+    assert parse_failure(["hydro", "--in", "dem.tif", "--out-dir", "out", "--resolution-m", "0"])
+    assert parse_failure(["hydro", "--in", "dem.tif", "--out-dir", "out", "--bogus"])
+    assert parse_failure(["hydro", "--in", "dem.tif", "--out-dir", "out", "extra"])
+}

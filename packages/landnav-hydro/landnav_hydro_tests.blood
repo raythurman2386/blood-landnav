@@ -1,0 +1,497 @@
+/// Pinned behavior and formula tests for `landnav-hydro` (matching `src/hydro.rs`).
+namespace landnav_hydro
+
+priv fn hydro_near(a: f64, b: f64, tol: f64) -> bool {
+    std.f64.abs(a - b) <= tol
+}
+
+priv fn opts_error(text: str) -> Option<HydroError> {
+    let cfg = landnav_build.jparse_trusted(text)
+    try {
+        let _ = options(cfg)?
+        Option.None
+    } catch {
+        e => Option.Some(e)
+    }
+}
+
+priv fn flat_vals(n: u64, v: f64) -> Vec<f64> {
+    let out: Vec<f64> = Vec.with_capacity<f64>(n)
+    let i: u64 = 0u64
+    while i < n {
+        out.push(v)
+        i += 1u64
+    }
+    out
+}
+
+priv fn make_grid(cols: u64, rows: u64, cx: f64, cy: f64, values: Vec<f64>, nodata: Option<f64>) -> landnav_terrain.DemGrid {
+    landnav_terrain.DemGrid { cols, rows, cell_x: cx, cell_y: cy, values: values.clone(), nodata }
+}
+
+priv fn test_raster(cols: u64, rows: u64, values: Vec<f64>, nodata: Option<f64>, tref: landnav_raster.GeoTransform) -> landnav_raster.Raster {
+    landnav_raster.Raster {
+        cols,
+        rows,
+        data: landnav_raster.RasterData.F32(values_to_f32(values)),
+        nodata,
+        epsg: .Some(32616u32),
+        transform: tref,
+        pixel_is_point: false,
+    }
+}
+
+priv fn values_to_f32(values: Vec<f64>) -> Vec<f32> {
+    let out: Vec<f32> = Vec.with_capacity<f32>(values.len())
+    let i: u64 = 0u64
+    while i < values.len() {
+        out.push(values[i].to_f32())
+        i += 1u64
+    }
+    out
+}
+
+test "options parse boolean, object, defaults and validation errors" {
+    assert options(landnav_build.jparse_trusted("{}"))? is .None
+    assert options(landnav_build.jparse_trusted("{\"prep\":{}}"))? is .None
+    assert options(landnav_build.jparse_trusted("{\"prep\":{\"hydro\":null}}"))? is .None
+    assert options(landnav_build.jparse_trusted("{\"prep\":{\"hydro\":false}}"))? is .None
+
+    let on = options(landnav_build.jparse_trusted("{\"prep\":{\"hydro\":true}}"))?
+    assert on is .Some(_)
+    match on {
+        Option.Some(o) => {
+            assert o.stream_threshold_km2 == DEFAULT_STREAM_THRESHOLD_KM2
+            assert o.min_basin_km2 == DEFAULT_MIN_BASIN_KM2
+            assert o.resolution_m is .None
+        },
+        Option.None => assert false,
+    }
+    let custom = options(landnav_build.jparse_trusted(
+        "{\"prep\":{\"hydro\":{\"stream_threshold_km2\":0.5,\"min_basin_km2\":2.0,\"resolution_m\":5}}}"
+    ))?
+    match custom {
+        Option.Some(o) => {
+            assert o.stream_threshold_km2 == 0.5
+            assert o.min_basin_km2 == 2.0
+            assert o.resolution_m == .Some(5.0)
+        },
+        Option.None => assert false,
+    }
+
+    assert opts_error("{\"prep\":{\"hydro\":1}}") is .Some(_)
+    match opts_error("{\"prep\":{\"hydro\":1}}") {
+        Option.Some(e) => assert HydroError.message(e) == "prep.hydro must be true, false, or an object",
+        Option.None => assert false,
+    }
+    match opts_error("{\"prep\":{\"hydro\":{\"bogus\":1}}}") {
+        Option.Some(e) => assert HydroError.message(e) == "unknown prep.hydro option: bogus",
+        Option.None => assert false,
+    }
+    match opts_error("{\"prep\":{\"hydro\":{\"stream_threshold_km2\":\"x\"}}}") {
+        Option.Some(e) => assert HydroError.message(e) == "prep.hydro.stream_threshold_km2 must be a number",
+        Option.None => assert false,
+    }
+    match opts_error("{\"prep\":{\"hydro\":{\"stream_threshold_km2\":0}}}") {
+        Option.Some(e) => assert HydroError.message(e) == "prep.hydro.stream_threshold_km2 must be positive",
+        Option.None => assert false,
+    }
+    match opts_error("{\"prep\":{\"hydro\":{\"min_basin_km2\":-1}}}") {
+        Option.Some(e) => assert HydroError.message(e) == "prep.hydro.min_basin_km2 must be positive",
+        Option.None => assert false,
+    }
+    match opts_error("{\"prep\":{\"hydro\":{\"resolution_m\":null}}}") {
+        Option.Some(e) => assert HydroError.message(e) == "prep.hydro.resolution_m must be a number",
+        Option.None => assert false,
+    }
+}
+
+test "frame rect and layer filename helpers match hydro.rs" {
+    let cfg = landnav_build.jparse_trusted(
+        "{\"center\":{\"e\":764500,\"n\":3744500},\"crs\":\"EPSG:32616\",\"layers\":[[\"Watersheds\",\"hydro_basins.geojson\"],[\"Derived Streams\",\"hydro_streams.geojson\"]]}"
+    )
+    let r = frame_rect(cfg)?
+    assert r[0] == 759500.0 && r[1] == 3738500.0 && r[2] == 769500.0 && r[3] == 3750500.0
+    assert layer_filename(cfg, BASINS_LAYER, BASINS_FILENAME)? == "hydro_basins.geojson"
+    assert layer_filename(cfg, STREAMS_LAYER, STREAMS_FILENAME)? == "hydro_streams.geojson"
+
+    let scaled = landnav_build.jparse_trusted(
+        "{\"center\":{\"e\":1000,\"n\":2000},\"scale\":25000,\"layers\":[]}"
+    )
+    let r2 = frame_rect(scaled)?
+    assert r2[0] == 1000.0 - 2500.0 && r2[1] == 2000.0 - 3000.0
+    assert r2[2] == 1000.0 + 2500.0 && r2[3] == 2000.0 + 3000.0
+
+    let err = try {
+        layer_filename(scaled, BASINS_LAYER, BASINS_FILENAME)?
+        ""
+    } catch { e => HydroError.message(e) }
+    assert err == "prep.hydro requires [\"Watersheds\", \"hydro_basins.geojson\"] in layers"
+
+    let err2 = try {
+        frame_rect(landnav_build.jparse_trusted("{}"))?
+        ""
+    } catch { e => HydroError.message(e) }
+    assert err2 == "config missing center"
+}
+
+test "source resolution estimates geographic and projected cells" {
+    assert is_geographic_source_epsg(.Some(4326u32))
+    assert is_geographic_source_epsg(.Some(4269u32))
+    assert is_geographic_source_epsg(.Some(4258u32))
+    assert !is_geographic_source_epsg(.Some(32616u32))
+    assert !is_geographic_source_epsg(.None)
+
+    let r_geo = source_resolution_cells(.Some(4269u32), 1.0 / 3600.0, -1.0 / 3600.0, 38.0)
+    assert hydro_near(r_geo, 30.0, 5.0)
+    let r_stone = source_resolution_cells(.Some(4326u32), 9.259259269220327e-05, -9.259259269220327e-05, 33.807646732)
+    assert r_stone == 10.0
+    assert source_resolution_cells(.Some(32617u32), -15.0, -20.0, 38.0) == 20.0
+    assert source_resolution_cells(.Some(32617u32), 0.1, -0.2, 38.0) == 1.0
+
+    let t = landnav_raster.GeoTransform { x0: -84.0, dx: 1.0 / 3600.0, rx: 0.0, y0: 37.0, ry: 0.0, dy: -1.0 / 3600.0 }
+    let r = landnav_raster.Raster { cols: 2u64, rows: 2u64, data: landnav_raster.RasterData.F32(values_to_f32(flat_vals(4u64, 0.0))), nodata: .None, epsg: .Some(4269u32), transform: t, pixel_is_point: false }
+    let res = source_resolution_m(r, 38.0)
+    assert hydro_near(res, 30.0, 5.0)
+}
+
+test "strahler join raises order and tributary retains own order and acc" {
+    let cols = 5u64
+    let rows = 5u64
+    let n = cols * rows
+    let receivers: Vec<u64> = Vec.filled<u64>(n, NO_RECEIVER)
+    let is_stream: Vec<bool> = Vec.filled<bool>(n, false)
+    let elev: Vec<f64> = flat_vals(n, 100.0)
+    // same explicit network as hydro.rs::tests::trace_streams_tributary_retains_own_order_and_acc
+    let links: [(u64, u64, f64); 9] = [
+        (0u64, 6u64, 90.0), (6u64, 11u64, 80.0),
+        (20u64, 16u64, 90.0), (16u64, 11u64, 80.0),
+        (11u64, 12u64, 70.0), (12u64, 13u64, 60.0), (13u64, 14u64, 50.0),
+        (3u64, 8u64, 90.0), (8u64, 13u64, 75.0),
+    ]
+    let li: u64 = 0u64
+    while li < 9u64 {
+        let src = links[li].0
+        let dst = links[li].1
+        receivers[src] = dst
+        is_stream[src] = true
+        is_stream[dst] = true
+        elev[src] = links[li].2
+        li += 1u64
+    }
+    elev[14u64] = 40.0
+
+    let rec_stream: Vec<u64> = Vec.filled<u64>(n, NO_RECEIVER)
+    let si2: u64 = 0u64
+    while si2 < n {
+        if is_stream[si2] { rec_stream[si2] = receivers[si2] }
+        si2 += 1u64
+    }
+    let order_desc = landnav_terrain.sorted_descending(elev)
+    let acc_stream = landnav_terrain.flow_accumulation(order_desc, rec_stream)
+    let (is_s, so, _) = stream_orders(order_desc, rec_stream, acc_stream, 1u64)
+    assert is_s[3u64] && so[3u64] == 1u8
+    assert so[8u64] == 1u8
+    assert so[13u64] == 2u8
+    assert acc_stream[8u64] == 2u64
+    assert acc_stream[13u64] == 9u64
+
+    let gt = landnav_raster.GeoTransform { x0: 0.0, dx: 10.0, rx: 0.0, y0: 50.0, ry: 0.0, dy: -10.0 }
+    let segs = trace_streams(cols, rows, gt, rec_stream, is_stream, so, acc_stream)
+    // Minor tributary starts at (0, 3) -> center (35, 45).
+    let trib_ok: bool = false
+    let main_ok: bool = false
+    let k: u64 = 0u64
+    while k < segs.len() {
+        let s = segs[k]
+        if hydro_near(s.coords[0].x, 35.0, 1e-6) && hydro_near(s.coords[0].y, 45.0, 1e-6) {
+            assert s.order == 1u8
+            assert s.acc == 2u64
+            assert s.coords.len() == 3u64
+            trib_ok = true
+        }
+        if hydro_near(s.coords[0].x, 35.0, 1e-6) && hydro_near(s.coords[0].y, 25.0, 1e-6) {
+            assert s.order == 2u8
+            assert s.acc == acc_stream[14u64]
+            main_ok = true
+        }
+        k += 1u64
+    }
+    assert trib_ok && main_ok
+}
+
+test "watershed labeling keeps major basins ordered and merges slivers" {
+    let cols = 4u64
+    let rows = 3u64
+    let n = cols * rows
+    let elev: Vec<f64> = Vec.with_capacity<f64>(n)
+    let r: u64 = 0u64
+    while r < rows {
+        let dy: f64 = std.f64.abs(r.to_f64() - 1.0)
+        elev.push(10.0 + dy)
+        elev.push(20.0 + dy)
+        elev.push(30.0 + dy)
+        elev.push(28.0 + dy)
+        r += 1u64
+    }
+    let g = make_grid(cols, rows, 10.0, 10.0, elev, .None)
+    let filled = landnav_terrain.priority_flood(g)?
+    let fg = make_grid(cols, rows, 10.0, 10.0, filled, .None)
+    let rec = landnav_terrain.d8_receivers(fg)?
+    let order = landnav_terrain.sorted_descending(filled)
+    let (labels_both, outlets_both, count_both) = label_watersheds(cols, rows, order, rec, 3u64)?
+    assert count_both == 2u64
+    assert outlets_both.len() == 2u64
+    assert labels_both[cols + 3u64] == 2i32
+
+    let (labels, outlets, count) = label_watersheds(cols, rows, order, rec, 5u64)?
+    assert count == 1u64
+    assert outlets.len() == 1u64
+    let i: u64 = 0u64
+    while i < labels.len() {
+        assert labels[i] == 1i32
+        i += 1u64
+    }
+
+}
+
+test "twi and hand match analytic slope" {
+    let cols = 4u64
+    let rows = 3u64
+    let n = cols * rows
+    let gt = landnav_raster.GeoTransform { x0: 0.0, dx: 10.0, rx: 0.0, y0: 30.0, ry: 0.0, dy: -10.0 }
+    let elev: Vec<f64> = Vec.with_capacity<f64>(n)
+    let r: u64 = 0u64
+    while r < rows {
+        let c: u64 = 0u64
+        while c < cols {
+            elev.push(100.0 - 10.0 * c.to_f64())
+            c += 1u64
+        }
+        r += 1u64
+    }
+    let g = make_grid(cols, rows, 10.0, 10.0, elev, .None)
+    let rec = landnav_terrain.d8_receivers(g)?
+    let order = landnav_terrain.sorted_descending(elev)
+    let acc = landnav_terrain.flow_accumulation(order, rec)
+    let twi = compute_twi(cols, rows, gt, elev, acc)
+    let expected_twi = 20.0_f64.ln().to_f32()
+    assert hydro_near(twi[cols + 1u64].to_f64(), expected_twi.to_f64(), 1e-4)
+    let is_stream: Vec<bool> = Vec.with_capacity<bool>(n)
+    let i: u64 = 0u64
+    while i < n {
+        is_stream.push(i % cols == 3u64)
+        i += 1u64
+    }
+    let hand = compute_hand(order, rec, elev, is_stream)
+    assert hydro_near(hand[cols + 3u64].to_f64(), 0.0, 1e-5)
+    assert hydro_near(hand[cols + 2u64].to_f64(), 10.0, 1e-5)
+    assert hydro_near(hand[cols + 1u64].to_f64(), 20.0, 1e-5)
+    assert hydro_near(hand[cols].to_f64(), 30.0, 1e-5)
+}
+
+test "compute builds rasters, stats, geojson and reports errors" {
+    let cols = 6u64
+    let rows = 6u64
+    let n = cols * rows
+    // West-to-east sloping bowl with a central valley draining south-east.
+    let elev: Vec<f64> = Vec.with_capacity<f64>(n)
+    let r: u64 = 0u64
+    while r < rows {
+        let c: u64 = 0u64
+        while c < cols {
+            let dx = c.to_f64() - 2.5
+            let dy = r.to_f64() - 2.5
+            elev.push(100.0 - c.to_f64() * 3.0 - r.to_f64() * 2.0 + dx * dx * 0.5 + dy * dy * 0.5)
+            c += 1u64
+        }
+        r += 1u64
+    }
+    let tref = landnav_raster.GeoTransform { x0: 500000.0, dx: 10.0, rx: 0.0, y0: 4000060.0, ry: 0.0, dy: -10.0 }
+    let raster = test_raster(cols, rows, elev, .Some(-9999.0), tref)
+    let opts = HydroOptions { stream_threshold_km2: 0.0001, min_basin_km2: 0.0001, resolution_m: .None }
+    let res = compute(raster, opts)?
+    assert res.stats.cols == 6u64 && res.stats.rows == 6u64
+    assert res.stats.cell_area_m2 == 100.0 && res.stats.resolution_m == 10.0
+    assert res.stats.basins == res.basin_count
+    assert res.basin_count >= 1u64
+    assert res.segments.len() == res.stats.stream_segments
+
+    let acc = flow_accum_raster(res)
+    assert acc.cols == 6u64 && acc.rows == 6u64
+    assert acc.epsg == .Some(32616u32) && acc.nodata == .Some(-9999.0)
+    assert acc.transform.x0 == 500000.0 && acc.transform.y0 == 4000060.0
+    let twi = twi_raster(res)
+    let hand = hand_raster(res)
+    assert twi.data is landnav_raster.RasterData.F32(_)
+    assert hand.data is landnav_raster.RasterData.F32(_)
+
+    let streams = streams_geojson(res)?
+    assert streams.starts_with("{\"type\":\"FeatureCollection\",\"name\":\"Derived Streams\",\"features\":[")
+    let basins = basins_geojson(res)?
+    assert basins.starts_with("{\"type\":\"FeatureCollection\",\"name\":\"Watersheds\",\"features\":[")
+    let stats = stats_json(res)
+    assert stats.starts_with("{\n  \"resolution_m\": 10.0,\n  \"cols\": 6,\n  \"rows\": 6,\n")
+    assert stats.ends_with("}\n")
+    assert stats.contains("\"twi\": {")
+    assert stats.contains("\"hand_m\": {")
+
+    // Nodata inside the frame is refused with the official message.
+    let bad = elev.clone()
+    bad[0u64] = -9999.0
+    let bad_raster = test_raster(cols, rows, bad, .Some(-9999.0), tref)
+    let nodata_msg = try {
+        let _ = compute(bad_raster, opts)?
+        ""
+    } catch { e => HydroError.message(e) }
+    assert nodata_msg == "hydro: DEM has 1 nodata cells inside the map frame; fill or crop the DEM first"
+
+    // Impossible stream threshold is refused.
+    let high = HydroOptions { stream_threshold_km2: 1000.0, min_basin_km2: 1.0, resolution_m: .None }
+    let thr_msg = try {
+        let _ = compute(test_raster(cols, rows, elev, .Some(-9999.0), tref), high)?
+        ""
+    } catch { e => HydroError.message(e) }
+    assert thr_msg.contains("hydro: no stream cells at threshold")
+}
+
+test "richdem reference fixture validates fill, D8 and accumulation" {
+    let cols = 15u64
+    let rows = 12u64
+    let cell = 10.0_f64
+    let elev_arr: [f64; 180] = [100.0, 100.491, 100.704, 100.444, 99.655, 98.437, 97.016, 95.679, 94.687, 94.201, 94.23, 94.634, 95.161, 95.522, 95.479, 99.65, 100.047, 100.194, 99.916, 99.16, 98.019, 96.694, 95.445, 94.508, 94.025, 94.006, 94.325, 94.755, 95.035, 94.952, 99.3, 99.435, 99.397, 99.065, 98.405, 97.477, 96.423, 95.422, 94.635, 94.163, 94.011, 94.091, 94.249, 94.303, 94.106, 98.95, 98.706, 98.401, 97.993, 97.469, 96.85, 96.188, 95.544, 94.975, 94.517, 94.172, 93.909, 93.673, 93.4, 93.04, 98.6, 97.936, 97.336, 96.842, 96.469, 96.194, 95.965, 95.716, 95.389, 94.947, 94.389, 93.745, 93.073, 92.438, 91.896, 98.25, 97.209, 96.342, 95.773, 95.536, 95.568, 95.728, 92.716, 95.726, 95.299, 94.548, 93.561, 92.498, 91.538, 90.833, 97.9, 96.599, 95.55, 94.928, 94.784, 95.029, 95.457, 95.809, 95.849, 95.432, 94.548, 93.326, 91.993, 90.81, 89.992, 97.55, 96.159, 95.046, 94.406, 94.295, 94.613, 95.134, 95.571, 95.663, 95.249, 94.32, 93.016, 91.589, 90.328, 89.471, 97.2, 95.906, 94.861, 94.241, 94.334, 94.334, 94.334, 95.1, 95.136, 94.719, 93.839, 92.623, 91.297, 90.12, 89.305, 96.85, 95.821, 94.963, 94.396, 94.334, 94.334, 94.334, 94.42, 94.303, 93.876, 93.131, 92.156, 91.105, 90.156, 89.456, 96.5, 95.852, 95.262, 94.772, 94.393, 94.105, 93.86, 93.597, 93.261, 92.819, 92.268, 91.638, 90.982, 90.361, 89.825, 96.15, 95.921, 95.628, 95.222, 94.693, 94.062, 93.383, 92.724, 92.147, 91.688, 91.351, 91.102, 90.882, 90.623, 90.269]
+    let rd_filled_arr: [f64; 180] = [100.0, 100.491, 100.704, 100.444, 99.655, 98.437, 97.016, 95.679, 94.687, 94.201, 94.23, 94.634, 95.161, 95.522, 95.479, 99.65, 100.047, 100.194, 99.916, 99.16, 98.019, 96.694, 95.445, 94.508, 94.025, 94.01101, 94.325, 94.755, 95.035, 94.952, 99.3, 99.435, 99.397, 99.065, 98.405, 97.477, 96.423, 95.422, 94.635, 94.163, 94.011, 94.091, 94.249, 94.303, 94.106, 98.95, 98.706, 98.401, 97.993, 97.469, 96.85, 96.188, 95.544, 94.975, 94.517, 94.172, 93.909, 93.673, 93.4, 93.04, 98.6, 97.936, 97.336, 96.842, 96.469, 96.194, 95.965, 95.716, 95.389, 94.947, 94.389, 93.745, 93.073, 92.438, 91.896, 98.25, 97.209, 96.342, 95.773, 95.536, 95.568, 95.728, 95.38901, 95.726, 95.299, 94.548, 93.561, 92.498, 91.538, 90.833, 97.9, 96.599, 95.55, 94.928, 94.784, 95.029, 95.457, 95.809, 95.849, 95.432, 94.548, 93.326, 91.993, 90.81, 89.992, 97.55, 96.159, 95.046, 94.406, 94.334015, 94.613, 95.134, 95.571, 95.663, 95.249, 94.32, 93.016, 91.589, 90.328, 89.471, 97.2, 95.906, 94.861, 94.33401, 94.33401, 94.33401, 94.334015, 95.1, 95.136, 94.719, 93.839, 92.623, 91.297, 90.12, 89.305, 96.85, 95.821, 94.963, 94.396, 94.334, 94.334, 94.334, 94.42, 94.303, 93.876, 93.131, 92.156, 91.105, 90.156, 89.456, 96.5, 95.852, 95.262, 94.772, 94.393, 94.105, 93.86, 93.597, 93.261, 92.819, 92.268, 91.638, 90.982, 90.361, 89.825, 96.15, 95.921, 95.628, 95.222, 94.693, 94.062, 93.383, 92.724, 92.147, 91.688, 91.351, 91.102, 90.882, 90.623, 90.269]
+    let rd_dirs_arr: [u8; 180] = [2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4, 1, 8, 6, 6, 6, 6, 6, 5, 5, 6, 7, 8, 8, 6, 5, 1, 6, 6, 6, 6, 6, 5, 4, 4, 5, 6, 6, 6, 6, 5, 1, 6, 6, 6, 6, 6, 4, 4, 4, 4, 6, 6, 6, 6, 5, 1, 6, 6, 6, 7, 8, 6, 4, 4, 4, 6, 6, 6, 6, 5, 1, 6, 6, 6, 7, 8, 8, 4, 4, 4, 6, 6, 6, 6, 5, 1, 6, 6, 6, 7, 8, 8, 8, 6, 6, 6, 6, 6, 6, 5, 1, 6, 6, 7, 7, 7, 8, 8, 6, 6, 6, 6, 6, 6, 5, 1, 5, 5, 6, 7, 7, 7, 6, 6, 6, 6, 6, 5, 5, 5, 1, 4, 4, 5, 6, 6, 6, 6, 6, 6, 6, 6, 4, 4, 5, 1, 4, 4, 4, 6, 6, 6, 6, 6, 6, 6, 6, 4, 4, 5, 8, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 6]
+    let elev: Vec<f64> = Vec.with_capacity<f64>(180u64)
+    for x in elev_arr { elev.push(x) }
+    let rd_filled: Vec<f64> = Vec.with_capacity<f64>(180u64)
+    for x in rd_filled_arr { rd_filled.push(x) }
+    let rd_dirs: Vec<u8> = Vec.with_capacity<u8>(180u64)
+    for x in rd_dirs_arr { rd_dirs.push(x) }
+    assert elev.len() == cols * rows
+
+    let g = make_grid(cols, rows, cell, cell, elev, .None)
+    let filled = landnav_terrain.priority_flood(g)?
+    let filled_cells: u64 = 0u64
+    let max_fill: f64 = 0.0
+    let volume: f64 = 0.0
+    let max_surface_diff: f64 = 0.0
+    let i: u64 = 0u64
+    while i < 180u64 {
+        let d = filled[i] - elev[i]
+        if d > 1e-6 {
+            filled_cells += 1u64
+            if d > max_fill { max_fill = d }
+            volume += d * cell * cell
+        }
+        let sd = std.f64.abs(filled[i] - rd_filled[i])
+        if sd > max_surface_diff { max_surface_diff = sd }
+        i += 1u64
+    }
+    assert filled_cells == 7u64
+    assert hydro_near(max_fill, 2.67301, 0.001)
+    assert hydro_near(volume, 281.008, 0.5)
+    assert max_surface_diff < 5e-4
+
+    let fg = make_grid(cols, rows, cell, cell, filled, .None)
+    let rec = landnav_terrain.d8_receivers(fg)?
+    let order = landnav_terrain.sorted_descending(filled)
+    let acc = landnav_terrain.flow_accumulation(order, rec)
+
+    let rdx: [i64; 9] = [0i64, -1i64, -1i64, 0i64, 1i64, 1i64, 1i64, 0i64, -1i64]
+    let rdy: [i64; 9] = [0i64, 0i64, -1i64, -1i64, -1i64, 0i64, 1i64, 1i64, 1i64]
+    let dxs: [i64; 8] = [1i64, 1i64, 0i64, -1i64, -1i64, -1i64, 0i64, 1i64]
+    let dys: [i64; 8] = [0i64, 1i64, 1i64, 1i64, 0i64, -1i64, -1i64, -1i64]
+    let agree: u64 = 0u64
+    let agree_match: u64 = 0u64
+    let disputed: u64 = 0u64
+    let steep_match: u64 = 0u64
+    let r: u64 = 1u64
+    while r + 1u64 < rows {
+        let c: u64 = 1u64
+        while c + 1u64 < cols {
+            let idx = r * cols + c
+            let z = filled[idx]
+            let best = NO_RECEIVER
+            let best_slope: f64 = 0.0
+            let k: u64 = 0u64
+            while k < 8u64 {
+                let nr = r.to_i64() + dys[k]
+                let nc = c.to_i64() + dxs[k]
+                if nr >= 0i64 && nc >= 0i64 && nr < rows.to_i64() && nc < cols.to_i64() {
+                    let j = nr.to_u64() * cols + nc.to_u64()
+                    let drop = z - filled[j]
+                    if drop > 0.0 {
+                        let dist = if k % 2u64 == 0u64 { 1.0 } else { 1.4142135623730951 }
+                        let slope = drop / dist
+                        if slope > best_slope {
+                            best_slope = slope
+                            best = j
+                        }
+                    }
+                }
+                k += 1u64
+            }
+            let d = rd_dirs[idx].to_u64()
+            let target = NO_RECEIVER
+            if d >= 1u64 && d <= 8u64 {
+                let nr = r.to_i64() + rdy[d]
+                let nc = c.to_i64() + rdx[d]
+                if nr >= 0i64 && nc >= 0i64 && nr < rows.to_i64() && nc < cols.to_i64() {
+                    target = nr.to_u64() * cols + nc.to_u64()
+                }
+            }
+            if target != NO_RECEIVER {
+                if target == best {
+                    agree += 1u64
+                    if rec[idx] == target { agree_match += 1u64 }
+                } else {
+                    disputed += 1u64
+                    if rec[idx] == best { steep_match += 1u64 }
+                }
+            }
+            c += 1u64
+        }
+        r += 1u64
+    }
+    assert agree > 0u64 && agree_match == agree
+    assert disputed > 0u64 && steep_match == disputed
+
+    let incoming: Vec<Vec<u64>> = Vec.with_capacity<Vec<u64>>(acc.len())
+    let zi: u64 = 0u64
+    while zi < acc.len() {
+        incoming.push(Vec.new<u64>())
+        zi += 1u64
+    }
+    let j: u64 = 0u64
+    while j < rec.len() {
+        let rj = rec[j]
+        if rj != NO_RECEIVER && rj < acc.len() { incoming[rj].push(j) }
+        j += 1u64
+    }
+    let q: u64 = 0u64
+    while q < acc.len() {
+        let expected: u64 = 1u64
+        let up = incoming[q]
+        let u: u64 = 0u64
+        while u < up.len() {
+            expected += acc[up[u]]
+            u += 1u64
+        }
+        assert acc[q] == expected
+        let cur: u64 = q
+        let steps: u64 = 0u64
+        let walking: bool = true
+        while walking {
+            let rc = rec[cur]
+            if rc == NO_RECEIVER {
+                walking = false
+            } else {
+                cur = rc
+                steps += 1u64
+                assert steps <= acc.len()
+            }
+        }
+        q += 1u64
+    }
+}

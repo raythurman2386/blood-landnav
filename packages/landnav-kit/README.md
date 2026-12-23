@@ -2,7 +2,7 @@
 
 Native command-line host for the pure-Blood LandNav field kernel (`landnav-geo`,
 `landnav-raster`, `landnav-terrain`, `landnav-viewshed`, `landnav-build`, `landnav-vector`,
-`landnav-osm`). This package is the only layer with filesystem/stdio/env capabilities; the
+`landnav-osm`, `landnav-hydro`). This package is the only layer with filesystem/stdio/env capabilities; the
 core packages stay `caps: []` and FFI-free.
 
 ## Layout
@@ -38,6 +38,9 @@ landnav-kit contours <input.tif> (--interval M | --levels A,B) --out <out.gpkg> 
   [--index-levels A,B --index-out <index.gpkg>] [--field ELEV] [--layer contour]
 landnav-kit osm vectorize --root <landnav-maps> <slug> [--out <dir>]
 landnav-kit osm import-cache --root <landnav-maps> <slug> [--out <dir>]
+landnav-kit hydro --in <projected-dem.tif> --out-dir <dir> \
+  [--crs EPSG:32616] [--center-e E] [--center-n N] \
+  [--stream-threshold-km2 0.2] [--min-basin-km2 1.0] [--resolution-m 10]
 landnav-kit clamp-sea <in.tif> <out.tif>
 landnav-kit feet <in.tif> <out.tif>
 landnav-kit translate-projwin <in.tif> <out.tif> ULX ULY LRX LRY
@@ -195,11 +198,11 @@ With the workspace including this package:
 
 ```sh
 blood check
-blood test .          # workspace: 165 tests
+blood test .          # workspace: 174 tests
 blood lint landnav_kit
 ```
 
-Results in this environment: `blood check` ok; workspace `blood test .` 165/165 passed;
+Results in this environment: `blood check` ok; workspace `blood test .` 174/174 passed;
 `blood lint landnav_kit` 0 findings.
 
 ## Terrio parity
