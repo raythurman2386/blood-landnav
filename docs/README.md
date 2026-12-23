@@ -29,6 +29,7 @@ only; features not present in the source are not documented as available.
 | [`VERIFY.md`](VERIFY.md) | `landnav-verify`: project audit, summary/diff, fixture gate, portabilize, JSON parser |
 | [`WASM_SPIKE.md`](WASM_SPIKE.md) | WASM feasibility findings and ABI decisions (historical spike notes; current sizes in README/package docs) |
 | [`INTEGRATION_PLAN.md`](INTEGRATION_PLAN.md) | Proposed, unapplied additive viewer integration into `landnav-maps` |
+| [`OPENGEOS_COMPARISON.md`](OPENGEOS_COMPARISON.md) | OpenGeos ecosystem comparison, scientific-accuracy gaps, prioritized must-haves, licensing cautions and sources |
 
 ## Package READMEs
 
