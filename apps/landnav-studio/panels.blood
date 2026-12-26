@@ -1,0 +1,196 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+//! Right-hand workbench panels for LandNav Studio modes: Analyze, Audit, and Export.
+namespace landnav_studio
+
+fn draw_kit_console(s: Studio, mut v: ui.View<Msg>) {
+    let card = v.style(ui.Style { bg: .Some(c_panel()), border_w: 1.0, border: .Some(c_border()), radius: 10.0, pad: ui.Insets.xy(10.0, 8.0), clip_children: true })
+    let tiny = v.style(ui.Style { font: ui.Font.sized(8.2, ui.FACE_SEMIBOLD), color: .Some(c_dim()) })
+    let st_col: ui.Color = if s.kit_ok == 2u8 { ui.Color.srgb(96u8, 220u8, 158u8, 1.0) } else if s.kit_ok == 3u8 { c_red_hi() } else { c_amber_ui() }
+    let st_st = v.style(ui.Style { font: ui.Font.sized(8.6, ui.FACE_BOLD), color: .Some(st_col) })
+    let line_st = v.style(ui.Style { font: ui.Font.sized(8.4, ui.FACE_TABULAR_MONO), color: .Some(ui.Color.from_rgb(0xdcc6c2u32, 1.0)) })
+    let dim_st = v.style(ui.Style { font: ui.Font.sized(8.4, ui.FACE_TABULAR_MONO), color: .Some(c_dim()) })
+    v.col("kit-console", ui.Box { style: card, w: .Fill, h: .Fill, min_h: 140.0, gap: 5.0 }) { mut v =>
+        v.row("kh", ui.Box { w: .Fill, h: .Fixed(15.0), align: .Center }) { mut v =>
+            v.text("l", "LANDNAV-KIT OUTPUT", tiny)
+            v.space()
+            let badge: str = if s.kit_ok == 2u8 { "OK" } else if s.kit_ok == 3u8 { "ERR" } else if s.kit_ok == 1u8 { "RUN" } else { "READY" }
+            v.text("r", badge, st_st)
+        }
+        if s.kit_status.len > 0u64 {
+            v.text("ks", truncate(s.kit_status, 42), st_st)
+        }
+        if s.kit_output.len() == 0u64 {
+            v.text("ke", "Select an action above to run landnav-kit.", dim_st)
+        } else {
+            for i in 0..s.kit_output.len() {
+                v.text("ko-$i", truncate(s.kit_output[i], 44), line_st)
+            }
+        }
+    }
+}
+
+fn action_btn(mut v: ui.View<Msg>, key: str, label: str, act: str) {
+    let bg = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x231016u32, 1.0)), border_w: 1.0, border: .Some(c_border_hi()), radius: 8.0 })
+    let lbl = v.style(ui.Style { font: ui.Font.sized(8.8, ui.FACE_BOLD), color: .Some(c_text()) })
+    let hit = v.style(ui.Style {
+        bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.from_rgb(0xffffffu32, 0.08)), pressed_bg: .Some(ui.Color.from_rgb(0x000000u32, 0.18))
+        radius: 8.0, pad: ui.Insets.zero(), color: .Some(ui.Color.clear()), font: ui.Font.sized(0.0, ui.FACE_REGULAR)
+    })
+    pill_button(mut v, key, label, .Fill, .Fixed(30.0), bg, lbl, hit, .RunKitAction(act.clone()))
+}
+
+pub fn draw_analyze_panel(s: Studio, mut v: ui.View<Msg>) {
+    let section_st = v.style(ui.Style { font: ui.Font.sized(10.5, ui.FACE_BOLD), color: .Some(c_amber_ui()) })
+    let tiny = v.style(ui.Style { font: ui.Font.sized(8.2, ui.FACE_SEMIBOLD), color: .Some(c_dim()) })
+    let card = v.style(ui.Style { bg: .Some(c_card_hi()), border_w: 1.0, border: .Some(c_border()), radius: 10.0, pad: ui.Insets.xy(10.0, 8.0) })
+    let mk = v.style(ui.Style { font: ui.Font.sized(8.0, ui.FACE_BOLD), color: .Some(c_dim()) })
+    let mv = v.style(ui.Style { font: ui.Font.sized(9.4, ui.FACE_TABULAR_MONO), color: .Some(c_text()) })
+    let mv_hi = v.style(ui.Style { font: ui.Font.sized(9.6, ui.FACE_BOLD), color: .Some(c_amber_ui()) })
+
+    let lat: f64 = if s.probe_active { s.probe_lat } else { cur_lat(s).to_f64() }
+    let lon: f64 = if s.probe_active { s.probe_lon } else { cur_lon(s).to_f64() }
+    let tel: FieldTelemetry = geo_field_check(lat, lon)
+    let gm_mils: i64 = geo_gm_mils(cur_gm(s).to_f64())
+
+    v.row("an-head", ui.Box { w: .Fill, h: .Fixed(22.0), align: .Center }) { mut v =>
+        v.text("l", "02  FIELD CHECK & ANALYZE", section_st)
+        v.space()
+        v.text("r", if s.probe_active { "SHEET PROBE" } else { "CENTER" }, tiny)
+    }
+
+    v.col("fc-card", ui.Box { style: card, w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
+        v.text("k0", "MGRS 1 m REFERENCE (PURE BLOOD)", mk)
+        v.text("v0", tel.mgrs_full, mv_hi)
+        v.text("k1", "WGS 84 DMS", mk)
+        v.text("v1", tel.dms, mv)
+        v.row("fc-r1", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            v.col("a", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
+                v.text("k", "UTM ZONE", mk)
+                v.text("v", zone_text(tel.zone, tel.south), mv)
+            }
+            v.col("b", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
+                v.text("k", "CONVERGENCE", mk)
+                v.text("v", fmt_signed(tel.convergence_deg.to_f32(), 3u64), mv)
+            }
+        }
+        v.row("fc-r2", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+            v.col("a", ui.Box { w: .Fill, h: .Hug, gap: 0.0 }) { mut v =>
+                v.text("k", "EASTING / NORTHING", mk)
+                v.text("v", "${tel.easting.to_u64()}E  ${tel.northing.to_u64()}N", mv)
+            }
+            v.col("b", ui.Box { w: .Fixed(92.0), h: .Hug, gap: 0.0 }) { mut v =>
+                v.text("k", "G-M MILS", mk)
+                v.text("v", "${gm_mils} mils", mv)
+            }
+        }
+        v.text("hint", "Click anywhere on the sheet to probe a point.", tiny)
+    }
+
+    v.row("tr-head", ui.Box { w: .Fill, h: .Fixed(16.0), align: .Center }) { mut v =>
+        v.text("l", "TERRAIN & VIEWSHED SANDBOX", section_st)
+        v.space()
+        v.text("r", "LANDNAV-KIT", tiny)
+    }
+    v.col("tr-btns", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
+        v.row("r1", ui.Box { w: .Fill, h: .Fixed(30.0), gap: 5.0 }) { mut v =>
+            action_btn(mut v, "a-hs", "HILLSHADE", "analyze:hillshade")
+            action_btn(mut v, "a-sl", "SLOPE", "analyze:slope")
+        }
+        v.row("r2", ui.Box { w: .Fill, h: .Fixed(30.0), gap: 5.0 }) { mut v =>
+            action_btn(mut v, "a-as", "ASPECT", "analyze:aspect")
+            action_btn(mut v, "a-tr", "TRI", "analyze:tri")
+        }
+        action_btn(mut v, "a-vs", "COMPUTE VIEWSHED (CENTER OBSERVER)", "analyze:viewshed")
+    }
+
+    draw_kit_console(s, mut v)
+}
+
+fn audit_row(mut v: ui.View<Msg>, key: str, label: str, ok: bool, detail: str) {
+    let ok_col = ui.Color.srgb(96u8, 220u8, 158u8, 1.0)
+    let badge_st = v.style(ui.Style { font: ui.Font.sized(8.4, ui.FACE_BOLD), color: .Some(if ok { ok_col } else { c_red_hi() }) })
+    let lbl_st = v.style(ui.Style { font: ui.Font.sized(9.0, ui.FACE_BOLD), color: .Some(c_text()) })
+    let det_st = v.style(ui.Style { font: ui.Font.sized(8.2, ui.FACE_TABULAR_MONO), color: .Some(c_muted()) })
+    let row_st = v.style(ui.Style { bg: .Some(c_panel()), border_w: 1.0, border: .Some(c_border()), radius: 7.0, pad: ui.Insets.xy(8.0, 5.0) })
+    v.col(key, ui.Box { style: row_st, w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+        v.row("top", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
+            v.text("l", label, lbl_st)
+            v.space()
+            v.text("b", if ok { "PASS" } else { "CHECK" }, badge_st)
+        }
+        v.text("d", detail, det_st)
+    }
+}
+
+pub fn draw_audit_panel(s: Studio, mut v: ui.View<Msg>) {
+    let section_st = v.style(ui.Style { font: ui.Font.sized(10.5, ui.FACE_BOLD), color: .Some(c_amber_ui()) })
+    let tiny = v.style(ui.Style { font: ui.Font.sized(8.2, ui.FACE_SEMIBOLD), color: .Some(c_dim()) })
+    let (z, south) = cur_zone(s)
+    let aud: SheetAudit = audit_sheet_geodesy(
+        cur_lat(s), cur_lon(s), z, south,
+        cur_utm_e(s).to_f32(), cur_utm_n(s).to_f32(),
+        cur_decl(s), cur_conv(s), cur_gm(s), cur_mgrs(s),
+    )
+    let all_ok: bool = aud.utm_ok && aud.conv_ok && aud.gm_ok && aud.mgrs_ok
+
+    v.row("au-head", ui.Box { w: .Fill, h: .Fixed(22.0), align: .Center }) { mut v =>
+        v.text("l", "02  GEODETIC & QA AUDIT", section_st)
+        v.space()
+        v.text("r", if all_ok { "ALL PASS" } else { "INSPECT" }, tiny)
+    }
+
+    v.col("au-rows", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
+        audit_row(mut v, "au-utm", "UTM FRAME CENTER", aud.utm_ok,
+            "Δ ${fmt_fixed(aud.utm_err_m, 1u64)} m · ${cur_crs(s)}")
+        audit_row(mut v, "au-conv", "GRID CONVERGENCE", aud.conv_ok,
+            "stored ${fmt_signed(cur_conv(s), 3u64)} · calc ${fmt_signed(aud.computed_conv, 3u64)}")
+        audit_row(mut v, "au-gm", "G-M ANGLE CONSISTENCY", aud.gm_ok,
+            "Δ ${fmt_fixed(aud.gm_err_deg, 3u64)}° · ${aud.gm_mils} NATO mils")
+        audit_row(mut v, "au-mgrs", "MGRS 100 km SQUARE", aud.mgrs_ok,
+            "stored ${cur_mgrs(s)} · calc ${aud.computed_mgrs_sq}")
+    }
+
+    v.row("au-act-h", ui.Box { w: .Fill, h: .Fixed(16.0), align: .Center }) { mut v =>
+        v.text("l", "DEEP PIPELINE CHECKS", section_st)
+        v.space()
+        v.text("r", "LANDNAV-KIT", tiny)
+    }
+    v.col("au-btns", ui.Box { w: .Fill, h: .Hug, gap: 5.0 }) { mut v =>
+        v.row("r1", ui.Box { w: .Fill, h: .Fixed(30.0), gap: 5.0 }) { mut v =>
+            action_btn(mut v, "k-geo", "WMM GEO AUDIT", "audit:geo")
+            action_btn(mut v, "k-ver", "VERIFY .RGIS", "audit:verify")
+        }
+        action_btn(mut v, "k-prov", "PROVENANCE & LICENSE GATE", "audit:provenance")
+    }
+
+    draw_kit_console(s, mut v)
+}
+
+pub fn draw_export_panel(s: Studio, mut v: ui.View<Msg>) {
+    let section_st = v.style(ui.Style { font: ui.Font.sized(10.5, ui.FACE_BOLD), color: .Some(c_amber_ui()) })
+    let tiny = v.style(ui.Style { font: ui.Font.sized(8.2, ui.FACE_SEMIBOLD), color: .Some(c_dim()) })
+    let card = v.style(ui.Style { bg: .Some(c_card_hi()), border_w: 1.0, border: .Some(c_border()), radius: 10.0, pad: ui.Insets.xy(10.0, 8.0) })
+    let lbl = v.style(ui.Style { font: ui.Font.sized(9.4, ui.FACE_BOLD), color: .Some(c_text()) })
+    let sub = v.style(ui.Style { font: ui.Font.sized(8.4, ui.FACE_MEDIUM), color: .Some(c_muted()) })
+
+    v.row("ex-head", ui.Box { w: .Fill, h: .Fixed(22.0), align: .Center }) { mut v =>
+        v.text("l", "02  DELIVERY & EXPORTS", section_st)
+        v.space()
+        v.text("r", cur_slug(s), tiny)
+    }
+
+    v.col("ex-card", ui.Box { style: card, w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+        v.text("t", truncate(cur_title(s), 30), lbl)
+        v.text("s", "Packages are written to ~/.local/share/landnav-studio/library/exports/ without modifying landnav-maps.", sub)
+    }
+
+    v.col("ex-btns", ui.Box { w: .Fill, h: .Hug, gap: 6.0 }) { mut v =>
+        action_btn(mut v, "e-sci", "EXPORT SCIENCE PACK (ZIP + CATALOG)", "export:science-pack")
+        action_btn(mut v, "e-gl", "EXPORT GEOLIBRE 0.2.0 PROJECT", "export:geolibre")
+        action_btn(mut v, "e-fp", "EXPORT PORTABLE FIELD PACK", "export:field-pack")
+        action_btn(mut v, "e-dir", "OPEN LIBRARY / MAPS FOLDER", "open:folder")
+    }
+
+    draw_kit_console(s, mut v)
+}

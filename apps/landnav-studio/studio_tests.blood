@@ -214,3 +214,64 @@ test "embedded preview JPEGs decode to the catalog dimensions" {
         assert wm.pixels.len() == 1264u64 * 712u64 * 4u64
     }
 }
+
+test "pure-Blood Field Check geodesy and sheet audit match catalog sheets" {
+    let tel: FieldTelemetry = geo_field_check(37.860342945, -83.597444784)
+    assert tel.zone == 17u8 && !tel.south
+    assert std.f64.abs(tel.easting - 271500.0) < 1.0
+    assert std.f64.abs(tel.northing - 4193500.0) < 1.0
+    assert tel.mgrs_square == "17S KB"
+    assert tel.mgrs_full.starts_with("17S KB ")
+    assert tel.dms.contains("37°51′") && tel.dms.contains("83°35′")
+
+    // Inverse round-trip
+    let (rlat, rlon) = geo_utm_inverse_zone(tel.zone, tel.south, tel.easting, tel.northing)
+    assert std.f64.abs(rlat - 37.860342945) < 1e-6
+    assert std.f64.abs(rlon - (-83.597444784)) < 1e-6
+
+    // Audit Slade catalog sheet
+    let slade_ix: u64 = site_index("slade") ?? 0u64
+    let st = SITES[slade_ix]
+    let aud: SheetAudit = audit_sheet_geodesy(
+        st.lat, st.lon, st.zone, st.south, st.utm_e, st.utm_n,
+        st.decl, st.conv, st.gm, st.mgrs,
+    )
+    assert aud.utm_ok && aud.conv_ok && aud.gm_ok && aud.mgrs_ok
+    assert geo_gm_mils(18.0) == 320i64
+}
+
+test "user library tabs, zoom/pan, sheet probe, build options, and live pipeline progress" {
+    let s = make_studio(default_site())
+    let status: str = "state=done\nslug=studio_tulsa_oklahoma\ntitle=TULSA, OKLAHOMA\narea=OKLAHOMA, UNITED STATES\nprofile=full\naspect=0.75\nlat=36.156808\nlon=-95.995729\nutm_e=230500\nutm_n=4005500\nzone=15\nsouth=0\ncontour=40\nmgrs=15S TA\nyear=2026\ndecl=2.022\nconv=-1.76959\ngm=3.8\nsource=USGS 3DEP\npreview=/tmp/tulsa.jpg\n"
+    adopt_library(mut s, status)
+    assert s.user_sheets.len() == 1u64
+    assert s.filtered_user.len() == 1u64
+
+    // Tab filtering
+    s.catalog_tab = TAB_LIBRARY
+    rebuild_filter(mut s)
+    assert s.filtered.len() == 0u64 && s.filtered_user.len() == 1u64
+    s.catalog_tab = TAB_CATALOG
+    rebuild_filter(mut s)
+    assert s.filtered.len() == SITE_COUNT && s.filtered_user.len() == 0u64
+    s.catalog_tab = TAB_ALL
+    rebuild_filter(mut s)
+    assert s.filtered.len() == SITE_COUNT && s.filtered_user.len() == 1u64
+
+    // Sheet probe computes real coordinates inside the frame
+    probe_sheet_at(mut s, 0.5f32, 0.5f32)
+    assert s.probe_active
+    assert std.f64.abs(s.probe_lat - 36.156808) < 0.01
+    assert std.f64.abs(s.probe_lon - (-95.995729)) < 0.01
+
+    // Pre-build option cyclers
+    assert opt_profile_name(0u8) == "detail" && opt_profile_name(1u8) == "full" && opt_profile_name(2u8) == "county"
+    assert opt_units_value(0u8) == "meters" && opt_units_value(3u8) == "feet"
+    assert opt_analyses_value(1u8) == "hydro" && opt_analyses_value(4u8) == "hydro,terrain,viewshed"
+
+    // Live pipeline progress directly drives anim_t while running
+    s.job_state = 1u8
+    s.job_progress = 0.5f32
+    assert anim_t(s) == TOTAL_MS / 2u64
+    assert stage_index(anim_t(s)) == 2u64
+}

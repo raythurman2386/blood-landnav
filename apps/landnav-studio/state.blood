@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
 // SPDX-License-Identifier: MIT
-//! Studio model: selection, locator, build timeline, formatting and update loop.
+//! Studio model: selection, locator, user library, sheet inspector, build options,
+//! modes (Atelier / Analyze / Audit / Export), timeline, formatting and update loop.
 namespace landnav_studio
 
 // Strict, contiguous phase windows: [0, 1000) drop, [1000, 2400) hydro,
@@ -23,18 +24,73 @@ pub const WINDOW_H: f32 = 960.0
 pub const WORLD_W: f32 = 316.0
 pub const WORLD_H: f32 = 178.0
 
+pub const MODE_ATELIER: u8 = 0u8
+pub const MODE_ANALYZE: u8 = 1u8
+pub const MODE_AUDIT: u8 = 2u8
+pub const MODE_EXPORT: u8 = 3u8
+
+pub const TAB_ALL: u8 = 0u8
+pub const TAB_CATALOG: u8 = 1u8
+pub const TAB_LIBRARY: u8 = 2u8
+
+/// One user-built sheet persisted in `${LANDNAV_STUDIO_LIBRARY}`.
+pub struct UserSheet {
+    pub slug: str = ""
+    pub title: str = ""
+    pub subtitle: str = ""
+    pub area: str = ""
+    pub source: str = ""
+    pub mgrs: str = ""
+    pub preview_path: str = ""
+    pub config_path: str = ""
+    pub project_path: str = ""
+    pub full_png_path: str = ""
+    pub data_dir: str = ""
+    pub profile: str = "detail"
+    pub lat: f32 = 0.0
+    pub lon: f32 = 0.0
+    pub utm_e: f32 = 0.0
+    pub utm_n: f32 = 0.0
+    pub contour: f32 = 20.0
+    pub decl: f32 = 0.0
+    pub conv: f32 = 0.0
+    pub gm: f32 = 0.0
+    pub zone: u8 = 0u8
+    pub south: bool = false
+    pub year: u16 = 2026u16
+    pub aspect: f32 = 0.75
+}
+
 @derive(Eq, Show)
 pub enum Msg {
     Select(u64)
+    SelectUser(u64)
+    CycleSheet(i64)
     Pin { lat: f32, lon: f32 }
     Build
     Replay
     ToggleAuto
     ToggleCache
     Query(str)
+    SetTab(u8)
+    SetMode(u8)
     SnapNearest
+    BuildAtPin
     NewQuery(str)
     NewBuild
+    CancelJob
+    RetryJob
+    ToggleLog
+    CycleProfile
+    CycleInterval
+    ToggleRelief
+    CycleAnalyses
+    ZoomDelta(f32)
+    ZoomReset
+    StageDown { x: f32, y: f32, w: f32, h: f32 }
+    StageMove { x: f32, y: f32 }
+    StageUp
+    RunKitAction(str)
     Quit
 }
 
@@ -49,6 +105,10 @@ pub struct Studio {
     pub nearest_idx: u64 = 0u64
     pub query: str = ""
     pub filtered: Vec<u64> = []
+    pub catalog_tab: u8 = 0u8
+    pub user_sheets: Vec<UserSheet> = []
+    pub filtered_user: Vec<u64> = []
+    pub selected_user: Option<u64> = .None
     pub auto_replay: bool = true
     pub use_cache: bool = true
     pub pending_load: bool = true
@@ -57,9 +117,30 @@ pub struct Studio {
     pub sheet_img: ui.ImageId
     pub world_img: ui.ImageId
     pub image_note: str = ""
+    // Studio workbench mode (0=Atelier, 1=Analyze, 2=Audit, 3=Export)
+    pub mode: u8 = 0u8
+    // Interactive stage pan/zoom + Field Check probe
+    pub zoom: f32 = 1.0
+    pub pan_x: f32 = 0.0
+    pub pan_y: f32 = 0.0
+    pub dragging: bool = false
+    pub drag_x: f32 = 0.0
+    pub drag_y: f32 = 0.0
+    pub probe_active: bool = false
+    pub probe_u: f32 = 0.5
+    pub probe_v: f32 = 0.5
+    pub probe_lat: f64 = 0.0
+    pub probe_lon: f64 = 0.0
+    // Pre-build sheet options
+    pub opt_profile: u8 = 0u8
+    pub opt_interval: u8 = 0u8
+    pub opt_relief_on: bool = false
+    pub opt_analyses: u8 = 0u8
     // In-session new-location sheet built by tools/location_build.py
     pub new_query: str = ""
     pub spawn_request: bool = false
+    pub cancel_request: bool = false
+    pub log_expanded: bool = false
     pub job_state: u8 = 0u8
     pub job_phase: str = ""
     pub job_message: str = ""
@@ -86,6 +167,11 @@ pub struct Studio {
     pub lib_zone: u8 = 0u8
     pub lib_south: bool = false
     pub lib_year: u16 = 0u16
+    // On-demand landnav-kit action (Analyze / Audit / Export)
+    pub kit_action: str = ""
+    pub kit_status: str = ""
+    pub kit_ok: u8 = 0u8
+    pub kit_output: Vec<str> = []
 }
 
 pub fn make_studio(selected: u64) -> Studio {
@@ -132,6 +218,10 @@ pub fn progress_between(t: u64, start: u64, end: u64) -> f32 {
 }
 
 pub fn anim_t(s: Studio) -> u64 {
+    if s.job_state == 1u8 {
+        let p: f32 = clamp01(s.job_progress)
+        return (p * TOTAL_MS.to_f32()).to_u64()
+    }
     if s.now_ms <= s.anim_start_ms { return 0u64 }
     let t: u64 = s.now_ms - s.anim_start_ms
     if t > TOTAL_MS + 2000u64 { TOTAL_MS } else { t }
@@ -154,12 +244,52 @@ pub fn load_allowed(s: Studio) -> bool {
     anim_t(s) >= T_INK_START - T_LOAD_LEAD_MS
 }
 
+pub fn reset_view(mut s: Studio) {
+    s.zoom = 1.0
+    s.pan_x = 0.0
+    s.pan_y = 0.0
+    s.dragging = false
+    s.probe_active = false
+}
+
 pub fn select_site(mut s: Studio, idx: u64) {
     if idx >= SITE_COUNT { return }
     s.selected = idx
     s.custom = false
     s.library_site = false
+    s.selected_user = .None
     s.pending_load = true
+    reset_view(mut s)
+    if s.auto_replay { start_anim(mut s) } else { finish_anim(mut s) }
+}
+
+pub fn select_user_sheet(mut s: Studio, idx: u64) {
+    if idx >= s.user_sheets.len() { return }
+    let u = s.user_sheets[idx]
+    s.selected_user = .Some(idx)
+    s.library_site = true
+    s.custom = false
+    s.lib_slug = u.slug.clone()
+    s.lib_title = u.title.clone()
+    s.lib_area = u.area.clone()
+    s.lib_source = u.source.clone()
+    s.lib_mgrs = u.mgrs.clone()
+    s.lib_preview_path = u.preview_path.clone()
+    s.lib_lat = u.lat
+    s.lib_lon = u.lon
+    s.lib_utm_e = u.utm_e
+    s.lib_utm_n = u.utm_n
+    s.lib_contour = u.contour
+    s.lib_decl = u.decl
+    s.lib_conv = u.conv
+    s.lib_gm = u.gm
+    s.lib_zone = u.zone
+    s.lib_south = u.south
+    s.lib_year = u.year
+    s.pending_load = true
+    s.loaded_key = 0u64
+    s.image_ready = false
+    reset_view(mut s)
     if s.auto_replay { start_anim(mut s) } else { finish_anim(mut s) }
 }
 
@@ -176,17 +306,35 @@ pub fn nearest_to(lat: f32, lon: f32) -> (u64, f32) {
     (best, best_d)
 }
 
+pub fn nearest_user_to(s: Studio, lat: f32, lon: f32) -> (Option<u64>, f32) {
+    let best: Option<u64> = .None
+    let best_d: f32 = 100000.0
+    for i in 0..s.user_sheets.len() {
+        let dlon: f32 = s.user_sheets[i].lon - lon
+        if dlon > 180.0 { dlon -= 360.0 }
+        if dlon < -180.0 { dlon += 360.0 }
+        let d: f32 = (s.user_sheets[i].lat - lat).abs() + (dlon * 0.82).abs()
+        if d < best_d { best_d = d; best = .Some(i) }
+    }
+    (best, best_d)
+}
+
 pub fn pin_at(mut s: Studio, lat: f32, lon: f32) {
+    let (u_ix, u_dist) = nearest_user_to(s, lat, lon)
     let (idx, dist) = nearest_to(lat, lon)
-    if dist <= 5.2 {
+    if u_ix is .Some(ui_i) && u_dist <= 5.2 && u_dist < dist {
+        select_user_sheet(mut s, ui_i)
+    } else if dist <= 5.2 {
         select_site(mut s, idx)
     } else {
         s.custom = true
         s.library_site = false
+        s.selected_user = .None
         s.custom_lat = lat
         s.custom_lon = lon
         s.nearest_idx = idx
         s.pending_load = true
+        reset_view(mut s)
         if s.auto_replay { start_anim(mut s) } else { finish_anim(mut s) }
     }
 }
@@ -196,7 +344,16 @@ pub fn site_ix(s: Studio) -> Option<u64> {
 }
 
 pub fn active_key(s: Studio) -> u64 {
-    if s.library_site { 2_000_000u64 + 1u64 } else if s.custom { 1_000_000u64 + s.nearest_idx + 1u64 } else { s.selected + 1u64 }
+    if s.library_site {
+        match s.selected_user {
+            .Some(ui_i) => 2_000_000u64 + ui_i + 1u64,
+            .None => 2_000_000u64 + 1u64,
+        }
+    } else if s.custom {
+        1_000_000u64 + s.nearest_idx + 1u64
+    } else {
+        s.selected + 1u64
+    }
 }
 
 pub fn custom_zone(lon: f32, lat: f32) -> (u8, bool) {
@@ -209,6 +366,14 @@ pub fn zone_text(zone: u8, south: bool) -> str {
     if south { "${zone}S" } else { "${zone}N" }
 }
 
+pub fn cur_slug(s: Studio) -> str {
+    if s.library_site { return s.lib_slug.clone() }
+    match site_ix(s) {
+        .Some(i) => SITES[i].slug.clone(),
+        .None => "custom_pin",
+    }
+}
+
 pub fn cur_title(s: Studio) -> str {
     if s.library_site { return s.lib_title.clone() }
     match site_ix(s) {
@@ -218,7 +383,15 @@ pub fn cur_title(s: Studio) -> str {
 }
 
 pub fn cur_subtitle(s: Studio) -> str {
-    if s.library_site { return "LIVE PIPELINE BUILD  •  1:50,000  •  20 m CONTOURS" }
+    if s.library_site {
+        match s.selected_user {
+            .Some(i) => if i < s.user_sheets.len() && s.user_sheets[i].subtitle.len > 0u64 {
+                return s.user_sheets[i].subtitle.clone()
+            },
+            .None => {},
+        }
+        return "LIVE PIPELINE BUILD  •  1:50,000  •  ${fmt_fixed(s.lib_contour, 0u64)} m CONTOURS"
+    }
     match site_ix(s) {
         .Some(i) => SITES[i].subtitle.clone(),
         .None => "CUSTOM LOCATOR PIN  •  PROCEDURAL CARTOGRAPHY  •  20 m CONTOURS",
@@ -242,7 +415,13 @@ pub fn cur_lon(s: Studio) -> f32 {
 }
 
 pub fn cur_aspect(s: Studio) -> f32 {
-    if s.library_site { return 0.75f32 }
+    if s.library_site {
+        match s.selected_user {
+            .Some(i) => if i < s.user_sheets.len() { return s.user_sheets[i].aspect },
+            .None => {},
+        }
+        return 0.75f32
+    }
     match site_ix(s) {
         .Some(i) => SITES[i].aspect,
         .None => 0.75f32,
@@ -261,7 +440,10 @@ pub fn cur_utm_e(s: Studio) -> u32 {
     if s.library_site { return s.lib_utm_e.to_u32() }
     match site_ix(s) {
         .Some(i) => SITES[i].utm_e.to_u32(),
-        .None => 500000u32,
+        .None => {
+            let t = geo_field_check(s.custom_lat.to_f64(), s.custom_lon.to_f64())
+            t.easting.to_u32()
+        },
     }
 }
 
@@ -269,7 +451,10 @@ pub fn cur_utm_n(s: Studio) -> u32 {
     if s.library_site { return s.lib_utm_n.to_u32() }
     match site_ix(s) {
         .Some(i) => SITES[i].utm_n.to_u32(),
-        .None => 500000u32,
+        .None => {
+            let t = geo_field_check(s.custom_lat.to_f64(), s.custom_lon.to_f64())
+            t.northing.to_u32()
+        },
     }
 }
 
@@ -289,10 +474,19 @@ pub fn cur_mgrs(s: Studio) -> str {
     }
 }
 
+pub fn cur_gm(s: Studio) -> f32 {
+    if s.library_site { return s.lib_gm }
+    match site_ix(s) {
+        .Some(i) => SITES[i].gm,
+        .None => 0.0f32,
+    }
+}
+
 pub fn cur_crs(s: Studio) -> str {
     let (z, south) = cur_zone(s)
     let base: u64 = if south { 327u64 } else { 326u64 }
-    "EPSG:${base}${z}"
+    let z2: str = if z < 10u8 { "0${z}" } else { "${z}" }
+    "EPSG:${base}${z2}"
 }
 
 pub fn cur_contour(s: Studio) -> f32 {
@@ -301,6 +495,68 @@ pub fn cur_contour(s: Studio) -> f32 {
         .Some(i) => SITES[i].contour,
         .None => 20.0f32,
     }
+}
+
+/// Approximate map-frame span in metres (width_m, height_m) for sheet click-probe math.
+pub fn cur_frame_m(s: Studio) -> (f64, f64) {
+    let sl: str = cur_slug(s)
+    if sl == "choctaw_county" { return (78000.0, 35000.0) }
+    if sl == "devils_tower_sheet" { return (22000.0, 28000.0) }
+    if s.library_site {
+        match s.selected_user {
+            .Some(i) => if i < s.user_sheets.len() {
+                if s.user_sheets[i].profile == "full" { return (22000.0, 28000.0) }
+                if s.user_sheets[i].profile == "county" { return (40000.0, 30000.0) }
+            },
+            .None => {},
+        }
+    }
+    (10000.0, 12000.0)
+}
+
+pub fn probe_sheet_at(mut s: Studio, u: f32, v: f32) {
+    let cu: f32 = clamp01(u)
+    let cv: f32 = clamp01(v)
+    let (z, south) = cur_zone(s)
+    let ce: f64 = cur_utm_e(s).to_f64()
+    let cn: f64 = cur_utm_n(s).to_f64()
+    let (fw, fh) = cur_frame_m(s)
+    let e: f64 = ce + (cu.to_f64() - 0.5) * fw
+    let n: f64 = cn + (0.5 - cv.to_f64()) * fh
+    let (lat, lon) = geo_utm_inverse_zone(z, south, e, n)
+    s.probe_active = true
+    s.probe_u = cu
+    s.probe_v = cv
+    s.probe_lat = lat
+    s.probe_lon = lon
+}
+
+pub fn opt_profile_name(p: u8) -> str {
+    if p == 1u8 { "full" } else if p == 2u8 { "county" } else { "detail" }
+}
+
+pub fn opt_profile_label(p: u8) -> str {
+    if p == 1u8 { "FULL 22×28" } else if p == 2u8 { "COUNTY" } else { "DETAIL 10×12" }
+}
+
+pub fn opt_interval_label(iv: u8) -> str {
+    if iv == 1u8 { "40 m" } else if iv == 2u8 { "100 m" } else if iv == 3u8 { "40 ft" } else { "20 m" }
+}
+
+pub fn opt_interval_value(iv: u8) -> str {
+    if iv == 1u8 { "40" } else if iv == 2u8 { "100" } else if iv == 3u8 { "40" } else { "20" }
+}
+
+pub fn opt_units_value(iv: u8) -> str {
+    if iv == 3u8 { "feet" } else { "meters" }
+}
+
+pub fn opt_analyses_label(a: u8) -> str {
+    if a == 1u8 { "+HYDRO" } else if a == 2u8 { "+TERRAIN" } else if a == 3u8 { "+VIEWSHED" } else if a == 4u8 { "+ALL" } else { "BASE" }
+}
+
+pub fn opt_analyses_value(a: u8) -> str {
+    if a == 1u8 { "hydro" } else if a == 2u8 { "terrain" } else if a == 3u8 { "viewshed" } else if a == 4u8 { "hydro,terrain,viewshed" } else { "" }
 }
 
 pub fn count_digits(n: u64) -> u64 {
@@ -370,30 +626,52 @@ pub fn rebuild_filter(mut s: Studio) {
     let raw: str = std.text.trim(s.query)
     let q: str = std.text.ascii_lower_str(raw)
     let out: Vec<u64> = []
-    for i in 0..SITE_COUNT {
-        let st = SITES[i]
-        let keep: bool = q.len == 0u64
-        if !keep {
-            let hay: str = std.text.ascii_lower_str("${st.title} ${st.subtitle} ${st.area} ${st.country} ${st.slug}")
-            keep = std.text.contains(hay, q)
+    if s.catalog_tab != TAB_LIBRARY {
+        for i in 0..SITE_COUNT {
+            let st = SITES[i]
+            let keep: bool = q.len == 0u64
+            if !keep {
+                let hay: str = std.text.ascii_lower_str("${st.title} ${st.subtitle} ${st.area} ${st.country} ${st.slug}")
+                keep = std.text.contains(hay, q)
+            }
+            if keep { out.push(i) }
         }
-        if keep { out.push(i) }
     }
     s.filtered = move out
+
+    let uout: Vec<u64> = []
+    if s.catalog_tab != TAB_CATALOG {
+        for i in 0..s.user_sheets.len() {
+            let u = s.user_sheets[i]
+            let keep: bool = q.len == 0u64
+            if !keep {
+                let hay: str = std.text.ascii_lower_str("${u.title} ${u.subtitle} ${u.area} ${u.slug} ${u.source}")
+                keep = std.text.contains(hay, q)
+            }
+            if keep { uout.push(i) }
+        }
+    }
+    s.filtered_user = move uout
 }
 
 pub fn cycle_site(mut s: Studio, delta: i64) {
-    if s.custom {
-        let d: i64 = s.nearest_idx.to_i64() + delta
-        let n: i64 = SITE_COUNT.to_i64()
-        let x: i64 = ((d % n) + n) % n
-        select_site(mut s, x.to_u64())
-    } else {
-        let d: i64 = s.selected.to_i64() + delta
-        let n: i64 = SITE_COUNT.to_i64()
-        let x: i64 = ((d % n) + n) % n
-        select_site(mut s, x.to_u64())
+    let total: u64 = s.filtered.len()
+    if total == 0u64 { return }
+    let pos: i64 = 0i64
+    let found: bool = false
+    for i in 0..total {
+        if !s.custom && !s.library_site && s.filtered[i] == s.selected {
+            pos = i.to_i64()
+            found = true
+            break
+        }
     }
+    let next: i64 = if found {
+        ((pos + delta) % total.to_i64() + total.to_i64()) % total.to_i64()
+    } else {
+        0i64
+    }
+    select_site(mut s, s.filtered[next.to_u64()])
 }
 
 pub fn stage_index(t: u64) -> u64 {
@@ -434,6 +712,14 @@ pub fn stage_window(ix: u64) -> (u64, u64) {
     }
 }
 
+fn clamp_zoom(z: f32) -> f32 {
+    if z < 1.0 { 1.0 } else if z > 3.5 { 3.5 } else { z }
+}
+
+fn clamp_pan(p: f32, limit: f32) -> f32 {
+    if p < -limit { -limit } else if p > limit { limit } else { p }
+}
+
 impl ui.App<Msg> for Studio {
     fn draw(s: Studio, mut v: ui.View<Msg>) {
         draw_studio(s, mut v)
@@ -441,6 +727,8 @@ impl ui.App<Msg> for Studio {
     fn on(mut s: Studio, msg: Msg, mut cmds: ui.Cmds<Msg>) {
         match msg {
             Msg.Select(i) => select_site(mut s, i),
+            Msg.SelectUser(i) => select_user_sheet(mut s, i),
+            Msg.CycleSheet(d) => cycle_site(mut s, d),
             Msg.Pin { lat, lon } => pin_at(mut s, lat, lon),
             Msg.Build => start_anim(mut s),
             Msg.Replay => start_anim(mut s),
@@ -455,11 +743,32 @@ impl ui.App<Msg> for Studio {
                 s.query = text.clone()
                 rebuild_filter(mut s)
             }
+            Msg.SetTab(tab) => {
+                s.catalog_tab = tab
+                rebuild_filter(mut s)
+            }
+            Msg.SetMode(m) => {
+                s.mode = m
+            }
             Msg.SnapNearest => select_site(mut s, s.nearest_idx),
+            Msg.BuildAtPin => {
+                if s.custom && s.job_state != 1u8 {
+                    s.new_query = "${fmt_fixed(s.custom_lat, 4u64)}, ${fmt_fixed(s.custom_lon, 4u64)}"
+                    s.spawn_request = true
+                    s.cancel_request = false
+                    s.job_state = 1u8
+                    s.job_phase = "starting"
+                    s.job_progress = 0.02f32
+                    s.job_message = "Starting location pipeline at pin…"
+                    s.job_error = ""
+                    s.job_log = []
+                }
+            }
             Msg.NewQuery(text) => s.new_query = text.clone(),
             Msg.NewBuild => {
                 if s.job_state != 1u8 && std.text.trim(s.new_query).len > 0u64 {
                     s.spawn_request = true
+                    s.cancel_request = false
                     s.job_state = 1u8
                     s.job_phase = "starting"
                     s.job_progress = 0.01f32
@@ -467,6 +776,68 @@ impl ui.App<Msg> for Studio {
                     s.job_error = ""
                     s.job_log = []
                 }
+            }
+            Msg.CancelJob => {
+                if s.job_state == 1u8 {
+                    s.cancel_request = true
+                    s.job_message = "Cancelling pipeline…"
+                }
+            }
+            Msg.RetryJob => {
+                if s.job_state == 3u8 && std.text.trim(s.new_query).len > 0u64 {
+                    s.spawn_request = true
+                    s.cancel_request = false
+                    s.job_state = 1u8
+                    s.job_phase = "starting"
+                    s.job_progress = 0.01f32
+                    s.job_message = "Retrying location pipeline…"
+                    s.job_error = ""
+                    s.job_log = []
+                }
+            }
+            Msg.ToggleLog => s.log_expanded = !s.log_expanded,
+            Msg.CycleProfile => s.opt_profile = (s.opt_profile + 1u8) % 3u8,
+            Msg.CycleInterval => s.opt_interval = (s.opt_interval + 1u8) % 4u8,
+            Msg.ToggleRelief => s.opt_relief_on = !s.opt_relief_on,
+            Msg.CycleAnalyses => s.opt_analyses = (s.opt_analyses + 1u8) % 5u8,
+            Msg.ZoomDelta(dz) => {
+                let nz: f32 = clamp_zoom(s.zoom + dz)
+                s.zoom = nz
+                if nz <= 1.01 { s.pan_x = 0.0; s.pan_y = 0.0 }
+            }
+            Msg.ZoomReset => reset_view(mut s),
+            Msg.StageDown { x, y, w, h } => {
+                let base = sheet_rect(w, h, cur_aspect(s))
+                let sw: f32 = base.w * s.zoom
+                let sh: f32 = base.h * s.zoom
+                let sx: f32 = (w - sw) * 0.5 + s.pan_x
+                let sy: f32 = (h - sh) * 0.5 + s.pan_y
+                if x >= sx && x <= sx + sw && y >= sy && y <= sy + sh {
+                    let u: f32 = (x - sx) / sw
+                    let v: f32 = (y - sy) / sh
+                    probe_sheet_at(mut s, u, v)
+                }
+                if s.zoom > 1.01 {
+                    s.dragging = true
+                    s.drag_x = x
+                    s.drag_y = y
+                }
+            }
+            Msg.StageMove { x, y } => {
+                if s.dragging && s.zoom > 1.01 {
+                    let lim: f32 = 340.0 * (s.zoom - 1.0)
+                    s.pan_x = clamp_pan(s.pan_x + (x - s.drag_x), lim)
+                    s.pan_y = clamp_pan(s.pan_y + (y - s.drag_y), lim)
+                    s.drag_x = x
+                    s.drag_y = y
+                }
+            }
+            Msg.StageUp => s.dragging = false,
+            Msg.RunKitAction(act) => {
+                s.kit_action = act.clone()
+                s.kit_ok = 1u8
+                s.kit_status = "Running ${act}…"
+                s.kit_output = []
             }
             Msg.Quit => cmds.quit(),
         }

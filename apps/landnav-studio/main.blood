@@ -241,7 +241,7 @@ fn f32_of(text: str) -> f32 {
     std.num.parse_f32(text) ?? 0.0f32
 }
 
-fn last_log_lines(path: str) -> Vec<str> needs { std.sys.Fs } {
+fn last_log_lines(path: str, limit: u64) -> Vec<str> needs { std.sys.Fs } {
     let out: Vec<str> = []
     let text: Option<str> = try { .Some(std.sys.Fs.read_text(path)?) } catch { std.sys.IoError { .. } | std.Malformed { .. } => .None }
     let body: str = match move text { .Some(t) => move t, .None => "" }
@@ -249,13 +249,273 @@ fn last_log_lines(path: str) -> Vec<str> needs { std.sys.Fs } {
     let lines: Vec<str> = body.split("\n")
     for line in lines {
         let t: str = std.text.trim(line)
-        if t.len > 0u64 { out.push(truncate(t, 54)) }
+        if t.len > 0u64 { out.push(truncate(t, 56)) }
     }
     let keep: Vec<str> = []
     let n: u64 = out.len()
-    let start: u64 = if n > 4u64 { n - 4u64 } else { 0u64 }
+    let start: u64 = if n > limit { n - limit } else { 0u64 }
     for i in start..n { keep.push(out[i].clone()) }
     keep
+}
+
+fn parse_user_sheet(text: str) -> Option<UserSheet> {
+    let slug: str = kv_get(text, "slug")
+    if slug.len == 0u64 { return .None }
+    let title: str = kv_get(text, "title")
+    if title.len == 0u64 { title = slug.clone() }
+    let area: str = kv_get(text, "area")
+    if area.len == 0u64 { area = "USER LIBRARY" }
+    let profile: str = kv_get(text, "profile")
+    if profile.len == 0u64 { profile = "detail" }
+    let aspect: f32 = f32_of(kv_get(text, "aspect"))
+    if aspect < 0.2 || aspect > 3.5 { aspect = 0.75f32 }
+    let contour: f32 = f32_of(kv_get(text, "contour"))
+    if contour <= 0.0 { contour = 20.0f32 }
+    .Some(UserSheet {
+        slug,
+        title,
+        subtitle: kv_get(text, "subtitle"),
+        area,
+        source: kv_get(text, "source"),
+        mgrs: kv_get(text, "mgrs"),
+        preview_path: kv_get(text, "preview"),
+        config_path: kv_get(text, "config"),
+        project_path: kv_get(text, "project"),
+        full_png_path: kv_get(text, "full"),
+        data_dir: kv_get(text, "data_dir"),
+        profile,
+        lat: f32_of(kv_get(text, "lat")),
+        lon: f32_of(kv_get(text, "lon")),
+        utm_e: f32_of(kv_get(text, "utm_e")),
+        utm_n: f32_of(kv_get(text, "utm_n")),
+        contour,
+        decl: f32_of(kv_get(text, "decl")),
+        conv: f32_of(kv_get(text, "conv")),
+        gm: f32_of(kv_get(text, "gm")),
+        zone: (std.num.parse_u64(kv_get(text, "zone")) ?? 0u64).to_u8(),
+        south: kv_get(text, "south") == "1",
+        year: (std.num.parse_u64(kv_get(text, "year")) ?? 2026u64).to_u16(),
+        aspect,
+    })
+}
+
+fn load_user_library(mut s: Studio) needs { std.sys.Env, std.sys.Fs } {
+    let root: str = library_root()
+    let meta_dir: str = "${root}/meta"
+    let out: Vec<UserSheet> = []
+    let entries_opt: Option<Vec<std.sys.DirEntry>> = try { .Some(std.sys.Fs.list(meta_dir)?) } catch { std.sys.IoError { .. } => .None }
+    match move entries_opt {
+        .Some(entries) => {
+            for ent in entries {
+                if !ent.name.ends_with(".txt") { continue }
+                let p: str = "${meta_dir}/${ent.name}"
+                let txt: Option<str> = try { .Some(std.sys.Fs.read_text(p)?) } catch { std.sys.IoError { .. } | std.Malformed { .. } => .None }
+                match move txt {
+                    .Some(body) => match parse_user_sheet(body) {
+                        .Some(u) => out.push(move u),
+                        .None => {},
+                    },
+                    .None => {},
+                }
+            }
+        }
+        .None => {},
+    }
+    s.user_sheets = move out
+    rebuild_filter(mut s)
+}
+
+fn upsert_user_sheet(mut s: Studio, move u: UserSheet) -> u64 {
+    for i in 0..s.user_sheets.len() {
+        if s.user_sheets[i].slug == u.slug {
+            s.user_sheets[i] = move u
+            rebuild_filter(mut s)
+            return i
+        }
+    }
+    let idx: u64 = s.user_sheets.len()
+    s.user_sheets.push(move u)
+    rebuild_filter(mut s)
+    idx
+}
+
+fn find_kit_bin() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    match std.sys.Env.var_non_empty("LANDNAV_KIT_BIN") {
+        .Some(p) => if exists(p) { return .Some(p.clone()) },
+        .None => {},
+    }
+    let cands: [str; 4] = [
+        "/tmp/opencode/landnav-verify/bin/landnav-kit",
+        "/tmp/opencode/bin/landnav-kit",
+        "../../landnav-kit",
+        "landnav-kit",
+    ]
+    for c in cands {
+        if exists(c) { return .Some(c.clone()) }
+    }
+    .None
+}
+
+fn resolve_maps_root() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    match std.sys.Env.var_non_empty("LANDNAV_MAPS_ROOT") {
+        .Some(p) => if exists("${p}/areas") { return .Some(p.clone()) },
+        .None => {},
+    }
+    match std.sys.Env.var_non_empty("HOME") {
+        .Some(h) => {
+            let p: str = "${h}/Projects/landnav-maps"
+            if exists("${p}/areas") { return .Some(p) }
+        }
+        .None => {},
+    }
+    if exists("/mnt/development/landnav-maps/areas") {
+        return .Some("/mnt/development/landnav-maps")
+    }
+    .None
+}
+
+fn run_kit_cmd(args: Vec<str>) -> (bool, Vec<str>) needs { std.sys.Process } {
+    if args.len() == 0u64 { return (false, ["empty command"]) }
+    let cmd: std.sys.Command = std.sys.command(args[0u64])
+    for i in 1..args.len() {
+        std.sys.arg(mut cmd, args[i])
+    }
+    let res: Option<std.sys.Output> = try {
+        .Some(std.sys.Process.run_status(cmd)?)
+    } catch {
+        std.sys.IoError { .. } => .None
+    }
+    match move res {
+        .Some(out) => {
+            let ok: bool = match out.status {
+                std.sys.Exit.Code { code } => code == 0u8,
+                _ => false,
+            }
+            let lines: Vec<str> = []
+            let combined: str = if out.stdout.len > 0u64 { out.stdout.clone() } else { out.stderr.clone() }
+            let split_lines: Vec<str> = combined.split("\n")
+            for ln in split_lines {
+                let t: str = std.text.trim(ln)
+                if t.len > 0u64 { lines.push(truncate(t, 44)) }
+            }
+            let tail: Vec<str> = []
+            let n: u64 = lines.len()
+            let start: u64 = if n > 8u64 { n - 8u64 } else { 0u64 }
+            for i in start..n { tail.push(lines[i].clone()) }
+            (ok, move tail)
+        }
+        .None => (false, ["Could not execute ${args[0u64]}"])
+    }
+}
+
+fn execute_kit_action(mut s: Studio) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let act: str = s.kit_action.clone()
+    s.kit_action = ""
+    if act.len == 0u64 { return }
+    let lib: str = library_root()
+    if act == "open:folder" {
+        let dir: str = if s.library_site { lib.clone() } else { resolve_maps_root() ?? lib.clone() }
+        let cmd: std.sys.Command = std.sys.command("xdg-open")
+        std.sys.arg(mut cmd, dir.clone())
+        let opts: std.sys.SpawnOptions = std.sys.SpawnOptions {
+            stdin: std.sys.StdinMode.Null
+            stdout: std.sys.Stream.Null
+            stderr: std.sys.Stream.MergeStdout
+            own_group: true
+            reset_sigpipe: true
+            detached: true
+        }
+        let sp: Option<std.sys.IoChild> = try { .Some(std.sys.spawn_io(cmd, opts)?) } catch { std.sys.IoError { .. } => .None }
+        match move sp {
+            .Some(child) => {
+                match std.sys.IoChild.detach(move child) {
+                    std.Result.Ok { value: _ } => {
+                        s.kit_ok = 2u8
+                        s.kit_status = "Opened ${truncate(dir, 30)}"
+                        s.kit_output = [truncate(dir, 44)]
+                    }
+                    std.Result.Err { error: std.sys.IoDetachError { child: l, error: _ } } => {
+                        std.sys.IoChild.abort(move l)
+                        s.kit_ok = 3u8
+                        s.kit_status = "Could not open folder"
+                    }
+                }
+            }
+            .None => {
+                s.kit_ok = 3u8
+                s.kit_status = "xdg-open not available"
+            }
+        }
+        return
+    }
+
+    let kit_opt: Option<str> = find_kit_bin()
+    let kit: str = match kit_opt {
+        .Some(k) => k,
+        .None => {
+            s.kit_ok = 3u8
+            s.kit_status = "landnav-kit not found (set LANDNAV_KIT_BIN)"
+            s.kit_output = ["Build via: blood build landnav_kit.main"]
+            return
+        }
+    }
+    let slug: str = cur_slug(s)
+    if s.custom {
+        s.kit_ok = 3u8
+        s.kit_status = "Build or select a sheet first"
+        return
+    }
+    let root_opt: Option<str> = if s.library_site { .Some(lib.clone()) } else { resolve_maps_root() }
+    let root: str = match root_opt {
+        .Some(r) => r,
+        .None => {
+            s.kit_ok = 3u8
+            s.kit_status = "Set LANDNAV_MAPS_ROOT to run on catalog"
+            return
+        }
+    }
+
+    let args: Vec<str> = []
+    if act == "audit:geo" {
+        args = [kit, "geo", "audit", "--area", slug, "--root", root]
+    } else if act == "audit:verify" {
+        args = [kit, "verify", slug, "--root", root]
+    } else if act == "audit:provenance" {
+        args = [kit, "provenance", "show", slug, "--root", root]
+    } else if act == "export:science-pack" || act == "export:geolibre" || act == "export:field-pack" {
+        let kind: str = act[7u64..act.len].clone()
+        let out_dir: str = "${lib}/exports/${slug}_${kind}"
+        let _ = try { std.sys.Fs.make_dir_all(out_dir)? } catch { std.sys.IoError { .. } => () }
+        args = [kit, "export", kind, slug, "--root", root, "--out-dir", out_dir]
+    } else if act.starts_with("analyze:") {
+        let mode: str = act[8u64..act.len].clone()
+        let dem: str = "${root}/data/${slug}/dem_wgs84.tif"
+        if !exists(dem) {
+            s.kit_ok = 3u8
+            s.kit_status = "DEM not present locally for ${slug}"
+            s.kit_output = ["Expected: ${truncate(dem, 36)}"]
+            return
+        }
+        let out_dir: str = "${lib}/analysis"
+        let _ = try { std.sys.Fs.make_dir_all(out_dir)? } catch { std.sys.IoError { .. } => () }
+        let out_tif: str = "${out_dir}/${slug}_${mode}.tif"
+        if mode == "viewshed" {
+            let ce: str = "${cur_utm_e(s)}"
+            let cn: str = "${cur_utm_n(s)}"
+            args = [kit, "viewshed", "--ox", ce, "--oy", cn, "--oz", "2", dem, out_tif]
+        } else {
+            args = [kit, mode, dem, out_tif]
+        }
+    } else {
+        s.kit_ok = 3u8
+        s.kit_status = "Unknown action: ${act}"
+        return
+    }
+
+    let (ok, lines) = run_kit_cmd(args)
+    s.kit_ok = if ok { 2u8 } else { 3u8 }
+    s.kit_status = if ok { "✓ ${act} complete" } else { "✗ ${act} failed" }
+    s.kit_output = move lines
 }
 
 fn start_job(mut s: Studio) -> bool needs { std.sys.Env, std.sys.Process } {
@@ -264,6 +524,7 @@ fn start_job(mut s: Studio) -> bool needs { std.sys.Env, std.sys.Process } {
     let stamp: u64 = now_ms()
     s.job_status_path = "${root}/status/job_${stamp}.txt"
     s.job_log_path = "${s.job_status_path}.log"
+    let cancel_path: str = "${s.job_status_path}.cancel"
     let script: str = match std.sys.Env.var_non_empty("LANDNAV_STUDIO_ROOT") {
         .Some(r) => "${r}/tools/location_build.py",
         .None => "tools/location_build.py",
@@ -276,6 +537,21 @@ fn start_job(mut s: Studio) -> bool needs { std.sys.Env, std.sys.Process } {
     std.sys.arg(mut cmd, root)
     std.sys.arg(mut cmd, "--status")
     std.sys.arg(mut cmd, s.job_status_path)
+    std.sys.arg(mut cmd, "--cancel-file")
+    std.sys.arg(mut cmd, cancel_path)
+    std.sys.arg(mut cmd, "--profile")
+    std.sys.arg(mut cmd, opt_profile_name(s.opt_profile))
+    std.sys.arg(mut cmd, "--units")
+    std.sys.arg(mut cmd, opt_units_value(s.opt_interval))
+    std.sys.arg(mut cmd, "--interval")
+    std.sys.arg(mut cmd, opt_interval_value(s.opt_interval))
+    std.sys.arg(mut cmd, "--relief-transparency")
+    std.sys.arg(mut cmd, if s.opt_relief_on { "35" } else { "100" })
+    let an_v: str = opt_analyses_value(s.opt_analyses)
+    if an_v.len > 0u64 {
+        std.sys.arg(mut cmd, "--analyses")
+        std.sys.arg(mut cmd, an_v)
+    }
     std.sys.arg(mut cmd, "--reuse")
     let opts: std.sys.SpawnOptions = std.sys.SpawnOptions {
         stdin: std.sys.StdinMode.Null
@@ -312,34 +588,41 @@ fn start_job(mut s: Studio) -> bool needs { std.sys.Env, std.sys.Process } {
 }
 
 fn adopt_library(mut s: Studio, text: str) {
-    s.library_site = true
-    s.custom = false
-    s.lib_slug = kv_get(text, "slug")
-    s.lib_title = kv_get(text, "title")
-    s.lib_area = kv_get(text, "area")
-    s.lib_source = kv_get(text, "source")
-    s.lib_mgrs = kv_get(text, "mgrs")
-    s.lib_preview_path = kv_get(text, "preview")
-    s.lib_lat = f32_of(kv_get(text, "lat"))
-    s.lib_lon = f32_of(kv_get(text, "lon"))
-    s.lib_utm_e = f32_of(kv_get(text, "utm_e"))
-    s.lib_utm_n = f32_of(kv_get(text, "utm_n"))
-    s.lib_contour = f32_of(kv_get(text, "contour"))
-    s.lib_decl = f32_of(kv_get(text, "decl"))
-    s.lib_conv = f32_of(kv_get(text, "conv"))
-    s.lib_gm = f32_of(kv_get(text, "gm"))
-    s.lib_zone = (std.num.parse_u64(kv_get(text, "zone")) ?? 0u64).to_u8()
-    s.lib_south = kv_get(text, "south") == "1"
-    s.lib_year = (std.num.parse_u64(kv_get(text, "year")) ?? 2026u64).to_u16()
-    s.pending_load = true
-    s.loaded_key = 0u64
-    s.image_ready = false
+    match parse_user_sheet(text) {
+        .Some(u) => {
+            let idx: u64 = upsert_user_sheet(mut s, move u)
+            select_user_sheet(mut s, idx)
+        }
+        .None => {
+            s.library_site = true
+            s.custom = false
+            s.lib_slug = kv_get(text, "slug")
+            s.lib_title = kv_get(text, "title")
+            s.lib_area = kv_get(text, "area")
+            s.lib_source = kv_get(text, "source")
+            s.lib_mgrs = kv_get(text, "mgrs")
+            s.lib_preview_path = kv_get(text, "preview")
+            s.lib_lat = f32_of(kv_get(text, "lat"))
+            s.lib_lon = f32_of(kv_get(text, "lon"))
+            s.lib_utm_e = f32_of(kv_get(text, "utm_e"))
+            s.lib_utm_n = f32_of(kv_get(text, "utm_n"))
+            s.lib_contour = f32_of(kv_get(text, "contour"))
+            s.lib_decl = f32_of(kv_get(text, "decl"))
+            s.lib_conv = f32_of(kv_get(text, "conv"))
+            s.lib_gm = f32_of(kv_get(text, "gm"))
+            s.lib_zone = (std.num.parse_u64(kv_get(text, "zone")) ?? 0u64).to_u8()
+            s.lib_south = kv_get(text, "south") == "1"
+            s.lib_year = (std.num.parse_u64(kv_get(text, "year")) ?? 2026u64).to_u16()
+            s.pending_load = true
+            s.loaded_key = 0u64
+            s.image_ready = false
+            if s.auto_replay { start_anim(mut s) } else { finish_anim(mut s) }
+        }
+    }
     s.job_state = 2u8
     s.job_progress = 1.0f32
     s.job_phase = "done"
     s.job_error = ""
-    // Run the same blood-cartography build sequence (and exact step bars) for the new sheet.
-    if s.auto_replay { start_anim(mut s) } else { finish_anim(mut s) }
 }
 
 fn poll_job(mut s: Studio, mut w: ui.Scene<Msg>) -> bool needs { std.sys.Fs } {
@@ -352,11 +635,11 @@ fn poll_job(mut s: Studio, mut w: ui.Scene<Msg>) -> bool needs { std.sys.Fs } {
         s.job_phase = kv_get(text, "phase")
         s.job_message = kv_get(text, "message")
         s.job_progress = f32_of(kv_get(text, "progress"))
-        s.job_log = last_log_lines(s.job_log_path)
+        s.job_log = last_log_lines(s.job_log_path, 14u64)
         w.invalidate()
         true
     } else if state == "done" {
-        s.job_log = last_log_lines(s.job_log_path)
+        s.job_log = last_log_lines(s.job_log_path, 14u64)
         s.job_message = kv_get(text, "message")
         adopt_library(mut s, text)
         w.invalidate()
@@ -365,7 +648,7 @@ fn poll_job(mut s: Studio, mut w: ui.Scene<Msg>) -> bool needs { std.sys.Fs } {
         s.job_state = 3u8
         s.job_error = kv_get(text, "error")
         s.job_message = s.job_error.clone()
-        s.job_log = last_log_lines(s.job_log_path)
+        s.job_log = last_log_lines(s.job_log_path, 14u64)
         w.invalidate()
         true
     } else {
@@ -421,6 +704,21 @@ fn run_live(mut app: Studio, mut sh: ui.Window) -> u8 needs { ui.WindowHost, std
             let _ = start_job(mut app)
             last_job_poll = 0u64
         }
+        if app.cancel_request {
+            app.cancel_request = false
+            if app.job_status_path.len > 0u64 {
+                let cpath: str = "${app.job_status_path}.cancel"
+                let _ = try { std.sys.write_text(cpath, "cancel\n")? } catch { std.sys.IoError { .. } => () }
+            }
+            app.job_state = 3u8
+            app.job_error = "Cancelled by user"
+            app.job_message = "Cancelled by user"
+            w.invalidate()
+        }
+        if app.kit_action.len > 0u64 {
+            execute_kit_action(mut app)
+            w.invalidate()
+        }
         if app.job_state == 1u8 && app.now_ms >= last_job_poll + 180u64 {
             last_job_poll = app.now_ms
             let _ = poll_job(mut app, mut w)
@@ -447,6 +745,7 @@ pub fn run() -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Stdio
     let opts: Options = parse_options(args)
     let headless: bool = opts.headless
     let app: Studio = setup_from_options(opts)
+    load_user_library(mut app)
 
     let sh = ui.Window.open(
         WINDOW_W, WINDOW_H, "LandNav Studio",

@@ -73,6 +73,12 @@ pub fn Document.push_text(doc: Document, mut out: str) { out.push(doc.text) }
 /// hand: clone until borrowed-str return views are available for cross-package callers.
 pub fn Document.to_str(doc: Document) -> str { doc.text.clone() }
 
+/// Zero-allocation boundary snap over the document's committed UTF-8 text.
+@inline
+pub fn Document.boundary(doc: Document, offset: u64, edge: Edge) -> u64 {
+    boundary(doc.text, offset, edge)
+}
+
 /// Reject stale bases, out-of-bounds edits, no-ops and unavailable history without
 /// a write. Expand nonempty ranges outward to whole clusters; snap insertions down.
 pub fn Document.apply(mut doc: Document, base_rev: u64, edit: Edit) -> Option<EditDelta> {
