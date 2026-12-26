@@ -500,3 +500,110 @@ test "minimal build stream emits project, layout, and normalized save" {
     assert joined2.contains(r##"labels.style={"layer":"Main Roads","size":5.5,"color":"#B03A2E","halo":true,"haloColor":"#F7F3E8","haloWidth":1}"##)
     ()
 }
+
+test "cartographic label profile, label classes, and peaks outline match landnav-maps" {
+    // Peaks dark outline default (bd42fe2)
+    let styles: JValue = style_defaults()
+    let peaks_style: JValue = obj_get_or(styles, "Peaks", jnull())
+    let peaks_outline: JValue = obj_get_or(peaks_style, "layer.outline", jnull())
+    assert py_json_dumps(peaks_outline, false) == r##"{"color":"#222222","width":0.2}"##
+
+    // Shared label profiles (127237b)
+    assert is_label_profile("classic") && is_label_profile("cartographic") && !is_label_profile("fancy")
+    assert py_repr(obj_get_or(label_halo_for("cartographic"), "haloWidth", jnull())) == "0.9"
+    let streams_c: JValue = label_defaults_for("cartographic", "Streams")
+    assert py_repr(obj_get_or(streams_c, "italic", jnull())) == "True"
+    let main_c: JValue = label_defaults_for("cartographic", "Main Roads")
+    assert py_repr(obj_get_or(main_c, "obstacleWeight", jnull())) == "7"
+
+    // Config validation rejects invalid label_profile and label_classes
+    let base: JValue = valid_cfg()?
+    let bad_prof: JValue = obj_set(base.clone(), "label_profile", jstr("fancy"))
+    assert err_of(bad_prof).contains("label_profile 'fancy' not one of ('classic', 'cartographic')")
+
+    let bad_cls_type: JValue = obj_set(base.clone(), "label_classes", jparse_trusted("[]"))
+    assert err_of(bad_cls_type).contains("label_classes must be an object")
+
+    let bad_cls_layer: JValue = obj_set(base.clone(), "label_classes", jparse_trusted(r##"{"Peaks":[{"name":"x"}]}"##))
+    assert err_of(bad_cls_layer).contains("label_classes layer 'Peaks' is not in labels")
+
+    let with_layers: JValue = obj_set(
+        base.clone(),
+        "layers",
+        jparse_trusted(r##"[["Relief","dem_wgs84.tif"],["Main Roads","roads_major.geojson"],["Streams","streams.geojson"],["Peaks","peaks.geojson"]]"##),
+    )
+    let with_labels: JValue = obj_set(
+        with_layers,
+        "labels",
+        jparse_trusted(r##"{"Main Roads":{},"Streams":{},"Peaks":{}}"##),
+    )
+    let bad_cls_empty: JValue = obj_set(with_labels.clone(), "label_classes", jparse_trusted(r##"{"Main Roads":[]}"##))
+    assert err_of(bad_cls_empty).contains("must be a non-empty list")
+
+    let bad_cls_name: JValue = obj_set(with_labels.clone(), "label_classes", jparse_trusted(r##"{"Main Roads":[{"name":"  "}]}"##))
+    assert err_of(bad_cls_name).contains(".name is required")
+
+    let bad_cls_where: JValue = obj_set(with_labels.clone(), "label_classes", jparse_trusted(r##"{"Main Roads":[{"name":"Shields","where":""}]}"##))
+    assert err_of(bad_cls_where).contains(".where must be a non-empty string")
+
+    // Cartographic stream + label_classes + Peaks outline emission
+    let carto_cfg: JValue = obj_set(
+        obj_set(with_labels, "label_profile", jstr("cartographic")),
+        "label_classes",
+        jparse_trusted(r##"{
+            "Main Roads": [
+                {
+                    "name": "Route shields",
+                    "where": "ref IS NOT NULL AND ref <> ''",
+                    "field": "ref",
+                    "size": 5.8,
+                    "color": "#1B1B1B",
+                    "halo": false,
+                    "bold": true,
+                    "background": {"fill": "#FAF7EF", "stroke": "#1B1B1B", "strokeWidth": 0.45, "padding": [1.6, 0.8], "radius": 1.5},
+                    "placement": "parallel",
+                    "repeat": 360,
+                    "lineOffset": 0,
+                    "weight": 9,
+                    "clearance": 2,
+                    "removeDuplicates": 300,
+                    "overrun": 12
+                },
+                {
+                    "name": "Road names",
+                    "where": "name IS NOT NULL AND name <> ''"
+                }
+            ]
+        }"##),
+    )
+    let _ = validate(carto_cfg.clone(), "demo")?
+    let ctx: BuildContext = BuildContext {
+        root: "/repo",
+        slug: "demo",
+        data_dir: "/repo/data/demo",
+        scripts_dir: "/repo/scripts",
+        scripts_names: Vec.new(),
+        data_names: Vec.new(),
+        dem_source_text: Option.None,
+        project_path: "/repo/projects/demo.rgis",
+    }
+    let cmds: Vec<str> = build_stream("demo", carto_cfg, ctx)?
+    let joined: str = ""
+    let i: u64 = 0u64
+    while i < cmds.len() {
+        joined.push(cmds[i].clone())
+        joined.push("\n")
+        i += 1u64
+    }
+    assert joined.contains(r##"layer.outline={"layer":"Peaks","color":"#222222","width":0.2}"##)
+    assert joined.contains(r##""italic":true"##)
+    assert joined.contains(r##""position":"curved""##)
+    assert joined.contains(r##""obstacleWeight":7"##)
+    assert joined.contains(r##"labels.class.add={"layer":"Main Roads","name":"Route shields","where":"ref IS NOT NULL AND ref <> ''"}"##)
+    assert joined.contains(r##""class":"Route shields","field":"ref""##)
+    assert joined.contains(r##""halo":false"##)
+    assert joined.contains(r##""background":{"fill":"#FAF7EF""##)
+    assert joined.contains(r##""repeat":360,"lineOffset":0"##)
+    assert joined.contains(r##"labels.class.update={"layer":"Main Roads","visible":false}"##)
+    ()
+}

@@ -10,7 +10,7 @@ harness details.
 
 ## Test suite
 
-`blood test .` at the workspace root currently reports **294** tests passed, 0 failed. Breakdown
+`blood test .` at the workspace root currently reports **295** tests passed, 0 failed. Breakdown
 by workspace member/package:
 
 | Package | Test files | Count |
@@ -19,7 +19,7 @@ by workspace member/package:
 | `landnav-raster` | `landnav_raster_tests`, `prep_tests`, `property_tests`, `mask_tests`, `datum_raster_tests` | 39 |
 | `landnav-terrain` | `dem_tests`, `dem_property_tests`, `science_tests`, `warp_tests`, `mask_tests` | 28 |
 | `landnav-viewshed` | `viewshed_tests`, `viewshed_parity_tests`, `mask_tests` | 16 |
-| `landnav-build` | `landnav_build_tests` | 11 |
+| `landnav-build` | `landnav_build_tests` | 12 |
 | `landnav-vector` | `contour_tests`, `polygonize_tests`, `gpkg_tests` | 24 |
 | `landnav-osm` | `landnav_osm_tests` | 12 |
 | `landnav-hydro` | `landnav_hydro_tests`, `mask_tests` | 11 |
@@ -32,10 +32,10 @@ by workspace member/package:
 | `blood-gis` | `blood_gis_tests` | 11 |
 | `landnav-kit` | `kit_tests`, `prep_tests`, `osm_cli_tests`, `prepare_cli_tests`, `data_cli_tests`, `geo_audit_tests` | 33 |
 | `landnav-kit-wasm` | `landnav_kit_wasm_tests` | 4 |
-| **Total** | | **294** |
+| **Total** | | **295** |
 
 Blood may execute a subset fresh and report the rest cached depending on the store; the
-reported pass count is 294/294. Lints for all 18 package names (including `landnav-geo.wasm`,
+reported pass count is 295/295. Lints for all 18 package names (including `landnav-geo.wasm`,
 `landnav-prep`, `landnav-export`, `landnav-qa`, `landnav-ingest` and `blood-gis`) report 0 findings.
 `blood check` is clean; both CI and `tools/verify_all.sh` lint all 18 targets.
 
@@ -43,7 +43,7 @@ reported pass count is 294/294. Lints for all 18 package names (including `landn
 
 | Gate | Command | Current result / evidence |
 |---|---|---|
-| Workspace check/tests | `blood check`; `blood test .` | clean; 294/294 pass |
+| Workspace check/tests | `blood check`; `blood test .` | clean; 295/295 pass |
 | Package lints | `blood lint <18 package names>` | 0 findings; both CI and `tools/verify_all.sh` lint all 18 targets |
 | Native/WASM builds | see [`DEVELOPMENT.md`](DEVELOPMENT.md) | CLI builds; `landnav_geo.wasm` 186,930 B, 28 `lg_*` exports, 0 imports; `demo/landnav_kit.wasm` 341,599 B, 10 `lk_*` exports, 0 imports |
 | Terrio CLI parity | `python3 tools/terrio-parity/compare.py run --cmd "<kit> {subcommand} {args} {input} {output}" ...` | **45/45** cases pass; 7 inputs; includes 4 viewshed cases (`--md 120` crop), 10 aspect fixtures bit-identical |
@@ -53,7 +53,7 @@ reported pass count is 294/294. Lints for all 18 package names (including `landn
 | CRS datum-grid cross-check | `python3 parity/crs_datum.py --kit <kit> [--skip-real\|--fetch-real]` | synthetic BE/LE/nested NTv2 + GTX forward/inverse vs PROJ 9.9.1 `cct` (tolerances 2e-9°, 2e-4 m): **40/40**; with `--fetch-real` (or local `--grid-dir`) six pinned published PROJ test grids (ntv2_0, BETA2007, ntf_r93, egm96_15, big/little test HGRID) × 9 interior points × fwd/inv: **148/148** total, real max ~3e-8° / ~2e-9 m; skips if kit or `cct` absent |
 | CRS raster/prep integration | `python3 parity/crs_raster.py --kit <kit>` | **17/17**: synthetic NTv2 `warp-nad83`/`warp-utm` frame shift + provenance (PROJ `cct` and GDAL `COMPOUNDCRS` optional), GTX `vertical-convert` forward/inverse values + metadata + missing-grid refusal, `prep --only dem` horizontal grid + NAVD88->ellipsoidal conversion metadata and 8/8 cells matching `100 + N` within 3 mm |
 | Declination SVG parity | `node parity/declination_svg.js` | **28/28** SVG files exact (skips if `landnav-maps` checkout absent) |
-| Build command fixtures | `python3 parity/build_commands.py --kit <kit> --root <maps>` | **29/29** `*_commands.txt` byte-exact; with `--all-configs` **33/33** configs match official binary |
+| Build command fixtures | `python3 parity/build_commands.py --kit <kit> --root <maps>` | **33/33** `*_commands.txt` byte-exact (including `cartographic` label profile, `label_classes`, and `Peaks` dark outline) |
 | Project verify parity | `python3 tools/verify/parity.py --kit <kit>` | audit 29/29 (637 rows equal + extra raster row each), commands 29/29, summarize 29/29, portabilize 29/29, fixture 29/29 |
 | Geo audit + declination batch | `python3 parity/geo_declination.py --kit <kit> --landnav-maps <maps>` | **33/33** geo audit byte/exit-exact (198 rows), single-sheet `--json`, unknown-slug error; declination **28/28** SVG committed byte-exact, **28/28** PNG AE=0 vs fresh official (20/28 committed PNGs stale, reported separately), `--area` dedupe/skip/errors |
 | Materialize parity | `python3 parity/materialize.py --kit <kit> --landnav-maps <maps>` | 4 areas (`devils_tower`, `devils_tower_sheet`, `rapa_nui`, `stone_mountain`): exit/stdout/file set exact, DEM+GeoJSON bytes exact, contour GPKG schema/rows/geometry blobs exact, R-tree extension/shadow tables/triggers/tree/bounds/bbox queries validated, fixed timestamp ignored, LFS and missing-DEM errors |
@@ -178,7 +178,7 @@ gates because they need read-only `landnav-maps` data or precomputed expectation
 
 ## CI vs `tools/verify_all.sh`
 
-`.github/workflows/ci.yml` (Ubuntu, pinned Blood 0.0.19, Clang/lld, no `landnav-maps`
+`.github/workflows/ci.yml` (Ubuntu, pinned Blood 0.0.22, Clang/lld, no `landnav-maps`
 checkout) runs:
 
 1. `blood pkg fetch`, `blood check`, `blood test .`

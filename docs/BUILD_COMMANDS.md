@@ -59,14 +59,18 @@ with the official verification placeholders:
 - `<SCRIPTS>/...` — `<root>/scripts`
 - `<PROJECT>/<filename>` — the `project.save` basename
 
-## Label density tuning
+## Label profiles, classes, and density tuning
 
-Per-area `labels` specs may pass through optional RustGIS line-placement controls without
-changing default streams: `placement` (`parallel`/`curved`) plus numeric `removeDuplicates`,
-`weight`, `clearance`, `overrun`, `minSize` and `lineOffset`. For example, dense urban
-sheets can label only the major roads once per corridor:
+`landnav-build` implements the shared `landnav-maps` label profiles (`classic` default,
+`cartographic` for audited sheets), per-layer/per-class `halo`/`haloColor`/`haloWidth`,
+`bold`/`italic`, style keys (`font`, `spacing`, `stretch`, `background`, `wrapChar`,
+`wrapLength`, `lineAlign`), placement keys (`placement`, `repeat`, `lineOffset`, `offset`,
+`overrun`, `otherPositions`, `stack`, `minSize`, `fit`, `abbreviations`, `weight`,
+`obstacleWeight`, `clearance`, `removeDuplicates`, `callout`, `guide`), and `label_classes`
+(`labels.class.add` + per-class commands + `labels.class.update` hiding the default class).
 
 ```json
+"label_profile": "cartographic",
 "labels": {
   "Main Roads": {"size": 5.5, "placement": "parallel", "removeDuplicates": 350},
   "Places": {"size": 7.5},
@@ -75,8 +79,8 @@ sheets can label only the major roads once per corridor:
 ```
 
 Omit `Local Roads` from `labels` (while keeping the layer in `layers`) to draw the street
-grid without 20k+ residential street-name labels. Existing area configs and all 29 golden
-fixtures are unaffected unless they opt into these keys.
+grid without 20k+ residential street-name labels. Classic-profile configs remain compatible
+with pre-profile streams.
 
 ## Relief transparency (Blood extension)
 
@@ -115,8 +119,8 @@ python3 parity/build_commands.py \
   --root /mnt/development/landnav-maps --all-configs
 ```
 
-- 29/29 non-prototype `*_commands.txt` fixtures byte-exact (`--root` or `--via-env`).
-- `--all-configs` also compares all 33 area configs (including the 4 prototypes)
+- 33/33 non-prototype `*_commands.txt` fixtures byte-exact (`--root` or `--via-env`).
+- `--all-configs` also compares all 37 area configs (including the 4 prototypes)
   against the official `target/release/landnav` command stream.
 
 ## Limitations

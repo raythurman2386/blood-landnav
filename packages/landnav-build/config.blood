@@ -27,6 +27,8 @@ const CONFIG_DEFAULTS_JSON: str = r##"{
         "style_order": null,
         "style": {},
         "labels": {},
+        "label_profile": "classic",
+        "label_classes": {},
         "legend": {},
         "contour_note": null,
         "vertical_note": null,
@@ -275,6 +277,76 @@ fn check_look(cfg: JValue, slug: str, names: Vec<str>) -> () fails { BuildError 
     }
     if unknown.len() != 0u64 {
         fail_msg("$slug: labels for layers not in the stack: ${py_repr_strings(unknown)}")?
+    }
+
+    let profile_val: JValue = obj_get_or(cfg, "label_profile", JValue.Null)
+    let profile_ok: bool = match as_str_opt(profile_val.clone()) {
+        Option.Some(p) => is_label_profile(p),
+        Option.None => false,
+    }
+    if !profile_ok {
+        fail_msg("$slug: label_profile ${py_repr(profile_val)} not one of ('classic', 'cartographic')")?
+    }
+
+    let classes_opt: Option<Vec<(str, JValue)>> = match obj_get(cfg, "label_classes") {
+        Option.Some(v) => as_obj_opt(v),
+        Option.None => Option.None,
+    }
+    let classes: Vec<(str, JValue)> = match classes_opt {
+        Option.Some(rows) => rows,
+        Option.None => { fail_msg("$slug: label_classes must be an object")?; Vec.new() },
+    }
+    let cli: u64 = 0u64
+    while cli < classes.len() {
+        let clayer: str = classes[cli].0.clone()
+        let in_labels: bool = match find_key(labels.clone(), clayer.clone()) {
+            Option.Some(_) => true,
+            Option.None => false,
+        }
+        if !in_labels {
+            fail_msg("$slug: label_classes layer ${py_repr_str(clayer)} is not in labels")?
+        }
+        let items: Vec<JValue> = match as_arr_opt(classes[cli].1.clone()) {
+            Option.Some(a) => a,
+            Option.None => {
+                fail_msg("$slug: label_classes[${py_repr_str(clayer)}] must be a non-empty list")?
+                Vec.new<JValue>()
+            },
+        }
+        if items.len() == 0u64 {
+            fail_msg("$slug: label_classes[${py_repr_str(clayer)}] must be a non-empty list")?
+        }
+        let ii: u64 = 0u64
+        while ii < items.len() {
+            let item: JValue = items[ii].clone()
+            if !is_obj(item.clone()) {
+                fail_msg("$slug: label_classes[${py_repr_str(clayer)}][$ii] must be an object")?
+            }
+            let name_ok: bool = match obj_get(item.clone(), "name") {
+                Option.Some(nv) => match as_str_opt(nv) {
+                    Option.Some(ns) => ns.trim().len() != 0u64,
+                    Option.None => false,
+                },
+                Option.None => false,
+            }
+            if !name_ok {
+                fail_msg("$slug: label_classes[${py_repr_str(clayer)}][$ii].name is required")?
+            }
+            match obj_get(item, "where") {
+                Option.Some(wv) => {
+                    let wok: bool = match as_str_opt(wv) {
+                        Option.Some(ws) => ws.trim().len() != 0u64,
+                        Option.None => false,
+                    }
+                    if !wok {
+                        fail_msg("$slug: label_classes[${py_repr_str(clayer)}][$ii].where must be a non-empty string")?
+                    }
+                },
+                Option.None => {},
+            }
+            ii += 1u64
+        }
+        cli += 1u64
     }
 
     let corners_opt: Option<Vec<JValue>> = match obj_get(cfg, "corner_labels") {

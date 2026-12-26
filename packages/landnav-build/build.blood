@@ -280,12 +280,22 @@ pub fn emit_project(mut c: CmdStream, cfg: JValue, data_dir: str) {
     }
 
     let labels: Vec<(str, JValue)> = field_obj(cfg, "labels")
-    let halo: JValue = label_halo()
+    let profile_name: str = match obj_get(cfg, "label_profile") {
+        Option.Some(v) => match as_str_opt(v) {
+            Option.Some(s) => s,
+            Option.None => "classic",
+        },
+        Option.None => "classic",
+    }
+    let profile: JValue = label_profile(profile_name)
+    let profile_halo: JValue = obj_get_or(profile, "halo", jobj(obj_new()))
+    let profile_labels: JValue = obj_get_or(profile, "labels", jobj(obj_new()))
+    let label_classes: JValue = obj_get_or(cfg, "label_classes", jobj(obj_new()))
     let lbi: u64 = 0
     while lbi < labels.len() {
         let layer: str = labels[lbi].0.clone()
         let spec: JValue = labels[lbi].1.clone()
-        let st: Vec<(str, JValue)> = value_obj(label_defaults(layer))
+        let st: Vec<(str, JValue)> = value_obj(obj_get_or(profile_labels, layer, jobj(obj_new())))
         match as_obj_opt(spec) {
             Option.Some(over) => {
                 let oi: u64 = 0
@@ -309,56 +319,8 @@ pub fn emit_project(mut c: CmdStream, cfg: JValue, data_dir: str) {
             obj_put(mut m, "field", field(st_v, "field"))
             c.emit("labels.field", JValue.Obj(m))
         }
-        {
-            let style: Vec<(str, JValue)> = obj_new()
-            obj_put(mut style, "layer", jstr(layer))
-            obj_put(mut style, "size", field(st_v, "size"))
-            obj_put(mut style, "color", field(st_v, "color"))
-            merge_into(mut style, value_obj(halo))
-            let bold_ok: bool = match obj_get(st_v, "bold") {
-                Option.Some(v) => truthy(v),
-                Option.None => false,
-            }
-            if bold_ok {
-                obj_put(mut style, "bold", JValue.Bool(true))
-            }
-            c.emit("labels.style", JValue.Obj(style))
-        }
-        let placement_ok: bool = match obj_get(st_v, "placement") {
-            Option.Some(v) => truthy(v),
-            Option.None => false,
-        }
-        if placement_ok {
-            let m: Vec<(str, JValue)> = obj_new()
-            obj_put(mut m, "layer", jstr(layer))
-            obj_put(mut m, "position", field(st_v, "placement"))
-            let repeat_ok: bool = match obj_get(st_v, "repeat") {
-                Option.Some(v) => truthy(v),
-                Option.None => false,
-            }
-            if repeat_ok {
-                obj_put(mut m, "repeat", field(st_v, "repeat"))
-                obj_put(mut m, "lineOffset", JValue.Int(1i64))
-            }
-            // Pass through optional RustGIS placement tuning when configured,
-            // e.g. removeDuplicates/weight/clearance/overrun/minSize/lineOffset.
-            let opt_keys: [str; 6] = [
-                "removeDuplicates", "weight", "clearance", "overrun", "minSize", "lineOffset",
-            ]
-            let oi: u64 = 0u64
-            while oi < 6u64 {
-                let key: str = opt_keys[oi].clone()
-                match obj_get(st_v.clone(), key.clone()) {
-                    Option.Some(v) => match v {
-                        JValue.Null => {},
-                        _ => obj_put(mut m, key, v),
-                    },
-                    Option.None => {},
-                }
-                oi += 1u64
-            }
-            c.emit("labels.placement", JValue.Obj(m))
-        }
+        emit_label_style(mut c, layer, st_v, profile_halo, Option.None)
+        emit_label_placement(mut c, layer, st_v, Option.None)
         {
             let m: Vec<(str, JValue)> = obj_new()
             obj_put(mut m, "layer", jstr(layer))
@@ -366,8 +328,218 @@ pub fn emit_project(mut c: CmdStream, cfg: JValue, data_dir: str) {
             obj_put(mut m, "max", JValue.Null)
             c.emit("labels.scaleRange", JValue.Obj(m))
         }
+        match obj_get(label_classes, layer) {
+            Option.Some(cv) => match as_arr_opt(cv) {
+                Option.Some(items) => if items.len() > 0u64 {
+                    let ci: u64 = 0u64
+                    while ci < items.len() {
+                        let item: JValue = items[ci].clone()
+                        let cls: str = match obj_get(item.clone(), "name") {
+                            Option.Some(nv) => match as_str_opt(nv) {
+                                Option.Some(ns) => ns,
+                                Option.None => "",
+                            },
+                            Option.None => "",
+                        }
+                        let cst: Vec<(str, JValue)> = st.clone()
+                        match as_obj_opt(item.clone()) {
+                            Option.Some(irows) => {
+                                let ki: u64 = 0u64
+                                while ki < irows.len() {
+                                    obj_put(mut cst, irows[ki].0.clone(), irows[ki].1.clone())
+                                    ki += 1u64
+                                }
+                            },
+                            Option.None => {},
+                        }
+                        let cst_v: JValue = JValue.Obj(cst)
+                        {
+                            let add: Vec<(str, JValue)> = obj_new()
+                            obj_put(mut add, "layer", jstr(layer))
+                            obj_put(mut add, "name", jstr(cls))
+                            match obj_get(item, "where") {
+                                Option.Some(wv) => if truthy(wv) {
+                                    obj_put(mut add, "where", wv)
+                                },
+                                Option.None => {},
+                            }
+                            c.emit("labels.class.add", JValue.Obj(add))
+                        }
+                        {
+                            let fkw: Vec<(str, JValue)> = obj_new()
+                            obj_put(mut fkw, "layer", jstr(layer))
+                            obj_put(mut fkw, "class", jstr(cls))
+                            obj_put(mut fkw, "field", field(cst_v, "field"))
+                            c.emit("labels.field", JValue.Obj(fkw))
+                        }
+                        emit_label_style(mut c, layer, cst_v, profile_halo, Option.Some(cls.clone()))
+                        emit_label_placement(mut c, layer, cst_v, Option.Some(cls.clone()))
+                        {
+                            let sr: Vec<(str, JValue)> = obj_new()
+                            obj_put(mut sr, "layer", jstr(layer))
+                            obj_put(mut sr, "class", jstr(cls))
+                            obj_put(mut sr, "min", JValue.Int(70000i64))
+                            obj_put(mut sr, "max", JValue.Null)
+                            c.emit("labels.scaleRange", JValue.Obj(sr))
+                        }
+                        ci += 1u64
+                    }
+                    {
+                        let upd: Vec<(str, JValue)> = obj_new()
+                        obj_put(mut upd, "layer", jstr(layer))
+                        obj_put(mut upd, "visible", JValue.Bool(false))
+                        c.emit("labels.class.update", JValue.Obj(upd))
+                    }
+                },
+                Option.None => {},
+            },
+            Option.None => {},
+        }
         lbi += 1u64
     }
+}
+
+const LABEL_STYLE_KEYS: [str; 7] = [
+    "font", "spacing", "stretch", "background", "wrapChar", "wrapLength", "lineAlign",
+]
+
+const LABEL_PLACEMENT_KEYS: [str; 13] = [
+    "offset", "overrun", "otherPositions", "stack", "minSize", "fit",
+    "abbreviations", "weight", "obstacleWeight", "clearance",
+    "removeDuplicates", "callout", "guide",
+]
+
+fn emit_label_style(
+    mut c: CmdStream,
+    layer: str,
+    st_v: JValue,
+    profile_halo: JValue,
+    cls: Option<str>,
+) {
+    let style: Vec<(str, JValue)> = obj_new()
+    obj_put(mut style, "layer", jstr(layer))
+    match cls {
+        Option.Some(cn) => obj_put(mut style, "class", jstr(cn)),
+        Option.None => {},
+    }
+    obj_put(mut style, "size", field(st_v, "size"))
+    obj_put(mut style, "color", field(st_v, "color"))
+    let halo_v: JValue = match obj_get(st_v, "halo") {
+        Option.Some(v) => v,
+        Option.None => field(profile_halo, "halo"),
+    }
+    let halo_color_v: JValue = match obj_get(st_v, "haloColor") {
+        Option.Some(v) => v,
+        Option.None => field(profile_halo, "haloColor"),
+    }
+    let halo_width_v: JValue = match obj_get(st_v, "haloWidth") {
+        Option.Some(v) => v,
+        Option.None => field(profile_halo, "haloWidth"),
+    }
+    obj_put(mut style, "halo", halo_v)
+    obj_put(mut style, "haloColor", halo_color_v)
+    obj_put(mut style, "haloWidth", halo_width_v)
+    let bold_ok: bool = match obj_get(st_v, "bold") {
+        Option.Some(v) => truthy(v),
+        Option.None => false,
+    }
+    if bold_ok {
+        obj_put(mut style, "bold", JValue.Bool(true))
+    }
+    let italic_ok: bool = match obj_get(st_v, "italic") {
+        Option.Some(v) => truthy(v),
+        Option.None => false,
+    }
+    if italic_ok {
+        obj_put(mut style, "italic", JValue.Bool(true))
+    }
+    let ki: u64 = 0u64
+    while ki < 7u64 {
+        let key: str = LABEL_STYLE_KEYS[ki].clone()
+        match obj_get(st_v, key.clone()) {
+            Option.Some(v) => match v {
+                JValue.Null => {},
+                _ => {
+                    if !(key == "font" && !truthy(v)) {
+                        obj_put(mut style, key, v)
+                    }
+                },
+            },
+            Option.None => {},
+        }
+        ki += 1u64
+    }
+    c.emit("labels.style", JValue.Obj(style))
+}
+
+fn emit_label_placement(
+    mut c: CmdStream,
+    layer: str,
+    st_v: JValue,
+    cls: Option<str>,
+) {
+    let has_placement: bool = match obj_get(st_v, "placement") {
+        Option.Some(v) => truthy(v),
+        Option.None => false,
+    }
+    let has_repeat: bool = match obj_get(st_v, "repeat") {
+        Option.Some(v) => truthy(v),
+        Option.None => false,
+    }
+    let has_line_offset: bool = match obj_get(st_v, "lineOffset") {
+        Option.Some(v) => match v {
+            JValue.Null => false,
+            _ => true,
+        },
+        Option.None => false,
+    }
+    let has_extra: bool = false
+    let ei: u64 = 0u64
+    while ei < 13u64 {
+        match obj_get(st_v, LABEL_PLACEMENT_KEYS[ei].clone()) {
+            Option.Some(v) => match v {
+                JValue.Null => {},
+                _ => { has_extra = true },
+            },
+            Option.None => {},
+        }
+        ei += 1u64
+    }
+    if !has_placement && !has_extra && !has_repeat && !has_line_offset {
+        return ()
+    }
+    let m: Vec<(str, JValue)> = obj_new()
+    obj_put(mut m, "layer", jstr(layer))
+    match cls {
+        Option.Some(cn) => obj_put(mut m, "class", jstr(cn)),
+        Option.None => {},
+    }
+    if has_placement {
+        obj_put(mut m, "position", field(st_v, "placement"))
+    }
+    if has_repeat {
+        obj_put(mut m, "repeat", field(st_v, "repeat"))
+        if has_line_offset {
+            obj_put(mut m, "lineOffset", field(st_v, "lineOffset"))
+        } else {
+            obj_put(mut m, "lineOffset", JValue.Int(1i64))
+        }
+    } else if has_line_offset {
+        obj_put(mut m, "lineOffset", field(st_v, "lineOffset"))
+    }
+    let pi: u64 = 0u64
+    while pi < 13u64 {
+        let key: str = LABEL_PLACEMENT_KEYS[pi].clone()
+        match obj_get(st_v, key.clone()) {
+            Option.Some(v) => match v {
+                JValue.Null => {},
+                _ => obj_put(mut m, key, v),
+            },
+            Option.None => {},
+        }
+        pi += 1u64
+    }
+    c.emit("labels.placement", JValue.Obj(m))
 }
 
 fn style_order_from_layers(layers: Vec<JValue>) -> Vec<JValue> {
