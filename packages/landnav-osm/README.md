@@ -39,8 +39,8 @@ malformed/missing.
 
 ## Parity and limitations
 
-- Committed `tools/parity/osm.py` validates against `landnav-maps`: 195/195 `os_*.json` cache
-  files byte-exact; 311/311 layers exact (305 byte-exact, 6 `sites.geojson` semantic within
+- Committed `tools/parity/osm.py` validates against `landnav-maps`: 244/244 `os_*.json` cache
+  files byte-exact; 388/388 layers exact (382 byte-exact, 6 `sites.geojson` semantic within
   1e-12°, max 1.42e-14°; remaining six differ only by ≤2 ULP in Python-compensated averaged
   `sites` points). `tools/parity/prep.py` also checks XML-only replay for four areas.
 - Planning/URL/query functions match the canonical Python/Rust ordering and hashing

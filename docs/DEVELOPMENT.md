@@ -92,7 +92,7 @@ parity (`node tools/parity/run_parity.js`), and strict demo smoke (`node demo/sm
 
 `tools/verify_all.sh` locally adds the `landnav-maps`-dependent gates when
 `${LANDNAV_MAPS_ROOT:-/mnt/development/landnav-maps}/areas` exists:
-`tools/parity/build_commands.py` (29/29 fixtures; run `--all-configs` manually for 33/33 configs),
+`tools/parity/build_commands.py` (36/36 fixtures; run `--all-configs` manually for 40/40 configs),
 `tools/verify/parity.py` (audit/summarize/portabilize/fixture), and `tools/parity/contours.py`,
 `tools/parity/osm.py`, `tools/parity/prep.py`, `tools/parity/analyses.py`, `tools/parity/exports.py`,
 `tools/parity/qa.py`, `tools/parity/geo_declination.py`, `tools/parity/materialize.py`, `tools/parity/arcgis.py`,

@@ -75,8 +75,12 @@ sheets can label only the major roads once per corridor:
 ```
 
 Omit `Local Roads` from `labels` (while keeping the layer in `layers`) to draw the street
-grid without 20k+ residential street-name labels. Existing area configs and all 29 golden
-fixtures are unaffected unless they opt into these keys.
+grid without 20k+ residential street-name labels. The shared `label_profile` selects
+`classic` (default) or `cartographic` label defaults/halo, and `label_classes` emits
+class-scoped label commands (`labels.class.add`, `labels.field`, `labels.style`,
+`labels.placement`, `labels.scaleRange`, `labels.class.update`) with per-item style and
+placement overrides. Existing area configs and all 36 golden fixtures are unaffected unless
+they opt into these keys.
 
 ## Relief transparency (Blood extension)
 
@@ -115,8 +119,8 @@ python3 tools/parity/build_commands.py \
   --root /mnt/development/landnav-maps --all-configs
 ```
 
-- 29/29 non-prototype `*_commands.txt` fixtures byte-exact (`--root` or `--via-env`).
-- `--all-configs` also compares all 33 area configs (including the 4 prototypes)
+- 36/36 non-prototype `*_commands.txt` fixtures byte-exact (`--root` or `--via-env`).
+- `--all-configs` also compares all 40 area configs (including the 4 prototypes)
   against the official `target/release/landnav` command stream.
 
 ## Limitations

@@ -68,13 +68,13 @@ stream (`<DATA>`, `<SCRIPTS>`, `<PROJECT>` placeholders) to stdout or `--out`.
 ## Parity and performance
 
 - The reproducible gate `tools/verify/parity.py` passes on the committed suite:
-  - `verify` audit: **29/29** sheets PASS, **637** official check rows identical to
+  - `verify` audit: **36/36** sheets PASS, **788** official check rows identical to
     `target/release/landnav verify` (labels/order/details), plus one passing
     `raster overlay paths` row per sheet; batch ~5.3 s (release).
-  - `verify-pipeline --commands`: **29/29** PASS, stdout and exit equal to official.
-  - `summarize`: **29/29** JSON equal to `scripts/verify_pipeline.py::summarize`.
-  - `portabilize`: byte-idempotent on all **29/29** committed projects.
-  - `fixture`: **29/29** byte-identical golden command files.
+  - `verify-pipeline --commands`: **36/36** PASS, stdout and exit equal to official.
+  - `summarize`: **36/36** JSON equal to `scripts/verify_pipeline.py::summarize`.
+  - `portabilize`: byte-idempotent on all **36/36** committed projects.
+  - `fixture`: **36/36** byte-identical golden command files.
 - Largest project (`kansas_city_property.rgis`, 131.7 MiB, release, warm filesystem):
   verify ~1.2 s/~1.18 GiB peak RSS; summarize ~1.6–1.7 s/~1.47 GiB; portabilize
   ~1.8–2.0 s/~1.50 GiB (numbers vary slightly by run).

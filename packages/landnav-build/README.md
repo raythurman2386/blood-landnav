@@ -9,7 +9,8 @@ Pure-Blood (`caps: []`) port of the `landnav-maps` build command-stream:
   `repr`/`str`, truthiness, `int` vs `float` preservation and `py_float_str`
 - `config.rs`: `extends` resolution, `deep_merge`, slug validation, all validation
   checks, `data_dir`/`asset_path` helpers and prep option validators
-- `defaults.rs`: style/label/grid/relief/brand tables, detail/full geometry, the
+- `defaults.rs`: style/label/grid/relief/brand tables (shared `classic`/`cartographic`
+  label profiles, Peaks outline), detail/full geometry, the
   Blood-only county geometry (`frame_size_km`, `scale`) and optional sidebar geometry
 - optional `relief.transparency` (0–100, default 100 = no hillshade; Blood extension so a
   personal/custom sheet can render the existing `shadedRelief` hillshade; standard
@@ -17,9 +18,10 @@ Pure-Blood (`caps: []`) port of the `landnav-maps` build command-stream:
 - `cartography.rs`: `page_from_utm`, `py_round2`, UTM fixed-zone transform via
   `landnav-geo`, halo text, grid ladder, graticule ticks and corner labels
 - `build.rs`: `emit_project`, `emit_layout`, sidebar panel/sections,
-  `normalize_commands` (`<DATA>`, `<SCRIPTS>`, `<PROJECT>`), and optional label placement
-  pass-through (`removeDuplicates`, `weight`, `clearance`, `overrun`, `minSize`,
-  `lineOffset`) for per-area density tuning
+  `normalize_commands` (`<DATA>`, `<SCRIPTS>`, `<PROJECT>`), label profile selection,
+  class-scoped labels (`label_classes`), style keys (`font`, `spacing`, etc.), and optional
+  label placement pass-through (`removeDuplicates`, `weight`, `clearance`, `overrun`,
+  `minSize`, `lineOffset`) for per-area density tuning
 
 No filesystem, network or FFI capability: `landnav-kit` reads area configs,
 `dem_source.json` and directory names, then calls this package with `BuildContext`.
@@ -55,9 +57,10 @@ normalized.
 
 `landnav_build_tests.blood` (11 tests) pins Python/JSON formatting, defaults/geometry
 (including detail/full/county page/frame derivation and portrait/landscape orientation),
-config validation, DEM family, cartography math and normalization.
+config validation (including `label_profile`/`label_classes`), DEM family, cartography math
+and normalization.
 
-Fixture parity (29/29 byte-exact; all 33 configs match the official binary):
+Fixture parity (36/36 byte-exact; all 40 configs match the official binary):
 
 ```sh
 blood build landnav_kit.main -o /tmp/opencode/bin/landnav-kit

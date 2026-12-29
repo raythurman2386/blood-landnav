@@ -51,10 +51,10 @@ landnav-kit contours <input.tif> --levels 5,15,35 --out levels.gpkg \
 be combined. Short aliases: `--field`/`-a`, `--layer`/`--nln`. Output is a Deflate-free
 classic GPKG container (bytes written directly).
 
-`tools/parity/contours.py` gates 58/58 unique current-config committed contour GPKGs in the
+`tools/parity/contours.py` gates 72/72 unique current-config committed contour GPKGs in the
 `landnav-maps` set (schema/features/attributes/geometry blobs exact; R-tree extension row,
 shadow-table/trigger schema, packed tree validity, feature bounds and 8 bbox queries
-validated; 66 config outputs, 3 unreferenced legacy maps files ignored). Package tests: 24
+validated; 80 config outputs, 3 unreferenced legacy maps files ignored). Package tests: 24
 (11 contour, 6 polygonize, 7 GPKG/SQLite).
 
 Limits: write-only GeoPackage for contour lines only; no GPKG/GeoJSON/Shapefile reader, no
@@ -109,8 +109,8 @@ landnav-kit osm import-cache --area <data-dir> --config <area.json> [--out <dir>
 tiles/splits, merges nodes/ways, and writes the seven `os_*.json` caches, preserving existing
 valid caches.
 
-Committed gate `tools/parity/osm.py` validates 195/195 committed `os_*.json` caches byte-exact
-and 311/311 vectorized GeoJSON layers exact: 305 byte-exact and 6 `sites.geojson` files
+Committed gate `tools/parity/osm.py` validates 244/244 committed `os_*.json` caches byte-exact
+and 388/388 vectorized GeoJSON layers exact: 382 byte-exact and 6 `sites.geojson` files
 differ only within 1e-12° (≤2 ULP in Python-compensated averaged `sites` points; observed
 max 1.42e-14°). Tests: 12.
 

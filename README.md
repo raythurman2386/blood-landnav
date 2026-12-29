@@ -205,7 +205,7 @@ landnav-kit prepare-terrain  --root /mnt/development/landnav-maps stone_mountain
 landnav-kit prepare-viewshed --root /mnt/development/landnav-maps stone_mountain --out-dir /tmp/stone
 landnav-kit prepare-science  --root /mnt/development/landnav-maps rapa_nui --out-dir /tmp/rapa
 
-# Build command stream for a landnav-maps area (29/29 fixture parity)
+# Build command stream for a landnav-maps area (36/36 fixture parity)
 landnav-kit build slade --root /mnt/development/landnav-maps --dry-run \
   --cmds-out /tmp/slade_commands.txt
 # Save + portabilize a built project (needs rustgis-cli on PATH; use --project outside maps):
@@ -298,18 +298,18 @@ python3 tools/terrio-parity/compare.py run \
   --cmd "/tmp/opencode/bin/landnav-kit {subcommand} {args} {input} {output}" \
   --out-dir /tmp/opencode/kit-out             # 45/45 terrio cases
 node demo/smoke.js --strict                   # WASM 45/45 strict
-node tools/parity/run_parity.js                     # 4,050 geodetic parity checks
+node tools/parity/run_parity.js                     # 4,372 geodetic parity checks
 node tools/parity/accuracy_proj.js                  # PROJ cs2cs check (skips if unavailable)
-node tools/parity/declination_svg.js                # 28/28 SVG parity (skips if maps absent)
+node tools/parity/declination_svg.js                # 35/35 SVG parity (skips if maps absent)
 python3 tools/parity/build_commands.py \
   --kit /tmp/opencode/bin/landnav-kit \
-  --root /mnt/development/landnav-maps --all-configs   # 29/29 fixtures, 33/33 configs
+  --root /mnt/development/landnav-maps --all-configs   # 36/36 fixtures, 40/40 configs
 python3 tools/verify/parity.py \
-  --kit /tmp/opencode/bin/landnav-kit         # 29/29 audit/summary/portabilize/fixture
+  --kit /tmp/opencode/bin/landnav-kit         # 36/36 audit/summary/portabilize/fixture
 python3 tools/parity/contours.py --kit /tmp/opencode/bin/landnav-kit \
-  --landnav-maps /mnt/development/landnav-maps # 58/58 current-config contour GPKGs exact
+  --landnav-maps /mnt/development/landnav-maps # 72/72 current-config contour GPKGs exact
 python3 tools/parity/osm.py --kit /tmp/opencode/bin/landnav-kit \
-  --landnav-maps /mnt/development/landnav-maps # 195/195 caches, 311/311 layers
+  --landnav-maps /mnt/development/landnav-maps # 244/244 caches, 388/388 layers
 python3 tools/parity/prep.py --kit /tmp/opencode/bin/landnav-kit \
   --landnav-maps /mnt/development/landnav-maps # staged prep + all-config DEM planning
 python3 tools/parity/analyses.py --kit /tmp/opencode/bin/landnav-kit \
@@ -319,7 +319,7 @@ python3 tools/parity/exports.py --kit /tmp/opencode/bin/landnav-kit \
 python3 tools/parity/qa.py --kit /tmp/opencode/bin/landnav-kit \
   --landnav-maps /mnt/development/landnav-maps # provenance/catalog/OSM QA
 python3 tools/parity/geo_declination.py --kit /tmp/opencode/bin/landnav-kit \
-  --landnav-maps /mnt/development/landnav-maps # 33/33 audit, 28/28 SVG+PNG
+  --landnav-maps /mnt/development/landnav-maps # 40/40 audit, 35/35 SVG+PNG
 python3 tools/parity/materialize.py --kit /tmp/opencode/bin/landnav-kit \
   --landnav-maps /mnt/development/landnav-maps # GeoJSON/GPKG/DEM materialize parity
 python3 tools/parity/arcgis.py --kit /tmp/opencode/bin/landnav-kit \
@@ -345,11 +345,11 @@ python3 tools/check_docs_links.py             # relative Markdown links
   synthetic nodata/ridge/valley/flat/obstacle DEMs), 10 aspect fixtures bit-identical, 4
   viewshed cases including `--md 120` crop, Byte outputs exact, Float32 tolerance abs 1e-3 /
   rel 1e-5. See [`docs/PARITY.md`](docs/PARITY.md#tolerances-and-expected-differences).
-- **Geodetic parity**: **4,050/4,050** judged Rust/JS/`mgrs-convert` checks pass. The
+- **Geodetic parity**: **4,372/4,372** judged Rust/JS/`mgrs-convert` checks pass. The
   geodetic package has **51 tests** (behavior, shrinking properties, WMM/declination, pinned
-  parity suites); PROJ 9.9.1 `cs2cs` on 33 sheet centers gives max grid-convergence error
+  parity suites); PROJ 9.9.1 `cs2cs` on 40 sheet centers gives max grid-convergence error
   **5.155e-10°**, UTM forward **4.773e-9 m**, UTM inverse **5.400e-13°**. Declination SVG
-  parity is **28/28** exact. `adapters/landnav-geo-wasm/landnav_geo.wasm` is **185,525 bytes**, **28 `lg_*` exports**,
+  parity is **35/35** exact. `adapters/landnav-geo-wasm/landnav_geo.wasm` is **185,525 bytes**, **28 `lg_*` exports**,
   **0 imports**; see [`docs/GEODETIC.md`](docs/GEODETIC.md).
 - **Map-run acceptance preflight** on official map DEMs (manual harness, read-only):
   `rapa_nui` geodetic checks pass (official audit 6/6), all six terrain modes **exact** (0
@@ -357,44 +357,43 @@ python3 tools/check_docs_links.py             # relative Markdown links
   exact, slope/TPI within Float32 tolerance, hillshade 287/2,254,068 cells ±1 LSB with
   default `--byte-abs 1` (`--byte-abs 0` for strict); projected UTM obstacle viewshed exact.
   Details in [`tools/map-run/README.md`](tools/map-run/README.md).
-- **Provenance/catalog/QA** (committed gate `tools/parity/qa.py`): provenance `show` 33/33
+- **Provenance/catalog/QA** (committed gate `tools/parity/qa.py`): provenance `show` 40/40
   byte-exact, `check-all`/`summary` byte/exit exact, kansas_city blocked, synthetic maxar
   blocked exact; catalog JSON/summary/`--check` byte/exit exact on the repo and temp
-  partial/LFS/broken-registry repos; OSM QA 27/27 fresh official reports byte-exact and
-  26/27 committed `dist/qa` reports exact (one committed `mount_everest` report predates a
-  config layer reduction; fresh official matches Blood); missing-GDAL, empty-data strict and
+  partial/LFS/broken-registry repos; OSM QA 34/34 fresh official reports byte-exact and
+  34/34 committed `dist/qa` reports exact; missing-GDAL, empty-data strict and
   synthetic invalid/zero-name paths exact. 10 package tests cover the pure logic.
-- **Build command stream**: 29/29 committed `*_commands.txt` fixtures byte-exact and 33/33
+- **Build command stream**: 36/36 committed `*_commands.txt` fixtures byte-exact and 40/40
   area configs match the official `landnav-maps` binary (`tools/parity/build_commands.py
   --all-configs`). See [`docs/BUILD_COMMANDS.md`](docs/BUILD_COMMANDS.md).
-- **Verification/portabilize parity**: `verify` audit 29/29 PASS with 637 official rows
+- **Verification/portabilize parity**: `verify` audit 36/36 PASS with 788 official rows
   identical (plus one passing `raster overlay paths` row per sheet), `verify-pipeline
-  --commands` 29/29 stdout-identical, `summarize` 29/29 equal to the Python oracle,
-  `portabilize` byte-idempotent on all 29, fixture output 29/29 byte-identical. Largest
+  --commands` 36/36 stdout-identical, `summarize` 36/36 equal to the Python oracle,
+  `portabilize` byte-idempotent on all 36, fixture output 36/36 byte-identical. Largest
   project (`kansas_city_property.rgis`, 131.7 MiB): direct JSON parse ~0.9–1.1 s / ~1.2 GiB
   peak RSS; verify ~1.2 s, summarize ~1.6–1.7 s, portabilize ~1.8–2.0 s. See
   [`packages/landnav-verify/README.md`](packages/landnav-verify/README.md).
 - **Contours/OSM/prep/analyses/exports** (committed gates `tools/parity/contours.py`,
   `tools/parity/osm.py`, `tools/parity/prep.py`, `tools/parity/analyses.py`, `tools/parity/exports.py`; read-only on
-  `landnav-maps`): 58/58 unique current-config contour GPKGs match
+  `landnav-maps`): 72/72 unique current-config contour GPKGs match
   schema/features/attributes/geometry blobs exactly and validate R-tree extension rows,
-  shadow tables, triggers, packed tree, feature bounds and 8 bbox queries each (66 config
-  outputs; 3 unreferenced legacy maps files); 195/195 `os_*.json` caches byte-exact and 311/311 vectorized GeoJSON
-  layers exact (305 byte-exact + 6 `sites.geojson` semantic within 1e-12°, max 1.42e-14°);
-  `dem_source.json` 33/33 configs byte-exact and staged DEM/contours/OSM exact on
+  shadow tables, triggers, packed tree, feature bounds and 8 bbox queries each (80 config
+  outputs; 3 unreferenced legacy maps files); 244/244 `os_*.json` caches byte-exact and 388/388 vectorized GeoJSON
+  layers exact (382 byte-exact + 6 `sites.geojson` semantic within 1e-12°, max 1.42e-14°);
+  `dem_source.json` 40/40 configs byte-exact and staged DEM/contours/OSM exact on
   `rapa_nui`/`monte_capanne`/`slade`/`fort_sill`/`stone_mountain` (plus XML-only replay and
   CLI boundaries); fresh official Rust comparison gives `stone_mountain` hydro flow_accum
   exact / TWI 8 cells / HAND 2 cells, terrain within Float32 tolerances (6/6/18 cells),
   viewshed exact, and science `rapa_nui` rasters exact / `stone_mountain` within Float32
-  tolerance (TPI 227 cells); science-pack 26/26 trees/README byte-exact + ZIP members/
-  structure exact, geolibre 26/26 byte-exact, field-pack 26/26 trees/headers exact + ZIP
+  tolerance (TPI 227 cells); science-pack 34/34 trees/README byte-exact + ZIP members/
+  structure exact, geolibre 34/34 byte-exact, field-pack 34/34 trees/headers exact + ZIP
   members/structure exact (raw DEFLATE container bytes differ by design). Details and
   tolerances in [`docs/PARITY.md`](docs/PARITY.md).
 - **Data ingestion, audit and live prep** (committed gates `tools/parity/geo_declination.py`,
   `tools/parity/materialize.py`, `tools/parity/arcgis.py`, `tools/parity/census.py`, `tools/parity/live_prep.py`):
-  `geo audit` matches official human output byte/exit-exact on 33/33 configs (198 rows);
-  batch `declination` matches 28/28 committed SVGs byte-exact and 28/28 fresh official PNGs
-  pixel-identically (20 committed PNGs predate the current ImageMagick and are reported
+  `geo audit` matches official human output byte/exit-exact on 40/40 configs (240 rows);
+  batch `declination` matches 35/35 committed SVGs byte-exact and 35/35 fresh official PNGs
+  pixel-identically (20 of 35 committed PNGs predate the current ImageMagick and are reported
   separately); `materialize` matches exit/stdout/file sets, DEM/GeoJSON bytes, contour
   GPKG schema/rows/geometry blobs and R-tree spatial queries on four sheets; `fetch-arcgis`
   matches local mock-server pagination/duplicate/error/truncation/query behavior (11 checks);
@@ -435,7 +434,7 @@ predate WMM/declination SVG while the current WASM artifact is 185,525 B.
 portabilize rules in pure Blood:
 
 ```sh
-landnav-kit verify --root /mnt/development/landnav-maps            # 29 audited sheets (4 prototypes skipped)
+landnav-kit verify --root /mnt/development/landnav-maps            # 36 audited sheets (4 prototypes skipped)
 landnav-kit verify projects/rapa_nui_landnav.rgis --config areas/rapa_nui.json \
   --root /mnt/development/landnav-maps --json
 landnav-kit summarize projects/rapa_nui_landnav.rgis [--pretty]

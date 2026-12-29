@@ -15,7 +15,7 @@ tolerances in [`docs/PARITY.md`](../../docs/PARITY.md), geodetic conventions in
 - `extract_js_oracle.js` — evaluates `web/js/map-core.js` in a Node `vm` sandbox.
 - `generate_blood_parity.py` — writes `packages/landnav-geo/parity_tests.blood` from the fixtures.
 - `run_parity.js` — loads `adapters/landnav-geo-wasm/landnav_geo.wasm` through `adapters/landnav-geo-wasm/landnav_geo.js` and checks every
-  fixture group with explicit tolerances; exits 1 on failure. Current result: **4,050/4,050**
+  fixture group with explicit tolerances; exits 1 on failure. Current result: **4,372/4,372**
   judged checks passed (0 failed).
 - `stress.js` — deterministic randomized stress against the Rust oracle, map-core.js and
   compact-DMS/mils references; `--points/--segments/--polygons/--format/--zone-cases` scale it.
@@ -34,10 +34,10 @@ tolerances in [`docs/PARITY.md`](../../docs/PARITY.md), geodetic conventions in
   GDAL `COMPOUNDCRS` parsing, and `prep --only dem` horizontal grid + vertical conversion
   config/metadata (17 checks, stdlib Python, optional `cct`/`gdalinfo` oracles).
 - `declination_svg.js` — compares the WASM `declinationSvg` output against
-  `landnav-maps/scripts/declination_*.svg`; current result **28/28 exact**; skips cleanly if
+  `landnav-maps/scripts/declination_*.svg`; current result **35/35 exact**; skips cleanly if
   the `landnav-maps` checkout is absent (`--wasm`/`--landnav-maps` override paths).
-- `build_commands.py` — `landnav-kit build` command-stream parity gate: 29/29 committed
-  `*_commands.txt` fixtures byte-exact; `--all-configs` also compares 33/33 area configs
+- `build_commands.py` — `landnav-kit build` command-stream parity gate: 36/36 committed
+  `*_commands.txt` fixtures byte-exact; `--all-configs` also compares 40/40 area configs
   against the official `landnav` binary (`--kit`, `--root`, `--via-env` options).
 - `refresh.sh` — rebuild oracle, regenerate fixtures + `parity_tests.blood`, rebuild WASM,
   run parity.
@@ -60,14 +60,14 @@ exits 0.
   `gpkg_extensions`, trigger SQL, shadow tables, packed tree structure, feature bounds and
   8 bbox queries against official GeoPackages.
 - `contours.py` — all configured contour GeoPackages via `landnav-kit contours`:
-  **58/58** unique current-config committed GPKGs match schema/features/attributes/geometry
+  **72/72** unique current-config committed GPKGs match schema/features/attributes/geometry
   blobs exactly and validate R-tree extension/shadow tables/triggers/tree/bounds/bbox
-  queries (66 config outputs; 3 unreferenced legacy maps files reported).
-- `osm.py` — all area caches/layers via `prep --only osm`: **195/195** `os_*.json` caches
-  byte-exact; **311/311** GeoJSON layers exact (**305** byte-exact + **6** `sites.geojson`
+  queries (80 config outputs; 3 unreferenced legacy maps files reported).
+- `osm.py` — all area caches/layers via `prep --only osm`: **244/244** `os_*.json` caches
+  byte-exact; **388/388** GeoJSON layers exact (**382** byte-exact + **6** `sites.geojson`
   semantic within 1e-12°, max 1.42e-14°).
-- `prep.py` — offline orchestration: `dem_source.json` for all 33 configs (**33/33** exact;
-  14 generated, 19 legacy/absent); staged DEM/contours/OSM outputs exact for `rapa_nui`
+- `prep.py` — offline orchestration: `dem_source.json` for all 40 configs (**40/40** exact;
+  14 generated, 26 legacy/absent); staged DEM/contours/OSM outputs exact for `rapa_nui`
   (21/21), `monte_capanne` (22/22), `slade` (21/21, incl. USGS `dem_nad83.tif`),
   `fort_sill` (21/21), and `stone_mountain` non-analysis stages (23/23); XML-only OSM replay for `rapa_nui`,
   `yosemite`, `table_mountain`, `niagara_escarpment` (`18/18` files each; yosemite emits two
@@ -79,23 +79,25 @@ exits 0.
   `stone_mountain` hydro flow_accum exact / TWI 8 cells / HAND 2 cells, terrain
   aspect/slope/TRI 6/6/18 cells within Float32 tolerance, viewshed exact; `rapa_nui` science
   rasters exact; `stone_mountain` science within Float32 tolerance (TPI 227 cells); stats
-  JSON keys exact with numeric tolerance 1e-12; GeoJSON properties/coords within 1e-12°.
-- `exports.py` — `export science-pack` (**26/26** file trees/READMs byte-exact and ZIP
-  members/content/structure exact); `export geolibre` (**26/26** byte-exact); `export
-  field-pack` (**26/26** trees/manifest/checksums/README/rgis/geolibre byte-exact and ZIP
+  JSON keys exact with numeric tolerance 1e-12 abs / 1e-15 rel (viewshed observer coords
+  differ by 1 ULP between Blood 0.0.26 correctly-rounded trig and Rust libm); GeoJSON
+  properties/coords within 1e-12°.
+- `exports.py` — `export science-pack` (**34/34** file trees/READMs byte-exact and ZIP
+  members/content/structure exact); `export geolibre` (**34/34** byte-exact); `export
+  field-pack` (**34/34** trees/manifest/checksums/README/rgis/geolibre byte-exact and ZIP
   member order/content/structure exact; raw DEFLATE container bytes differ by design).
   `--sections science,geolibre,field` selects a subset.
-- `qa.py` — provenance `show` 33/33 byte-exact, `check-all`/`summary` byte/exit exact,
+- `qa.py` — provenance `show` 40/40 byte-exact, `check-all`/`summary` byte/exit exact,
   kansas_city blocked, synthetic maxar show/check-all exact; catalog JSON/summary/`--check`
-  byte/exit exact on the repo plus temp partial/LFS/broken-registry repos; OSM QA 27/27
-  fresh official reports byte-exact, 26/27 committed reports exact (known stale
-  `mount_everest`), missing-GDAL path exact, `--strict` empty-data exit 1 without path leak,
+  byte/exit exact on the repo plus temp partial/LFS/broken-registry repos; OSM QA 34/34
+  fresh official reports byte-exact, 34/34 committed reports exact, missing-GDAL path exact,
+  `--strict` empty-data exit 1 without path leak,
   and synthetic invalid-geometry/zero-name reports exact.
 - `geo_declination.py` — `geo audit --root MAPS` human report byte/exit-exact vs official
-  `landnav geo` for all **33/33** configs (198 check rows), plus single-sheet `--json` and
-  unknown-slug errors; batch `declination` **28/28** SVGs byte-exact vs committed
-  `scripts/declination_*.svg`, **28/28** PNGs pixel-identical (ImageMagick AE=0) vs a fresh
-  official run (20/28 committed PNGs are stale and reported separately as informational),
+  `landnav geo` for all **40/40** configs (240 check rows), plus single-sheet `--json` and
+  unknown-slug errors; batch `declination` **35/35** SVGs byte-exact vs committed
+  `scripts/declination_*.svg`, **35/35** PNGs pixel-identical (ImageMagick AE=0) vs a fresh
+  official run (20/35 committed PNGs are stale and reported separately as informational),
   and synthetic `--area` dedupe/skip/error edges.
 - `materialize.py` — Blood vs official `landnav materialize` on `devils_tower`,
   `devils_tower_sheet`, `rapa_nui` and `stone_mountain`: exit/stdout/file set exact, DEM and

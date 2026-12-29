@@ -176,7 +176,7 @@ assert landnav_geo.convergence_mils(conv) == 28i64
 - **Legacy JS projection (`utm_forward_js`)** is a line-for-line replication of
   `web/js/map-core.js latLonToUtm`: Snyder series, latitude clamped to +/-89.999999, base
   zone rule without Norway/Svalbard/UPS. It differs from the canonical result only in those
-  exceptional zones or outside UTM latitude; all 33 LandNav sheet centers agree to <= 1.2e-10 m.
+  exceptional zones or outside UTM latitude; all 40 LandNav sheet centers agree to <= 1.2e-10 m.
 - **MGRS (`mgrs_at`)** matches `mgrs-convert` `Mgrs::Display`: UTM zone is two digits
   zero-padded (`05QKB`), UPS has no zone digits, band + two 100 km letters, then `precision`
   easting digits and `precision` northing digits. `mgrs_square` is precision 0. Boundary
@@ -213,15 +213,15 @@ assert landnav_geo.convergence_mils(conv) == 28i64
 - **Declination helpers and diagram**: `wmm_declination_deg` / `wmm_declination_ordinal_deg` /
   `declination_year_span` port WMM2020/WMM2025 (height 0, degrees east, valid 2020–2029) from
   `world_magnetic_model 1.2025.0`, matching the crate to <0.001° outside the singular dip pole
-  and matching all 33 sheet configs' audit spans. `wmm_declination_uncertainty_ordinal_deg`
+  and matching all 40 sheet configs' audit spans. `wmm_declination_uncertainty_ordinal_deg`
   and `declination_year_span_uncertainty` reproduce the crate's location/date-dependent 1σ
   uncertainty (horizontal intensity model used by `geo audit`). `declination_svg(decl, conv,
-  gm, year)` is a pure-Blood port of `src/declination.rs` and matches all 28 existing
+  gm, year)` is a pure-Blood port of `src/declination.rs` and matches all 35 existing
   `scripts/declination_*.svg` files byte-for-byte (`node tools/parity/declination_svg.js`).
   `landnav-kit geo audit` reproduces all six official checks and the human report byte-exact
-  for 33/33 configs (`tools/parity/geo_declination.py`); batch `landnav-kit declination` writes the
-  28 unique SVGs and rasterizes PNGs via host ImageMagick `magick`, matching fresh official
-  PNGs pixel-identically (AE=0; 20 committed PNGs are stale relative to current ImageMagick
+  for 40/40 configs (`tools/parity/geo_declination.py`); batch `landnav-kit declination` writes the
+  35 unique SVGs and rasterizes PNGs via host ImageMagick `magick`, matching fresh official
+  PNGs pixel-identically (AE=0; 20 of 35 committed PNGs are stale relative to current ImageMagick
   and reported separately).
 - **Measure helpers** take `(lat, lon)` degrees like the Blood types, while `map-core.js` takes
   `[lon, lat]` arrays. Formulas, operation order and `EARTH_RADIUS_M = 6371008.8` match
@@ -298,7 +298,7 @@ node tools/parity/stress.js                                # deterministic rando
 node tools/parity/stress.js --points 20000 --segments 5000 --polygons 1000 \
   --format 50000 --zone-cases 5000                   # larger sweep
 node tools/parity/accuracy_proj.js                         # independent PROJ/cs2cs accuracy
-node tools/parity/declination_svg.js                       # 28/28 exact SVG parity (skips without landnav-maps)
+node tools/parity/declination_svg.js                       # 35/35 exact SVG parity (skips without landnav-maps)
 node bench/full.js --out bench/results.json          # full 4-backend speed matrix
 ```
 
@@ -333,14 +333,14 @@ fixtures):
 - JS glue edge cases (including two-point `pathLengthM`, degenerate polygons and empty
   inputs) are pinned in `tools/parity/run_parity.js`; two-point path length was fixed there.
 
-`tools/parity/accuracy_proj.js` compares against PROJ 9.9.1 `cs2cs` on all 33 sheet centers:
+`tools/parity/accuracy_proj.js` compares against PROJ 9.9.1 `cs2cs` on all 40 sheet centers:
 grid convergence max **5.155e-10 deg**, UTM forward max **4.773e-9 m**, UTM inverse max
 **5.400e-13 deg**.
 
 ### Parity harness and results
 
 Fixtures in [`../tools/parity/fixtures/`](../tools/parity/fixtures) are generated from (read-only)
-`/mnt/development/landnav-maps`: 33 area configs (29 non-prototype including inherited
+`/mnt/development/landnav-maps`: 40 area configs (36 non-prototype including inherited
 `extends` configs), `target/release/landnav geo`, `web/js/map-core.js` evaluated in Node, and a
 small Rust oracle using `mgrs-convert 0.1.0` plus the `geo.rs` convergence recipe.
 Regenerate with:
@@ -349,30 +349,30 @@ Regenerate with:
 sh tools/parity/refresh.sh /mnt/development/landnav-maps
 ```
 
-Latest run: **4,050 / 4,050 judged parity checks passed, 0 failures**.
+Latest run: **4,372 / 4,372 judged parity checks passed, 0 failures**.
 
 | Group | Cases | Max abs error | Tolerance |
 |---|---:|---:|---:|
-| Sheet center UTM easting/northing vs config | 66 | 1.279e-3 m | 1.0 m |
-| Sheet center zone / hemisphere | 66 | 0 | exact |
-| Sheet center MGRS square vs config and audit | 66 | 0 | exact |
-| Sheet grid convergence vs `landnav geo` printed | 33 | 4.746e-5 deg | 1e-4 deg |
-| Sheet G-M collar text from config values | 33 | 0 | exact |
-| Sheet G-M/mils parity (`gm_mils`, `convergence_mils`) | 66 | 0 | exact |
-| Sheet corner DMS label parsing (all 33*4) | 264 | 0 | 1e-12 deg |
+| Sheet center UTM easting/northing vs config | 80 | 3.803e-2 m | 1.0 m |
+| Sheet center zone / hemisphere | 80 | 0 | exact |
+| Sheet center MGRS square vs config and audit | 80 | 0 | exact |
+| Sheet grid convergence vs `landnav geo` printed | 40 | 4.746e-5 deg | 1e-4 deg |
+| Sheet G-M collar text from config values | 40 | 0 | exact |
+| Sheet G-M/mils parity (`gm_mils`, `convergence_mils`) | 80 | 0 | exact |
+| Sheet corner DMS label parsing (all 40*4) | 160 | 0 | 1e-12 deg |
 | `mgrs-convert` edge + 128 deterministic random points: UTM/UPS | 358 | 1.863e-9 m | 1e-5 m |
 | `mgrs-convert` edge + random MGRS p0/p5/p11 | 537 | 0 | exact |
 | `mgrs-convert` edge UTM/UPS inverse | 28 | 4.743e-13 deg | 1e-8 deg |
-| Edge grid convergence (oracle recipe) | 10 | 1.970e-11 deg | 1e-8 deg |
+| Edge grid convergence (oracle recipe) | 10 | 9.978e-12 deg | 1e-8 deg |
 | Edge `mgrs_from_utm` (15 valid + 7 invalid) | 22 | 0 | exact |
 | Edge `parse_mgrs` valid centers/precision + 20 invalid | 220 | 4.756e-13 deg | 1e-8 deg |
 | Edge compact DMS + mils tables | 43 | 0 | exact |
 | JS glue two-point/polyline length and degenerate polygon edges | 8 | 0 | 1e-9 |
-| JS `latLonToUtm` on 344 points (centers, 132 corners, 51 edges, 128 random) | 688 | 1.164e-10 m | 1e-4 m |
-| JS `formatDMS` on 344 points + 25 rollover cases | 369 | 0 | exact |
-| JS haversine distance on 44 segments | 44 | 2.910e-11 m | 1e-4 m + 1e-12 rel |
-| JS initial bearing on 42 defined segments | 42 | 8.242e-12 deg | 1e-7 deg |
-| JS polygon area on 41 polygons (33 sheet frames + edges) | 41 | 7.045e-5 m² | 1e-3 m² + 1e-12 rel |
+| JS `latLonToUtm` on 379 points (centers, 160 corners, 51 edges, 128 random) | 758 | 1.164e-10 m | 1e-4 m |
+| JS `formatDMS` on 379 points + 25 rollover cases | 404 | 0 | exact |
+| JS haversine distance on 51 segments | 51 | 9.095e-13 m | 1e-4 m + 1e-12 rel |
+| JS initial bearing on 49 defined segments | 49 | 6.764e-12 deg | 1e-7 deg |
+| JS polygon area on 48 polygons (40 sheet frames + edges) | 48 | 5.960e-8 m² | 1e-3 m² + 1e-12 rel |
 
 MGRS parse/from-UTM cases cover valid UTM/UPS references at precision 0..11, outer whitespace
 and lowercase, one-digit zones, 20 malformed forms (odd/too many digits, bad zone/band/square,

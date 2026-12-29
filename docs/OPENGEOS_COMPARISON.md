@@ -46,7 +46,7 @@ OpenGeos is an **ecosystem**, not a single library. It should be compared to the
   export, field packs, provenance/license registry, `verify`, `qa`, and `summarize` are
   parity-gated against `landnav-maps` and terrio 0.15.0.
 - **Validation culture:** 294 tests, 45 terrio parity fixtures, PROJ 9.9.1 geodetic accuracy
-  checks, 28/28 declination SVG parity, a real 10,812×10,812 USGS 3DEP COG decoded with
+  checks, 35/35 declination SVG parity, a real 10,812×10,812 USGS 3DEP COG decoded with
   0 pixel diffs, and deterministic build/fixture gates. The terrio-compatible subset is
   unusually well pinned for its size.
 - **Provenance/licensing:** the embedded source registry and commercial-use publish gate

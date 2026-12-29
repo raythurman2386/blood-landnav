@@ -53,16 +53,14 @@ Committed gate `tools/parity/qa.py` generates all expectations read-only from th
 `landnav-maps/scripts/{provenance,sheet_catalog,osm_qa}.py` at runtime (no stored scratch
 oracles) and checks:
 
-- provenance `show` 33/33 byte-exact; `check-all`/`summary` byte/exit exact; kansas_city
+- provenance `show` 40/40 byte-exact; `check-all`/`summary` byte/exit exact; kansas_city
   blocked (3 unknown sources); synthetic `maxar_open_data` temp repo show/check-all blocked
   exact.
 - catalog JSON/summary/`--check` byte/exit exact on the repo and temporary partial,
   Git-LFS-pointer and broken-registry repos (sanitized errors, no temp-path leak).
-- OSM QA 27/27 fresh official reports byte-exact and 26/27 committed `dist/qa` reports
-  byte-exact; the committed `dist/qa/mount_everest/osm_qa.json` predates a layer-stack
-  reduction in `areas/mount_everest.json` while fresh official output matches Blood;
-  missing-GDAL path exact, `--strict` empty-data exit 1 with 12 missing layers and no path
-  leak, and synthetic invalid-geometry / zero-name reports exact.
+- OSM QA 34/34 fresh official reports byte-exact and 34/34 committed `dist/qa` reports
+  byte-exact; missing-GDAL path exact, `--strict` empty-data exit 1 with 12 missing layers
+  and no path leak, and synthetic invalid-geometry / zero-name reports exact.
 
 Limitations: GeoPackage metadata extraction covers the feature-table subset used by this
 pipeline (standard `gpkg_contents`/`gpkg_geometry_columns` and simple attribute tables);

@@ -23,8 +23,8 @@ separately in [`adapters/landnav-geo-wasm`](../../adapters/landnav-geo-wasm/READ
 
 - Public API and conventions are documented in [`docs/GEODETIC.md`](../../docs/GEODETIC.md)
   and [`docs/CRS_DATUM.md`](../../docs/CRS_DATUM.md).
-- Geodetic parity: 4,050/4,050 judged Rust/JS/`mgrs-convert` checks; PROJ accuracy on 33
-  sheet centers; 28/28 declination SVG exact; synthetic 40-comparison NTv2/GTX PROJ gate.
+- Geodetic parity: 4,372/4,372 judged Rust/JS/`mgrs-convert` checks; PROJ accuracy on 40
+  sheet centers; 35/35 declination SVG exact; synthetic 40-comparison NTv2/GTX PROJ gate.
 - No filesystem, network, environment or process access; no FFI exports. Hosts pass bytes
   and values in and own all I/O.
 

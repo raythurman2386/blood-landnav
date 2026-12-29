@@ -21,11 +21,11 @@ Hosts own file I/O; all functions take/return values and bytes.
 ## Parity
 
 - Contour/polygonize output is pinned to terrio/GDAL semantics in the pure tests.
-- `landnav-kit contours` uses `contour_gpkg`; committed `tools/parity/contours.py` gates 58/58
+- `landnav-kit contours` uses `contour_gpkg`; committed `tools/parity/contours.py` gates 72/72
   unique current-config contour GeoPackages in the `landnav-maps` working set (schema,
   features, attributes and geometry blobs exact; R-tree extension row, shadow tables,
   triggers, tree structure, feature bounds and 8 spatial bbox queries validated against
-  official; 66 config outputs, 3 unreferenced legacy files ignored). The CLI also supports
+  official; 80 config outputs, 3 unreferenced legacy files ignored). The CLI also supports
   a second index-level GeoPackage via `--index-levels`/`--index-out`.
 - Hydro/analysis use `polygonize_raster` for watershed/depression polygons; see
   [`docs/OSM_VECTOR.md`](../../docs/OSM_VECTOR.md).

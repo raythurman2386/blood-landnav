@@ -215,7 +215,8 @@ Verified evidence in this tree:
   slope/TPI within Float32 tolerance, hillshade 287/2,254,068 cells ±1 LSB with default
   `--byte-abs 1`; projected `utm_obstacle` viewshed exact.
 - Committed `tools/parity/analyses.py` gate (fresh official Rust `landnav`, run in temp dirs):
-  `stone_mountain` viewshed raster exact, terrain/viewshed stats JSON exact/≤1e-12,
+  `stone_mountain` viewshed raster exact, terrain stats JSON exact/≤1e-12 (viewshed stats
+  within 1e-12 abs / 1e-15 rel; 0.0.26 correctly rounded trig vs Rust libm 1 ULP),
   cliffs 77/77, depressions 257/257, coordinates ≤2.84e-14°; terrain aspect/slope/TRI
   within Float32 tolerance (6/6/18 cells); hydro flow_accum exact, TWI 8 cells (max
   1.14e-5), HAND 2 cells (max 3.05e-5), stats JSON exact/≤1e-12, streams/basins

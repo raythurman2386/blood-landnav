@@ -84,16 +84,16 @@ object: single `{slug,name,project,checks:[{label,ok,detail}],passed}`; batch
 <ref>: identical` or `differ in [...]` with `  key: new=... ref=...` lines (truncated to 160
 characters), matching `verify.rs`.
 
-## Parity (29 committed sheets)
+## Parity (36 committed sheets)
 
-- `verify` audit: 29/29 PASS, every official check row (label, PASS/FAIL, detail) equal to
-  `target/release/landnav verify` (637 rows); prototype order equal; extra Python raster row
+- `verify` audit: 36/36 PASS, every official check row (label, PASS/FAIL, detail) equal to
+  `target/release/landnav verify` (788 rows); prototype order equal; extra Python raster row
   present and passing. Batch wall time ~5.3 s (release).
-- `verify-pipeline --commands`: 29/29 PASS, stdout and exit equal to official binary.
-- `summarize`: 29/29 JSON equal to `scripts/verify_pipeline.py::summarize` (checked with
+- `verify-pipeline --commands`: 36/36 PASS, stdout and exit equal to official binary.
+- `summarize`: 36/36 JSON equal to `scripts/verify_pipeline.py::summarize` (checked with
   `tools/verify/parity.py`).
-- `portabilize`: byte-idempotent on all 29 committed projects (output bytes equal input).
-- `fixture`: writes byte-identical golden commands for 29/29 areas.
+- `portabilize`: byte-idempotent on all 36 committed projects (output bytes equal input).
+- `fixture`: writes byte-identical golden commands for 36/36 areas.
 
 Run the reproducible gate:
 
@@ -114,7 +114,7 @@ Measured on this workspace (release, warm filesystem, `/usr/bin/time -f %M`):
 | `verify kansas_city` | ~1.2 s | ~1178 MiB |
 | `summarize` (parse + summary) | ~1.6 s | ~1473 MiB |
 | `portabilize` (parse + transform + compact dump) | ~1.8 s | ~1499 MiB |
-| full `verify` batch (29 sheets) | ~5.3 s | process peak dominated by 131.7 MiB sheet |
+| full `verify` batch (36 sheets) | ~5.3 s | process peak dominated by 131.7 MiB sheet |
 
 The direct parser replaced the previous `std.json.Value` two-pass parse (`~1.9–2.1 s`,
 `~2.3 GiB` RSS on this file) and round-trips the file byte-exactly through

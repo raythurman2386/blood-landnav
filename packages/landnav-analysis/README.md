@@ -64,7 +64,8 @@ an explicit error from the underlying kernel.
 ## Parity and limitations
 
 - Committed `tools/parity/analyses.py` fresh-official parity (official Rust binary run in temp
-  dirs): `stone_mountain` viewshed raster exact, viewshed/terrain stats JSON exact/≤1e-12,
+  dirs): `stone_mountain` viewshed raster exact, terrain stats JSON exact/≤1e-12, viewshed
+  stats within 1e-12 abs / 1e-15 rel (0.0.26 trig vs Rust libm 1 ULP),
   cliffs 77/77 and depressions 257/257 features with coordinates ≤2.84e-14°, terrain
   aspect/slope/TRI within Float32 tolerance (6/6/18 cells), hydro flow_accum exact, TWI 8 /
   HAND 2 cells within Float32 tolerance; `rapa_nui` science rasters exact; `stone_mountain`

@@ -10,7 +10,7 @@ CLI commands. Package API details are in
 
 | File | Contents |
 |---|---|
-| `format.blood` | `ExportError`, Python-compatible number/JSON formatting (`ensure_ascii=False` compact + `json.dumps(indent=2)` pretty), SHA-256 hex, `human_size`, HTML escaping, path/slug guards (`validate_slug`, `safe_report_path`, forbidden-path checks), JSON DOM helpers |
+| `format.blood` | `ExportError`, Python-compatible number/JSON formatting (`ensure_ascii=False` compact + `json.dumps(indent=2)` pretty), SHA-256 hex, `human_size`, HTML escaping, path/slug guards (`validate_slug`, `safe_report_path`, forbidden-path checks that strip ordinary `http(s)://` URLs before local-path scanning), JSON DOM helpers |
 | `zip.blood` | Deterministic classic ZIP writer: fixed `2026-01-01` timestamp, DEFLATE via `std.compress.deflate`, Unix `create_system=3`, `0o644<<16` external attributes, sorted member order |
 | `provenance.blood` | License registry validation (`validate_registry`), DEM-family resolution (`dem_family`, `dem_planned_family`, `terrain_family`), `sheet_provenance(cfg, registry, dem_source_text)` returning source/derived/unknown layer provenance, `summarize_provenance` |
 | `science_pack.blood` | Science output catalog (`output_files`/`required_names`), preview candidate order, `build_readme` (methods, citations, attribution, statistics, top-10 table), `build_zip` |
@@ -74,10 +74,10 @@ Semantics (verified against `export_cli.blood` / `field_cli.blood`):
 - Science-pack/field-pack outputs depend on prepared inputs (science outputs, web bundle,
   optional QGIS/print artifacts); no cartography or PDF/QGIS generation is implemented here.
 - Package tests (9) cover pure formatting/provenance/ZIP writer+reader/science/geolibre/field-pack logic
-  with synthetic fixtures; `landnav-kit` adds parser coverage
+  with synthetic fixtures (including URL-tag path-safety cases); `landnav-kit` adds parser coverage
   (`parse export commands and defaults`). The committed `tools/parity/exports.py` gate validates
-  all 26 science packs (file tree/README byte-exact + ZIP members/content/structure exact),
-  26 GeoLibre projects byte-exact, and 26 field packs (tree/manifest/checksums/README/rgis/
+  all 34 science packs (file tree/README byte-exact + ZIP members/content/structure exact),
+  34 GeoLibre projects byte-exact, and 34 field packs (tree/manifest/checksums/README/rgis/
   geolibre byte-exact + ZIP member order/content/structure exact; raw DEFLATE container
   bytes differ by design). `LANDNAV_VERIFY_SKIP_SLOW=1` skips the field-pack section in
   `tools/verify_all.sh`.
