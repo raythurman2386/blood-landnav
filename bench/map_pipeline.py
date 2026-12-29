@@ -209,6 +209,9 @@ def copy_scripts(maps: Path, dest: Path):
     dest.mkdir(parents=True)
     for src in sorted((maps / "scripts").glob("*.py")):
         shutil.copy2(src, dest / src.name)
+    profiles = maps / "scripts" / "label_profiles.json"
+    if profiles.exists():
+        shutil.copy2(profiles, dest / profiles.name)
 
 
 def make_checkout(template: Path, dest: Path):
