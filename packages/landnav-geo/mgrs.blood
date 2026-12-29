@@ -197,7 +197,7 @@ pub fn normalize_mgrs_square(text: str) -> str {
                         in_digits = false
                         if !started { out.push_byte(48u8) }
                     }
-                    if b >= 97u8 && b <= 122u8 { out.push_byte(b - 32u8) } else { out.push_byte(b) }
+                    if b >= 97u8 && b <= 122u8 { out.push_byte(b - 32u8) } else { out.push_scalar(b.to_u32()) }
                 }
             }
             j += 1u64
