@@ -12,8 +12,8 @@
 <h1 align="center">LandNav Field Kit (Blood)</h1>
 
 <p align="center">
-  A pure-Blood (<code>caps: []</code>) geospatial kernel for
-  <a href="../landnav-maps"><code>landnav-maps</code></a> — a terrio-compatible vertical
+  A pure-Blood (<code>caps: []</code>) geospatial kernel ported from
+  <a href="https://github.com/raythurman2386/landnav-rs"><code>landnav-rs</code></a> — a terrio-compatible vertical
   slice with a native CLI and freestanding <code>wasm32-unknown-unknown</code> demo.
 </p>
 

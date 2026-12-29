@@ -14,7 +14,7 @@ current working tree by area.
   (`landnav-raster/tiff_write.blood`), cloned the R-tree node blob under 0.0.26 view
   rules (`landnav-vector/rtree.blood`), and updated Studio to `motion.TAU`. Rebuilt
   committed WASM artifacts (`landnav_geo.wasm` 185,525 B, `demo/landnav_kit.wasm`
-  307,097 B); all 294 tests, lints and parity outputs are unchanged.
+  307,097 B); all 295 tests, lints and parity outputs are unchanged.
 - Refactored repository layout without changing package names, CLI commands, plugin
   IDs, ABI symbols or algorithms: root `landnav-geo` moved to `packages/landnav-geo`,
   WASM adapters moved to `adapters/landnav-geo-wasm` and `adapters/landnav-kit-wasm`,
