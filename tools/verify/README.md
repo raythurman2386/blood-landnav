@@ -28,23 +28,23 @@ any mismatch or command failure.
 
 ## Checks
 
-1. `verify` batch audit on 29 non-prototype sheets vs the official `target/release/landnav
+1. `verify` batch audit on 36 non-prototype sheets vs the official `target/release/landnav
    verify`: prototype notices, sheet order, summary line, and every official check row
    (label, PASS/FAIL, detail) must match; the kit-only `raster overlay paths` row is ignored
-   for comparison (29 extra passing rows, one per sheet).
-2. `verify-pipeline --commands`: exit code and stdout equal to the official binary (29
+   for comparison (36 extra passing rows, one per sheet).
+2. `verify-pipeline --commands`: exit code and stdout equal to the official binary (36
    fixtures).
 3. `summarize`: output JSON semantically equal to `scripts/verify_pipeline.py::summarize` for
-   29/29 projects.
-4. `portabilize`: output bytes idempotent on all 29 committed projects (read/write in a
+   36/36 projects.
+4. `portabilize`: output bytes idempotent on all 36 committed projects (read/write in a
    mirrored scratch `projects/` + `data/<area>/` layout so relative raster paths match).
-5. `fixture`: generated golden command fixtures byte-identical for 29/29 areas.
+5. `fixture`: generated golden command fixtures byte-identical for 36/36 areas.
 6. Reports wall time and peak RSS (via `/usr/bin/time -f %M` when available) for
    `verify`, `summarize` and `portabilize` on the largest project.
 
-Current committed-suite result: `verify audit parity: PASS (29 sheets, 637 check rows)`,
-`verify-pipeline --commands parity: PASS`, `summarize parity: PASS (29/29)`,
-`portabilize byte-idempotence: PASS (29/29)`, `fixture write parity: PASS (29/29)`,
+Current committed-suite result: `verify audit parity: PASS (36 sheets, 788 check rows)`,
+`verify-pipeline --commands parity: PASS`, `summarize parity: PASS (36/36)`,
+`portabilize byte-idempotence: PASS (36/36)`, `fixture write parity: PASS (36/36)`,
 `RESULT: PASS`.
 
 `tools/verify_all.sh` invokes this gate automatically when

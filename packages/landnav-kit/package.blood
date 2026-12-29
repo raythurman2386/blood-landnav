@@ -12,7 +12,7 @@ Package {
     entry: "landnav_kit.main"
     caps: [.Fs, .Stdio, .Env, .Process]
     deps: [
-        Dep { name: "landnav-geo", source: .Path { path: "../.." } }
+        Dep { name: "landnav-geo", source: .Path { path: "../landnav-geo" } }
         Dep { name: "landnav-raster", source: .Path { path: "../landnav-raster" } }
         Dep { name: "landnav-terrain", source: .Path { path: "../landnav-terrain" } }
         Dep { name: "landnav-viewshed", source: .Path { path: "../landnav-viewshed" } }

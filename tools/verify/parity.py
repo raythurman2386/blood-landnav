@@ -2,10 +2,10 @@
 """Reproducible parity checks for `landnav-verify` against official `landnav-maps`.
 
 Checks (read-only on the official repo; all outputs go under --work):
-  1. `verify` all configured sheets (29/29) vs `target/release/landnav verify`.
+  1. `verify` all configured sheets vs `target/release/landnav verify`.
      The Blood CLI adds Python's `raster overlay paths` row; it is removed before
      line comparison.
-  2. `verify-pipeline --commands` output/exit parity (29 fixtures).
+  2. `verify-pipeline --commands` output/exit parity (all fixtures).
   3. `summarize` semantic equality with `scripts/verify_pipeline.py::summarize`.
   4. `portabilize` bytes idempotent on every committed project.
   5. `fixture` writes byte-identical golden command fixtures.

@@ -214,6 +214,6 @@ tile listings.
   rasters do not yet copy vertical/grid provenance metadata.
 
 ```sh
-blood test .          # workspace: 294 tests
+blood test .          # workspace: 295 tests
 blood lint landnav-raster
 ```

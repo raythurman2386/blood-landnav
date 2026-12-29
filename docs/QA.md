@@ -49,30 +49,28 @@ landnav-kit qa <slug> [--out DIR] [--data-dir DIR] [--json] [--strict] [--root D
 
 ## Parity and limitations
 
-Committed gate `parity/qa.py` generates all expectations read-only from the official
+Committed gate `tools/parity/qa.py` generates all expectations read-only from the official
 `landnav-maps/scripts/{provenance,sheet_catalog,osm_qa}.py` at runtime (no stored scratch
 oracles) and checks:
 
-- provenance `show` 33/33 byte-exact; `check-all`/`summary` byte/exit exact; kansas_city
+- provenance `show` 40/40 byte-exact; `check-all`/`summary` byte/exit exact; kansas_city
   blocked (3 unknown sources); synthetic `maxar_open_data` temp repo show/check-all blocked
   exact.
 - catalog JSON/summary/`--check` byte/exit exact on the repo and temporary partial,
   Git-LFS-pointer and broken-registry repos (sanitized errors, no temp-path leak).
-- OSM QA 27/27 fresh official reports byte-exact and 26/27 committed `dist/qa` reports
-  byte-exact; the committed `dist/qa/mount_everest/osm_qa.json` predates a layer-stack
-  reduction in `areas/mount_everest.json` while fresh official output matches Blood;
-  missing-GDAL path exact, `--strict` empty-data exit 1 with 12 missing layers and no path
-  leak, and synthetic invalid-geometry / zero-name reports exact.
+- OSM QA 34/34 fresh official reports byte-exact and 34/34 committed `dist/qa` reports
+  byte-exact; missing-GDAL path exact, `--strict` empty-data exit 1 with 12 missing layers
+  and no path leak, and synthetic invalid-geometry / zero-name reports exact.
 
 Limitations: GeoPackage metadata extraction covers the feature-table subset used by this
 pipeline (standard `gpkg_contents`/`gpkg_geometry_columns` and simple attribute tables);
 GeoTIFF metadata assumes a north-up single-band raster with WGS 84 transform (matching all
 repo DEMs); `--no-gdal` intentionally reproduces the GDAL-unavailable path. The root
 `blood-lint.json` allows clone-heavy JValue DOM access perf advice for this port.
-`tools/verify_all.sh` and CI lint all 18 targets including `landnav-qa`,
+`tools/verify_all.sh` and CI lint all 19 targets including `landnav-qa`,
 `landnav-ingest` and `blood-gis`; `LANDNAV_VERIFY_SKIP_SLOW=1` skips this gate in `verify_all.sh`.
 
 ```sh
-blood test .               # workspace: 294 tests (this package: 10)
+blood test .               # workspace: 295 tests (this package: 10)
 blood lint landnav-qa      # 0 findings
 ```

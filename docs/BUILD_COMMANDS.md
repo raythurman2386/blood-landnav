@@ -68,6 +68,7 @@ with the official verification placeholders:
 `overrun`, `otherPositions`, `stack`, `minSize`, `fit`, `abbreviations`, `weight`,
 `obstacleWeight`, `clearance`, `removeDuplicates`, `callout`, `guide`), and `label_classes`
 (`labels.class.add` + per-class commands + `labels.class.update` hiding the default class).
+For example, dense urban sheets can label only the major roads once per corridor:
 
 ```json
 "label_profile": "cartographic",
@@ -80,7 +81,8 @@ with the official verification placeholders:
 
 Omit `Local Roads` from `labels` (while keeping the layer in `layers`) to draw the street
 grid without 20k+ residential street-name labels. Classic-profile configs remain compatible
-with pre-profile streams.
+with pre-profile streams, and existing area configs and all 36 golden fixtures are
+unaffected unless they opt into these keys.
 
 ## Relief transparency (Blood extension)
 
@@ -114,13 +116,13 @@ RustGIS 8192-pixel frame-width limit and blank-column check).
 ## Verification
 
 ```sh
-python3 parity/build_commands.py \
+python3 tools/parity/build_commands.py \
   --kit /tmp/opencode/bin/landnav-kit \
   --root /mnt/development/landnav-maps --all-configs
 ```
 
-- 33/33 non-prototype `*_commands.txt` fixtures byte-exact (`--root` or `--via-env`).
-- `--all-configs` also compares all 37 area configs (including the 4 prototypes)
+- 36/36 non-prototype `*_commands.txt` fixtures byte-exact (`--root` or `--via-env`).
+- `--all-configs` also compares all 40 area configs (including the 4 prototypes)
   against the official `target/release/landnav` command stream.
 
 ## Limitations

@@ -279,16 +279,19 @@ fn check_look(cfg: JValue, slug: str, names: Vec<str>) -> () fails { BuildError 
         fail_msg("$slug: labels for layers not in the stack: ${py_repr_strings(unknown)}")?
     }
 
-    let profile_val: JValue = obj_get_or(cfg, "label_profile", JValue.Null)
-    let profile_ok: bool = match as_str_opt(profile_val.clone()) {
-        Option.Some(p) => is_label_profile(p),
-        Option.None => false,
+    let profile_val: JValue = obj_get_or(cfg.clone(), "label_profile", JValue.Null)
+    let profile_str: str = match obj_get(cfg.clone(), "label_profile") {
+        Option.Some(v) => match as_str_opt(v) {
+            Option.Some(s) => s,
+            Option.None => "",
+        },
+        Option.None => "",
     }
+    let profile_ok: bool = profile_str == "classic" || profile_str == "cartographic"
     if !profile_ok {
-        fail_msg("$slug: label_profile ${py_repr(profile_val)} not one of ('classic', 'cartographic')")?
+        fail_msg("$slug: label_profile ${py_repr(profile_val)} not one of [\"classic\", \"cartographic\"]")?
     }
-
-    let classes_opt: Option<Vec<(str, JValue)>> = match obj_get(cfg, "label_classes") {
+    let classes_opt: Option<Vec<(str, JValue)>> = match obj_get(cfg.clone(), "label_classes") {
         Option.Some(v) => as_obj_opt(v),
         Option.None => Option.None,
     }
@@ -298,48 +301,55 @@ fn check_look(cfg: JValue, slug: str, names: Vec<str>) -> () fails { BuildError 
     }
     let cli: u64 = 0u64
     while cli < classes.len() {
-        let clayer: str = classes[cli].0.clone()
-        let in_labels: bool = match find_key(labels.clone(), clayer.clone()) {
-            Option.Some(_) => true,
-            Option.None => false,
+        let layer: str = classes[cli].0.clone()
+        let layer_json: str = py_json_dumps(jstr(layer.clone()), false)
+        let has_label: bool = false
+        let li: u64 = 0u64
+        while li < labels.len() {
+            if labels[li].0 == layer { has_label = true }
+            li += 1u64
         }
-        if !in_labels {
-            fail_msg("$slug: label_classes layer ${py_repr_str(clayer)} is not in labels")?
+        if !has_label {
+            fail_msg("$slug: label_classes layer $layer_json is not in labels")?
         }
-        let items: Vec<JValue> = match as_arr_opt(classes[cli].1.clone()) {
+        let items_v: JValue = classes[cli].1.clone()
+        let items_opt: Option<Vec<JValue>> = as_arr_opt(items_v)
+        let items: Vec<JValue> = match items_opt {
             Option.Some(a) => a,
-            Option.None => {
-                fail_msg("$slug: label_classes[${py_repr_str(clayer)}] must be a non-empty list")?
-                Vec.new<JValue>()
-            },
+            Option.None => Vec.new(),
         }
         if items.len() == 0u64 {
-            fail_msg("$slug: label_classes[${py_repr_str(clayer)}] must be a non-empty list")?
+            fail_msg("$slug: label_classes[$layer_json] must be a non-empty list")?
         }
         let ii: u64 = 0u64
         while ii < items.len() {
-            let item: JValue = items[ii].clone()
-            if !is_obj(item.clone()) {
-                fail_msg("$slug: label_classes[${py_repr_str(clayer)}][$ii] must be an object")?
+            let item_opt: Option<Vec<(str, JValue)>> = as_obj_opt(items[ii].clone())
+            let item: Vec<(str, JValue)> = match item_opt {
+                Option.Some(rows) => rows,
+                Option.None => {
+                    fail_msg("$slug: label_classes[$layer_json][$ii] must be an object")?
+                    Vec.new()
+                },
             }
-            let name_ok: bool = match obj_get(item.clone(), "name") {
-                Option.Some(nv) => match as_str_opt(nv) {
-                    Option.Some(ns) => ns.trim().len() != 0u64,
+            let item_v: JValue = JValue.Obj(item)
+            let name_ok: bool = match obj_get(item_v.clone(), "name") {
+                Option.Some(v) => match as_str_opt(v) {
+                    Option.Some(s) => s.trim().len() != 0u64,
                     Option.None => false,
                 },
                 Option.None => false,
             }
             if !name_ok {
-                fail_msg("$slug: label_classes[${py_repr_str(clayer)}][$ii].name is required")?
+                fail_msg("$slug: label_classes[$layer_json][$ii].name is required")?
             }
-            match obj_get(item, "where") {
-                Option.Some(wv) => {
-                    let wok: bool = match as_str_opt(wv) {
-                        Option.Some(ws) => ws.trim().len() != 0u64,
+            match obj_get(item_v.clone(), "where") {
+                Option.Some(w) => {
+                    let where_ok: bool = match as_str_opt(w) {
+                        Option.Some(s) => s.trim().len() != 0u64,
                         Option.None => false,
                     }
-                    if !wok {
-                        fail_msg("$slug: label_classes[${py_repr_str(clayer)}][$ii].where must be a non-empty string")?
+                    if !where_ok {
+                        fail_msg("$slug: label_classes[$layer_json][$ii].where must be a non-empty string")?
                     }
                 },
                 Option.None => {},

@@ -7,7 +7,7 @@
  *
  * Backends:
  *   - blood-native:  native Blood executable (../native-blood/bench-native)
- *   - blood-wasm:    landnav_geo.wasm + wasm/landnav_geo.js glue (in Node)
+ *   - blood-wasm:    adapters/landnav-geo-wasm/{landnav_geo.wasm,landnav_geo.js} glue (in Node)
  *   - map-core-js:   landnav-maps/web/js/map-core.js evaluated in Node `vm`
  *   - rust-native:   Rust bench using mgrs-convert 0.1.0 + hand-written parity mirrors
  *
@@ -29,8 +29,8 @@ const MAPS_REPO = process.env.LANDNAV_MAPS || '/mnt/development/landnav-maps';
 
 const NATIVE_BIN = path.join(ROOT, 'native', 'bench-native');
 const RUST_BIN = path.join(ROOT, 'rust-oracle', 'target', 'release', 'landnav-rust-bench');
-const WASM_PATH = path.join(BLOOD_REPO, 'landnav_geo.wasm');
-const GLUE_PATH = path.join(BLOOD_REPO, 'wasm', 'landnav_geo.js');
+const WASM_PATH = path.join(BLOOD_REPO, 'adapters', 'landnav-geo-wasm', 'landnav_geo.wasm');
+const GLUE_PATH = path.join(BLOOD_REPO, 'adapters', 'landnav-geo-wasm', 'landnav_geo.js');
 const MAP_CORE_PATH = process.env.LANDNAV_MAP_CORE || path.join(MAPS_REPO, 'web', 'js', 'map-core.js');
 
 const WARM = 5000;
@@ -361,7 +361,7 @@ function loadMapCore(mapCorePath) {
       source_repo_untouched: true,
       caveats: [
         'Rust ops utm_forward, utm_inverse, mgrs_square, mgrs_at_5, mgrs_from_utm, parse_mgrs, normalize_mgrs, mgrs_to_utm, mgrs_to_latlon and grid_convergence use mgrs-convert 0.1.0; other Rust rows are hand-written parity mirrors, not crate APIs.',
-        'WASM numbers go through wasm/landnav_geo.js glue (object/string/UTF-8 marshalling and polygon buffer alloc included).',
+        'WASM numbers go through adapters/landnav-geo-wasm/landnav_geo.js glue (object/string/UTF-8 marshalling and polygon buffer alloc included).',
         'JS map-core runs inside Node vm; only latLonToUtm/formatDMS/haversine/bearing/area exist there (no inverse, MGRS, DMS parser, G-M/mils, convergence).',
         'Blood polygon_area_m2/path_length_m take Vec<LatLon> by value, so native Rust mirror and Blood build a 4-point Vec per call; JS map-core uses a prebuilt array.',
         'Blood native/Rust timers use monotonic ns clocks inside the process with same 5000-iter warmup and 5 trials; JS/WASM use process.hrtime.bigint().',

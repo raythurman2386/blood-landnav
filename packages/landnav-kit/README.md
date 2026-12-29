@@ -215,7 +215,7 @@ landnav-kit geo parse-latlon "37°54′47.1″ N  83°39′22.2″ W"
 landnav-kit geo wmm 37.860342945 -83.597444784 2026
 # {"min_deg":-6.586750216095144,"max_deg":-6.5534241695457975}
 landnav-kit geo wmm-date 0 0 2026 1 1
-landnav-kit geo audit --root /mnt/development/landnav-maps   # 33/33 official report
+landnav-kit geo audit --root /mnt/development/landnav-maps   # 40/40 official report
 landnav-kit declination --root /mnt/development/landnav-maps --out /tmp/decl
 landnav-kit declination-svg -6.6 -1.6 -5.0 2026 out.svg
 ```
@@ -261,9 +261,9 @@ landnav-kit build slade --root /mnt/development/landnav-maps --dry-run \
   prints exit/command summary/stdout/stderr, then portabilizes the saved project in place
   with `landnav-verify` and prints `saved <project>`. The default project path is under
   `<root>/projects`, so pass `--project` outside `landnav-maps` to keep it untouched.
-- Parity: 29/29 `tests/fixtures/*_commands.txt` are byte-exact and all 33 area configs
+- Parity: 36/36 `tests/fixtures/*_commands.txt` are byte-exact and all 40 area configs
   (including 4 prototypes) match the official Rust binary via
-  `python3 parity/build_commands.py --kit <landnav-kit> --root /mnt/development/landnav-maps --all-configs`.
+  `python3 tools/parity/build_commands.py --kit <landnav-kit> --root /mnt/development/landnav-maps --all-configs`.
   See [`docs/BUILD_COMMANDS.md`](../../docs/BUILD_COMMANDS.md).
 
 ### `contours`, `osm`, and DEM prep helpers
@@ -298,14 +298,14 @@ fresh official, 5.2 s / 1.38 GiB RSS legacy, 7.4 s / 3.09 GiB RSS `usgs_auto` of
 `dem_source.json` 268 B byte-exact; OSM live fetch is covered deterministically by mock HTTP
 and cached-XML rehydration.
 
-Committed gates wired into `tools/verify_all.sh`: `parity/contours.py` (58/58 current-config
-contour GPKGs exact with R-tree validation), `parity/osm.py` (195/195 cache JSONs byte-exact;
-311/311 layers exact, 305 byte-exact + 6 `sites.geojson` semantic within 1e-12°),
-`parity/prep.py`, `parity/analyses.py`, `parity/live_prep.py` (8 mock-HTTP OSM checks),
-`parity/geo_declination.py` (33/33 audit byte-exact, 28/28 SVG byte-exact + PNG AE=0),
-`parity/materialize.py` (4 areas exact + R-tree), `parity/arcgis.py` (11 mock-server checks)
-and `parity/census.py` (145 CONUS features exact, coords ≤8.53e-14°, synthetic regional
-HIMOI probe). Optional on-demand `parity/live_dem.py` (`--live`/`LANDNAV_LIVE=1`) validates a
+Committed gates wired into `tools/verify_all.sh`: `tools/parity/contours.py` (72/72 current-config
+contour GPKGs exact with R-tree validation), `tools/parity/osm.py` (244/244 cache JSONs byte-exact;
+388/388 layers exact, 382 byte-exact + 6 `sites.geojson` semantic within 1e-12°),
+`tools/parity/prep.py`, `tools/parity/analyses.py`, `tools/parity/live_prep.py` (8 mock-HTTP OSM checks),
+`tools/parity/geo_declination.py` (40/40 audit byte-exact, 35/35 SVG byte-exact + PNG AE=0),
+`tools/parity/materialize.py` (4 areas exact + R-tree), `tools/parity/arcgis.py` (11 mock-server checks)
+and `tools/parity/census.py` (145 CONUS features exact, coords ≤8.53e-14°, synthetic regional
+HIMOI probe). Optional on-demand `tools/parity/live_dem.py` (`--live`/`LANDNAV_LIVE=1`) validates a
 real USGS 3DEP tile and skips by default.
 
 ## Validation
@@ -314,11 +314,11 @@ With the workspace including this package:
 
 ```sh
 blood check
-blood test .          # workspace: 294 tests (this package: 33)
+blood test .          # workspace: 295 tests (this package: 33)
 blood lint landnav_kit
 ```
 
-Results in this environment: `blood check` ok; workspace `blood test .` 294/294 passed;
+Results in this environment: `blood check` ok; workspace `blood test .` 295/295 passed;
 `blood lint landnav_kit` 0 findings.
 
 > Note: both CI and `tools/verify_all.sh` lint all 17 targets, including
@@ -366,8 +366,8 @@ The Float32 aspect parity gap was fixed additively by `landnav-terrain.aspect_f3
   localhost; a direct 455 MB single-stream download hit the 300 s curl timeout at observed
   bandwidth). Raw USGS tiles are not committed; USGS decode remains covered by pure GDAL
   fixtures + a synthetic tiled tile and the optional `LANDNAV_LIVE=1 python3
-  parity/live_dem.py ...` script (skips by default and is not in `tools/verify_all.sh`).
+  tools/parity/live_dem.py ...` script (skips by default and is not in `tools/verify_all.sh`).
   Intermediate `dem_tiles.vrt` is not written (in-memory mosaic; cap 500M cells). Batch
   `declination` PNGs require ImageMagick `magick`; `fetch-arcgis`/live transport error
-  wording comes from `curl`. Committed `parity/prep.py`, `parity/live_prep.py` and
-  `parity/analyses.py` are wired into `tools/verify_all.sh` when `landnav-maps` is present.
+  wording comes from `curl`. Committed `tools/parity/prep.py`, `tools/parity/live_prep.py` and
+  `tools/parity/analyses.py` are wired into `tools/verify_all.sh` when `landnav-maps` is present.

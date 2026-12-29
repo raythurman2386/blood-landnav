@@ -1,0 +1,18 @@
+// SPDX-FileCopyrightText: Copyright (c) 2026 Raymond Thurman
+// SPDX-License-Identifier: MIT
+/// `landnav-kit-wasm`: thin C-ABI/WebAssembly adapter over the pure-Blood LandNav field
+/// kernel packages. Explicit adapter/plugin packages declare FFI exports; core packages
+/// stay `caps: []`.
+Package {
+    name: "landnav-kit-wasm"
+    version: "0.1.0"
+    src: "."
+    caps: []
+    deps: [
+        Dep { name: "landnav-geo", source: .Path { path: "../../packages/landnav-geo" } }
+        Dep { name: "landnav-raster", source: .Path { path: "../../packages/landnav-raster" } }
+        Dep { name: "landnav-terrain", source: .Path { path: "../../packages/landnav-terrain" } }
+        Dep { name: "landnav-viewshed", source: .Path { path: "../../packages/landnav-viewshed" } }
+    ]
+    ffi: Ffi { symbols: ["lk_*"] }
+}

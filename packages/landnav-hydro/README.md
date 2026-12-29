@@ -118,16 +118,16 @@ pre-warped at the processing resolution). `buffer_km` applies only to config-dri
   watershed labeling, TWI/HAND analytic slope, end-to-end compute/errors + intermediate
   outputs, and embedded `hydro_richdem_reference.json` invariants (fill, max fill/volume/
   surface, D8 agreement, flow-accumulation acyclicity).
-- Validated by committed `parity/analyses.py` against fresh official Rust `stone_mountain`
+- Validated by committed `tools/parity/analyses.py` against fresh official Rust `stone_mountain`
   (run in temp dirs, read-only maps): flow_accum bit-exact, TWI 8 cells (max 1.14e-5), HAND
   2 cells (max 3.05e-5), stats JSON exact/≤1e-12, streams/basins properties/counts exact,
   coordinates ≤2.84e-14°.
 - Limits: projected north-up single-band DEMs only; no automatic config warp in the CLI;
   `buffer_km`/`intermediates` are Blood prep extensions (not in the Rust oracle); no
-  `.rgis`/cartography integration; parity is checked through `parity/analyses.py` (wired
+  `.rgis`/cartography integration; parity is checked through `tools/parity/analyses.py` (wired
   into `tools/verify_all.sh` when a `landnav-maps` checkout/official binary exists).
 
 ```sh
-blood test .               # workspace: 294 tests (this package: 11)
+blood test .               # workspace: 295 tests (this package: 11)
 blood lint landnav-hydro
 ```

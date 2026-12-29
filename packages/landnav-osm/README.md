@@ -39,22 +39,22 @@ malformed/missing.
 
 ## Parity and limitations
 
-- Committed `parity/osm.py` validates against `landnav-maps`: 195/195 `os_*.json` cache
-  files byte-exact; 311/311 layers exact (305 byte-exact, 6 `sites.geojson` semantic within
+- Committed `tools/parity/osm.py` validates against `landnav-maps`: 244/244 `os_*.json` cache
+  files byte-exact; 388/388 layers exact (382 byte-exact, 6 `sites.geojson` semantic within
   1e-12°, max 1.42e-14°; remaining six differ only by ≤2 ULP in Python-compensated averaged
-  `sites` points). `parity/prep.py` also checks XML-only replay for four areas.
+  `sites` points). `tools/parity/prep.py` also checks XML-only replay for four areas.
 - Planning/URL/query functions match the canonical Python/Rust ordering and hashing
   (Overpass part filenames `os_<name>_<i>_<sha1-10>.json`). This pure package performs no
   network requests; the host `landnav-kit` owns the live fetch loop in `prep --only osm`
   (`core_api` 5×5 tile/split retries, `overpass` endpoint fallback/retry/part caches,
   `overpass+core_api` fallback; env test hooks `LANDNAV_OVERPASS_ENDPOINTS`,
   `LANDNAV_OSM_API_BASE`, `LANDNAV_FETCH_SLEEP_MS`), covered deterministically by
-  `parity/live_prep.py`. `import-cache` reads local cached XML only.
+  `tools/parity/live_prep.py`. `import-cache` reads local cached XML only.
 - XML parser covers OSM `<node>/<way>/<nd>/<tag>` data and common entities/numeric references;
   it is not a general XML parser (no DTDs/namespaces/comments semantics beyond scanning).
 - GeoJSON output is compact Python-style JSON; no GeoJSON/OSM reader beyond the cache parser.
 
 ```sh
-blood test .               # workspace: 294 tests (this package: 12)
+blood test .               # workspace: 295 tests (this package: 12)
 blood lint landnav-osm
 ```

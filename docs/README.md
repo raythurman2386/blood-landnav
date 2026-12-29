@@ -8,11 +8,11 @@ only; features not present in the source are not documented as available.
 
 | Page | What it covers |
 |---|---|
-| [`ARCHITECTURE.md`](ARCHITECTURE.md) | Package graph, `caps: []` / FFI boundary, I/O ownership, data flow |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | Repository layout, package graph, `caps: []` / FFI boundary, I/O ownership, data flow |
 | [`CLI.md`](CLI.md) | Complete `landnav-kit` command/option reference |
 | [`PARITY.md`](PARITY.md) | Tests, parity fixtures, tolerances, validation gates, CI vs `verify_all.sh` |
 | [`SCIENTIFIC_CONFORMANCE.md`](SCIENTIFIC_CONFORMANCE.md) | Independent analytic/differential scientific harness, measured errors/tolerances, fuzzing, known differences |
-| [`DEVELOPMENT.md`](DEVELOPMENT.md) | Toolchain setup, local `/tmp/opencode` environment, build/lint/test workflow, fixture regeneration |
+| [`DEVELOPMENT.md`](DEVELOPMENT.md) | Repository layout, toolchain setup, local `/tmp/opencode` environment, build/lint/test workflow, fixture regeneration |
 | [`ASSETS.md`](ASSETS.md) | Banner, logo variants and social-preview inventory/provenance |
 
 ## Subsystem guides
@@ -36,7 +36,7 @@ only; features not present in the source are not documented as available.
 
 ## Package READMEs
 
-- [`landnav-geo` (root README)](../README.md#packages) and [`GEODETIC.md`](GEODETIC.md)
+- [`packages/landnav-geo`](../packages/landnav-geo/README.md) and [`GEODETIC.md`](GEODETIC.md)
 - [`packages/landnav-raster`](../packages/landnav-raster/README.md)
 - [`packages/landnav-terrain`](../packages/landnav-terrain/README.md)
 - [`packages/landnav-viewshed`](../packages/landnav-viewshed/README.md)
@@ -52,7 +52,8 @@ only; features not present in the source are not documented as available.
 - [`packages/landnav-ingest`](../packages/landnav-ingest/README.md)
 - [`packages/blood-gis`](../packages/blood-gis/README.md)
 - [`packages/landnav-kit`](../packages/landnav-kit/README.md)
-- [`packages/landnav-kit-wasm`](../packages/landnav-kit-wasm/README.md)
+- [`adapters/landnav-geo-wasm`](../adapters/landnav-geo-wasm/README.md)
+- [`adapters/landnav-kit-wasm`](../adapters/landnav-kit-wasm/README.md)
 
 ## Supporting tools
 
@@ -62,7 +63,7 @@ only; features not present in the source are not documented as available.
 - [`tools/verify/README.md`](../tools/verify/README.md) — `landnav-verify` parity gate
 - [`tools/map-run/README.md`](../tools/map-run/README.md) — repeatable map-level acceptance harness
 - [`tools/county-map/README.md`](../tools/county-map/README.md) — county sheet planner/validator for the Blood `county` profile
-- [`parity/README.md`](../parity/README.md) — geodetic parity/stress/PROJ/declination-SVG/build-command harness and read-only `landnav-maps` parity gates
+- [`tools/parity/README.md`](../tools/parity/README.md) — geodetic parity/stress/PROJ/declination-SVG/build-command harness and read-only `landnav-maps` parity gates
 - [`bench/README.md`](../bench/README.md) — geodetic matrix and map-pipeline speed comparisons
 - [`AGENTS.md`](../AGENTS.md) — concise operating rules for future agents
 - [`CHANGELOG.md`](../CHANGELOG.md) — capability summary by package/area

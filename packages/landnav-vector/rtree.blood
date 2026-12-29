@@ -280,7 +280,7 @@ pub fn gpkg_rtree_append_tables(mut tables: Vec<SqlTable>, layer_name: str, entr
         let node = idx.nodes[ni]
         let row: Vec<SqlValue> = Vec.with_capacity<SqlValue>(2u64)
         row.push(SqlValue.Int(node.nodeno))
-        row.push(SqlValue.Blob(node.data))
+        row.push(SqlValue.Blob(node.data.clone()))
         node_rows.push(row)
         node_keys.push(node.nodeno)
         ni += 1u64

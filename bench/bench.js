@@ -3,14 +3,14 @@
  * Small reproducible microbenchmark for landnav-geo WASM vs map-core.js pure helpers.
  *
  * Usage: node bench/bench.js [path/to/landnav_geo.wasm] [path/to/map-core.js]
- * Defaults use ../landnav_geo.wasm and /mnt/development/landnav-maps/web/js/map-core.js.
+ * Defaults use ../adapters/landnav-geo-wasm/landnav_geo.wasm and /mnt/development/landnav-maps/web/js/map-core.js.
  * Numbers are machine- and Node-version-dependent; use for relative sanity, not absolute performance claims.
  */
 'use strict';
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
-const geo = require('../wasm/landnav_geo.js');
+const geo = require('../adapters/landnav-geo-wasm/landnav_geo.js');
 
 function loadMapCore(mapCorePath) {
   const source = fs.readFileSync(mapCorePath, 'utf8');
@@ -36,7 +36,7 @@ function bench(label, n, fn) {
 }
 
 (async function main() {
-  const wasmPath = path.resolve(process.argv[2] || path.join(__dirname, '..', 'landnav_geo.wasm'));
+  const wasmPath = path.resolve(process.argv[2] || path.join(__dirname, '..', 'adapters', 'landnav-geo-wasm', 'landnav_geo.wasm'));
   const mapCorePath = path.resolve(process.argv[3] || '/mnt/development/landnav-maps/web/js/map-core.js');
   const t0 = process.hrtime.bigint();
   const g = await geo.create(fs.readFileSync(wasmPath));

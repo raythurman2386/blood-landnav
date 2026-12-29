@@ -189,7 +189,7 @@ therefore derivative works of that MIT-licensed source (same copyright holder):
 - `packages/landnav-terrain/science.blood`, `packages/landnav-analysis/` — `terrain.rs`, `science.rs`, `hydro.rs`, `config.rs`
 - `packages/landnav-verify/` — `verify.rs`, `build.rs::portabilize`
 - `packages/landnav-raster/dem_plan.blood` — `dem.rs` source planning
-- `parity/build_commands.py`, `tools/verify/parity.py`, `packages/landnav-qa/registry_data.blood`
+- `tools/parity/build_commands.py`, `tools/verify/parity.py`, `packages/landnav-qa/registry_data.blood`
   (embedded `config/sources_registry.json` snapshot) and parity fixtures read/compare against
   landnav-maps outputs
 

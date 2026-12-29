@@ -12,7 +12,9 @@ in `landnav-kit`; no network or process capability exists in this package.
 - `format.blood` — `ExportError`, Python-compatible number/JSON formatting
   (`ensure_ascii=False` compact and `json.dumps(indent=2)` pretty JSON), SHA-256 hex,
   `human_size`, `fmt_num`/`fmt_value`/`py_round`, HTML escaping, path/slug guards
-  (`validate_slug`, `safe_report_path`, forbidden-path checks), ordered JSON helpers.
+  (`validate_slug`, `safe_report_path`, forbidden-path checks that strip ordinary
+  `http(s)://` URLs before scanning so OSM website/path values are treated as data),
+  ordered JSON helpers.
 - `zip.blood` — `ZipInput`, `zip_input`, `zip_bytes`: deterministic classic ZIP writer
   (fixed `2026-01-01` timestamp, DEFLATE via `std.compress.deflate`, Unix
   `create_system=3`, `0o644<<16` external attrs, sorted members).
@@ -79,13 +81,13 @@ full option semantics.
 - JSON preserves `u64` values above `i64::MAX` via `JValue.Uint` so `.rgis` rewrites are
   lossless.
 - No QGIS/print/PDF generation; those artifacts must be prepared externally.
-- Validated by committed `parity/exports.py` (see [`docs/EXPORT.md`](../../docs/EXPORT.md)):
-  all 26 science packs, GeoLibre projects and field packs match the read-only
+- Validated by committed `tools/parity/exports.py` (see [`docs/EXPORT.md`](../../docs/EXPORT.md)):
+  all 34 science packs, GeoLibre projects and field packs match the read-only
   `landnav-maps/dist` artifacts; package tests (9) and host CLI parser tests remain pure-logic
   coverage. `zip.blood` also provides a classic ZIP reader/extractor (stored/DEFLATE, CRC-32
   and size checks) used by the Census cache path in `landnav-kit`.
 
 ```sh
-blood test .               # workspace: 294 tests (this package: 9)
+blood test .               # workspace: 295 tests (this package: 9)
 blood lint landnav-export
 ```

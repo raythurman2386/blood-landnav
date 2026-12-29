@@ -19,7 +19,7 @@ if [ -z "${BLOOD_CC:-}" ]; then
   fi
 fi
 if ! command -v blood >/dev/null 2>&1; then
-  echo "landnav-studio: Blood 0.0.22 is required on PATH (or at ~/.blood/bin)" >&2
+  echo "landnav-studio: Blood 0.0.26 is required on PATH (or at ~/.blood/bin or /tmp/opencode/blood-toolchain)" >&2
   exit 1
 fi
 if [ -z "${HOME:-}" ] || [ ! -d "${HOME:-}" ]; then

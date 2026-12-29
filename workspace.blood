@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: MIT
 Workspace {
     members: [
-        ".",
-        "wasm",
+        "adapters/landnav-geo-wasm",
+        "adapters/landnav-kit-wasm",
         "bench/native",
+        "packages/landnav-geo",
         "packages/landnav-raster",
         "packages/landnav-terrain",
         "packages/landnav-build",
@@ -17,9 +18,9 @@ Workspace {
         "packages/landnav-osm",
         "packages/landnav-qa",
         "packages/landnav-kit",
-        "packages/landnav-kit-wasm",
         "packages/landnav-verify",
         "packages/landnav-ingest",
         "packages/blood-gis",
+        "plugins/rustgis",
     ]
 }

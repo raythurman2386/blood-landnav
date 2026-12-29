@@ -40,8 +40,8 @@ cached OSM only. Census raw grid generation is the separate `landnav-kit census-
 command (this prep stage only copies cached `census_housing.geojson` when
 `prep.census_grid` is enabled).
 
-Limitations: planning/host orchestration only; committed gates `parity/prep.py`,
-`parity/live_prep.py` and `parity/analyses.py` validate prep orchestration, deterministic
+Limitations: planning/host orchestration only; committed gates `tools/parity/prep.py`,
+`tools/parity/live_prep.py` and `tools/parity/analyses.py` validate prep orchestration, deterministic
 mock-HTTP live fetch and fresh official analysis outputs (see
 [`docs/PREP.md`](../../docs/PREP.md)); analysis stages inherit package limits (UTM,
 north-up, etc.). Band scale/offset and explicit valid-pixel masks/nodata/NaN holes
@@ -52,6 +52,6 @@ tile fixtures are not committed). `--force` is accepted for explicit overwrite s
 (default overwrite behavior).
 
 ```sh
-blood test .               # workspace: 294 tests (this package: 7)
+blood test .               # workspace: 295 tests (this package: 7)
 blood lint landnav-prep
 ```
