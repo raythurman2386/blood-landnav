@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: MIT
 /// Thin C-ABI / WebAssembly adapter over pure `landnav-geo`.
 ///
-/// Only this subpackage declares `ffi` for its `@export` symbols; the core package stays
-/// `caps: []` and FFI-free. Outputs are written into caller-owned buffers; JS glue owns
-/// allocation, memory growth and I/O.
+/// Explicit adapter/plugin packages declare `ffi` for their `@export` symbols; the core
+/// `landnav-geo` package stays `caps: []` and FFI-free. Outputs are written into
+/// caller-owned buffers; JS glue owns allocation, memory growth and I/O.
 Package {
     name: "landnav-geo.wasm"
     version: "0.1.0"
