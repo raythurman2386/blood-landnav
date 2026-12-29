@@ -110,7 +110,7 @@ RustGIS 8192-pixel frame-width limit and blank-column check).
 ## Verification
 
 ```sh
-python3 parity/build_commands.py \
+python3 tools/parity/build_commands.py \
   --kit /tmp/opencode/bin/landnav-kit \
   --root /mnt/development/landnav-maps --all-configs
 ```

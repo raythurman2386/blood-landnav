@@ -2,8 +2,9 @@
 
 Part of the [LandNav Field Kit documentation](README.md). This page records the original
 feasibility spike; current artifact sizes and API details are in
-[`../README.md`](../README.md), [`GEODETIC.md`](GEODETIC.md) and
-[`../packages/landnav-kit-wasm/README.md`](../packages/landnav-kit-wasm/README.md).
+[`../README.md`](../README.md), [`GEODETIC.md`](GEODETIC.md),
+[`../adapters/landnav-geo-wasm/README.md`](../adapters/landnav-geo-wasm/README.md) and
+[`../adapters/landnav-kit-wasm/README.md`](../adapters/landnav-kit-wasm/README.md).
 
 Environment used (all commands from `/tmp/opencode/landnav-spike`):
 
@@ -26,15 +27,15 @@ blood --version   # blood 0.0.19 (#5e13f0cd, store vintage #c0ae8ad1)
    package that names an exported C symbol without declaring it (`a package that names C symbol
    lg_sin_deg must declare the ffi it writes: ffi: Ffi { symbols: ["lg_sin_deg"] }`). The
    declaration does not add capabilities, but to keep the core genuinely FFI-free the repo uses
-   a nested `wasm/` package (`landnav-geo.wasm`) with `ffi: Ffi { symbols: ["lg_*"] }` that
-   depends on the pure core; the root `landnav-geo` package has `caps: []`, no `ffi`, no
-   `@export`.
+   a separate `adapters/landnav-geo-wasm` package (`landnav-geo.wasm`) with
+   `ffi: Ffi { symbols: ["lg_*"] }` that depends on the pure core; the core
+   `packages/landnav-geo` package has `caps: []`, no `ffi`, no `@export`.
 3. **Package naming.** `name: "landnav-geo"` is accepted by `blood check` / `blood lint` /
-   `blood build`; the Blood namespace is the underscore form `landnav_geo`. The nested wasm
+   `blood build`; the Blood namespace is the underscore form `landnav_geo`. The wasm adapter
    package is named `landnav-geo.wasm` (dotted child) and builds with
-   `blood build wasm --target wasm32-unknown-unknown --emit cdylib -o landnav_geo.wasm`.
-   The root `workspace.blood` lists the geo/wasm/bench members and `packages/*`, so all path
-   dependencies resolve while keeping capabilities separate.
+   `blood build adapters/landnav-geo-wasm --target wasm32-unknown-unknown --emit cdylib -o adapters/landnav-geo-wasm/landnav_geo.wasm`.
+   The root `workspace.blood` lists the `packages/*`, `adapters/*`, `plugins/rustgis` and
+   `bench/native` members, so all path dependencies resolve while keeping capabilities separate.
 4. **Minimal spike.** A 27,809-byte module exported `lg_sin_deg(f64) -> f64`,
    `lg_haversine(4*f64) -> f64`, and `lg_fmt(mut [u8], f64) -> i32`. Node instantiated it with
    `WebAssembly.Module.imports` = `[]` and produced:
@@ -59,4 +60,4 @@ forward/inverse/legacy forward, MGRS at/square/from-UTM/normalize-square/normali
 to-UTM/to-latlon, DMS format/pair/short/parse/parse_latlon/parse_degrees, grid convergence,
 G-M text/angle/mils/convergence-mils, declination SVG, haversine, bearing, polygon area,
 path length). The original spike's 27/114,620 B module predated WMM/declination SVG; current
-JS glue `wasm/landnav_geo.js` is 12,100 bytes.
+JS glue `adapters/landnav-geo-wasm/landnav_geo.js` is 12,100 bytes.

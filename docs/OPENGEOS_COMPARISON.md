@@ -250,7 +250,7 @@ Accessed 2026-12-23:
   <https://raw.githubusercontent.com/opengeos/terrio/main/ROADMAP.md>
 - `terrio-crs` README:
   <https://raw.githubusercontent.com/opengeos/terrio/main/crates/terrio-crs/README.md>
-- `richdem-rs` README (algorithms, golden tests, C++ parity/benchmarks, GPL-3.0):
+- `richdem-rs` README (algorithms, golden tests, C++ parity and benchmarks, GPL-3.0):
   <https://github.com/opengeos/richdem-rs>
 - `lidar-rs` README (nested depressions, inundation, LiDAR, federal downloads):
   <https://github.com/opengeos/lidar-rs>

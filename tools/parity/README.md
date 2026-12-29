@@ -1,6 +1,6 @@
 # Parity harness
 
-Part of the [LandNav Field Kit documentation](../docs/README.md); overall gates and
+Part of the [LandNav Field Kit documentation](../../docs/README.md); overall gates and
 tolerances in [`docs/PARITY.md`](../../docs/PARITY.md), geodetic conventions in
 [`docs/GEODETIC.md`](../../docs/GEODETIC.md).
 

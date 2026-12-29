@@ -1,7 +1,7 @@
 # CRS, datum grids and vertical datums (`landnav-geo`)
 
-Pure-Blood (`caps: []`) horizontal/vertical datum transformation primitives added to the root
-`landnav-geo` package: `datum_grid.blood`, `vertical_datum.blood` and `crs_policy.blood`, with
+Pure-Blood (`caps: []`) horizontal/vertical datum transformation primitives added to the
+`packages/landnav-geo` package: `datum_grid.blood`, `vertical_datum.blood` and `crs_policy.blood`, with
 tests in `datum_tests.blood`. This page documents the API, sign/unit conventions, citations,
 the raster/prep integration and remaining scope limits.
 
@@ -366,8 +366,8 @@ blood lint landnav-raster
 blood lint landnav-prep
 blood lint landnav_kit
 blood build landnav_kit.main -o /tmp/opencode/bin/landnav-kit
-python3 parity/crs_datum.py --kit /tmp/opencode/bin/landnav-kit [--skip-real | --fetch-real]
-python3 parity/crs_raster.py --kit /tmp/opencode/bin/landnav-kit
+python3 tools/parity/crs_datum.py --kit /tmp/opencode/bin/landnav-kit [--skip-real | --fetch-real]
+python3 tools/parity/crs_raster.py --kit /tmp/opencode/bin/landnav-kit
 ```
 
 Pure tests (`datum_tests.blood`) use synthetic in-memory bytes built by the test file and
@@ -379,7 +379,7 @@ and bilinear values, 0..360 origins, nodata renormalization/all-nodata/out-of-bo
 `h = H + N` height convention, and CRS policy identity/`MissingGrid`/`Unsupported`/
 `OutOfBounds`/sub-metre-claim rules. No test requires files on disk.
 
-`parity/crs_datum.py` is the optional PROJ interoperability gate (stdlib Python; skips cleanly
+`tools/parity/crs_datum.py` is the optional PROJ interoperability gate (stdlib Python; skips cleanly
 when `landnav-kit` or PROJ `cct` is absent). It generates big-/little-endian and nested NTv2
 grids plus a GTX grid, compares forward and inverse values against PROJ `cct`
 `+proj=hgridshift` / `+proj=vgridshift` (synthetic tolerances 2e-9° and 2e-4 m), and scans
@@ -397,7 +397,7 @@ synthetic test HGRID (float32 node quantization) and ~3×10⁻¹¹° for BETA200
 with EGM96 heights within ~2×10⁻⁹ m. Without network or installed grids, `--skip-real` still
 passes the 40 synthetic comparisons; `--grid-dir DIR` checks any local published grids.
 
-`parity/crs_raster.py` is the pure-Python integration gate for the host wiring (17 checks):
+`tools/parity/crs_raster.py` is the pure-Python integration gate for the host wiring (17 checks):
 synthetic grid + GeoTIFF fixtures exercise `warp-nad83 --grid`/`warp-utm --grid` frame
 shifts (also compared to PROJ when `cct` is available) and provenance, `vertical-convert`
 forward/inverse heights and metadata, GDAL `COMPOUNDCRS` recognition (when `gdalinfo` is

@@ -7,10 +7,10 @@ behavior preserved if WASM fails to load. Part of the
 
 ## Assets to copy (2 new files)
 
-- `landnav-maps/web/js/landnav_geo.js` <- copy of `wasm/landnav_geo.js` (classic script;
+- `landnav-maps/web/js/landnav_geo.js` <- copy of `adapters/landnav-geo-wasm/landnav_geo.js` (classic script;
   exposes `window.LandnavGeoWasm.create(...)`).
 - `landnav-maps/web/js/landnav_geo.wasm` <- build artifact from
-  `blood build wasm --target wasm32-unknown-unknown --emit cdylib -o landnav_geo.wasm`
+  `blood build adapters/landnav-geo-wasm --target wasm32-unknown-unknown --emit cdylib -o adapters/landnav-geo-wasm/landnav_geo.wasm`
   (current build: 186,930 bytes, 28 `lg_*` exports, zero imports; the ABI and JS bridge are
   unchanged from the original 114,620-byte spike module).
 
@@ -55,7 +55,7 @@ The WASM fetch path is relative to the page (`assets/js/landnav_geo.wasm` in `in
 4. Tests: extend `tests/test_web_export.py` `test_web_source_tree_is_buildless_and_pinned` and
    `test_required_files_and_html_wiring` to assert `js/landnav_geo.js`,
    `js/landnav_geo.wasm` and the script tag are present; add a Node smoke check (optional,
-   mirrors `parity/run_parity.js`) or Playwright click check.
+   mirrors `tools/parity/run_parity.js`) or Playwright click check.
 5. Rebuild/verify only after approval:
    `python3 scripts/export_web.py <slug>` for the demo/bundles, then existing web tests.
    Published bundles/storefront artifacts are not touched by this blood-landnav work.
@@ -71,5 +71,5 @@ directory. No new remote requests are introduced.
 - [ ] Approve copying the two assets into `landnav-maps/web/js/`
 - [ ] Approve the `index.html` script tag/sidebar panel markup and `viewer.js` edit
 - [ ] Approve adding the web export test assertions
-- [ ] Decide whether to commit the built `landnav_geo.wasm` in `blood-landnav` and/or
+- [ ] Decide whether to commit the built `adapters/landnav-geo-wasm/landnav_geo.wasm` in `blood-landnav` and/or
       `landnav-maps` or rebuild it in CI/packaging

@@ -33,7 +33,7 @@ landnav-kit catalog [--json | --check] [--root DIR]
 landnav-kit qa <slug> [--out DIR] [--data-dir DIR] [--json] [--strict] [--root DIR] [--no-gdal]
 ```
 
-Parity: committed gate `parity/qa.py` (read-only `landnav-maps` scripts run at runtime)
+Parity: committed gate `tools/parity/qa.py` (read-only `landnav-maps` scripts run at runtime)
 checks provenance `show` 33/33 byte-exact, `check-all`/`summary` byte/exit exact, synthetic
 maxar blocked exact, catalog JSON/summary/`--check` byte/exit exact on the repo and temp
 partial/LFS/broken-registry repos, OSM QA 27/27 fresh official reports and 26/27 committed

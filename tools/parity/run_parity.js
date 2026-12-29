@@ -5,7 +5,7 @@
  * Usage: node tools/parity/run_parity.js [path/to/landnav_geo.wasm]
  *
  * Reads tools/parity/fixtures/{sheets,edge_cases,js_cases}.json, calls the built WebAssembly
- * module through wasm/landnav_geo.js, and reports pass/fail plus max errors against
+ * module through adapters/landnav-geo-wasm/landnav_geo.js, and reports pass/fail plus max errors against
  * explicit tolerances. Exits 1 if any case fails.
  */
 'use strict';

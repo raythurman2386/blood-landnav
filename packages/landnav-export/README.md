@@ -79,7 +79,7 @@ full option semantics.
 - JSON preserves `u64` values above `i64::MAX` via `JValue.Uint` so `.rgis` rewrites are
   lossless.
 - No QGIS/print/PDF generation; those artifacts must be prepared externally.
-- Validated by committed `parity/exports.py` (see [`docs/EXPORT.md`](../../docs/EXPORT.md)):
+- Validated by committed `tools/parity/exports.py` (see [`docs/EXPORT.md`](../../docs/EXPORT.md)):
   all 26 science packs, GeoLibre projects and field packs match the read-only
   `landnav-maps/dist` artifacts; package tests (9) and host CLI parser tests remain pure-logic
   coverage. `zip.blood` also provides a classic ZIP reader/extractor (stored/DEFLATE, CRC-32

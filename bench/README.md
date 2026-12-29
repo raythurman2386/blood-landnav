@@ -21,7 +21,8 @@ export BLOOD_CC=/tmp/opencode/clang-root/bin/clang
 export HOME=/tmp/opencode/blood-home
 
 # 1. Core artifact (if the core changed)
-blood build wasm --target wasm32-unknown-unknown --emit cdylib -o landnav_geo.wasm
+blood build adapters/landnav-geo-wasm --target wasm32-unknown-unknown --emit cdylib \
+  -o adapters/landnav-geo-wasm/landnav_geo.wasm
 
 # 2. Native Blood benchmark executable (regenerate main.blood if ops/inputs changed)
 python3 bench/gen_native.py
@@ -92,10 +93,10 @@ equivalent (map-core.js only exposes 5 pure helpers).
 
 > **Artifact note:** the sizes/load timings above are from the committed `bench/results.json`
 > run, which predates the WMM declination and declination-SVG additions. The current
-> `landnav_geo.wasm` is **186,930 bytes** (28 `lg_*` exports, 0 imports) and
-> `wasm/landnav_geo.js` is **12,100 bytes**; rerun `node bench/full.js` to refresh the matrix
+> `adapters/landnav-geo-wasm/landnav_geo.wasm` is **186,930 bytes** (28 `lg_*` exports, 0 imports) and
+> `adapters/landnav-geo-wasm/landnav_geo.js` is **12,100 bytes**; rerun `node bench/full.js` to refresh the matrix
 > for the current artifacts.
-| WASM glue (`wasm/landnav_geo.js`) | 11,697 | require 0.011 ms |
+| WASM glue (`adapters/landnav-geo-wasm/landnav_geo.js`) | 11,697 | require 0.011 ms |
 | JS `map-core.js` | 46,423 | first `vm` load+eval 1.34 ms; later median 0.33 ms |
 | Rust native exe (`bench/rust-oracle/target/...`) | 459,928 | spawn median 1.69 ms (min 1.07); full matrix wall 1192 ms |
 

@@ -91,11 +91,11 @@ current working tree by area.
   (7.4 s / 3.09 GiB RSS) and 0/4,665,600 diffs vs official same-tile run. Fixed
   `mosaic_rasters` rejecting a full 10812² tile (cap 100M → `MAX_MOSAIC_CELLS = 500M`) and
   added official `dem_nad83.tif` intermediate output for USGS legacy/auto paths. Added
-  optional `parity/live_dem.py` (skips unless `--live`/`LANDNAV_LIVE=1`); USGS format stays
+  optional `tools/parity/live_dem.py` (skips unless `--live`/`LANDNAV_LIVE=1`); USGS format stays
   covered offline by GDAL fixtures + synthetic tiled tile; OSM mock-HTTP covers
-  retry/split/fallback/cache rerun/offline part replay (`parity/live_prep.py`), and
+  retry/split/fallback/cache rerun/offline part replay (`tools/parity/live_prep.py`), and
   cached-XML rehydration stays 7/7 caches + 11/11 GeoJSON byte-exact.
-- Committed reproducible read-only `landnav-maps` parity gates under `parity/`:
+- Committed reproducible read-only `landnav-maps` parity gates under `tools/parity/`:
   `contours.py`, `osm.py`, `prep.py`, `analyses.py`, `exports.py`, `qa.py`,
   `geo_declination.py`, `materialize.py`, `arcgis.py`, `census.py`, `live_prep.py` with
   shared `parity_common.py`. Wired into `tools/verify_all.sh` (all 17 lint targets inside
@@ -128,9 +128,9 @@ current working tree by area.
 - Census regional validation: all six exact SRS 100000 Albers WKT1 definitions (AS, GUCNMI,
   HIMOI, PRUSVI, AK, CONUS; GRS80 parameters) are pinned in pure tests with PROJ-verified
   forward/inverse values, non-Albers refusal and a synthetic HIMOI GPKG reprojection;
-  `parity/census.py` adds a fixture-free synthetic HIMOI regional Albers WKT check.
+  `tools/parity/census.py` adds a fixture-free synthetic HIMOI regional Albers WKT check.
 
-### Geodesy and declination (`landnav-geo`, `wasm/`)
+### Geodesy and declination (`landnav-geo`, `adapters/landnav-geo-wasm`)
 
 - Pure-Blood WGS 84 ↔ UTM/UPS (Karney n^6), MGRS squares/references/parse/cell centers, DMS
   parse/format with rollover, grid convergence, G-M angle/mils, haversine/bearing/area/path
@@ -142,12 +142,12 @@ current working tree by area.
   `landnav-kit declination-svg`, `geo wmm`/`geo wmm-date`, and 28/28 SVG parity against
   `landnav-maps/scripts/declination_*.svg`; `proj_tmerc.blood` adds PROJ-compatible exact
   Transverse Mercator for analysis reprojection.
-- `wasm/` adapter now exports 28 `lg_*` functions (including `lg_declination_svg`) in a
-  186,930-byte, 0-import module with updated `wasm/landnav_geo.js` glue; PROJ 9.9.1 accuracy
+- `adapters/landnav-geo-wasm` adapter now exports 28 `lg_*` functions (including `lg_declination_svg`) in a
+  186,930-byte, 0-import module with updated `adapters/landnav-geo-wasm/landnav_geo.js` glue; PROJ 9.9.1 accuracy
   check on 33 sheet centers passes (conv max 5.155e-10°, UTM fwd 4.773e-9 m, inverse
   5.400e-13°).
-- Added `parity/declination_svg.js` and `node parity/accuracy_proj.js` / stress harness
-  updates; randomized stress, four-backend benchmark and JS glue parity remain in `parity/`
+- Added `tools/parity/declination_svg.js` and `node tools/parity/accuracy_proj.js` / stress harness
+  updates; randomized stress, four-backend benchmark and JS glue parity remain in `tools/parity/`
   and `bench/`.
 
 ### Raster and DEM preparation (`landnav-raster`)
@@ -261,7 +261,7 @@ current working tree by area.
 - `landnav-kit` commands: `provenance show|check-all|summary`, `catalog [--json|--check]`,
   `qa <slug> [--out DIR] [--data-dir DIR] [--json] [--strict] [--root DIR] [--no-gdal]`
   (host wiring in `qa_cli.blood`); host tests expanded to 24.
-- Parity (committed `parity/qa.py`, official scripts read-only at runtime): provenance
+- Parity (committed `tools/parity/qa.py`, official scripts read-only at runtime): provenance
   `show` 33/33 byte-exact, `check-all`/`summary` byte/exit exact, catalog JSON/summary/
   `--check` byte/exit exact on repo and partial/LFS/broken-registry temp repos, OSM QA 27/27
   fresh and 26/27 committed reports (committed `mount_everest` predates a config layer
@@ -331,9 +331,9 @@ current working tree by area.
   builds, 45/45 terrio CLI and WASM parity (strict), 4,050/4,050 geodetic checks, PROJ
   accuracy, 28/28 declination SVGs, 29/29 build fixtures (33/33 configs), 29/29 verify audit/
   summarize/portabilize/fixture parity, plus the committed `landnav-maps` gates
-  (`parity/contours.py`, `parity/osm.py`, `parity/prep.py`, `parity/analyses.py`,
-  `parity/exports.py`, `parity/qa.py`, `parity/geo_declination.py`, `parity/materialize.py`,
-  `parity/arcgis.py`, `parity/census.py`, `parity/live_prep.py`); `tools/verify_all.sh`
+  (`tools/parity/contours.py`, `tools/parity/osm.py`, `tools/parity/prep.py`, `tools/parity/analyses.py`,
+  `tools/parity/exports.py`, `tools/parity/qa.py`, `tools/parity/geo_declination.py`, `tools/parity/materialize.py`,
+  `tools/parity/arcgis.py`, `tools/parity/census.py`, `tools/parity/live_prep.py`); `tools/verify_all.sh`
   passes end to end on this environment (~4 minutes, 231 s measured).
 
 ## 0.1.0
@@ -341,5 +341,5 @@ current working tree by area.
 Initial Blood LandNav Field Kit workspace (terrio-compatible field subset): foundational
 `landnav-geo`, `landnav-raster`, `landnav-terrain`, `landnav-viewshed`, native `landnav-kit`
 host, `landnav-kit-wasm` adapter and offline `demo/`, plus the terrio parity fixtures,
-geodetic parity/benchmark harnesses and map-run acceptance harness. Later capabilities above
+geodetic parity and benchmark harnesses and map-run acceptance harness. Later capabilities above
 are currently unreleased in the working tree.

@@ -136,8 +136,8 @@ Options and semantics (verified in `args.blood`/`prep_run.blood`):
   refuses implicit writes into `<root>/data`, and keeps live network transport in
   `http_host.blood` (`curl`).
 - 5 pure unit tests; `landnav-kit` adds `prep` parser/flag tests. Committed external gates:
-  `parity/prep.py`, `parity/osm.py`, `parity/contours.py`, `parity/analyses.py`,
-  `parity/live_prep.py` (deterministic mock HTTP) and `parity/census.py` (cached CONUS grid +
+  `tools/parity/prep.py`, `tools/parity/osm.py`, `tools/parity/contours.py`, `tools/parity/analyses.py`,
+  `tools/parity/live_prep.py` (deterministic mock HTTP) and `tools/parity/census.py` (cached CONUS grid +
   fixture-free synthetic regional HIMOI Albers WKT probe).
 - Cached inputs are preferred; live network fetch is a fallback for DEM/OSM when caches are
   absent (raw Census grid generation is the separate `landnav-kit census-grid` command,
@@ -165,7 +165,7 @@ Options and semantics (verified in `args.blood`/`prep_run.blood`):
   64 KiB budget); GDAL/terrio block layout matches, while per-strip compressed stream bytes
   can differ from official zlib/terrio. Raw tile fixtures are not committed; USGS format
   remains covered by pure GDAL fixtures, a synthetic tiled tile, and optional on-demand
-  `LANDNAV_LIVE=1 python3 parity/live_dem.py --kit <landnav-kit> --landnav-maps
+  `LANDNAV_LIVE=1 python3 tools/parity/live_dem.py --kit <landnav-kit> --landnav-maps
   <landnav-maps>` (skips by default; never in CI/offline gates).
 - Hydro/terrain/viewshed/science stages reuse the pure packages' limits (projected/north-up
   rasters, UTM target, etc. — see [`TERRAIN.md`](TERRAIN.md)). Band scale/offset is applied

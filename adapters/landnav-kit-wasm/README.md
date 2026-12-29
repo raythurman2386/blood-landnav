@@ -2,11 +2,10 @@
 
 Thin C-ABI / WebAssembly adapter over the pure kernels `landnav-raster`, `landnav-terrain`,
 `landnav-viewshed` and `landnav-geo` metadata helpers. Package manifest: `caps: []`,
-`ffi: Ffi { symbols: ["lk_*"] }`. This package (together with `adapters/landnav-geo-wasm` and the RustGIS plugin
-adapter) is one of the only FFI packages in the workspace; the core packages remain
-`caps: []` and FFI-free. It has no
-filesystem/stdio capability: TIFF bytes go in and GeoTIFF bytes come out in caller-owned
-memory.
+`ffi: Ffi { symbols: ["lk_*"] }`. This package (together with `adapters/landnav-geo-wasm` and the RustGIS plugin adapter)
+is one of the only FFI packages in the workspace; the core packages remain `caps: []`
+and FFI-free. It has no filesystem/stdio capability: TIFF bytes go in and GeoTIFF bytes
+come out in caller-owned memory.
 
 ## Exports (`exports.blood`)
 

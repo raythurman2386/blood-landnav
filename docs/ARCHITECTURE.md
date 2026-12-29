@@ -2,15 +2,16 @@
 
 The workspace (`workspace.blood`) is a pure-Blood geospatial kernel with thin hosts. All
 geospatial computation lives in `caps: []` packages; only the native CLI host can touch the
-filesystem/stdio/environment/process capabilities, and only the two WASM adapters declare
-FFI exports.
+filesystem/stdio/environment/process capabilities, and only the explicit WASM adapter
+packages and RustGIS plugin declare FFI exports.
 
 ## Package graph
 
-Dependencies are path dependencies declared in each `package.blood`:
+Dependencies are path dependencies declared in each `package.blood`
+(shown with `package-name (package-path)` for workspace layout):
 
 ```text
-landnav-geo (root, caps: [])
+landnav-geo (packages/landnav-geo, caps: [])
 ├── landnav-raster ── landnav-terrain ── landnav-vector
 │                           │                 │
 │                           ├── landnav-hydro ├── landnav-vector
@@ -24,8 +25,8 @@ landnav-geo (root, caps: [])
 ├── landnav-viewshed (standalone, own DemGrid contract)
 └── landnav-kit (host, caps: [.Fs, .Stdio, .Env, .Process]) ── depends on all pure packages
         │
-landnav-kit-wasm (caps: [], ffi: lk_*) ── geo, raster, terrain, viewshed
-wasm/ (landnav-geo.wasm, caps: [], ffi: lg_*) ── landnav-geo
+adapters/landnav-kit-wasm (landnav-kit-wasm, caps: [], ffi: lk_*) ── geo, raster, terrain, viewshed
+adapters/landnav-geo-wasm (landnav-geo.wasm, caps: [], ffi: lg_*) ── landnav-geo
 ```
 
 `landnav-analysis` depends on geo, raster, terrain, viewshed, vector and build.
@@ -39,8 +40,8 @@ its Python-compatible formatting rules differ from the build package's JSON modu
 
 | Package/member | Path | Caps | FFI | Tests |
 |---|---|---|---:|---:|
-| `landnav-geo` | `.` (root) | `[]` | none | 51 |
-| `landnav-geo.wasm` | `wasm/` | `[]` | `Ffi { symbols: ["lg_*"] }` | 0 (geo tests exercise it) |
+| `landnav-geo` | `packages/landnav-geo` | `[]` | none | 51 |
+| `landnav-geo.wasm` | `adapters/landnav-geo-wasm` | `[]` | `Ffi { symbols: ["lg_*"] }` | 0 (geo tests exercise it) |
 | `landnav-raster` | `packages/landnav-raster` | `[]` | none | 39 |
 | `landnav-terrain` | `packages/landnav-terrain` | `[]` | none | 28 |
 | `landnav-viewshed` | `packages/landnav-viewshed` | `[]` | none | 16 |
@@ -56,12 +57,25 @@ its Python-compatible formatting rules differ from the build package's JSON modu
 | `landnav-ingest` | `packages/landnav-ingest` | `[]` | none | 7 |
 | `blood-gis` | `packages/blood-gis` | `[]` | none | 11 |
 | `landnav-kit` (`landnav_kit`) | `packages/landnav-kit` | `[.Fs, .Stdio, .Env, .Process]` | none | 33 |
-| `landnav-kit-wasm` | `packages/landnav-kit-wasm` | `[]` | `Ffi { symbols: ["lk_*"] }` | 4 |
+| `landnav-kit-wasm` | `adapters/landnav-kit-wasm` | `[]` | `Ffi { symbols: ["lk_*"] }` | 4 |
 | `blood_rustgis_plugin` | `plugins/rustgis` | `[]` | `Ffi { symbols: ["host_call", "host_result", "blood_alloc", "rustgis_*"] }` | 0 |
 | **Total** | | | | **294** |
 
 All pure packages list `verify` only as a `test_deps` entry (`source: .Blood`); there are no
 runtime dependencies. `bench/native` is a workspace member for benchmarking only.
+
+## Repository layout
+
+- `packages/` — every pure `caps: []` library package, each self-contained with its
+  `package.blood`, README, tests and fixtures owned by its package/tool.
+- `packages/landnav-kit/` — the only native CLI host.
+- `adapters/` — WASM-only adapter packages (`landnav-geo-wasm`, `landnav-kit-wasm`).
+- `plugins/rustgis/` — RustGIS plugin adapter workspace member.
+- `apps/landnav-studio/` — standalone desktop app workspace (not a root member).
+- `tools/` — development tooling grouped as `parity/`, `scientific-conformance/`,
+  `verify/`, `map-run/`, `county-map/`, `terrio-parity/`, plus `verify_all.sh` and
+  `check_docs_links.py`.
+- `bench/`, `demo/`, `docs/`, `assets/` — benchmarks, offline demo, documentation and artwork.
 
 ## I/O ownership and boundaries
 
@@ -95,10 +109,11 @@ runtime dependencies. `bench/native` is a workspace member for benchmarking only
   `export_cli.blood`, `field_cli.blood`, `qa_cli.blood`, `data_cli.blood`,
   `prep_run.blood`) plus `main.blood` perform reads/writes and dispatch. It never modifies
   `landnav-maps`; read-only assumptions matter for parity gates and the map-run harness.
-- **WASM adapters**: `wasm/` (`landnav_geo.wasm`) exports 28 `lg_*` geodetic functions and
-  `packages/landnav-kit-wasm` (`demo/landnav_kit.wasm`) exports 10 `lk_*` terrain/viewshed/info
-  functions. Both modules have **0 imports**; strings/bytes cross the ABI via caller-owned
-  buffers. JS glue lives in `wasm/landnav_geo.js` and `demo/landnav_kit.js`.
+- **WASM adapters**: `adapters/landnav-geo-wasm` (`adapters/landnav-geo-wasm/landnav_geo.wasm`)
+  exports 28 `lg_*` geodetic functions and `adapters/landnav-kit-wasm`
+  (`demo/landnav_kit.wasm`) exports 10 `lk_*` terrain/viewshed/info functions. Both modules
+  have **0 imports**; strings/bytes cross the ABI via caller-owned buffers. JS glue lives in
+  `adapters/landnav-geo-wasm/landnav_geo.js` and `demo/landnav_kit.js`.
 - **Offline demo** (`demo/`): zero-build static page loading `demo/landnav_kit.wasm` and two
   bundled GeoTIFF samples; no network requests, CDN or build step.
 
@@ -157,7 +172,7 @@ This is a terrio-compatible vertical slice for the Field Kit, not full terrio/GD
   (`--skip-osm` forces cached OSM only); its census stage copies cached
   `census_housing.geojson` (raw generation is `landnav-kit census-grid`). Real USGS 3DEP
   legacy/auto prep writes the official `dem_nad83.tif` intermediate; large raw DEM/OSM
-  fixtures are uncommitted and `parity/live_dem.py` is an optional on-demand validation.
+  fixtures are uncommitted and `tools/parity/live_dem.py` is an optional on-demand validation.
 - `landnav-maps` viewer integration remains plan-only in
   [`INTEGRATION_PLAN.md`](INTEGRATION_PLAN.md); no file under `/mnt/development/landnav-maps`
   is modified by this repository.

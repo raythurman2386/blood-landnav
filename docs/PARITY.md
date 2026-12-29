@@ -5,7 +5,7 @@ and the honest differences/limits behind the parity numbers. See
 [`tools/terrio-parity/README.md`](../tools/terrio-parity/README.md),
 [`tools/verify/README.md`](../tools/verify/README.md),
 [`tools/map-run/README.md`](../tools/map-run/README.md),
-[`parity/README.md`](../parity/README.md) and [`bench/README.md`](../bench/README.md) for the
+[`tools/parity/README.md`](../tools/parity/README.md) and [`bench/README.md`](../bench/README.md) for the
 harness details.
 
 ## Test suite
@@ -15,7 +15,7 @@ by workspace member/package:
 
 | Package | Test files | Count |
 |---|---|---:|
-| `landnav-geo` (root) | `landnav_geo_tests`, `geomag_tests`, `parity_tests`, `property_tests`, `datum_tests` | 51 |
+| `landnav-geo` | `landnav_geo_tests`, `geomag_tests`, `parity_tests`, `property_tests`, `datum_tests` | 51 |
 | `landnav-raster` | `landnav_raster_tests`, `prep_tests`, `property_tests`, `mask_tests`, `datum_raster_tests` | 39 |
 | `landnav-terrain` | `dem_tests`, `dem_property_tests`, `science_tests`, `warp_tests`, `mask_tests` | 28 |
 | `landnav-viewshed` | `viewshed_tests`, `viewshed_parity_tests`, `mask_tests` | 16 |
@@ -45,22 +45,22 @@ reported pass count is 294/294. Lints for all 19 package names (including `landn
 |---|---|---|
 | Workspace check/tests | `blood check`; `blood test .` | clean; 294/294 pass |
 | Package lints | `blood lint <19 package names>` | 0 findings; both CI and `tools/verify_all.sh` lint all 19 targets |
-| Native/WASM builds | see [`DEVELOPMENT.md`](DEVELOPMENT.md) | CLI builds; `landnav_geo.wasm` 186,930 B, 28 `lg_*` exports, 0 imports; `demo/landnav_kit.wasm` 341,599 B, 10 `lk_*` exports, 0 imports |
+| Native/WASM builds | see [`DEVELOPMENT.md`](DEVELOPMENT.md) | CLI builds; `adapters/landnav-geo-wasm/landnav_geo.wasm` 186,930 B, 28 `lg_*` exports, 0 imports; `demo/landnav_kit.wasm` 341,599 B, 10 `lk_*` exports, 0 imports |
 | Terrio CLI parity | `python3 tools/terrio-parity/compare.py run --cmd "<kit> {subcommand} {args} {input} {output}" ...` | **45/45** cases pass; 7 inputs; includes 4 viewshed cases (`--md 120` crop), 10 aspect fixtures bit-identical |
 | WASM demo smoke/parity | `node demo/smoke.js --strict` | **45/45** cases pass; glue checks (`info`/`parseTiff`, `-1`, `-2`) pass |
-| Geodetic parity | `node parity/run_parity.js` | **4,050/4,050** judged checks (0 failures) |
-| PROJ accuracy | `node parity/accuracy_proj.js` | on 33 sheet centres vs PROJ 9.9.1 `cs2cs`: convergence max 5.155e-10°, UTM fwd max 4.773e-9 m, inverse max 5.400e-13° (skips if `cs2cs` unavailable) |
-| CRS datum-grid cross-check | `python3 parity/crs_datum.py --kit <kit> [--skip-real\|--fetch-real]` | synthetic BE/LE/nested NTv2 + GTX forward/inverse vs PROJ 9.9.1 `cct` (tolerances 2e-9°, 2e-4 m): **40/40**; with `--fetch-real` (or local `--grid-dir`) six pinned published PROJ test grids (ntv2_0, BETA2007, ntf_r93, egm96_15, big/little test HGRID) × 9 interior points × fwd/inv: **148/148** total, real max ~3e-8° / ~2e-9 m; skips if kit or `cct` absent |
-| CRS raster/prep integration | `python3 parity/crs_raster.py --kit <kit>` | **17/17**: synthetic NTv2 `warp-nad83`/`warp-utm` frame shift + provenance (PROJ `cct` and GDAL `COMPOUNDCRS` optional), GTX `vertical-convert` forward/inverse values + metadata + missing-grid refusal, `prep --only dem` horizontal grid + NAVD88->ellipsoidal conversion metadata and 8/8 cells matching `100 + N` within 3 mm |
-| Declination SVG parity | `node parity/declination_svg.js` | **28/28** SVG files exact (skips if `landnav-maps` checkout absent) |
-| Build command fixtures | `python3 parity/build_commands.py --kit <kit> --root <maps>` | **29/29** `*_commands.txt` byte-exact; with `--all-configs` **33/33** configs match official binary |
+| Geodetic parity | `node tools/parity/run_parity.js` | **4,050/4,050** judged checks (0 failures) |
+| PROJ accuracy | `node tools/parity/accuracy_proj.js` | on 33 sheet centres vs PROJ 9.9.1 `cs2cs`: convergence max 5.155e-10°, UTM fwd max 4.773e-9 m, inverse max 5.400e-13° (skips if `cs2cs` unavailable) |
+| CRS datum-grid cross-check | `python3 tools/parity/crs_datum.py --kit <kit> [--skip-real\|--fetch-real]` | synthetic BE/LE/nested NTv2 + GTX forward/inverse vs PROJ 9.9.1 `cct` (tolerances 2e-9°, 2e-4 m): **40/40**; with `--fetch-real` (or local `--grid-dir`) six pinned published PROJ test grids (ntv2_0, BETA2007, ntf_r93, egm96_15, big/little test HGRID) × 9 interior points × fwd/inv: **148/148** total, real max ~3e-8° / ~2e-9 m; skips if kit or `cct` absent |
+| CRS raster/prep integration | `python3 tools/parity/crs_raster.py --kit <kit>` | **17/17**: synthetic NTv2 `warp-nad83`/`warp-utm` frame shift + provenance (PROJ `cct` and GDAL `COMPOUNDCRS` optional), GTX `vertical-convert` forward/inverse values + metadata + missing-grid refusal, `prep --only dem` horizontal grid + NAVD88->ellipsoidal conversion metadata and 8/8 cells matching `100 + N` within 3 mm |
+| Declination SVG parity | `node tools/parity/declination_svg.js` | **28/28** SVG files exact (skips if `landnav-maps` checkout absent) |
+| Build command fixtures | `python3 tools/parity/build_commands.py --kit <kit> --root <maps>` | **29/29** `*_commands.txt` byte-exact; with `--all-configs` **33/33** configs match official binary |
 | Project verify parity | `python3 tools/verify/parity.py --kit <kit>` | audit 29/29 (637 rows equal + extra raster row each), commands 29/29, summarize 29/29, portabilize 29/29, fixture 29/29 |
-| Geo audit + declination batch | `python3 parity/geo_declination.py --kit <kit> --landnav-maps <maps>` | **33/33** geo audit byte/exit-exact (198 rows), single-sheet `--json`, unknown-slug error; declination **28/28** SVG committed byte-exact, **28/28** PNG AE=0 vs fresh official (20/28 committed PNGs stale, reported separately), `--area` dedupe/skip/errors |
-| Materialize parity | `python3 parity/materialize.py --kit <kit> --landnav-maps <maps>` | 4 areas (`devils_tower`, `devils_tower_sheet`, `rapa_nui`, `stone_mountain`): exit/stdout/file set exact, DEM+GeoJSON bytes exact, contour GPKG schema/rows/geometry blobs exact, R-tree extension/shadow tables/triggers/tree/bounds/bbox queries validated, fixed timestamp ignored, LFS and missing-DEM errors |
-| ArcGIS fetch parity | `python3 parity/arcgis.py --kit <kit> --landnav-maps <maps>` | local mock server **11/11**: single page, 2500-feature 3-page alternating pagination, duplicate offset, error object, non-JSON, missing features, HTTP 500, empty, 100-page truncation, URL/zero-bbox; exit/stdout/error/file and request query strings exact |
-| Census grid parity | `python3 parity/census.py --kit <kit> --landnav-maps <maps>` | cached `stone_mountain_thematic_prototype`: **145** features/order/properties/key order/geometry structure exact, **1450** coordinates max diff **8.53e-14° <= 1e-12°**, symlink cache reuse byte-identical and download-free; fixture-free synthetic HIMOI regional Albers WKT probe **1** cell at Hilo (7 checks total) |
-| Live prep OSM parity | `python3 parity/live_prep.py --kit <kit> --landnav-maps <maps>` | local mock HTTP **8/8**: core API retry/split/cache rerun, Overpass fallback/retry/split/dedupe/offline replay, Overpass+core fallback, hard-failure/remark errors; no live network |
-| Live USGS DEM validation (optional) | `LANDNAV_LIVE=1 python3 parity/live_dem.py --kit <kit> --landnav-maps <maps>` | skips by default/offline (`SKIP`, exit 0); `--live` downloads real historical `n38w084` tile (454,604,429 B, MD5 verified), runs `prep --only dem`, and checks `dem_nad83`/`dem_wgs84`/`dem_ft` 0 diffs vs committed `slade`; not wired into `verify_all.sh`/CI |
+| Geo audit + declination batch | `python3 tools/parity/geo_declination.py --kit <kit> --landnav-maps <maps>` | **33/33** geo audit byte/exit-exact (198 rows), single-sheet `--json`, unknown-slug error; declination **28/28** SVG committed byte-exact, **28/28** PNG AE=0 vs fresh official (20/28 committed PNGs stale, reported separately), `--area` dedupe/skip/errors |
+| Materialize parity | `python3 tools/parity/materialize.py --kit <kit> --landnav-maps <maps>` | 4 areas (`devils_tower`, `devils_tower_sheet`, `rapa_nui`, `stone_mountain`): exit/stdout/file set exact, DEM+GeoJSON bytes exact, contour GPKG schema/rows/geometry blobs exact, R-tree extension/shadow tables/triggers/tree/bounds/bbox queries validated, fixed timestamp ignored, LFS and missing-DEM errors |
+| ArcGIS fetch parity | `python3 tools/parity/arcgis.py --kit <kit> --landnav-maps <maps>` | local mock server **11/11**: single page, 2500-feature 3-page alternating pagination, duplicate offset, error object, non-JSON, missing features, HTTP 500, empty, 100-page truncation, URL/zero-bbox; exit/stdout/error/file and request query strings exact |
+| Census grid parity | `python3 tools/parity/census.py --kit <kit> --landnav-maps <maps>` | cached `stone_mountain_thematic_prototype`: **145** features/order/properties/key order/geometry structure exact, **1450** coordinates max diff **8.53e-14° <= 1e-12°**, symlink cache reuse byte-identical and download-free; fixture-free synthetic HIMOI regional Albers WKT probe **1** cell at Hilo (7 checks total) |
+| Live prep OSM parity | `python3 tools/parity/live_prep.py --kit <kit> --landnav-maps <maps>` | local mock HTTP **8/8**: core API retry/split/cache rerun, Overpass fallback/retry/split/dedupe/offline replay, Overpass+core fallback, hard-failure/remark errors; no live network |
+| Live USGS DEM validation (optional) | `LANDNAV_LIVE=1 python3 tools/parity/live_dem.py --kit <kit> --landnav-maps <maps>` | skips by default/offline (`SKIP`, exit 0); `--live` downloads real historical `n38w084` tile (454,604,429 B, MD5 verified), runs `prep --only dem`, and checks `dem_nad83`/`dem_wgs84`/`dem_ft` 0 diffs vs committed `slade`; not wired into `verify_all.sh`/CI |
 | Map-run acceptance | `python3 tools/map-run/run_map.py --slug <slug> --kit <kit> ...` | manual harness; preflight results below |
 | Three-way map build | `python3 tools/map-run/three_way.py --kit <kit> --slugs ...` (or `--all --render`) | manual harness comparing legacy Python, pure Rust and Blood/RustGIS command streams/projects/timings/PNG output; needs `rustgis-cli`; not in `verify_all.sh`/CI. Latest 29-sheet run: [`bench/three_way_results.md`](../bench/three_way_results.md) — all exact/identical, build totals 207.53 s / 37.49 s / 31.27 s |
 | RustGIS plugin smoke (optional) | `python3 plugins/rustgis/scripts/smoke.py --strict` | **15/15** with official `rustgis-cli` 0.11.0: manifest load, World Atlas `field-check`, official `stone_mountain` `.rgis` project field-check (12 layers, MGRS `16SGC6451944487`), GeoTIFF fixture inspect/contours/slope/aspect/hillshade/TPI/TRI/roughness, official `stone_mountain/dem_wgs84.tif` inspect (1546×1458), `.rgplugin` install+run, clean error envelopes; registry `scripts/build.py` manifest/module checks pass. Not in `verify_all.sh`/CI (needs `rustgis-cli` + optional `landnav-maps`) |
@@ -83,27 +83,27 @@ gates because they need read-only `landnav-maps` data or precomputed expectation
 - Export (`landnav-export`): 9 pure tests cover Python-style formatting/u64 JSON, provenance
   registry resolution, deterministic ZIP structure/member content/reader, science-pack
   README, GeoLibre 0.2.0 build/validation and field-pack path/manifest/checksum/rewrite/
-  README; host CLI parser tests. Committed gate: `parity/exports.py` (26/26 each of
+  README; host CLI parser tests. Committed gate: `tools/parity/exports.py` (26/26 each of
   science-pack, geolibre and field-pack; raw DEFLATE container bytes differ by design).
 - QA (`landnav-qa`): 10 pure tests cover JSON/Python constants, registry validation,
   provenance/families/optional/derived/gate, check-all semantics, catalog build/invariants/
   fast scanner/LFS/fallback, GeoJSON invalid geometry counts, QA names/fail-vs-warn and
-  TIFF/report helpers. Committed gate: `parity/qa.py` (provenance 33/33 byte-exact,
+  TIFF/report helpers. Committed gate: `tools/parity/qa.py` (provenance 33/33 byte-exact,
   check-all/summary, catalog repo+temp repos, OSM QA 27/27 fresh and 26/27 committed with
   known stale `mount_everest`, `--strict`/`--no-gdal` and synthetic invalid reports).
 - Prep (`landnav-prep`): 5 pure tests cover prep options/contours/plan mask, stage filters +
   standalone analysis defaults, invalid prep field errors, offline DEM sea/source plan and a
   tiny hydro warp+compute case; host `prep` parser/flag tests in `kit_tests`/`prep_tests`.
-  Committed gates: `parity/prep.py`, `parity/osm.py`, `parity/contours.py`,
-  `parity/analyses.py` and `parity/live_prep.py`.
+  Committed gates: `tools/parity/prep.py`, `tools/parity/osm.py`, `tools/parity/contours.py`,
+  `tools/parity/analyses.py` and `tools/parity/live_prep.py`.
 - Ingest/data CLI (`landnav-ingest` + `landnav-kit`): 7 pure tests cover materialize/GPKG
   writing with R-tree validation, ArcGIS pagination, Census parsing/reprojection/overlap,
   all six 2026 regional Albers WKT1 definitions (GRS80 parameter/ellipsoid preservation,
   forward/inverse oracle, non-Albers refusal) and a synthetic HIMOI regional GPKG
   reprojection, read-only SQLite GPKG reader and JSON helpers; host parser tests cover
   `materialize`/`fetch-arcgis`/`census-grid` and `geo audit`. Committed gates:
-  `parity/materialize.py`, `parity/arcgis.py`, `parity/census.py`,
-  `parity/geo_declination.py`.
+  `tools/parity/materialize.py`, `tools/parity/arcgis.py`, `tools/parity/census.py`,
+  `tools/parity/geo_declination.py`.
 - Census regional validation (development, scratch root/cache with read-only regional
   GPKG+ACLF downloads; regional fixtures not committed): all six SRS 100000 WKT1 grids
   parse in Blood with GRS80 (`a=6378137`, `1/f=298.257222101`) and region-specific Albers
@@ -116,7 +116,7 @@ gates because they need read-only `landnav-maps` data or precomputed expectation
   `[-149.95,61.17,-149.85,61.27]`) 91/910 max 1.14e-13°; CONUS
   (`stone_mountain_thematic_prototype`, `EPSG:32616`, `[-84.214,33.74,-84.071,33.875]`)
   145/1450 max 8.53e-14°. Regions cached locally reused without download/extract; zip
-  extraction verified from a zip-only AS cache. `parity/census.py` keeps the cached CONUS
+  extraction verified from a zip-only AS cache. `tools/parity/census.py` keeps the cached CONUS
   gate and adds a fixture-free synthetic HIMOI regional Albers WKT check.
 - DEM prep: feet 0 diff on `slade`/`fort_sill`; clamp-sea 0 diff on
   `monte_capanne`/`rapa_nui`; HGT 0 diff on five areas; `warp-nad83` 19/19 pixel-exact;
@@ -136,9 +136,9 @@ gates because they need read-only `landnav-maps` data or precomputed expectation
   configs (198 rows); `declination` matches all 28 committed SVGs byte-exact and all 28
   fresh official PNGs pixel-identically (AE=0). 20 committed PNGs are stale vs fresh
   generation and are reported separately. `landnav-maps` raw DEM/OSM live paths are
-  exercised by deterministic mock HTTP in `parity/live_prep.py`; raw Copernicus/SRTM/USGS
+  exercised by deterministic mock HTTP in `tools/parity/live_prep.py`; raw Copernicus/SRTM/USGS
   tile fixtures are not committed, so they are not in the default gate. Real USGS 3DEP tile
-  validation is reproducible on demand with `parity/live_dem.py --live` (skipped by default;
+  validation is reproducible on demand with `tools/parity/live_dem.py --live` (skipped by default;
   never runs in CI/`verify_all.sh`).
 
 ## Tolerances and expected differences
@@ -187,21 +187,21 @@ checkout) runs:
    `landnav-terrain`, `landnav-viewshed`, `landnav-build`, `landnav-vector`, `landnav-osm`,
    `landnav-hydro`, `landnav-analysis`, `landnav-verify`, `landnav-export`, `landnav-qa`,
    `landnav-prep`, `landnav-ingest`, `blood-gis`, `landnav_kit`, `landnav-kit-wasm`)
-3. builds `landnav_geo.wasm`, `demo/landnav_kit.wasm` (to `demo/`), and `landnav-kit` CLI
+3. builds `adapters/landnav-geo-wasm/landnav_geo.wasm`, `demo/landnav_kit.wasm` (to `demo/`), and `landnav-kit` CLI
 4. native CLI terrio parity (`compare.py run`)
-5. `node parity/run_parity.js`
-6. `python3 parity/crs_datum.py --kit <kit> --skip-real` and
-   `python3 parity/crs_raster.py --kit <kit>`
+5. `node tools/parity/run_parity.js`
+6. `python3 tools/parity/crs_datum.py --kit <kit> --skip-real` and
+   `python3 tools/parity/crs_raster.py --kit <kit>`
 7. `node demo/smoke.js --strict`
 
 `tools/verify_all.sh` adds local-only gates when
 `/mnt/development/landnav-maps/areas` exists (override with `LANDNAV_MAPS_ROOT`):
-`parity/build_commands.py` (29 fixtures), `tools/verify/parity.py`, and the read-only
-`parity/{contours,osm,prep,analyses,geo_declination,materialize,arcgis,census,live_prep,exports,qa}.py`
+`tools/parity/build_commands.py` (29 fixtures), `tools/verify/parity.py`, and the read-only
+`tools/parity/{contours,osm,prep,analyses,geo_declination,materialize,arcgis,census,live_prep,exports,qa}.py`
 gates (the last two include the slow QA + field-pack sections skipped by
-`LANDNAV_VERIFY_SKIP_SLOW=1`); it also runs `node parity/accuracy_proj.js`,
-`node parity/declination_svg.js`, `python3 parity/crs_datum.py --skip-real` and
-`python3 parity/crs_raster.py` (external oracles skip cleanly when absent), builds into
+`LANDNAV_VERIFY_SKIP_SLOW=1`); it also runs `node tools/parity/accuracy_proj.js`,
+`node tools/parity/declination_svg.js`, `python3 tools/parity/crs_datum.py --skip-real` and
+`python3 tools/parity/crs_raster.py` (external oracles skip cleanly when absent), builds into
 `$LANDNAV_VERIFY_TMP` instead of the tree, lints all 19 targets as
 above, and does not pass `--all-configs` to build parity. Neither CI nor `verify_all` runs
 the manual `tools/map-run` acceptance harness or the `bench/*` drivers.
@@ -212,7 +212,7 @@ the manual `tools/map-run` acceptance harness or the `bench/*` drivers.
   [`bench/README.md`](../bench/README.md)): representative numbers are in
   [`GEODETIC.md`](GEODETIC.md#benchmark). The `bench/results.json` artifact sizes (e.g. WASM
   114,620 B) were recorded before WMM/declination-SVG were added; the current
-  `landnav_geo.wasm` is 186,930 B (see `GEODETIC.md`).
+  `adapters/landnav-geo-wasm/landnav_geo.wasm` is 186,930 B (see `GEODETIC.md`).
 - Clean full-pipeline comparison (`bench/map_pipeline.py`, `bench/map_pipeline_results.json`):
   `declination -> prep -> build -> 300 DPI render` from raw source caches on `rapa_nui`
   (27 files, 42.1 MB), 1 discarded warm-up + 6 rotated trials, fresh isolated checkout per

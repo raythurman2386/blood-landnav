@@ -75,7 +75,7 @@ Semantics (verified against `export_cli.blood` / `field_cli.blood`):
   optional QGIS/print artifacts); no cartography or PDF/QGIS generation is implemented here.
 - Package tests (9) cover pure formatting/provenance/ZIP writer+reader/science/geolibre/field-pack logic
   with synthetic fixtures; `landnav-kit` adds parser coverage
-  (`parse export commands and defaults`). The committed `parity/exports.py` gate validates
+  (`parse export commands and defaults`). The committed `tools/parity/exports.py` gate validates
   all 26 science packs (file tree/README byte-exact + ZIP members/content/structure exact),
   26 GeoLibre projects byte-exact, and 26 field packs (tree/manifest/checksums/README/rgis/
   geolibre byte-exact + ZIP member order/content/structure exact; raw DEFLATE container

@@ -61,6 +61,6 @@ Fixture parity (29/29 byte-exact; all 33 configs match the official binary):
 
 ```sh
 blood build landnav_kit.main -o /tmp/opencode/bin/landnav-kit
-python3 parity/build_commands.py --kit /tmp/opencode/bin/landnav-kit \
+python3 tools/parity/build_commands.py --kit /tmp/opencode/bin/landnav-kit \
   --root /mnt/development/landnav-maps --all-configs
 ```

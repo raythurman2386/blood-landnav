@@ -49,12 +49,12 @@ reader/extractor (`landnav-export/zip.blood`) has a roundtrip/CRC test. Host par
 cache reuse are tested in `landnav-kit/data_cli_tests.blood`.
 
 Committed parity gates (wired into `tools/verify_all.sh` when `landnav-maps` is present):
-`parity/materialize.py` matches official GeoJSON bytes and contour GPKG feature
+`tools/parity/materialize.py` matches official GeoJSON bytes and contour GPKG feature
 rows/geometry blobs and R-tree extension/shadow tables/triggers/tree/bounds/bbox queries
 exactly for `devils_tower`, `devils_tower_sheet`, `rapa_nui` and `stone_mountain` (plus
-exit/stdout/file sets and DEM bytes); `parity/arcgis.py` matches official local mock-server
+exit/stdout/file sets and DEM bytes); `tools/parity/arcgis.py` matches official local mock-server
 request paths, queries, pagination/duplicate/truncation/error behavior and output bytes
-(11 checks); `parity/census.py` matches official feature count/order/properties/key order/
+(11 checks); `tools/parity/census.py` matches official feature count/order/properties/key order/
 geometry structure exactly on `stone_mountain_thematic_prototype` (70076-byte official vs
 70084-byte Blood file) with maximum coordinate difference `8.53e-14°` (~`9.5e-9 m`, within
 the documented `1e-12°` tolerance) due to pure-Blood math vs glibc 1-ULP rounding, verifies

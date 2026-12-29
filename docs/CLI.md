@@ -266,7 +266,7 @@ defaults to `<root>/projects/<cfg project>`.
   in place via `landnav-verify` using the resolved data directory/output parent, and prints
   `saved <project>`. Requires `rustgis-cli` on PATH and may write into `landnav-maps` if
   `--project` points there; use `--project` outside the maps checkout to keep it untouched.
-- Parity fixtures (`parity/build_commands.py`) exercise `--dry-run` only; non-dry-run save
+- Parity fixtures (`tools/parity/build_commands.py`) exercise `--dry-run` only; non-dry-run save
   has no committed parity gate. See [`BUILD_COMMANDS.md`](BUILD_COMMANDS.md).
 
 ## `prep`
@@ -414,7 +414,7 @@ See [`QA.md`](QA.md) and [`packages/landnav-qa/README.md`](../packages/landnav-q
 - QA GeoPackage metadata covers the feature-table subset used by the pipeline and TIFF
   metadata assumes north-up single-band WGS 84 rasters; `--no-gdal` intentionally reproduces
   the GDAL-unavailable path. Parity scripts (including export/QA/prep/new data commands) are
-  committed `parity/` gates wired into `verify_all.sh`.
+  committed `tools/parity/` gates wired into `verify_all.sh`.
 - `prep` prefers cached DEM tiles/HGT/OSM XML/Overpass parts/prepared DEMs and fetches live
   only when caches are absent; its `census` stage copies cached `census_housing.geojson`
   (raw Census grid generation is the separate `census-grid` command). `--force` is accepted

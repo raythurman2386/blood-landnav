@@ -24,7 +24,7 @@ The plugin adds:
 ## Architecture
 
 ```text
-pure Blood packages in ../../ (caps: [], no I/O):
+pure Blood packages in ../../packages/ (caps: [], no I/O):
   landnav-geo, landnav-raster, landnav-terrain, landnav-vector, landnav-build
         ↓
 plugins/rustgis/ (FFI adapter only):

@@ -51,7 +51,7 @@ landnav-kit contours <input.tif> --levels 5,15,35 --out levels.gpkg \
 be combined. Short aliases: `--field`/`-a`, `--layer`/`--nln`. Output is a Deflate-free
 classic GPKG container (bytes written directly).
 
-`parity/contours.py` gates 58/58 unique current-config committed contour GPKGs in the
+`tools/parity/contours.py` gates 58/58 unique current-config committed contour GPKGs in the
 `landnav-maps` set (schema/features/attributes/geometry blobs exact; R-tree extension row,
 shadow-table/trigger schema, packed tree validity, feature bounds and 8 bbox queries
 validated; 66 config outputs, 3 unreferenced legacy maps files ignored). Package tests: 24
@@ -109,7 +109,7 @@ landnav-kit osm import-cache --area <data-dir> --config <area.json> [--out <dir>
 tiles/splits, merges nodes/ways, and writes the seven `os_*.json` caches, preserving existing
 valid caches.
 
-Committed gate `parity/osm.py` validates 195/195 committed `os_*.json` caches byte-exact
+Committed gate `tools/parity/osm.py` validates 195/195 committed `os_*.json` caches byte-exact
 and 311/311 vectorized GeoJSON layers exact: 305 byte-exact and 6 `sites.geojson` files
 differ only within 1e-12° (≤2 ULP in Python-compensated averaged `sites` points; observed
 max 1.42e-14°). Tests: 12.
@@ -117,10 +117,10 @@ max 1.42e-14°). Tests: 12.
 Limits: the pure `landnav-osm` package performs no network fetch (plans/URLs only); live
 Overpass/core-API acquisition lives in host `landnav-kit` (`prep` with `prep.osm` modes
 `core_api|overpass|overpass+core_api`, retries/endpoint fallback/splitting/cache reuse via
-`curl`), with deterministic mock-HTTP coverage in `parity/live_prep.py`. `import-cache`
+`curl`), with deterministic mock-HTTP coverage in `tools/parity/live_prep.py`. `import-cache`
 reads local XML caches only; XML scanner is OSM-specific, not a full XML/DTD parser; JSON
 cache parser expects `{"elements": [...]}`; GeoJSON output is compact and no input
-GeoJSON/OSM reader exists. `parity/prep.py` additionally checks XML-only cache replay for
+GeoJSON/OSM reader exists. `tools/parity/prep.py` additionally checks XML-only cache replay for
 four areas and cache/vector behavior in `tools/verify_all.sh`.
 
 ```sh

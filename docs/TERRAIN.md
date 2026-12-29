@@ -214,7 +214,7 @@ Verified evidence in this tree:
   (0 mismatches/173,489 cells); `stone_mountain` geodetic 6/6, aspect/TRI/roughness exact,
   slope/TPI within Float32 tolerance, hillshade 287/2,254,068 cells ±1 LSB with default
   `--byte-abs 1`; projected `utm_obstacle` viewshed exact.
-- Committed `parity/analyses.py` gate (fresh official Rust `landnav`, run in temp dirs):
+- Committed `tools/parity/analyses.py` gate (fresh official Rust `landnav`, run in temp dirs):
   `stone_mountain` viewshed raster exact, terrain/viewshed stats JSON exact/≤1e-12,
   cliffs 77/77, depressions 257/257, coordinates ≤2.84e-14°; terrain aspect/slope/TRI
   within Float32 tolerance (6/6/18 cells); hydro flow_accum exact, TWI 8 cells (max
@@ -230,6 +230,6 @@ and conservatively mark any window touching a hole invalid (no gap-filling/inter
 UTM EPSG 326xx/327xx only for analysis reprojection;
 `prep.hydro` includes config-driven UTM warp (and optional `buffer_km`), while
 `landnav-kit hydro` expects a pre-warped DEM and there is no `.rgis`/cartography output.
-`parity/analyses.py` and `parity/prep.py` are wired into `tools/verify_all.sh` when a
+`tools/parity/analyses.py` and `tools/parity/prep.py` are wired into `tools/verify_all.sh` when a
 `landnav-maps` checkout and official Rust binary are present (optional gates skip cleanly
 when absent).

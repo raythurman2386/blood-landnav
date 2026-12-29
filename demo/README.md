@@ -1,7 +1,7 @@
 # LandNav Field Kit — offline WebAssembly demo
 
 Part of the [LandNav Field Kit documentation](../docs/README.md); kit adapter details in
-[`packages/landnav-kit-wasm/README.md`](../packages/landnav-kit-wasm/README.md).
+[`adapters/landnav-kit-wasm/README.md`](../adapters/landnav-kit-wasm/README.md).
 
 A zero-build, fully offline browser demo of the pure-Blood LandNav field kernel
 (`landnav-raster`, `landnav-terrain`, `landnav-viewshed`, `landnav-geo`) running as a
@@ -82,7 +82,7 @@ raster geometry, `-5` computation failure. The glue copies input bytes into `blo
 scratch, allocates an output buffer estimated from the TIFF header, retries with a doubled
 buffer on `-2`, and always frees both allocations.
 
-## Exports and WASM ABI (`packages/landnav-kit-wasm/exports.blood`)
+## Exports and WASM ABI (`adapters/landnav-kit-wasm/exports.blood`)
 
 `@export` C-ABI functions (slices are `(ptr, len)` pairs from JS):
 
@@ -125,7 +125,7 @@ export BLOOD_CC=/tmp/opencode/clang-root/bin/clang
 export HOME=/tmp/opencode/blood-home
 
 cd /mnt/development/blood-landnav
-blood build packages/landnav-kit-wasm --target wasm32-unknown-unknown --emit cdylib -o demo/landnav_kit.wasm
+blood build adapters/landnav-kit-wasm --target wasm32-unknown-unknown --emit cdylib -o demo/landnav_kit.wasm
 ```
 
 Blood 0.0.19 resolves path dependencies only between workspace members. The root

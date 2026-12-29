@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Check relative Markdown/HTML links in the Blood LandNav documentation.
 
-Python 3 standard library only. Scans README/AGENTS/CHANGELOG, docs/*.md, package/tool
-READMEs, demo/README.md and bench/README.md. Ignores links inside fenced
+Python 3 standard library only. Scans README/AGENTS/CHANGELOG, docs/*.md,
+package/adapter/plugin/tool READMEs, demo/README.md and bench/README.md. Ignores links inside fenced
 code blocks, external URLs (http/https/mailto/data), and pure anchors. Exits 1 if any
 relative target does not exist.
 """
@@ -29,6 +29,8 @@ def markdown_files() -> list[pathlib.Path]:
     ]
     files += sorted((ROOT / "docs").glob("*.md"))
     files += sorted((ROOT / "packages").glob("*/README.md"))
+    files += sorted((ROOT / "adapters").glob("*/README.md"))
+    files += [ROOT / "plugins" / "rustgis" / "README.md"]
     files += sorted((ROOT / "tools").glob("*/README.md"))
     return [f for f in files if f.exists()]
 

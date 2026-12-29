@@ -63,7 +63,7 @@ an explicit error from the underlying kernel.
 
 ## Parity and limitations
 
-- Committed `parity/analyses.py` fresh-official parity (official Rust binary run in temp
+- Committed `tools/parity/analyses.py` fresh-official parity (official Rust binary run in temp
   dirs): `stone_mountain` viewshed raster exact, viewshed/terrain stats JSON exact/≤1e-12,
   cliffs 77/77 and depressions 257/257 features with coordinates ≤2.84e-14°, terrain
   aspect/slope/TRI within Float32 tolerance (6/6/18 cells), hydro flow_accum exact, TWI 8 /
@@ -78,7 +78,7 @@ an explicit error from the underlying kernel.
 - No `.rgis`/cartography output here; this package returns pure product values and strings.
 - Viewshed observer defaults are highest peak from `peaks.geojson` (or map center), matching
   the official prep behavior; DEM-warp resolution is derived from the source or overridden.
-- `parity/analyses.py` is wired into `tools/verify_all.sh` when a read-only `landnav-maps`
+- `tools/parity/analyses.py` is wired into `tools/verify_all.sh` when a read-only `landnav-maps`
   checkout with `target/release/landnav` is available (skips cleanly otherwise).
 
 ```sh

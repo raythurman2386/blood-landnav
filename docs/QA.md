@@ -49,7 +49,7 @@ landnav-kit qa <slug> [--out DIR] [--data-dir DIR] [--json] [--strict] [--root D
 
 ## Parity and limitations
 
-Committed gate `parity/qa.py` generates all expectations read-only from the official
+Committed gate `tools/parity/qa.py` generates all expectations read-only from the official
 `landnav-maps/scripts/{provenance,sheet_catalog,osm_qa}.py` at runtime (no stored scratch
 oracles) and checks:
 

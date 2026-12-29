@@ -30,21 +30,20 @@ Capabilities include:
   sign/unit conventions, citations and scope; wired into `landnav-raster` grid warps,
   GeoTIFF vertical/compound metadata, `vertical-convert` and `prep.dem` config.
 
-The core package has no I/O and no FFI. A separate nested package, `wasm/` (`landnav-geo.wasm`),
-owns the `@export` C ABI because Blood 0.0.19 requires `ffi: Ffi { symbols: [...] }` to name
-exported C symbols; keeping that declaration out of the core keeps the core strictly `caps: []`.
+The core package (`packages/landnav-geo`) has no I/O and no FFI. A separate adapter package,
+`adapters/landnav-geo-wasm` (`landnav-geo.wasm`), owns the `@export` C ABI because Blood 0.0.19
+requires `ffi: Ffi { symbols: [...] }` to name exported C symbols; keeping that declaration out
+of the core keeps the core strictly `caps: []`.
 
 ## Fit in the Blood ecosystem
 
-- Follows the `wikilink` / `frontmatter` layout: root `package.blood` + `.blood` modules,
-  behavior tests, `verify.property` shrinking tests, pinned parity tests, `package.lock`
-  with test-only `verify`.
+- Lives in `packages/landnav-geo` with `package.blood` + `.blood` modules, behavior tests,
+  `verify.property` shrinking tests and pinned parity tests; the workspace root
+  `package.lock` pins the test-only `verify` dependency.
 - Blood has no `impl Type { ... }`; methods are `pub fn Utm.hemisphere(u: Utm) -> str`,
   and owned types are returned where Rust would borrow.
-- Use it from another Blood package with:
-  ```sh
-  blood pkg add ../blood-landnav --name landnav-geo
-  ```
+- The library package is a workspace member at `packages/landnav-geo`; another checkout can
+  depend on it with a path dependency to `packages/landnav-geo`.
 - `landnav-maps` stays untouched until review; the additive viewer plan is in
   [`INTEGRATION_PLAN.md`](INTEGRATION_PLAN.md).
 
@@ -218,9 +217,9 @@ assert landnav_geo.convergence_mils(conv) == 28i64
   and `declination_year_span_uncertainty` reproduce the crate's location/date-dependent 1σ
   uncertainty (horizontal intensity model used by `geo audit`). `declination_svg(decl, conv,
   gm, year)` is a pure-Blood port of `src/declination.rs` and matches all 28 existing
-  `scripts/declination_*.svg` files byte-for-byte (`node parity/declination_svg.js`).
+  `scripts/declination_*.svg` files byte-for-byte (`node tools/parity/declination_svg.js`).
   `landnav-kit geo audit` reproduces all six official checks and the human report byte-exact
-  for 33/33 configs (`parity/geo_declination.py`); batch `landnav-kit declination` writes the
+  for 33/33 configs (`tools/parity/geo_declination.py`); batch `landnav-kit declination` writes the
   28 unique SVGs and rasterizes PNGs via host ImageMagick `magick`, matching fresh official
   PNGs pixel-identically (AE=0; 20 committed PNGs are stale relative to current ImageMagick
   and reported separately).
@@ -241,7 +240,7 @@ export LD_LIBRARY_PATH=/tmp/opencode/clang-root/usr/lib64
 export BLOOD_CC=/tmp/opencode/clang-root/bin/clang
 export HOME=/tmp/opencode/blood-home
 
-blood build wasm --target wasm32-unknown-unknown --emit cdylib -o landnav_geo.wasm
+blood build adapters/landnav-geo-wasm --target wasm32-unknown-unknown --emit cdylib -o adapters/landnav-geo-wasm/landnav_geo.wasm
 ```
 
 - Result: freestanding module, **186,930 bytes**, **zero imports**, 28 `lg_*` exported functions
@@ -251,12 +250,12 @@ blood build wasm --target wasm32-unknown-unknown --emit cdylib -o landnav_geo.wa
   caller-owned `mut [u8]` buffer `(ptr, len)` and return the byte count (`<0` = invalid input
   or buffer too small); `mut [f64]` output buffers return a status code; `[f64]` slice inputs
   pass `(ptr, element_count)`. `i32`/`u32` parameters and returns are JS numbers.
-- JS glue: [`../wasm/landnav_geo.js`](../wasm/landnav_geo.js) (classic script, also CommonJS for
+- JS glue: [`../adapters/landnav-geo-wasm/landnav_geo.js`](../adapters/landnav-geo-wasm/landnav_geo.js) (classic script, also CommonJS for
   Node). It checks that the module has no imports, calls `__wasm_call_ctors()`, allocates
   scratch with `blood_alloc` (rebuilding views after calls because memory may grow), and
   exposes:
   ```js
-  const LandnavGeoWasm = require('./wasm/landnav_geo.js');
+  const LandnavGeoWasm = require('./adapters/landnav-geo-wasm/landnav_geo.js'); // from repo root
   const geo = await LandnavGeoWasm.create(wasmBytesOrUrlOrResponse);
   geo.utmForward(lat, lon);      // {zone, north, hemisphere, easting, northing} | null
   geo.utmInverse(zone, north, easting, northing); // {lat, lon} | null
@@ -293,13 +292,13 @@ blood check
 blood test .            # 51 tests: 24 behavior (incl. 10 datum-grid/CRS policy), 7 WMM/declination, 7 shrinking properties, 13 parity suites
 blood lint landnav-geo
 blood lint landnav-geo.wasm
-blood build wasm --target wasm32-unknown-unknown --emit cdylib -o landnav_geo.wasm
-node parity/run_parity.js
-node parity/stress.js                                # deterministic randomized stress
-node parity/stress.js --points 20000 --segments 5000 --polygons 1000 \
+blood build adapters/landnav-geo-wasm --target wasm32-unknown-unknown --emit cdylib -o adapters/landnav-geo-wasm/landnav_geo.wasm
+node tools/parity/run_parity.js
+node tools/parity/stress.js                                # deterministic randomized stress
+node tools/parity/stress.js --points 20000 --segments 5000 --polygons 1000 \
   --format 50000 --zone-cases 5000                   # larger sweep
-node parity/accuracy_proj.js                         # independent PROJ/cs2cs accuracy
-node parity/declination_svg.js                       # 28/28 exact SVG parity (skips without landnav-maps)
+node tools/parity/accuracy_proj.js                         # independent PROJ/cs2cs accuracy
+node tools/parity/declination_svg.js                       # 28/28 exact SVG parity (skips without landnav-maps)
 node bench/full.js --out bench/results.json          # full 4-backend speed matrix
 ```
 
@@ -309,7 +308,7 @@ arbitrary UTF-8 parsing, measure invariants and mils alignment.
 
 ### Randomized stress and independent accuracy
 
-`parity/stress.js` uses a fixed seed (`0x5eed1234`) and compares against the Rust
+`tools/parity/stress.js` uses a fixed seed (`0x5eed1234`) and compares against the Rust
 `mgrs-convert` oracle, `map-core.js` in Node `vm`, and reference transcriptions of the
 `src/declination.rs` compact-DMS/mils rules. Latest 20k sweep (20,051 points including edge
 fixtures):
@@ -332,22 +331,22 @@ fixtures):
   reported 0 mismatches across 49,000 `formatDmsPair` cases (39,600 targeted exact-tie
   probes), 113,518 `formatDmsShort` cases, and 56,759 each of G-M text/angle and mils ties.
 - JS glue edge cases (including two-point `pathLengthM`, degenerate polygons and empty
-  inputs) are pinned in `parity/run_parity.js`; two-point path length was fixed there.
+  inputs) are pinned in `tools/parity/run_parity.js`; two-point path length was fixed there.
 
-`parity/accuracy_proj.js` compares against PROJ 9.9.1 `cs2cs` on all 33 sheet centers:
+`tools/parity/accuracy_proj.js` compares against PROJ 9.9.1 `cs2cs` on all 33 sheet centers:
 grid convergence max **5.155e-10 deg**, UTM forward max **4.773e-9 m**, UTM inverse max
 **5.400e-13 deg**.
 
 ### Parity harness and results
 
-Fixtures in [`../parity/fixtures/`](../parity/fixtures) are generated from (read-only)
+Fixtures in [`../tools/parity/fixtures/`](../tools/parity/fixtures) are generated from (read-only)
 `/mnt/development/landnav-maps`: 33 area configs (29 non-prototype including inherited
 `extends` configs), `target/release/landnav geo`, `web/js/map-core.js` evaluated in Node, and a
 small Rust oracle using `mgrs-convert 0.1.0` plus the `geo.rs` convergence recipe.
 Regenerate with:
 
 ```sh
-sh parity/refresh.sh /mnt/development/landnav-maps
+sh tools/parity/refresh.sh /mnt/development/landnav-maps
 ```
 
 Latest run: **4,050 / 4,050 judged parity checks passed, 0 failures**.
@@ -411,10 +410,10 @@ checksums, sizes and startup/load timings are in [`../bench/README.md`](../bench
 | `polygon_area_m2` | 63.6 ns (15.7M/s) | 182.3 ns (5.48M/s) | 2447.5 ns (409k/s) | 25.9 ns (38.5M/s) |
 
 Artifacts as recorded in `bench/results.json` (that run predates WMM/declination SVG; the
-current `landnav_geo.wasm` is 186,930 B with 28 `lg_*` exports): Blood native executable
+current `adapters/landnav-geo-wasm/landnav_geo.wasm` is 186,930 B with 28 `lg_*` exports): Blood native executable
 297,912 B (spawn median 1.75 ms), Blood WASM 114,620 B
 (first compile+instantiate 18.84 ms, cached median 0.24 ms), WASM glue 11,697 B (current
-`wasm/landnav_geo.js` is 12,100 B), JS `map-core.js` 46,423 B, Rust native 459,928 B (spawn
+`adapters/landnav-geo-wasm/landnav_geo.js` is 12,100 B), JS `map-core.js` 46,423 B, Rust native 459,928 B (spawn
 median 1.69 ms). Native Blood is ~2x
 faster than `mgrs-convert` on canonical UTM/MGRS, ~40x faster than JS `latLonToUtm`, and
 WASM glue overhead dominates very fast operations (`gm_angle`, `parse_degrees`); WASM is
