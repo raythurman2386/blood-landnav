@@ -14,7 +14,7 @@ numbers and caller-owned byte buffers cross the ABI.
 | `package.blood` | Adapter package manifest (`name: "landnav-geo.wasm"`, path dep on `landnav-geo`) |
 | `exports.blood` | 28 `@export("lg_*")` C-ABI functions: UTM/UPS forward/inverse, MGRS, DMS, convergence, G-M/mils, measure, datum/declination SVG and ABI version |
 | `landnav_geo.js` | Zero-build JS glue (`window.LandnavGeoWasm` / CommonJS `create`) owning allocation, memory growth and UTF-8/struct decoding |
-| `landnav_geo.wasm` | Committed `wasm32-unknown-unknown` build artifact (186,930 B, 0 imports, 28 `lg_*` exports) |
+| `landnav_geo.wasm` | Committed `wasm32-unknown-unknown` build artifact (185,525 B, 0 imports, 28 `lg_*` exports) |
 
 Build the committed module from the repository root:
 

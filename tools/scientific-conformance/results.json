@@ -1,12 +1,12 @@
 {
   "schema": "landnav-scientific-conformance/v1",
-  "generated_utc": "2026-12-23T19:23:26Z",
+  "generated_utc": "2026-12-29T16:44:23Z",
   "environment": {
     "python": "3.13.18",
     "python_implementation": "CPython",
     "platform": "Linux-7.3.9-300.fc45.x86_64-x86_64-with-glibc2.44",
     "machine": "x86_64",
-    "kit_path": "/tmp/opencode/merged-kit",
+    "kit_path": "/tmp/opencode/layout-refactor/026-bin/landnav-kit",
     "kit_version": "landnav-kit 0.1.0",
     "tools": {
       "gdalinfo": {
@@ -55,7 +55,9 @@
         "version": "richdem 0.2.1"
       },
       "blood": {
-        "available": false
+        "available": true,
+        "path": "/tmp/opencode/blood-0.0.26-toolchain/blood",
+        "version": "blood 0.0.26 (#9278c48e, store vintage #33f2e756)"
       },
       "whitebox": {
         "available": false
@@ -3696,8 +3698,8 @@
         "zone_hemisphere": "exact"
       },
       "metrics": {
-        "max_abs_m": 3.725290298461914e-09,
-        "rms_m": 1.3114644108390663e-09,
+        "max_abs_m": 2.6193447411060333e-09,
+        "rms_m": 1.1166165404284185e-09,
         "zone_hemisphere_ok": true
       },
       "details": {
@@ -3800,11 +3802,11 @@
             "kit_zone": 60,
             "kit_north": true,
             "easting": 534390.8312699536,
-            "northing": 9317795.753332417,
+            "northing": 9317795.753332416,
             "proj_easting": 534390.8312699537,
             "proj_northing": 9317795.753332414,
             "abs_diff_e": 1.1641532182693481e-10,
-            "abs_diff_n": 3.725290298461914e-09,
+            "abs_diff_n": 1.862645149230957e-09,
             "zone_hemisphere_ok": true
           },
           {
@@ -3882,7 +3884,7 @@
       },
       "metrics": {
         "max_abs_deg": 2.6271362862928527e-10,
-        "rms_deg": 1.4426474021786658e-10
+        "rms_deg": 1.4442071501722393e-10
       },
       "details": {
         "series": [
@@ -3909,18 +3911,18 @@
             "north": true,
             "e": 276980.0,
             "n": 6658157.0,
-            "kit_deg": -3.466384380309947,
+            "kit_deg": -3.4663843802979613,
             "proj_recipe_deg": -3.4663843803152243,
-            "abs_diff_deg": 5.277112080648294e-12
+            "abs_diff_deg": 1.7263079854501484e-11
           },
           {
             "zone": 31,
             "north": true,
             "e": 166021.0,
             "n": 0.0,
-            "kit_deg": -0.0013102205018050035,
+            "kit_deg": -0.0013102205018050038,
             "proj_recipe_deg": -0.0013102206825948697,
-            "abs_diff_deg": 1.8078986615058246e-10
+            "abs_diff_deg": 1.8078986593374202e-10
           },
           {
             "zone": 11,

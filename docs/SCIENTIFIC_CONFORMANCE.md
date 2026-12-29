@@ -41,7 +41,7 @@ Exit status is 1 if any check is FAIL. The scratch work directory is recreated o
 | Component | Recorded version / path | Role |
 |---|---|---|
 | `landnav-kit` | `landnav-kit 0.1.0` (built by `blood build landnav_kit.main`) | system under test |
-| Blood toolchain | `blood 0.0.19 (#5e13f0cd, store vintage #c0ae8ad1)` | CLI build |
+| Blood toolchain | `blood 0.0.26 (#9278c48e, store vintage #33f2e756)` | CLI build |
 | Python | CPython 3.13.18 | harness runtime (stdlib only) |
 | Platform | `Linux-7.3.9-300.fc45.x86_64-x86_64-with-glibc2.44` (x86_64) | test host |
 | GDAL / `gdaldem` / `gdal_viewshed` / `gdal_contour` / `ogrinfo` | GDAL 3.13.4 "Iowa City", released 2026/12/07 (`/home/raymondthurman/.local/bin`) | terrain, viewshed, contour differential oracle |

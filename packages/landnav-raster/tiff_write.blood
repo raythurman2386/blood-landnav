@@ -83,7 +83,7 @@ priv fn encode_samples_le(r: Raster) -> Vec<u8> {
 }
 
 priv fn push_entry(
-    mut w: std.bytes.Writer, tag: u16, typ: u16, count: u32, value: u32,
+    mut w: Vec<u8>, tag: u16, typ: u16, count: u32, value: u32,
 ) {
     w.push_u16_le(tag)
     w.push_u16_le(typ)
@@ -91,7 +91,7 @@ priv fn push_entry(
     w.push_u32_le(value)
 }
 
-priv fn push_f64_le(mut w: std.bytes.Writer, v: f64) {
+priv fn push_f64_le(mut w: Vec<u8>, v: f64) {
     w.push_u64_le(std.f64.to_bits(v))
 }
 
@@ -313,9 +313,9 @@ priv fn write_tiff(r: Raster, compression: u16, block_budget: u64) -> Vec<u8> {
         strip_counts.push(raw.len().to_u32())
         payload.push_bytes(raw_view)
     }
-    let w = std.bytes.Writer.with_capacity(data_off + payload.len())
-    w.push_u8(0x49u8)
-    w.push_u8(0x49u8)
+    let w: Vec<u8> = Vec.with_capacity<u8>(data_off + payload.len())
+    w.push(0x49u8)
+    w.push(0x49u8)
     w.push_u16_le(42u16)
     w.push_u32_le(8u32)
     w.push_u16_le(n_entries.to_u16())
@@ -380,7 +380,7 @@ priv fn write_tiff(r: Raster, compression: u16, block_budget: u64) -> Vec<u8> {
         push_entry(mut w, 42112u16, 2u16, meta_ascii.len().to_u32(), meta_off.to_u32())
     }
     w.push_u32_le(0u32)
-    while w.len() < extra_start { w.push_u8(0u8) }
+    if w.len() < extra_start { w.resize_u8(extra_start, 0u8) }
     if multi_strip {
         for c in strip_counts { w.push_u32_le(c) }
         for o in strip_offsets { w.push_u32_le(o) }
@@ -484,9 +484,9 @@ priv fn write_tiff(r: Raster, compression: u16, block_budget: u64) -> Vec<u8> {
     if has_meta {
         w.push_bytes(meta_ascii.view_of())
     }
-    while w.len() < data_off { w.push_u8(0u8) }
+    if w.len() < data_off { w.resize_u8(data_off, 0u8) }
     w.push_bytes(payload.view_of())
-    let out = w.into_vec()
+    let out: Vec<u8> = w
     let can_mask = match r.mask {
         .Some(m) => {
             if r.cols > 0u64 && r.rows > 0u64 && r.rows <= std.u64.MAX / r.cols {
@@ -510,7 +510,7 @@ priv fn write_tiff(r: Raster, compression: u16, block_budget: u64) -> Vec<u8> {
         let entries: u16 = 12u16
         let ifd_size: u64 = 2u64 + entries.to_u64() * 12u64 + 4u64
         let data_off = align8(mask_ifd_off + ifd_size)
-        let mw = std.bytes.Writer.with_capacity(ifd_size)
+        let mw: Vec<u8> = Vec.with_capacity<u8>(ifd_size)
         mw.push_u16_le(entries)
         // 254 NewSubfileType = 4 (GDAL internal mask band)
         push_entry(mut mw, 254u16, 4u16, 1u32, 4u32)
@@ -536,7 +536,7 @@ priv fn write_tiff(r: Raster, compression: u16, block_budget: u64) -> Vec<u8> {
         // 339 SampleFormat = 1 (unsigned)
         push_entry(mut mw, 339u16, 3u16, 1u32, 1u32)
         mw.push_u32_le(0u32)
-        mw.into_vec()
+        mw
     }
     let mask_data_off = align8(mask_ifd_off + mask_ifd_bytes.len())
     let mask_bytes: Vec<u8> = Vec.with_capacity<u8>(n_cells)

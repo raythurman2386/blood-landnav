@@ -42,7 +42,7 @@ python3 -m http.server 8000
 |---|---|
 | `index.html`, `style.css`, `app.js` | Offline demo UI (classic scripts, no dependencies). |
 | `landnav_kit.js` | Classic-script WASM glue (`window.LandnavKitWasm.create`) + pure-JS classic-TIFF metadata parser and uncompressed raster decoder used to render results. |
-| `landnav_kit.wasm` | Built adapter artifact (`landnav-kit-wasm` package, 341,599 bytes, 0 imports, 10 `lk_*` exports). |
+| `landnav_kit.wasm` | Built adapter artifact (`landnav-kit-wasm` package, 307,097 bytes, 0 imports, 10 `lk_*` exports). |
 | `samples/` | Copies of the two real/synthetic fixture inputs for offline use. |
 | `smoke.js` | Node smoke + terrio-parity runner. |
 
@@ -116,7 +116,7 @@ treated as ordinary elevations, matching GDAL/terrio viewshed.
 
 ## Build the WASM from Blood
 
-Requirements: Blood 0.0.19 and the environment in the repo README/AGENTS:
+Requirements: Blood 0.0.26 and the environment in the repo README/AGENTS:
 
 ```sh
 export PATH=/tmp/opencode/blood-toolchain:/tmp/opencode/clang-root/bin:$PATH
@@ -128,12 +128,10 @@ cd /mnt/development/blood-landnav
 blood build adapters/landnav-kit-wasm --target wasm32-unknown-unknown --emit cdylib -o demo/landnav_kit.wasm
 ```
 
-Blood 0.0.19 resolves path dependencies only between workspace members. The root
-`workspace.blood` lists the geo/wasm members, `bench/native`, and all `packages/*`
-members (`landnav-raster`, `landnav-terrain`, `landnav-viewshed`, `landnav-build`,
-`landnav-vector`, `landnav-osm`, `landnav-hydro`, `landnav-analysis`, `landnav-kit`,
-`landnav-kit-wasm`, `landnav-verify`), so the build command above works directly from the
-repository root.
+Blood 0.0.26 resolves path dependencies only between workspace members. The root
+`workspace.blood` lists `packages/landnav-geo`, the other `packages/*` libraries,
+`adapters/landnav-geo-wasm`, `adapters/landnav-kit-wasm`, `plugins/rustgis`, and
+`bench/native`, so the build command above works directly from the repository root.
 
 ## Smoke + terrio parity
 

@@ -38,7 +38,7 @@ lk_info(input, out) -> i32
   has no nodata; viewshed Byte no nodata) and are **uncompressed** classic GeoTIFFs so the
   offline browser demo can render them without inflate code.
 
-The committed `demo/landnav_kit.wasm` is **341,599 bytes**, **0 imports**, exports
+The committed `demo/landnav_kit.wasm` is **307,097 bytes**, **0 imports**, exports
 `memory`, `__wasm_call_ctors`, `blood_alloc`, `blood_free`, `__blood_last_trap_ptr`, and the
 10 `lk_*` functions above. (`adapters/landnav-geo-wasm` separately exports 28 `lg_*` geodetic functions; see
 [`docs/GEODETIC.md`](../../docs/GEODETIC.md).)

@@ -39,14 +39,14 @@ scripts/patch_imports.py: env.host_call → rustgis.call, env.host_result → ru
 dist/blood-landnav/ + dist/blood-landnav-0.1.0.rgplugin
 ```
 
-The post-link rewriter is needed because Blood 0.0.19 currently emits undefined `extern
+The post-link rewriter is needed because Blood 0.0.26 currently emits undefined `extern
 service` imports in module `env`; RustGIS provides only `rustgis.call`, `rustgis.result` and
 `rustgis.log`. The raw module also contains SIMD unless built with `BLOOD_CPU=-mno-simd128`,
 so `scripts/package.py` sets that environment variable for RustGIS's wasmtime host.
 
 ## Build, package and verify
 
-Requirements: Blood 0.0.19 on `PATH` (with the pinned local toolchain setup from the parent
+Requirements: Blood 0.0.26 on `PATH` (with the pinned local toolchain setup from the parent
 repo's `AGENTS.md`), Python 3.11+, and the official `rustgis-cli` (verified against RustGIS
 **0.11.0**).
 
@@ -73,7 +73,7 @@ python3 plugins/rustgis/scripts/smoke.py --strict
 
 Recorded on this machine with official `rustgis-cli` / desktop **0.11.0**:
 
-- Module: raw Blood WASM built from the pure core, **0.68 MB**, imports only
+- Module: raw Blood WASM built from the pure core, **0.65 MB**, imports only
   `rustgis.call` + `rustgis.result`, exports `memory`, `rustgis_alloc`, `rustgis_call`
   (plus Blood runtime exports `blood_alloc`, `blood_free`, `__wasm_call_ctors`,
   `__blood_last_trap_ptr`).

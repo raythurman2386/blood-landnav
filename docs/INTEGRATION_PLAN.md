@@ -11,7 +11,7 @@ behavior preserved if WASM fails to load. Part of the
   exposes `window.LandnavGeoWasm.create(...)`).
 - `landnav-maps/web/js/landnav_geo.wasm` <- build artifact from
   `blood build adapters/landnav-geo-wasm --target wasm32-unknown-unknown --emit cdylib -o adapters/landnav-geo-wasm/landnav_geo.wasm`
-  (current build: 186,930 bytes, 28 `lg_*` exports, zero imports; the ABI and JS bridge are
+  (current build: 185,525 bytes, 28 `lg_*` exports, zero imports; the ABI and JS bridge are
   unchanged from the original 114,620-byte spike module).
 
 Why `web/js/`: `scripts/export_web.py copy_viewer_assets()` copies `web/css`, `web/js` and

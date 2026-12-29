@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate bench/native/main.blood (Blood 0.0.19) from the shared benchmark spec."""
+"""Generate bench/native/main.blood (Blood 0.0.26) from the shared benchmark spec."""
 from pathlib import Path
 import json
 

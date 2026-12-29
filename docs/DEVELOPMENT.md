@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- **Blood 0.0.19** (the pinned toolchain; CI downloads `blood-0.0.19-linux-x86_64.tar.gz`
+- **Blood 0.0.26** (the pinned toolchain; CI downloads `blood-0.0.26-linux-x86_64.tar.gz`
   from the anomalyco/blood release and checks `SHA256SUMS.txt`).
 - **Clang + lld** for `wasm32-unknown-unknown` builds (`BLOOD_CC` points at clang).
 - **Python 3 stdlib** for `tools/terrio-parity`, `tools/map-run`, `tools/verify`, and
@@ -31,7 +31,7 @@ export BLOOD_CC=/tmp/opencode/clang-root/bin/clang
 export HOME=/tmp/opencode/blood-home
 ```
 
-Blood 0.0.19 source/docs are at `/tmp/opencode/blood-src` (`docs/guide/`, `blood guide`).
+Blood 0.0.26 docs ship with the toolchain (`share/guide/`, or run `blood guide`); source tag is `v0.0.26`.
 
 ## Repository layout
 
@@ -85,7 +85,7 @@ them after rebuilding, or point `tools/parity/run_parity.js` at the fresh file).
 ## CI vs local verification
 
 `.github/workflows/ci.yml` runs on push to `main`, pull requests and manual dispatch with
-Ubuntu, pinned Blood 0.0.19 and Clang/lld: `blood pkg fetch`, `blood check`, `blood test .`,
+Ubuntu, pinned Blood 0.0.26 and Clang/lld: `blood pkg fetch`, `blood check`, `blood test .`,
 the 19 lint targets (including `landnav-export`/`landnav-qa`/`landnav-prep`/
 `landnav-ingest`/`blood-gis`), the geo + kit WASM builds, the kit CLI build, CLI terrio parity, geodetic
 parity (`node tools/parity/run_parity.js`), and strict demo smoke (`node demo/smoke.js --strict`).

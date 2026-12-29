@@ -6,6 +6,21 @@ current working tree by area.
 
 ## Unreleased
 
+### Blood 0.0.26 toolchain and monorepo layout
+
+- Upgraded the pinned Blood toolchain and `verify` lock dependency from 0.0.19 to
+  **0.0.26** across CI, workspace `package.lock`/package locks, docs and the vendored
+  Studio UI/image/color/gpu/motion subset. Migrated `std.bytes.Writer` to `Vec<u8>`
+  (`landnav-raster/tiff_write.blood`), cloned the R-tree node blob under 0.0.26 view
+  rules (`landnav-vector/rtree.blood`), and updated Studio to `motion.TAU`. Rebuilt
+  committed WASM artifacts (`landnav_geo.wasm` 185,525 B, `demo/landnav_kit.wasm`
+  307,097 B); all 294 tests, lints and parity outputs are unchanged.
+- Refactored repository layout without changing package names, CLI commands, plugin
+  IDs, ABI symbols or algorithms: root `landnav-geo` moved to `packages/landnav-geo`,
+  WASM adapters moved to `adapters/landnav-geo-wasm` and `adapters/landnav-kit-wasm`,
+  parity tooling moved to `tools/parity`, and plugin/app/benchmark/demo ownership was
+  kept explicit. CI, `tools/verify_all.sh`, parity scripts, tests and docs paths updated.
+
 ### Buffered hydro prep and optional hydro intermediate rasters
 
 - `landnav-build` accepts optional `relief.transparency` (`0..100`, Blood extension;
@@ -143,7 +158,7 @@ current working tree by area.
   `landnav-maps/scripts/declination_*.svg`; `proj_tmerc.blood` adds PROJ-compatible exact
   Transverse Mercator for analysis reprojection.
 - `adapters/landnav-geo-wasm` adapter now exports 28 `lg_*` functions (including `lg_declination_svg`) in a
-  186,930-byte, 0-import module with updated `adapters/landnav-geo-wasm/landnav_geo.js` glue; PROJ 9.9.1 accuracy
+  185,525-byte, 0-import module with updated `adapters/landnav-geo-wasm/landnav_geo.js` glue; PROJ 9.9.1 accuracy
   check on 33 sheet centers passes (conv max 5.155e-10°, UTM fwd 4.773e-9 m, inverse
   5.400e-13°).
 - Added `tools/parity/declination_svg.js` and `node tools/parity/accuracy_proj.js` / stress harness
@@ -292,7 +307,7 @@ current working tree by area.
 - **`landnav-kit-wasm`**: `lk_*` C-ABI exports (`abi_version`, `terrain`, `hillshade`,
   `slope`, `aspect`, `tri`, `tpi`, `roughness`, `viewshed`, `info`; status codes -1..-5;
   flags/modes, geographic scale derivation, uncompressed GeoTIFF outputs); 4 tests;
-  committed `demo/landnav_kit.wasm` 341,599 bytes, 0 imports.
+  committed `demo/landnav_kit.wasm` 307,097 bytes, 0 imports.
 - `demo/` offline browser Field Kit with two bundled samples, canvas rendering/legend,
   timing/size reporting, GeoTIFF download and `smoke.js` strict parity runner; 45/45 WASM
   terrio cases pass.
