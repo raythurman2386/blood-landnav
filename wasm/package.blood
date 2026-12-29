@@ -10,6 +10,6 @@ Package {
     version: "0.1.0"
     src: "."
     caps: []
-    deps: [Dep { name: "landnav-geo", source: .Path { path: ".." } }]
+    deps: [Dep { name: "landnav-geo", source: .Path { path: "../packages/landnav-geo" } }]
     ffi: Ffi { symbols: ["lg_*"] }
 }

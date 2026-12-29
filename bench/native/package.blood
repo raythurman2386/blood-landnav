@@ -7,6 +7,6 @@ Package {
     src: "."
     entry: "bench_native.main"
     caps: [.Stdio, .Env]
-    deps: [Dep { name: "landnav-geo", source: .Path { path: "../.." } }]
+    deps: [Dep { name: "landnav-geo", source: .Path { path: "../../packages/landnav-geo" } }]
     ffi: Ffi {}
 }

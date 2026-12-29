@@ -13,7 +13,7 @@ Package {
     src: "."
     caps: []
     deps: [
-        Dep { name: "landnav-geo", source: .Path { path: "../.." } }
+        Dep { name: "landnav-geo", source: .Path { path: "../landnav-geo" } }
         Dep { name: "landnav-build", source: .Path { path: "../landnav-build" } }
         Dep { name: "landnav-vector", source: .Path { path: "../landnav-vector" } }
         Dep { name: "landnav-export", source: .Path { path: "../landnav-export" } }

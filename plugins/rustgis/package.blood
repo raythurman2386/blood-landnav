@@ -16,7 +16,7 @@ Package {
         common: Link { ld_flags: ["--allow-undefined"] }
     }
     deps: [
-        Dep { name: "landnav-geo", source: .Path { path: "../.." } }
+        Dep { name: "landnav-geo", source: .Path { path: "../../packages/landnav-geo" } }
         Dep { name: "landnav-raster", source: .Path { path: "../../packages/landnav-raster" } }
         Dep { name: "landnav-terrain", source: .Path { path: "../../packages/landnav-terrain" } }
         Dep { name: "landnav-vector", source: .Path { path: "../../packages/landnav-vector" } }
