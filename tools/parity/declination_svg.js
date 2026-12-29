@@ -2,12 +2,12 @@
 /*
  * Exact parity check for declination_svg against landnav-maps/scripts/declination_*.svg.
  * Skips cleanly (exit 0) when the landnav-maps checkout is not present.
- * Usage: node parity/declination_svg.js [--wasm PATH] [--landnav-maps DIR]
+ * Usage: node tools/parity/declination_svg.js [--wasm PATH] [--landnav-maps DIR]
  */
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const repoRoot = path.resolve(__dirname, '..');
+const repoRoot = path.resolve(__dirname, '..', '..');
 function arg(name, dflt) {
   const i = process.argv.indexOf('--' + name);
   return i >= 0 && i + 1 < process.argv.length ? process.argv[i + 1] : dflt;

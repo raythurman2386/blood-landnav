@@ -1,8 +1,8 @@
 # Parity harness
 
 Part of the [LandNav Field Kit documentation](../docs/README.md); overall gates and
-tolerances in [`docs/PARITY.md`](../docs/PARITY.md), geodetic conventions in
-[`docs/GEODETIC.md`](../docs/GEODETIC.md).
+tolerances in [`docs/PARITY.md`](../../docs/PARITY.md), geodetic conventions in
+[`docs/GEODETIC.md`](../../docs/GEODETIC.md).
 
 ## Geodetic / build fixtures
 
@@ -13,8 +13,8 @@ tolerances in [`docs/PARITY.md`](../docs/PARITY.md), geodetic conventions in
 - `oracle-rs/` — tiny Rust oracle using `mgrs-convert 0.1.0` and the `src/geo.rs` convergence
   recipe (`Cargo.lock` pinned).
 - `extract_js_oracle.js` — evaluates `web/js/map-core.js` in a Node `vm` sandbox.
-- `generate_blood_parity.py` — writes root `parity_tests.blood` from the fixtures.
-- `run_parity.js` — loads `landnav_geo.wasm` through `wasm/landnav_geo.js` and checks every
+- `generate_blood_parity.py` — writes `packages/landnav-geo/parity_tests.blood` from the fixtures.
+- `run_parity.js` — loads `adapters/landnav-geo-wasm/landnav_geo.wasm` through `adapters/landnav-geo-wasm/landnav_geo.js` and checks every
   fixture group with explicit tolerances; exits 1 on failure. Current result: **4,050/4,050**
   judged checks passed (0 failed).
 - `stress.js` — deterministic randomized stress against the Rust oracle, map-core.js and
@@ -27,7 +27,7 @@ tolerances in [`docs/PARITY.md`](../docs/PARITY.md), geodetic conventions in
   dirs or `--grid-dir` (checked at 3×3 interior points). `--fetch-real` downloads six pinned
   published PROJ test-data grids (SHA-256 verified) and runs the full 148-comparison gate;
   `--skip-real` keeps the 40 synthetic comparisons. Skips cleanly if the kit binary or
-  `cct` is absent (see [`docs/CRS_DATUM.md`](../docs/CRS_DATUM.md)).
+  `cct` is absent (see [`docs/CRS_DATUM.md`](../../docs/CRS_DATUM.md)).
 - `crs_raster.py` — host raster/prep integration gate: synthetic NTv2/GTX grids and
   GeoTIFF fixtures test `warp-nad83 --grid`/`warp-utm --grid` frame shift + provenance,
   `vertical-convert` forward/inverse values + metadata + missing-grid refusal, optional
@@ -42,7 +42,7 @@ tolerances in [`docs/PARITY.md`](../docs/PARITY.md), geodetic conventions in
 - `refresh.sh` — rebuild oracle, regenerate fixtures + `parity_tests.blood`, rebuild WASM,
   run parity.
 
-The fixtures are committed snapshots so `node parity/run_parity.js` and `blood test .` work
+The fixtures are committed snapshots so `node tools/parity/run_parity.js` and `blood test .` work
 without a `landnav-maps` checkout or Rust toolchain.
 
 ## `landnav-maps` parity gates

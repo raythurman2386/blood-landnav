@@ -14,7 +14,7 @@ Covers, against a read-only `landnav-maps` checkout (no network, no writes there
   `--skip-existing`/`--force` conflict handling.
 
 All outputs live under `--work` (auto-removed). Analysis-stage outputs are
-covered by `parity/analyses.py`; full-repo OSM caches/layers by `parity/osm.py`.
+covered by `tools/parity/analyses.py`; full-repo OSM caches/layers by `tools/parity/osm.py`.
 """
 from __future__ import annotations
 

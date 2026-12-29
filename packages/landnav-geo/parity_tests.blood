@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 //! Generated parity tests pinned from landnav-maps (Rust audit + JS map-core.js) and
 //! the Rust mgrs-convert oracle. Do not edit by hand: regenerate with
-//!   python3 parity/generate_blood_parity.py
+//!   python3 tools/parity/generate_blood_parity.py
 namespace landnav_geo
 
 priv fn near_parity(a: f64, b: f64, tol: f64) -> bool {

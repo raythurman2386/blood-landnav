@@ -12,7 +12,7 @@ interoperability gate:
    found, compares the interior center of each grid with `cct` too.
 
 Usage:
-    python3 parity/crs_datum.py [--kit PATH] [--grid-dir DIR ...]
+    python3 tools/parity/crs_datum.py [--kit PATH] [--grid-dir DIR ...]
 
 Exit status: 0 when all available checks pass (including a clean skip when the kit or PROJ
 tools are absent), 1 on any mismatch or tool failure.
@@ -32,7 +32,7 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parent.parent.parent
 
 
 def field8(s: str) -> bytes:

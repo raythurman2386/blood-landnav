@@ -9,7 +9,7 @@ against the committed `data/<area>/contours*.gpkg` files.  Unreferenced legacy c
 the maps checkout are reported but not required by current configs.
 
 Usage:
-  python3 parity/contours.py --kit /tmp/opencode/bin/landnav-kit \\
+  python3 tools/parity/contours.py --kit /tmp/opencode/bin/landnav-kit \\
       --landnav-maps /mnt/development/landnav-maps
 """
 from __future__ import annotations

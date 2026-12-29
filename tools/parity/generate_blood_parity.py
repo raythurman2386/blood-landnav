@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate parity_tests.blood from the JSON fixtures in parity/fixtures."""
+"""Generate parity_tests.blood from the JSON fixtures in tools/parity/fixtures."""
 from __future__ import annotations
 import argparse
 import json
@@ -7,7 +7,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 FIX = HERE / "fixtures"
-OUT = HERE.parent / "parity_tests.blood"
+OUT = HERE.parent.parent / "packages" / "landnav-geo" / "parity_tests.blood"
 
 
 def s(text: str) -> str:
@@ -39,7 +39,7 @@ def main():
     add("// SPDX-License-Identifier: MIT")
     add("//! Generated parity tests pinned from landnav-maps (Rust audit + JS map-core.js) and")
     add("//! the Rust mgrs-convert oracle. Do not edit by hand: regenerate with")
-    add("//!   python3 parity/generate_blood_parity.py")
+    add("//!   python3 tools/parity/generate_blood_parity.py")
     add("namespace landnav_geo")
     add("")
     add("priv fn near_parity(a: f64, b: f64, tol: f64) -> bool {")

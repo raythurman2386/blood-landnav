@@ -10,7 +10,7 @@ directories as input, then checks:
   Python-compound-order cases).
 
 Usage:
-  python3 parity/osm.py --kit /tmp/opencode/bin/landnav-kit \\
+  python3 tools/parity/osm.py --kit /tmp/opencode/bin/landnav-kit \\
       --landnav-maps /mnt/development/landnav-maps
 """
 from __future__ import annotations

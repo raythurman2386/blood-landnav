@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Shared helpers for the committed landnav-maps parity gates in ``parity/``.
+"""Shared helpers for the committed landnav-maps parity gates in ``tools/parity/``.
 
 Python 3 standard library only.  All gates are read-only on ``--landnav-maps`` and write
 only under their scratch ``--work`` directory (removed at exit unless ``--keep-work``).
@@ -19,7 +19,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 sys.dont_write_bytecode = True
 
 _ORACLE_DIR = REPO_ROOT / "tools" / "terrio-parity"

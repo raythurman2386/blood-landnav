@@ -2,9 +2,9 @@
 /*
  * Parity harness: WASM `landnav-geo` vs landnav-maps Rust/JS oracles and mgrs-convert.
  *
- * Usage: node parity/run_parity.js [path/to/landnav_geo.wasm]
+ * Usage: node tools/parity/run_parity.js [path/to/landnav_geo.wasm]
  *
- * Reads parity/fixtures/{sheets,edge_cases,js_cases}.json, calls the built WebAssembly
+ * Reads tools/parity/fixtures/{sheets,edge_cases,js_cases}.json, calls the built WebAssembly
  * module through wasm/landnav_geo.js, and reports pass/fail plus max errors against
  * explicit tolerances. Exits 1 if any case fails.
  */
@@ -12,7 +12,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const repoRoot = path.resolve(__dirname, '..');
+const repoRoot = path.resolve(__dirname, '..', '..');
 const wasmPath = path.resolve(process.argv[2] || path.join(repoRoot, 'adapters', 'landnav-geo-wasm', 'landnav_geo.wasm'));
 const fixturesDir = path.join(__dirname, 'fixtures');
 const geo = require(path.join(repoRoot, 'adapters', 'landnav-geo-wasm', 'landnav_geo.js'));

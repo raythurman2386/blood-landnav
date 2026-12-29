@@ -6,13 +6,13 @@ Reads (never writes) /mnt/development/landnav-maps:
   - `target/release/landnav geo` output (the canonical Rust geodetic audit)
   - web/js/map-core.js (JS oracle via extract_js_oracle.js)
 
-and runs the small Rust oracle in parity/oracle-rs (mgrs-convert 0.1.0) for edge cases.
+and runs the small Rust oracle in tools/parity/oracle-rs (mgrs-convert 0.1.0) for edge cases.
 
 Usage:
-  python3 parity/extract_fixtures.py \
+  python3 tools/parity/extract_fixtures.py \
     [--landnav-maps /mnt/development/landnav-maps] \
-    [--oracle parity/oracle-rs/target/release/landnav-geo-oracle] \
-    [--out-dir parity/fixtures]
+    [--oracle tools/parity/oracle-rs/target/release/landnav-geo-oracle] \
+    [--out-dir tools/parity/fixtures]
 
 Writes sheets.json, edge_cases.json and js_cases.json (plus js_input.json under the
 output directory's parent/tmp only if --keep-input is passed).

@@ -16,7 +16,7 @@ secondary oracle when installed):
   supplied GTX grid.
 
 Usage:
-    python3 parity/crs_raster.py [--kit PATH] [--work DIR] [--keep-work]
+    python3 tools/parity/crs_raster.py [--kit PATH] [--work DIR] [--keep-work]
 
 Exit status 0 on pass (or a clean skip if the kit is absent), 1 on any mismatch.
 """
@@ -32,8 +32,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-for extra in (ROOT / "parity", ROOT / "tools" / "scientific-conformance"):
+ROOT = Path(__file__).resolve().parent.parent.parent
+for extra in (Path(__file__).resolve().parent, ROOT / "tools" / "scientific-conformance"):
     if str(extra) not in sys.path:
         sys.path.insert(0, str(extra))
 import crs_datum  # noqa: E402

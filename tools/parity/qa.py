@@ -8,7 +8,7 @@ runtime to generate expectations; no scratch oracles are stored in this repo.
 All temporary repositories/outputs live under `--work` (auto-removed).
 
 Usage:
-  python3 parity/qa.py --kit /tmp/opencode/bin/landnav-kit \\
+  python3 tools/parity/qa.py --kit /tmp/opencode/bin/landnav-kit \\
       --landnav-maps /mnt/development/landnav-maps
 """
 from __future__ import annotations

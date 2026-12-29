@@ -3,14 +3,14 @@
  * Independent PROJ accuracy check for grid convergence, UTM forward and UTM inverse.
  * Uses the installed `cs2cs` CLI (PROJ) as a second geodesy oracle besides mgrs-convert.
  *
- * Usage: node parity/accuracy_proj.js [--wasm PATH] [--cs2cs cs2cs]
+ * Usage: node tools/parity/accuracy_proj.js [--wasm PATH] [--cs2cs cs2cs]
  * Skips cleanly (exit 0) if cs2cs is unavailable. Exits 1 if errors exceed tolerances.
  */
 'use strict';
 const fs = require('fs');
 const path = require('path');
 const cp = require('child_process');
-const repoRoot = path.resolve(__dirname, '..');
+const repoRoot = path.resolve(__dirname, '..', '..');
 function arg(name, dflt) {
   const i = process.argv.indexOf('--' + name);
   return i >= 0 && i + 1 < process.argv.length ? process.argv[i + 1] : dflt;

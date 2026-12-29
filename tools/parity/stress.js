@@ -3,12 +3,12 @@
  * Deterministic randomized parity/accuracy stress harness for landnav-geo.
  *
  * Compares the WASM module against:
- *   - parity/oracle-rs (mgrs-convert 0.1.0 + geo.rs convergence recipe)
+ *   - tools/parity/oracle-rs (mgrs-convert 0.1.0 + geo.rs convergence recipe)
  *   - landnav-maps/web/js/map-core.js pure helpers (evaluated in a vm sandbox)
  *   - local reference transcriptions of src/declination.rs compact DMS / mils rules
  *
  * Usage:
- *   node parity/stress.js [--points N] [--segments N] [--polygons N] [--format N]
+ *   node tools/parity/stress.js [--points N] [--segments N] [--polygons N] [--format N]
  *                         [--zone-cases N] [--seed N] [--wasm PATH] [--oracle PATH]
  *                         [--map-core PATH]
  *
@@ -20,7 +20,7 @@ const path = require('path');
 const vm = require('vm');
 const cp = require('child_process');
 
-const repoRoot = path.resolve(__dirname, '..');
+const repoRoot = path.resolve(__dirname, '..', '..');
 function arg(name, dflt) {
   const i = process.argv.indexOf('--' + name);
   if (i === -1 || i + 1 >= process.argv.length) return dflt;
@@ -96,7 +96,7 @@ function report(name, cases, failures, maxAbs, note) {
 }
 
 (async function main() {
-  if (!fs.existsSync(ORACLE)) throw new Error('missing Rust oracle; build parity/oracle-rs first: ' + ORACLE);
+  if (!fs.existsSync(ORACLE)) throw new Error('missing Rust oracle; build tools/parity/oracle-rs first: ' + ORACLE);
   const g = await geo.create(fs.readFileSync(WASM_PATH));
   const core = loadMapCore();
   const r = makeRng(SEED);

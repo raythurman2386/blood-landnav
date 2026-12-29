@@ -7,7 +7,7 @@ for all 29 non-prototype fixtures and compares byte-for-byte with
 (including the 4 prototypes) against the official Rust `landnav` binary.
 
 Usage:
-  python3 parity/build_commands.py [--kit PATH] [--root DIR] [--all-configs] [--via-env]
+  python3 tools/parity/build_commands.py [--kit PATH] [--root DIR] [--all-configs] [--via-env]
 """
 from __future__ import annotations
 
