@@ -103,7 +103,8 @@ pub fn quote_path(text: str) -> str {
 }
 
 pub fn has_unsafe_string(value: str) -> bool {
-    let lower: str = ascii_lower(value)
+    let scan: str = strip_http_urls(value.clone())
+    let lower: str = ascii_lower(scan.clone())
     let i: u64 = 0u64
     while i < 12u64 {
         if std.text.contains(lower, LOCAL_PATH_MARKERS[i].clone()) {
@@ -113,17 +114,17 @@ pub fn has_unsafe_string(value: str) -> bool {
     }
     // Windows drive path [A-Za-z]:\
     let ci: u64 = 0u64
-    while ci + 2u64 < value.len() {
-        let b: u8 = value.byte(ci)
+    while ci + 2u64 < scan.len() {
+        let b: u8 = scan.byte(ci)
         let letter: bool = (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
-        if letter && value.byte(ci + 1u64) == 58u8 && value.byte(ci + 2u64) == 92u8 {
+        if letter && scan.byte(ci + 1u64) == 58u8 && scan.byte(ci + 2u64) == 92u8 {
             return true
         }
         ci += 1u64
     }
     // Unix absolute path with at least two components.
-    if value.len() > 0u64 && value.byte(0u64) == 47u8 {
-        let rest: str = value[1u64..value.len()].clone()
+    if scan.len() > 0u64 && scan.byte(0u64) == 47u8 {
+        let rest: str = scan[1u64..scan.len()].clone()
         let slash_ok: bool = std.text.contains(rest, "/")
         let bad_char = false
         let ri: u64 = 0u64
@@ -135,7 +136,7 @@ pub fn has_unsafe_string(value: str) -> bool {
             ri += 1u64
         }
         if slash_ok && !bad_char {
-            let last: u8 = value.byte(value.len() - 1u64)
+            let last: u8 = scan.byte(scan.len() - 1u64)
             let last_ok: bool = (last >= 65u8 && last <= 90u8) || (last >= 97u8 && last <= 122u8)
                 || (last >= 48u8 && last <= 57u8) || last == 46u8 || last == 95u8 || last == 45u8
             if last_ok { return true }

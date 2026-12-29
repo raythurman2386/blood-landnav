@@ -492,8 +492,51 @@ pub fn push_byte_hex2(mut out: str, b: u8) {
     out.push_scalar(hex_digit(b & 15u8))
 }
 
+priv fn url_stop_byte(b: u8) -> bool {
+    b == 32u8 || (b >= 9u8 && b <= 13u8) || b == 34u8 || b == 39u8 || b == 60u8 || b == 62u8
+}
+
+priv fn bytes_match_literal(text: str, at: u64, lit: str) -> bool {
+    if at + lit.len() > text.len() { return false }
+    let i: u64 = 0u64
+    while i < lit.len() {
+        if text.byte(at + i) != lit.byte(i) { return false }
+        i += 1u64
+    }
+    true
+}
+
+/// Remove ordinary `http://`/`https://` URLs before local-path scanning so
+/// URL path fragments (e.g. OSM website tags) are treated as data. Mirrors
+/// `re.sub(r'https?://[^\s"\'<>]+', '', text)` in the Python exporters.
+pub fn strip_http_urls(text: str) -> str {
+    let out: str = ""
+    let seg_start: u64 = 0u64
+    let i: u64 = 0u64
+    while i < text.len() {
+        let http_len: u64 = if bytes_match_literal(text, i, "https://") {
+            8u64
+        } else if bytes_match_literal(text, i, "http://") {
+            7u64
+        } else {
+            0u64
+        }
+        if http_len > 0u64 && i + http_len < text.len() && !url_stop_byte(text.byte(i + http_len)) {
+            out.push(text[seg_start..i].clone())
+            i += http_len
+            while i < text.len() && !url_stop_byte(text.byte(i)) { i += 1u64 }
+            seg_start = i
+            continue
+        }
+        i += 1u64
+    }
+    out.push(text[seg_start..text.len()].clone())
+    out
+}
+
 pub fn assert_clean_generated(label: str, text: str) -> bool fails { ExportError } {
-    let lower: str = ascii_lower(text)
+    let scan: str = strip_http_urls(text)
+    let lower: str = ascii_lower(scan)
     let i: u64 = 0u64
     while i < 6u64 {
         let frag: str = FORBIDDEN_FRAGMENTS[i]

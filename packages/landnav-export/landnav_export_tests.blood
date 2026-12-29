@@ -286,6 +286,12 @@ test "field pack paths, manifest, checksums and rewrite" {
     cs.push(ChecksumEntry { rel: "a.txt", sha256: "aa" })
     assert checksums_text(cs) == "aa  a.txt\nbb  b.txt\n"
     assert assert_clean_generated("manifest.json", "https://example.org/web/index.html")?
+    assert assert_clean_generated("place.geojson", r##"{"website":"https://example.org/home/visitor"}"##)?
+    assert !has_unsafe_string("https://www.albemarle.org/Home/Components/FacilityDirectory/53/360")
+    assert !has_unsafe_string("https://example.org/maps/relief.cog.tif")
+    for bad in ["/home/user/file.geojson", "/tmp/file.geojson", "file:///tmp/maps", "https://example.org/?password=secret"] {
+        assert has_unsafe_string(bad)
+    }
 
     // Rewrite both raster container forms while preserving a u64 row id.
     let doc = landnav_build.jparse_trusted(r##"{"format":2,"row":9224740555620299884,"maps":[{"name":"Map","layers":[{"id":1,"name":"Relief","raster":{"path":"../data/demo/a.tif","scaled":true}},{"id":2,"name":"Hill","raster_path":"/abs/demo/b.tif"}]}]}"##)
