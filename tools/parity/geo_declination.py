@@ -4,10 +4,10 @@
 Compares `landnav-kit geo audit` and `landnav-kit declination` against the read-only
 `landnav-maps` checkout and its fresh official Rust `landnav` oracle:
 
-* `geo audit --root MAPS` human report byte/exit-exact vs `landnav geo` for all 33 configs
+* `geo audit --root MAPS` human report byte/exit-exact vs `landnav geo` for every area config
   (plus single-sheet `--json` and unknown-slug error checks);
-* `declination --root MAPS --out TMP`: all 28 generated SVGs byte-exact vs committed
-  `scripts/declination_*.svg`, all 28 PNGs raster-identical (ImageMagick AE=0) vs a fresh
+* `declination --root MAPS --out TMP`: all generated SVGs byte-exact vs committed
+  `scripts/declination_*.svg`, all PNGs raster-identical (ImageMagick AE=0) vs a fresh
   official `landnav declination --out TMP2` run. Committed PNGs that are stale are reported
   separately (informational, not a failure), because fresh output is authoritative;
 * synthetic config edge cases: shared-asset dedupe, config without declination values
@@ -102,7 +102,7 @@ def main() -> int:
         )
         checks.check(
             "geo audit coverage",
-            sheets == len(configs) == 33 and rows == 198,
+            len(configs) > 0 and sheets == len(configs) and rows == sheets * 6,
             f"configs={len(configs)}, report sheets={sheets}, rows={rows}",
         )
         rc_j, out_j, err_j = pc.proc(
@@ -162,12 +162,13 @@ def main() -> int:
         )
         off_names = sorted(p.name for p in off_dir.iterdir() if p.is_file())
         kit_names = sorted(p.name for p in kit_dir.iterdir() if p.is_file())
+        expected_decl = len(committed_svgs)
         checks.check(
             "declination batch exit/file sets match official",
             rc_do == rc_dk == 0
             and off_names == kit_names
-            and len([n for n in kit_names if n.endswith(".svg")]) == 28
-            and len([n for n in kit_names if n.endswith(".png")]) == 28,
+            and len([n for n in kit_names if n.endswith(".svg")]) == expected_decl
+            and len([n for n in kit_names if n.endswith(".png")]) == expected_decl,
             f"exit {rc_do}/{rc_dk}, files={len(kit_names)}, "
             f"stdout lines={len(out_dk.splitlines())}"
             + (f", err={pc.short(err_dk)}" if err_dk else ""),
@@ -206,7 +207,9 @@ def main() -> int:
         pc.report_list("declination PNG vs fresh official", bad_png)
         checks.check(
             "declination PNGs pixel-identical (AE=0) vs fresh official",
-            not bad_png and png_ok == len(off_pngs) == len(kit_pngs) == 28,
+            not bad_png
+            and expected_decl > 0
+            and png_ok == len(off_pngs) == len(kit_pngs) == expected_decl,
             f"{png_ok}/{len(off_pngs)} PNGs AE=0",
         )
 

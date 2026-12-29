@@ -673,7 +673,7 @@ def _num_close(a, b, tol: float) -> bool:
     return False
 
 
-def _compare_json_value(a, b, *, num_tol: float, key_order: bool) -> tuple[bool, float]:
+def _compare_json_value(a, b, *, num_tol: float, key_order: bool, rel_tol: float = 0.0) -> tuple[bool, float]:
     """Return (equal, max numeric diff)."""
     if isinstance(a, dict) and isinstance(b, dict):
         keys_ok = list(a.keys()) == list(b.keys()) if key_order else set(a.keys()) == set(b.keys())
@@ -681,7 +681,7 @@ def _compare_json_value(a, b, *, num_tol: float, key_order: bool) -> tuple[bool,
             return False, 0.0
         maxd = 0.0
         for k in a:
-            ok, d = _compare_json_value(a[k], b[k], num_tol=num_tol, key_order=key_order)
+            ok, d = _compare_json_value(a[k], b[k], num_tol=num_tol, key_order=key_order, rel_tol=rel_tol)
             if not ok:
                 return False, max(maxd, d)
             maxd = max(maxd, d)
@@ -691,7 +691,7 @@ def _compare_json_value(a, b, *, num_tol: float, key_order: bool) -> tuple[bool,
             return False, 0.0
         maxd = 0.0
         for x, y in zip(a, b):
-            ok, d = _compare_json_value(x, y, num_tol=num_tol, key_order=key_order)
+            ok, d = _compare_json_value(x, y, num_tol=num_tol, key_order=key_order, rel_tol=rel_tol)
             if not ok:
                 return False, max(maxd, d)
             maxd = max(maxd, d)
@@ -704,8 +704,10 @@ def _compare_json_value(a, b, *, num_tol: float, key_order: bool) -> tuple[bool,
         if (isinstance(a, float) or isinstance(b, float)) and math.isnan(a) and math.isnan(b):
             return True, 0.0
         d = abs(a - b)
-        if (isinstance(a, float) or isinstance(b, float)) and d <= num_tol:
-            return True, d
+        if isinstance(a, float) or isinstance(b, float):
+            lim = max(num_tol, max(abs(a), abs(b)) * rel_tol)
+            if d <= lim:
+                return True, d
         return False, d
     return a == b, 0.0
 
@@ -875,6 +877,7 @@ def json_pass(
     want_path: str | os.PathLike[str],
     *,
     num_tol: float = 0.0,
+    rel_tol: float = 0.0,
     key_order: bool = True,
 ) -> tuple[bool, str]:
     gp = Path(got_path)
@@ -886,7 +889,7 @@ def json_pass(
         want = json.loads(wb)
     except Exception as exc:
         return False, f"JSON parse error: {exc}"
-    ok, maxd = _compare_json_value(got, want, num_tol=num_tol, key_order=key_order)
+    ok, maxd = _compare_json_value(got, want, num_tol=num_tol, key_order=key_order, rel_tol=rel_tol)
     detail = (
         f"bytes={'exact' if gb == wb else 'semantic'}, "
         f"max_num_diff={maxd:.3g}"

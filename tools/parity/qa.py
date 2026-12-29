@@ -496,6 +496,8 @@ def main() -> int:
             base_cfg["storefront"] = {"public": True}
             base_cfg["prototype"] = False
             base_cfg["labels"] = {}
+            base_cfg["label_profile"] = "classic"
+            base_cfg["label_classes"] = {}
 
             def synthetic_case(name: str, cfg_raw: dict, files: dict[str, str]):
                 with tempfile.TemporaryDirectory(prefix=f"qa-{name}-") as tmp:

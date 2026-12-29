@@ -298,7 +298,7 @@ function eqOk(g, label, got, want) {
   console.log('');
   console.log(`TOTAL: ${passed}/${total} judged parity checks passed (${failed} failed)`);
   console.log(`INFO: ${gmComputedMismatch} sheets (gobekli/gobekli_adventure) have config gm 5.9 vs decl-conv 5.85;` +
-              ' the config gm_text itself matches formatGmText(gm, decl) for all 33 sheets.');
+              ` the config gm_text itself matches formatGmText(gm, decl) for all ${sheets.sheets.length} sheets.`);
   if (failures.length) {
     console.log('\nFirst failures:');
     for (const f of failures.slice(0, 25)) console.log('  - ' + f);

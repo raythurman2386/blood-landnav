@@ -2,9 +2,9 @@
 """Parity check: Blood `landnav-kit build` command stream vs landnav-maps fixtures.
 
 Runs `landnav-kit build <slug> --root <landnav-maps> --dry-run --cmds-out FILE`
-for all 29 non-prototype fixtures and compares byte-for-byte with
-`tests/fixtures/<slug>_commands.txt`. Optionally compares all 33 area configs
-(including the 4 prototypes) against the official Rust `landnav` binary.
+for every committed `tests/fixtures/<slug>_commands.txt` fixture and compares
+byte-for-byte. Optionally compares every area config against the official Rust
+`landnav` binary.
 
 Usage:
   python3 tools/parity/build_commands.py [--kit PATH] [--root DIR] [--all-configs] [--via-env]
@@ -85,7 +85,7 @@ def main() -> int:
     ap.add_argument("--kit", default=default_kit(), help="path to built landnav-kit binary")
     ap.add_argument("--root", default=default_root(), help="landnav-maps repo root")
     ap.add_argument("--via-env", action="store_true", help="pass root via LANDNAV_REPO_ROOT instead of --root")
-    ap.add_argument("--all-configs", action="store_true", help="also compare all 33 configs with official landnav binary")
+    ap.add_argument("--all-configs", action="store_true", help="also compare all area configs with official landnav binary")
     args = ap.parse_args()
 
     kit = os.path.abspath(args.kit)

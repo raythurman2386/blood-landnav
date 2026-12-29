@@ -1,8 +1,8 @@
 {
   "source_repo": "landnav-maps",
-  "source_commit": "82391a6a47c7976ed9a9c0f870196ff8cbbb9192",
+  "source_commit": "7d84dc4fb30be09a292c164dfe09695d3fefaa4c",
   "oracle_command": "target/release/landnav geo",
-  "sheet_count": 33,
+  "sheet_count": 40,
   "sheets": [
     {
       "slug": "arches_national_park",
@@ -133,6 +133,50 @@
           "text": "41\u00b015\u203215.0\u2033 N  73\u00b057\u203220.1\u2033 W",
           "lat": 41.25416666666667,
           "lon": -73.95558333333334
+        }
+      ]
+    },
+    {
+      "slug": "charlottesville_east",
+      "extends": null,
+      "prototype": false,
+      "crs": "EPSG:32617",
+      "zone": 17,
+      "north": true,
+      "center": {
+        "lat": 38.005153175,
+        "lon": -78.431614945,
+        "e": 725500,
+        "n": 4209500
+      },
+      "mgrs_square_config": "17S QC",
+      "mgrs_square_expected": "17SQC",
+      "decl": -9.806,
+      "conv": 1.582994,
+      "gm": -11.388994,
+      "year": 2026,
+      "gm_text": "G-M ANGLE 11.4\u00b0 W  \u2022  MAGNETIC NORTH 9.8\u00b0 W OF TRUE",
+      "convergence_audit": 1.583,
+      "corner_labels": [
+        {
+          "text": "38\u00b003\u203237.5\u2033 N  78\u00b029\u203212.0\u2033 W",
+          "lat": 38.06041666666666,
+          "lon": -78.48666666666666
+        },
+        {
+          "text": "38\u00b003\u203228.5\u2033 N  78\u00b022\u203222.0\u2033 W",
+          "lat": 38.057916666666664,
+          "lon": -78.37277777777777
+        },
+        {
+          "text": "37\u00b057\u20328.5\u2033 N  78\u00b029\u203225.3\u2033 W",
+          "lat": 37.95236111111112,
+          "lon": -78.49036111111111
+        },
+        {
+          "text": "37\u00b056\u203259.6\u2033 N  78\u00b022\u203235.9\u2033 W",
+          "lat": 37.949888888888886,
+          "lon": -78.37663888888888
         }
       ]
     },
@@ -709,6 +753,50 @@
       ]
     },
     {
+      "slug": "manitou_springs",
+      "extends": null,
+      "prototype": false,
+      "crs": "EPSG:32613",
+      "zone": 13,
+      "north": true,
+      "center": {
+        "lat": 38.862318419,
+        "lon": -104.936606236,
+        "e": 505500,
+        "n": 4301500
+      },
+      "mgrs_square_config": "13S ED",
+      "mgrs_square_expected": "13SED",
+      "decl": 7.369,
+      "conv": 0.039798,
+      "gm": 7.329202,
+      "year": 2026,
+      "gm_text": "G-M ANGLE 7.3\u00b0 E  \u2022  MAGNETIC NORTH 7.4\u00b0 E OF TRUE",
+      "convergence_audit": 0.0398,
+      "corner_labels": [
+        {
+          "text": "38\u00b054\u203259.1\u2033 N  104\u00b059\u203239.2\u2033 W",
+          "lat": 38.91641666666666,
+          "lon": -104.99422222222222
+        },
+        {
+          "text": "38\u00b054\u203258.8\u2033 N  104\u00b052\u203244.0\u2033 W",
+          "lat": 38.916333333333334,
+          "lon": -104.87888888888888
+        },
+        {
+          "text": "38\u00b048\u203229.8\u2033 N  104\u00b059\u203239.3\u2033 W",
+          "lat": 38.808277777777775,
+          "lon": -104.99425
+        },
+        {
+          "text": "38\u00b048\u203229.5\u2033 N  104\u00b052\u203244.6\u2033 W",
+          "lat": 38.80819444444444,
+          "lon": -104.87905555555555
+        }
+      ]
+    },
+    {
       "slug": "monte_capanne",
       "extends": null,
       "prototype": false,
@@ -793,6 +881,94 @@
           "text": "27\u00b055\u203249.6\u2033 N  86\u00b056\u203202.2\u2033 E",
           "lat": 27.930444444444447,
           "lon": 86.93394444444445
+        }
+      ]
+    },
+    {
+      "slug": "mount_foraker",
+      "extends": null,
+      "prototype": false,
+      "crs": "EPSG:32605",
+      "zone": 5,
+      "north": true,
+      "center": {
+        "lat": 62.963134829,
+        "lon": -151.392901727,
+        "e": 581500,
+        "n": 6982500
+      },
+      "mgrs_square_config": "5V NK",
+      "mgrs_square_expected": "05VNK",
+      "decl": 13.362,
+      "conv": 1.43186,
+      "gm": 11.93014,
+      "year": 2026,
+      "gm_text": "G-M ANGLE 11.9\u00b0 E  \u2022  MAGNETIC NORTH 13.4\u00b0 E OF TRUE",
+      "convergence_audit": 1.4319,
+      "corner_labels": [
+        {
+          "text": "63\u00b001\u20325.0\u2033 N  151\u00b029\u203219.2\u2033 W",
+          "lat": 63.018055555555556,
+          "lon": -151.48866666666666
+        },
+        {
+          "text": "63\u00b000\u203256.9\u2033 N  151\u00b017\u203228.4\u2033 W",
+          "lat": 63.01580555555555,
+          "lon": -151.29122222222222
+        },
+        {
+          "text": "62\u00b054\u203237.4\u2033 N  151\u00b029\u203239.2\u2033 W",
+          "lat": 62.91038888888889,
+          "lon": -151.49422222222222
+        },
+        {
+          "text": "62\u00b054\u203229.3\u2033 N  151\u00b017\u203251.0\u2033 W",
+          "lat": 62.908138888888885,
+          "lon": -151.29749999999999
+        }
+      ]
+    },
+    {
+      "slug": "mount_pinatubo",
+      "extends": null,
+      "prototype": false,
+      "crs": "EPSG:32651",
+      "zone": 51,
+      "north": true,
+      "center": {
+        "lat": 15.139745653,
+        "lon": 120.352763806,
+        "e": 215500,
+        "n": 1675500
+      },
+      "mgrs_square_config": "51P TS",
+      "mgrs_square_expected": "51PTS",
+      "decl": -2.801,
+      "conv": -0.692968,
+      "gm": -2.108032,
+      "year": 2026,
+      "gm_text": "G-M ANGLE 2.1\u00b0 W  \u2022  MAGNETIC NORTH 2.8\u00b0 W OF TRUE",
+      "convergence_audit": -0.693,
+      "corner_labels": [
+        {
+          "text": "15\u00b011\u203236.2\u2033 N  120\u00b018\u203220.1\u2033 E",
+          "lat": 15.193388888888888,
+          "lon": 120.30558333333333
+        },
+        {
+          "text": "15\u00b011\u203240.1\u2033 N  120\u00b023\u203254.9\u2033 E",
+          "lat": 15.194472222222222,
+          "lon": 120.39858333333333
+        },
+        {
+          "text": "15\u00b005\u20326.0\u2033 N  120\u00b018\u203225.1\u2033 E",
+          "lat": 15.085,
+          "lon": 120.30697222222221
+        },
+        {
+          "text": "15\u00b005\u20329.9\u2033 N  120\u00b023\u203259.7\u2033 E",
+          "lat": 15.086083333333335,
+          "lon": 120.39991666666667
         }
       ]
     },
@@ -929,6 +1105,50 @@
       ]
     },
     {
+      "slug": "north_pole",
+      "extends": null,
+      "prototype": false,
+      "crs": "EPSG:32606",
+      "zone": 6,
+      "north": true,
+      "center": {
+        "lat": 64.775812801,
+        "lon": -147.283903391,
+        "e": 486500,
+        "n": 7183500
+      },
+      "mgrs_square_config": "6W VS",
+      "mgrs_square_expected": "06WVS",
+      "decl": 14.868,
+      "conv": -0.256894,
+      "gm": 15.124894,
+      "year": 2026,
+      "gm_text": "G-M ANGLE 15.1\u00b0 E  \u2022  MAGNETIC NORTH 14.9\u00b0 E OF TRUE",
+      "convergence_audit": -0.2569,
+      "corner_labels": [
+        {
+          "text": "64\u00b049\u203245.9\u2033 N  147\u00b023\u203223.4\u2033 W",
+          "lat": 64.82941666666666,
+          "lon": -147.3898333333333
+        },
+        {
+          "text": "64\u00b049\u203247.3\u2033 N  147\u00b010\u203244.8\u2033 W",
+          "lat": 64.82980555555555,
+          "lon": -147.1791111111111
+        },
+        {
+          "text": "64\u00b043\u203218.3\u2033 N  147\u00b023\u203217.8\u2033 W",
+          "lat": 64.72175,
+          "lon": -147.38827777777777
+        },
+        {
+          "text": "64\u00b043\u203219.7\u2033 N  147\u00b010\u203242.2\u2033 W",
+          "lat": 64.72213888888889,
+          "lon": -147.1783888888889
+        }
+      ]
+    },
+    {
       "slug": "petra",
       "extends": null,
       "prototype": false,
@@ -973,6 +1193,50 @@
       ]
     },
     {
+      "slug": "pioneertown",
+      "extends": null,
+      "prototype": false,
+      "crs": "EPSG:32611",
+      "zone": 11,
+      "north": true,
+      "center": {
+        "lat": 34.209746395,
+        "lon": -116.560358791,
+        "e": 540500,
+        "n": 3785500
+      },
+      "mgrs_square_config": "11S NT",
+      "mgrs_square_expected": "11SNT",
+      "decl": 10.977,
+      "conv": 0.247332,
+      "gm": 10.729668,
+      "year": 2026,
+      "gm_text": "G-M ANGLE 10.7\u00b0 E  \u2022  MAGNETIC NORTH 11.0\u00b0 E OF TRUE",
+      "convergence_audit": 0.2473,
+      "corner_labels": [
+        {
+          "text": "34\u00b015\u203250.5\u2033 N  116\u00b036\u203251.8\u2033 W",
+          "lat": 34.26402777777778,
+          "lon": -116.61438888888888
+        },
+        {
+          "text": "34\u00b015\u203249.1\u2033 N  116\u00b030\u203220.8\u2033 W",
+          "lat": 34.26363888888889,
+          "lon": -116.50577777777778
+        },
+        {
+          "text": "34\u00b009\u203220.9\u2033 N  116\u00b036\u203253.6\u2033 W",
+          "lat": 34.15580555555555,
+          "lon": -116.61488888888888
+        },
+        {
+          "text": "34\u00b009\u203219.5\u2033 N  116\u00b030\u203223.0\u2033 W",
+          "lat": 34.15541666666667,
+          "lon": -116.50638888888889
+        }
+      ]
+    },
+    {
       "slug": "rapa_nui",
       "extends": null,
       "prototype": false,
@@ -1013,6 +1277,50 @@
           "text": "27\u00b009\u203239.9\u2033 S  109\u00b014\u203219.8\u2033 W",
           "lat": -27.16108333333333,
           "lon": -109.23883333333333
+        }
+      ]
+    },
+    {
+      "slug": "san_antonio",
+      "extends": null,
+      "prototype": false,
+      "crs": "EPSG:32614",
+      "zone": 14,
+      "north": true,
+      "center": {
+        "lat": 29.428024,
+        "lon": -98.530911,
+        "e": 545500,
+        "n": 3255500
+      },
+      "mgrs_square_config": "14R NT",
+      "mgrs_square_expected": "14RNT",
+      "decl": 3.478,
+      "conv": 0.23066,
+      "gm": 3.2,
+      "year": 2026,
+      "gm_text": "G-M ANGLE 3.2\u00b0 E  \u2022  MAGNETIC NORTH 3.5\u00b0 E OF TRUE",
+      "convergence_audit": 0.2307,
+      "corner_labels": [
+        {
+          "text": "29\u00b028\u203256.4\u2033N  98\u00b034\u203256.1\u2033W",
+          "lat": 29.482333333333333,
+          "lon": -98.58225
+        },
+        {
+          "text": "29\u00b028\u203255.1\u2033N  98\u00b028\u203244.7\u2033W",
+          "lat": 29.481972222222222,
+          "lon": -98.47908333333334
+        },
+        {
+          "text": "29\u00b022\u203226.6\u2033N  98\u00b034\u203257.6\u2033W",
+          "lat": 29.374055555555557,
+          "lon": -98.58266666666667
+        },
+        {
+          "text": "29\u00b022\u203225.3\u2033N  98\u00b028\u203246.7\u2033W",
+          "lat": 29.373694444444446,
+          "lon": -98.47963888888889
         }
       ]
     },

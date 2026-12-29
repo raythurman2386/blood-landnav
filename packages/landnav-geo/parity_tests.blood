@@ -44,6 +44,8 @@ test "all landnav-maps configs: UTM, MGRS, convergence and G-M text" {
     assert_sheet_case(43.734126347, -101.924272153, 14u8, true, 264500.0, 4846500.0, "14TKP", -2.0234, 6.029, -2.024173, 8.1, "G-M ANGLE 8.1° E  •  MAGNETIC NORTH 6.0° E OF TRUE")?
     // bear_mountain (EPSG:32618)
     assert_sheet_case(41.3087448, -74.0144358, 18u8, true, 582500.0, 4573500.0, "18TWL", 0.6509, -12.551, 0.64919, -13.2, "G-M ANGLE 13.2° W  •  MAGNETIC NORTH 12.6° W OF TRUE")?
+    // charlottesville_east (EPSG:32617)
+    assert_sheet_case(38.005153175, -78.431614945, 17u8, true, 725500.0, 4209500.0, "17SQC", 1.583, -9.806, 1.582994, -11.388994, "G-M ANGLE 11.4° W  •  MAGNETIC NORTH 9.8° W OF TRUE")?
     // devils_tower (EPSG:32613)
     assert_sheet_case(44.590492323, -104.716534332, 13u8, true, 522500.0, 4937500.0, "13TEK", 0.1991, 7.777, 0.199162, 7.577838, "G-M ANGLE 7.6° E  •  MAGNETIC NORTH 7.8° E OF TRUE")?
     // devils_tower_sheet (EPSG:32613)
@@ -70,20 +72,32 @@ test "all landnav-maps configs: UTM, MGRS, convergence and G-M text" {
     assert_sheet_case(-13.163413425, -72.550732725, 18u8, false, 765500.0, 8543500.0, "18LYL", -0.5571, -7.144, -0.552481, -6.591519, "G-M ANGLE 6.6° W  •  MAGNETIC NORTH 7.1° W OF TRUE")?
     // mammoth_cave (EPSG:32616)
     assert_sheet_case(37.191485524, -86.092993078, 16u8, true, 580500.0, 4116500.0, "16SEG", 0.5486, -4.821, 0.54653, -5.4, "G-M ANGLE 5.4° W  •  MAGNETIC NORTH 4.8° W OF TRUE")?
+    // manitou_springs (EPSG:32613)
+    assert_sheet_case(38.862318419, -104.936606236, 13u8, true, 505500.0, 4301500.0, "13SED", 0.0398, 7.369, 0.039798, 7.329202, "G-M ANGLE 7.3° E  •  MAGNETIC NORTH 7.4° E OF TRUE")?
     // monte_capanne (EPSG:32632)
     assert_sheet_case(42.78421587, 10.155349432, 32u8, true, 594500.0, 4737500.0, "32TNN", 0.7852, 3.753, 0.7855, 2.9675, "G-M ANGLE 3.0° E  •  MAGNETIC NORTH 3.8° E OF TRUE")?
     // mount_everest (EPSG:32645)
     assert_sheet_case(27.984582462, 86.883054676, 45u8, true, 488500.0, 3095500.0, "45RVL", -0.0549, 0.302, -0.0549, 0.3569, "G-M ANGLE 0.4° E  •  MAGNETIC NORTH 0.3° E OF TRUE")?
+    // mount_foraker (EPSG:32605)
+    assert_sheet_case(62.963134829, -151.392901727, 5u8, true, 581500.0, 6982500.0, "05VNK", 1.4319, 13.362, 1.43186, 11.93014, "G-M ANGLE 11.9° E  •  MAGNETIC NORTH 13.4° E OF TRUE")?
+    // mount_pinatubo (EPSG:32651)
+    assert_sheet_case(15.139745653, 120.352763806, 51u8, true, 215500.0, 1675500.0, "51PTS", -0.693, -2.801, -0.692968, -2.108032, "G-M ANGLE 2.1° W  •  MAGNETIC NORTH 2.8° W OF TRUE")?
     // mount_rainier (EPSG:32610)
     assert_sheet_case(46.852185596, -121.747288108, 10u8, true, 595500.0, 5189500.0, "10TES", 0.9144, 14.585, 0.911838, 13.673, "G-M ANGLE 13.7° E  •  MAGNETIC NORTH 14.6° E OF TRUE")?
     // mount_st_helens (EPSG:32610)
     assert_sheet_case(46.199206632, -122.189930355, 10u8, true, 562500.0, 5116500.0, "10TES", 0.5849, 14.523, 0.583246, 13.94, "G-M ANGLE 13.9° E  •  MAGNETIC NORTH 14.5° E OF TRUE")?
     // niagara_escarpment (EPSG:32617)
     assert_sheet_case(43.178227211, -79.025184647, 17u8, true, 660500.0, 4782500.0, "17TPH", 1.3522, -10.258, 1.349891, -11.607891, "G-M ANGLE 11.6° W  •  MAGNETIC NORTH 10.3° W OF TRUE")?
+    // north_pole (EPSG:32606)
+    assert_sheet_case(64.775812801, -147.283903391, 6u8, true, 486500.0, 7183500.0, "06WVS", -0.2569, 14.868, -0.256894, 15.124894, "G-M ANGLE 15.1° E  •  MAGNETIC NORTH 14.9° E OF TRUE")?
     // petra (EPSG:32636)
     assert_sheet_case(30.326429539, 35.449427154, 36u8, true, 735500.0, 3357500.0, "36RYU", 1.2383, 4.783, 1.239014, 3.543986, "G-M ANGLE 3.5° E  •  MAGNETIC NORTH 4.8° E OF TRUE")?
+    // pioneertown (EPSG:32611)
+    assert_sheet_case(34.209746395, -116.560358791, 11u8, true, 540500.0, 3785500.0, "11SNT", 0.2473, 10.977, 0.247332, 10.729668, "G-M ANGLE 10.7° E  •  MAGNETIC NORTH 11.0° E OF TRUE")?
     // rapa_nui (EPSG:32712)
     assert_sheet_case(-27.107548428, -109.290111892, 12u8, false, 669500.0, 7000500.0, "12JXR", -0.7787, 14.896, -0.778658, 15.674658, "G-M ANGLE 15.7° E  •  MAGNETIC NORTH 14.9° E OF TRUE")?
+    // san_antonio (EPSG:32614)
+    assert_sheet_case(29.428024, -98.530911, 14u8, true, 545500.0, 3255500.0, "14RNT", 0.2307, 3.478, 0.23066, 3.2, "G-M ANGLE 3.2° E  •  MAGNETIC NORTH 3.5° E OF TRUE")?
     // slade (EPSG:32617)
     assert_sheet_case(37.860342945, -83.597444784, 17u8, true, 271500.0, 4193500.0, "17SKB", -1.5957, -6.6, -1.6, -5.0, "G-M ANGLE 5.0° W  •  MAGNETIC NORTH 6.6° W OF TRUE")?
     // stone_mountain (EPSG:32616)
@@ -119,6 +133,10 @@ test "all landnav-maps corner DMS labels parse to their oracle values" {
     assert_corner("41°21′44.1″ N  73°57′13.9″ W", 41.36225, -73.95386111111111) // bear_mountain corner 1
     assert_corner("41°15′18.7″ N  74°04′29.7″ W", 41.25519444444444, -74.07491666666667) // bear_mountain corner 2
     assert_corner("41°15′15.0″ N  73°57′20.1″ W", 41.25416666666667, -73.95558333333334) // bear_mountain corner 3
+    assert_corner("38°03′37.5″ N  78°29′12.0″ W", 38.06041666666666, -78.48666666666666) // charlottesville_east corner 0
+    assert_corner("38°03′28.5″ N  78°22′22.0″ W", 38.057916666666664, -78.37277777777777) // charlottesville_east corner 1
+    assert_corner("37°57′8.5″ N  78°29′25.3″ W", 37.95236111111112, -78.49036111111111) // charlottesville_east corner 2
+    assert_corner("37°56′59.6″ N  78°22′35.9″ W", 37.949888888888886, -78.37663888888888) // charlottesville_east corner 3
     assert_corner("44°38′40.7″ N  104°46′45.6″ W", 44.64463888888889, -104.77933333333333) // devils_tower corner 0
     assert_corner("44°38′39.6″ N  104°39′11.6″ W", 44.644333333333336, -104.65322222222223) // devils_tower corner 1
     assert_corner("44°32′11.8″ N  104°46′47.0″ W", 44.53661111111111, -104.77972222222222) // devils_tower corner 2
@@ -171,6 +189,10 @@ test "all landnav-maps corner DMS labels parse to their oracle values" {
     assert_corner("37°14′42.4″ N  86°02′09.5″ W", 37.245111111111115, -86.03597222222223) // mammoth_cave corner 1
     assert_corner("37°08′16.2″ N  86°08′59.7″ W", 37.13783333333333, -86.14991666666667) // mammoth_cave corner 2
     assert_corner("37°08′13.1″ N  86°02′14.5″ W", 37.13697222222222, -86.03736111111111) // mammoth_cave corner 3
+    assert_corner("38°54′59.1″ N  104°59′39.2″ W", 38.91641666666666, -104.99422222222222) // manitou_springs corner 0
+    assert_corner("38°54′58.8″ N  104°52′44.0″ W", 38.916333333333334, -104.87888888888888) // manitou_springs corner 1
+    assert_corner("38°48′29.8″ N  104°59′39.3″ W", 38.808277777777775, -104.99425) // manitou_springs corner 2
+    assert_corner("38°48′29.5″ N  104°52′44.6″ W", 38.80819444444444, -104.87905555555555) // manitou_springs corner 3
     assert_corner("42°50′19.8″ N  10°05′42.7″ E", 42.83883333333333, 10.095194444444445) // monte_capanne corner 0
     assert_corner("42°50′15.4″ N  10°13′03.1″ E", 42.837611111111116, 10.217527777777779) // monte_capanne corner 1
     assert_corner("42°43′50.9″ N  10°05′35.8″ E", 42.730805555555555, 10.093277777777779) // monte_capanne corner 2
@@ -179,6 +201,14 @@ test "all landnav-maps corner DMS labels parse to their oracle values" {
     assert_corner("28°02′19.6″ N  86°56′01.9″ E", 28.038777777777778, 86.93386111111111) // mount_everest corner 1
     assert_corner("27°55′49.3″ N  86°49′56.3″ E", 27.93036111111111, 86.83230555555555) // mount_everest corner 2
     assert_corner("27°55′49.6″ N  86°56′02.2″ E", 27.930444444444447, 86.93394444444445) // mount_everest corner 3
+    assert_corner("63°01′5.0″ N  151°29′19.2″ W", 63.018055555555556, -151.48866666666666) // mount_foraker corner 0
+    assert_corner("63°00′56.9″ N  151°17′28.4″ W", 63.01580555555555, -151.29122222222222) // mount_foraker corner 1
+    assert_corner("62°54′37.4″ N  151°29′39.2″ W", 62.91038888888889, -151.49422222222222) // mount_foraker corner 2
+    assert_corner("62°54′29.3″ N  151°17′51.0″ W", 62.908138888888885, -151.29749999999999) // mount_foraker corner 3
+    assert_corner("15°11′36.2″ N  120°18′20.1″ E", 15.193388888888888, 120.30558333333333) // mount_pinatubo corner 0
+    assert_corner("15°11′40.1″ N  120°23′54.9″ E", 15.194472222222222, 120.39858333333333) // mount_pinatubo corner 1
+    assert_corner("15°05′6.0″ N  120°18′25.1″ E", 15.085, 120.30697222222221) // mount_pinatubo corner 2
+    assert_corner("15°05′9.9″ N  120°23′59.7″ E", 15.086083333333335, 120.39991666666667) // mount_pinatubo corner 3
     assert_corner("46°54′24.7″ N  121°48′42.0″ W", 46.90686111111111, -121.81166666666667) // mount_rainier corner 0
     assert_corner("46°54′19.5″ N  121°40′49.4″ W", 46.90541666666667, -121.6803888888889) // mount_rainier corner 1
     assert_corner("46°47′56.0″ N  121°48′50.6″ W", 46.79888888888889, -121.81405555555556) // mount_rainier corner 2
@@ -191,14 +221,26 @@ test "all landnav-maps corner DMS labels parse to their oracle values" {
     assert_corner("43°13′52.1″ N  78°57′42.9″ W", 43.23113888888889, -78.96191666666667) // niagara_escarpment corner 1
     assert_corner("43°07′31.0″ N  79°05′18.1″ W", 43.125277777777775, -79.08836111111111) // niagara_escarpment corner 2
     assert_corner("43°07′23.4″ N  78°57′55.8″ W", 43.12316666666667, -78.9655) // niagara_escarpment corner 3
+    assert_corner("64°49′45.9″ N  147°23′23.4″ W", 64.82941666666666, -147.3898333333333) // north_pole corner 0
+    assert_corner("64°49′47.3″ N  147°10′44.8″ W", 64.82980555555555, -147.1791111111111) // north_pole corner 1
+    assert_corner("64°43′18.3″ N  147°23′17.8″ W", 64.72175, -147.38827777777777) // north_pole corner 2
+    assert_corner("64°43′19.7″ N  147°10′42.2″ W", 64.72213888888889, -147.1783888888889) // north_pole corner 3
     assert_corner("30°22′53.4″ N  35°23′55.6″ E", 30.3815, 35.39877777777778) // petra corner 0
     assert_corner("30°22′46.3″ N  35°30′10.0″ E", 30.379527777777778, 35.50277777777778) // petra corner 1
     assert_corner("30°16′23.9″ N  35°23′46.1″ E", 30.273305555555556, 35.39613888888889) // petra corner 2
     assert_corner("30°16′16.9″ N  35°30′00.1″ E", 30.27136111111111, 35.50002777777778) // petra corner 3
+    assert_corner("34°15′50.5″ N  116°36′51.8″ W", 34.26402777777778, -116.61438888888888) // pioneertown corner 0
+    assert_corner("34°15′49.1″ N  116°30′20.8″ W", 34.26363888888889, -116.50577777777778) // pioneertown corner 1
+    assert_corner("34°09′20.9″ N  116°36′53.6″ W", 34.15580555555555, -116.61488888888888) // pioneertown corner 2
+    assert_corner("34°09′19.5″ N  116°30′23.0″ W", 34.15541666666667, -116.50638888888889) // pioneertown corner 3
     assert_corner("27°03′14.4″ S  109°20′28.8″ W", -27.054000000000002, -109.34133333333332) // rapa_nui corner 0
     assert_corner("27°03′10.0″ S  109°14′25.9″ W", -27.052777777777777, -109.24052777777779) // rapa_nui corner 1
     assert_corner("27°09′44.3″ S  109°20′23.0″ W", -27.162305555555555, -109.33972222222222) // rapa_nui corner 2
     assert_corner("27°09′39.9″ S  109°14′19.8″ W", -27.16108333333333, -109.23883333333333) // rapa_nui corner 3
+    assert_corner("29°28′56.4″N  98°34′56.1″W", 29.482333333333333, -98.58225) // san_antonio corner 0
+    assert_corner("29°28′55.1″N  98°28′44.7″W", 29.481972222222222, -98.47908333333334) // san_antonio corner 1
+    assert_corner("29°22′26.6″N  98°34′57.6″W", 29.374055555555557, -98.58266666666667) // san_antonio corner 2
+    assert_corner("29°22′25.3″N  98°28′46.7″W", 29.373694444444446, -98.47963888888889) // san_antonio corner 3
     assert_corner("37°54′47.1″ N  83°39′22.2″ W", 37.91308333333333, -83.65616666666668) // slade corner 0
     assert_corner("37°54′56.2″ N  83°32′33.1″ W", 37.91561111111111, -83.54252777777778) // slade corner 1
     assert_corner("37°48′18.2″ N  83°39′08.2″ W", 37.805055555555555, -83.65227777777778) // slade corner 2
@@ -926,6 +968,16 @@ test "map-core.js parity: latLonToUtm and formatDMS on all fixture points" {
     assert_js_point(41.25519444444444, -74.07491666666667, 18u8, true, 577500.5194328845, 4567499.2785994345, "41°15′18.7″N  74°04′29.7″W")
     // bear_mountain:corner3
     assert_js_point(41.25416666666667, -73.95558333333334, 18u8, true, 587499.3938745328, 4567498.495255688, "41°15′15.0″N  73°57′20.1″W")
+    // charlottesville_east:center
+    assert_js_point(38.005153175, -78.431614945, 17u8, true, 725500.0000511993, 4209500.000089532, "38°00′18.6″N  78°25′53.8″W")
+    // charlottesville_east:corner0
+    assert_js_point(38.06041666666666, -78.48666666666666, 17u8, true, 720499.9230621504, 4215500.979547154, "38°03′37.5″N  78°29′12.0″W")
+    // charlottesville_east:corner1
+    assert_js_point(38.057916666666664, -78.37277777777777, 17u8, true, 730501.1368915986, 4215500.086733158, "38°03′28.5″N  78°22′22.0″W")
+    // charlottesville_east:corner2
+    assert_js_point(37.95236111111112, -78.49036111111111, 17u8, true, 720499.387874375, 4203500.406614606, "37°57′08.5″N  78°29′25.3″W")
+    // charlottesville_east:corner3
+    assert_js_point(37.949888888888886, -78.37663888888888, 17u8, true, 730500.5455764373, 4203501.529837526, "37°56′59.6″N  78°22′35.9″W")
     // devils_tower:center
     assert_js_point(44.590492323, -104.716534332, 13u8, true, 522500.00000532466, 4937500.000284547, "44°35′25.8″N  104°42′59.5″W")
     // devils_tower:corner0
@@ -1056,6 +1108,16 @@ test "map-core.js parity: latLonToUtm and formatDMS on all fixture points" {
     assert_js_point(37.13783333333333, -86.14991666666667, 16u8, true, 575501.0836572795, 4110501.0115472106, "37°08′16.2″N  86°08′59.7″W")
     // mammoth_cave:corner3
     assert_js_point(37.13697222222222, -86.03736111111111, 16u8, true, 585499.0402649556, 4110500.9637580146, "37°08′13.1″N  86°02′14.5″W")
+    // manitou_springs:center
+    assert_js_point(38.862318419, -104.936606236, 13u8, true, 505500.0000204387, 4301500.000150969, "38°51′44.3″N  104°56′11.8″W")
+    // manitou_springs:corner0
+    assert_js_point(38.91641666666666, -104.99422222222222, 13u8, true, 500500.8959998663, 4307501.3334664935, "38°54′59.1″N  104°59′39.2″W")
+    // manitou_springs:corner1
+    assert_js_point(38.916333333333334, -104.87888888888888, 13u8, true, 510499.56470911123, 4307499.04107107, "38°54′58.8″N  104°52′44.0″W")
+    // manitou_springs:corner2
+    assert_js_point(38.808277777777775, -104.99425, 13u8, true, 500499.24347173853, 4295501.328332611, "38°48′29.8″N  104°59′39.3″W")
+    // manitou_springs:corner3
+    assert_js_point(38.80819444444444, -104.87905555555555, 13u8, true, 510501.0094573125, 4295499.011350854, "38°48′29.5″N  104°52′44.6″W")
     // monte_capanne:center
     assert_js_point(42.78421587, 10.155349432, 32u8, true, 594499.999971046, 4737500.00018523, "42°47′03.2″N  10°09′19.3″E")
     // monte_capanne:corner0
@@ -1076,6 +1138,26 @@ test "map-core.js parity: latLonToUtm and formatDMS on all fixture points" {
     assert_js_point(27.93036111111111, 86.83230555555555, 45u8, true, 483501.25810399436, 3089499.462517057, "27°55′49.3″N  86°49′56.3″E")
     // mount_everest:corner3
     assert_js_point(27.930444444444447, 86.93394444444445, 45u8, true, 493501.0847470603, 3089499.1392059303, "27°55′49.6″N  86°56′02.2″E")
+    // mount_foraker:center
+    assert_js_point(62.963134829, -151.392901727, 5u8, true, 581499.9999907675, 6982500.000860434, "62°57′47.3″N  151°23′34.4″W")
+    // mount_foraker:corner0
+    assert_js_point(63.018055555555556, -151.48866666666666, 5u8, true, 576500.3929432227, 6988500.118146138, "63°01′05.0″N  151°29′19.2″W")
+    // mount_foraker:corner1
+    assert_js_point(63.01580555555555, -151.29122222222222, 5u8, true, 586499.6201213741, 6988499.794426316, "63°00′56.9″N  151°17′28.4″W")
+    // mount_foraker:corner2
+    assert_js_point(62.91038888888889, -151.49422222222222, 5u8, true, 576500.0381925141, 6976500.105773845, "62°54′37.4″N  151°29′39.2″W")
+    // mount_foraker:corner3
+    assert_js_point(62.908138888888885, -151.29749999999999, 5u8, true, 586499.3899197298, 6976498.629647169, "62°54′29.3″N  151°17′51.0″W")
+    // mount_pinatubo:center
+    assert_js_point(15.139745653, 120.352763806, 51u8, true, 215500.00002102822, 1675500.000024936, "15°08′23.1″N  120°21′09.9″E")
+    // mount_pinatubo:corner0
+    assert_js_point(15.193388888888888, 120.30558333333333, 51u8, true, 210499.38857337757, 1681500.7879061939, "15°11′36.2″N  120°18′20.1″E")
+    // mount_pinatubo:corner1
+    assert_js_point(15.194472222222222, 120.39858333333333, 51u8, true, 220499.24030479637, 1681499.5310781319, "15°11′40.1″N  120°23′54.9″E")
+    // mount_pinatubo:corner2
+    assert_js_point(15.085, 120.30697222222221, 51u8, true, 210501.29886066337, 1669498.9862699711, "15°05′06.0″N  120°18′25.1″E")
+    // mount_pinatubo:corner3
+    assert_js_point(15.086083333333335, 120.39991666666667, 51u8, true, 220500.26180906844, 1669498.64533354, "15°05′09.9″N  120°23′59.7″E")
     // mount_rainier:center
     assert_js_point(46.852185596, -121.747288108, 10u8, true, 595500.0000241238, 5189500.000307394, "46°51′07.9″N  121°44′50.2″W")
     // mount_rainier:corner0
@@ -1106,6 +1188,16 @@ test "map-core.js parity: latLonToUtm and formatDMS on all fixture points" {
     assert_js_point(43.125277777777775, -79.08836111111111, 17u8, true, 655499.5395849108, 4776500.4734051535, "43°07′31.0″N  79°05′18.1″W")
     // niagara_escarpment:corner3
     assert_js_point(43.12316666666667, -78.9655, 17u8, true, 665499.4675068536, 4776501.387926807, "43°07′23.4″N  78°57′55.8″W")
+    // north_pole:center
+    assert_js_point(64.775812801, -147.283903391, 6u8, true, 486499.99998694885, 7183500.000848628, "64°46′32.9″N  147°17′02.1″W")
+    // north_pole:corner0
+    assert_js_point(64.82941666666666, -147.3898333333333, 6u8, true, 481499.70508245996, 7189500.589137509, "64°49′45.9″N  147°23′23.4″W")
+    // north_pole:corner1
+    assert_js_point(64.82980555555555, -147.1791111111111, 6u8, true, 491500.0253646397, 7189498.992319348, "64°49′47.3″N  147°10′44.8″W")
+    // north_pole:corner2
+    assert_js_point(64.72175, -147.38827777777777, 6u8, true, 481499.9667217004, 7177501.439416882, "64°43′18.3″N  147°23′17.8″W")
+    // north_pole:corner3
+    assert_js_point(64.72213888888889, -147.1783888888889, 6u8, true, 491500.50337597885, 7177500.060505943, "64°43′19.7″N  147°10′42.2″W")
     // petra:center
     assert_js_point(30.326429539, 35.449427154, 36u8, true, 735500.0000556553, 3357499.999999353, "30°19′35.1″N  35°26′57.9″E")
     // petra:corner0
@@ -1116,6 +1208,16 @@ test "map-core.js parity: latLonToUtm and formatDMS on all fixture points" {
     assert_js_point(30.273305555555556, 35.39613888888889, 36u8, true, 730499.4491565721, 3351501.129278963, "30°16′23.9″N  35°23′46.1″E")
     // petra:corner3
     assert_js_point(30.27136111111111, 35.50002777777778, 36u8, true, 740500.9860035554, 3351501.0203214195, "30°16′16.9″N  35°30′00.1″E")
+    // pioneertown:center
+    assert_js_point(34.209746395, -116.560358791, 11u8, true, 540499.9999597941, 3785500.000103748, "34°12′35.1″N  116°33′37.3″W")
+    // pioneertown:corner0
+    assert_js_point(34.26402777777778, -116.61438888888888, 11u8, true, 535499.8956331192, 3791498.7418912277, "34°15′50.5″N  116°36′51.8″W")
+    // pioneertown:corner1
+    assert_js_point(34.26363888888889, -116.50577777777778, 11u8, true, 545499.0766133136, 3791498.844310819, "34°15′49.1″N  116°30′20.8″W")
+    // pioneertown:corner2
+    assert_js_point(34.15580555555555, -116.61488888888888, 11u8, true, 535499.2130516833, 3779498.590833839, "34°09′20.9″N  116°36′53.6″W")
+    // pioneertown:corner3
+    assert_js_point(34.15541666666667, -116.50638888888889, 11u8, true, 545500.9409757948, 3779498.5306208353, "34°09′19.5″N  116°30′23.0″W")
     // rapa_nui:center
     assert_js_point(-27.107548428, -109.290111892, 12u8, false, 669499.9999664344, 7000499.99996982, "27°06′27.2″S  109°17′24.4″W")
     // rapa_nui:corner0
@@ -1126,6 +1228,16 @@ test "map-core.js parity: latLonToUtm and formatDMS on all fixture points" {
     assert_js_point(-27.162305555555555, -109.33972222222222, 12u8, false, 664501.1418580646, 6994499.46511337, "27°09′44.3″S  109°20′23.0″W")
     // rapa_nui:corner3
     assert_js_point(-27.16108333333333, -109.23883333333333, 12u8, false, 674500.9597614838, 6994498.561108822, "27°09′39.9″S  109°14′19.8″W")
+    // san_antonio:center
+    assert_js_point(29.428024, -98.530911, 14u8, true, 545500.0038387427, 3255500.038057395, "29°25′40.9″N  98°31′51.3″W")
+    // san_antonio:corner0
+    assert_js_point(29.482333333333333, -98.58225, 14u8, true, 540498.6750980362, 3261498.6040002145, "29°28′56.4″N  98°34′56.1″W")
+    // san_antonio:corner1
+    assert_js_point(29.481972222222222, -98.47908333333334, 14u8, true, 550500.4512390869, 3261498.914063181, "29°28′55.1″N  98°28′44.7″W")
+    // san_antonio:corner2
+    assert_js_point(29.374055555555557, -98.58266666666667, 14u8, true, 540501.2172031684, 3249501.275159154, "29°22′26.6″N  98°34′57.6″W")
+    // san_antonio:corner3
+    assert_js_point(29.373694444444446, -98.47963888888889, 14u8, true, 550500.1281213047, 3249501.397894028, "29°22′25.3″N  98°28′46.7″W")
     // slade:center
     assert_js_point(37.860342945, -83.597444784, 17u8, true, 271499.99999500834, 4193500.000103544, "37°51′37.2″N  83°35′50.8″W")
     // slade:corner0
@@ -1656,6 +1768,8 @@ test "map-core.js parity: haversine distance and initial bearing" {
     assert_segment(43.734126347, -101.924272153, 43.78647222222222, -101.98897222222222, 7802.444936769272, 318.26720768106196, true)
     // bear_mountain:center-nw
     assert_segment(41.3087448, -74.0144358, 41.36327777777778, -74.07338888888889, 7809.999596489675, 320.9529357162952, true)
+    // charlottesville_east:center-nw
+    assert_segment(38.005153175, -78.431614945, 38.06041666666666, -78.48666666666666, 7810.860045667983, 321.89780546178497, true)
     // devils_tower:center-nw
     assert_segment(44.590492323, -104.716534332, 44.64463888888889, -104.77933333333333, 7807.470279508665, 320.48048049994793, true)
     // devils_tower_sheet:center-nw
@@ -1682,20 +1796,32 @@ test "map-core.js parity: haversine distance and initial bearing" {
     assert_segment(-13.163413425, -72.550732725, -13.109638888888888, -72.59736111111111, 7826.114377775472, 319.816352619046, true)
     // mammoth_cave:center-nw
     assert_segment(37.191485524, -86.092993078, 37.24597222222222, -86.14872222222223, 7814.006604923641, 320.8543518329858, true)
+    // manitou_springs:center-nw
+    assert_segment(38.862318419, -104.936606236, 38.91641666666666, -104.99422222222222, 7813.604791734518, 320.36028492809726, true)
     // monte_capanne:center-nw
     assert_segment(42.78421587, 10.155349432, 42.83883333333333, 10.095194444444445, 7807.811667066927, 321.0832545974425, true)
     // mount_everest:center-nw
     assert_segment(27.984582462, 86.883054676, 28.038694444444445, 86.83213888888889, 7822.247176390719, 320.2953584294044, true)
+    // mount_foraker:center-nw
+    assert_segment(62.963134829, -151.392901727, 63.018055555555556, -151.48866666666666, 7789.766595315383, 321.6678121630389, true)
+    // mount_pinatubo:center-nw
+    assert_segment(15.139745653, 120.352763806, 15.193388888888888, 120.30558333333333, 7824.237783245831, 319.6786132909994, true)
     // mount_rainier:center-nw
     assert_segment(46.852185596, -121.747288108, 46.90686111111111, -121.81166666666667, 7804.159379202647, 321.1950304231771, true)
     // mount_st_helens:center-nw
     assert_segment(46.199206632, -122.189930355, 46.25363888888889, -122.254, 7805.4591232052335, 320.86729612869806, true)
     // niagara_escarpment:center-nw
     assert_segment(43.178227211, -79.025184647, 43.23327777777778, -79.08497222222222, 7807.2149554976295, 321.6546029208659, true)
+    // north_pole:center-nw
+    assert_segment(64.775812801, -147.283903391, 64.82941666666666, -147.3898333333333, 7789.401973314989, 319.97309452014383, true)
     // petra:center-nw
     assert_segment(30.326429539, 35.449427154, 30.3815, 35.39877777777778, 7817.734661497758, 321.5757209555798, true)
+    // pioneertown:center-nw
+    assert_segment(34.209746395, -116.560358791, 34.26402777777778, -116.61438888888888, 7816.682004159239, 320.5645252935955, true)
     // rapa_nui:center-nw
     assert_segment(-27.107548428, -109.290111892, -27.054000000000002, -109.34133333333332, 7821.152218133443, 319.56816094627686, true)
+    // san_antonio:center-nw
+    assert_segment(29.428024, -98.530911, 29.482333333333333, -98.58225, 7821.574058745154, 320.5542315614745, true)
     // slade:center-nw
     assert_segment(37.860342945, -83.597444784, 37.91308333333333, -83.65616666666668, 7806.967503179145, 318.7110971039614, true)
     // stone_mountain:center-nw
@@ -1768,6 +1894,15 @@ test "map-core.js parity: spherical polygon area" {
     ]
     let area: f64 = polygon_area_m2(pts)
     assert near_parity(area, 119904646.9420415, 1.0e-3 + 1.0e-12 * std.f64.abs(119904646.9420415))
+    // charlottesville_east:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 38.06041666666666, lon: -78.48666666666666 },
+        LatLon { lat: 38.057916666666664, lon: -78.37277777777777 },
+        LatLon { lat: 37.949888888888886, lon: -78.37663888888888 },
+        LatLon { lat: 37.95236111111112, lon: -78.49036111111111 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 119883410.28193259, 1.0e-3 + 1.0e-12 * std.f64.abs(119883410.28193259))
     // devils_tower:frame
     let pts: Vec<LatLon> = [
         LatLon { lat: 44.64463888888889, lon: -104.77933333333333 },
@@ -1885,6 +2020,15 @@ test "map-core.js parity: spherical polygon area" {
     ]
     let area: f64 = polygon_area_m2(pts)
     assert near_parity(area, 120001227.45694977, 1.0e-3 + 1.0e-12 * std.f64.abs(120001227.45694977))
+    // manitou_springs:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 38.91641666666666, lon: -104.99422222222222 },
+        LatLon { lat: 38.916333333333334, lon: -104.87888888888888 },
+        LatLon { lat: 38.80819444444444, lon: -104.87905555555555 },
+        LatLon { lat: 38.808277777777775, lon: -104.99425 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 120003035.28274354, 1.0e-3 + 1.0e-12 * std.f64.abs(120003035.28274354))
     // monte_capanne:frame
     let pts: Vec<LatLon> = [
         LatLon { lat: 42.83883333333333, lon: 10.095194444444445 },
@@ -1903,6 +2047,24 @@ test "map-core.js parity: spherical polygon area" {
     ]
     let area: f64 = polygon_area_m2(pts)
     assert near_parity(area, 120273127.45318496, 1.0e-3 + 1.0e-12 * std.f64.abs(120273127.45318496))
+    // mount_foraker:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 63.018055555555556, lon: -151.48866666666666 },
+        LatLon { lat: 63.01580555555555, lon: -151.29122222222222 },
+        LatLon { lat: 62.908138888888885, lon: -151.29749999999999 },
+        LatLon { lat: 62.91038888888889, lon: -151.49422222222222 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 119335576.24832582, 1.0e-3 + 1.0e-12 * std.f64.abs(119335576.24832582))
+    // mount_pinatubo:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 15.193388888888888, lon: 120.30558333333333 },
+        LatLon { lat: 15.194472222222222, lon: 120.39858333333333 },
+        LatLon { lat: 15.086083333333335, lon: 120.39991666666667 },
+        LatLon { lat: 15.085, lon: 120.30697222222221 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 120290460.07255334, 1.0e-3 + 1.0e-12 * std.f64.abs(120290460.07255334))
     // mount_rainier:frame
     let pts: Vec<LatLon> = [
         LatLon { lat: 46.90686111111111, lon: -121.81166666666667 },
@@ -1930,6 +2092,15 @@ test "map-core.js parity: spherical polygon area" {
     ]
     let area: f64 = polygon_area_m2(pts)
     assert near_parity(area, 119785162.02275127, 1.0e-3 + 1.0e-12 * std.f64.abs(119785162.02275127))
+    // north_pole:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 64.82941666666666, lon: -147.3898333333333 },
+        LatLon { lat: 64.82980555555555, lon: -147.1791111111111 },
+        LatLon { lat: 64.72213888888889, lon: -147.1783888888889 },
+        LatLon { lat: 64.72175, lon: -147.38827777777777 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 119312537.62123455, 1.0e-3 + 1.0e-12 * std.f64.abs(119312537.62123455))
     // petra:frame
     let pts: Vec<LatLon> = [
         LatLon { lat: 30.3815, lon: 35.39877777777778 },
@@ -1939,6 +2110,15 @@ test "map-core.js parity: spherical polygon area" {
     ]
     let area: f64 = polygon_area_m2(pts)
     assert near_parity(area, 120065440.90223062, 1.0e-3 + 1.0e-12 * std.f64.abs(120065440.90223062))
+    // pioneertown:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 34.26402777777778, lon: -116.61438888888888 },
+        LatLon { lat: 34.26363888888889, lon: -116.50577777777778 },
+        LatLon { lat: 34.15541666666667, lon: -116.50638888888889 },
+        LatLon { lat: 34.15580555555555, lon: -116.61488888888888 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 120128290.97630338, 1.0e-3 + 1.0e-12 * std.f64.abs(120128290.97630338))
     // rapa_nui:frame
     let pts: Vec<LatLon> = [
         LatLon { lat: -27.054000000000002, lon: -109.34133333333332 },
@@ -1948,6 +2128,15 @@ test "map-core.js parity: spherical polygon area" {
     ]
     let area: f64 = polygon_area_m2(pts)
     assert near_parity(area, 120234928.36362359, 1.0e-3 + 1.0e-12 * std.f64.abs(120234928.36362359))
+    // san_antonio:frame
+    let pts: Vec<LatLon> = [
+        LatLon { lat: 29.482333333333333, lon: -98.58225 },
+        LatLon { lat: 29.481972222222222, lon: -98.47908333333334 },
+        LatLon { lat: 29.373694444444446, lon: -98.47963888888889 },
+        LatLon { lat: 29.374055555555557, lon: -98.58266666666667 },
+    ]
+    let area: f64 = polygon_area_m2(pts)
+    assert near_parity(area, 120217929.14969979, 1.0e-3 + 1.0e-12 * std.f64.abs(120217929.14969979))
     // slade:frame
     let pts: Vec<LatLon> = [
         LatLon { lat: 37.91308333333333, lon: -83.65616666666668 },

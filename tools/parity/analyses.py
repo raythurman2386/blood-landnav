@@ -151,8 +151,10 @@ def main() -> int:
                 if name.endswith(".tif"):
                     ok, detail = compare_tif(gp, wp, exact=exact_tifs)
                 elif name.endswith(".json"):
+                    # 0.0.26 std.f64 trig/log are correctly rounded within 0.5 ulp,
+                    # while Rust libm can differ by 1 ulp on observer coordinates.
                     ok, detail = pc.json_pass(
-                        gp, wp, num_tol=1e-12, key_order=True
+                        gp, wp, num_tol=1e-12, rel_tol=1e-15, key_order=True
                     )
                 elif name.endswith(".geojson"):
                     ok, detail, _ = pc.geojson_pass(

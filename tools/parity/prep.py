@@ -3,7 +3,7 @@
 
 Covers, against a read-only `landnav-maps` checkout (no network, no writes there):
 
-* `dem_source.json` planning for all 33 area configs (`prep --only dem`);
+* `dem_source.json` planning for all area configs (`prep --only dem`);
 * full staged DEM/contours/OSM preparation for representative areas
   (`rapa_nui`, `monte_capanne`, `slade`, `fort_sill`, and `stone_mountain`
   non-analysis stages) compared to committed `data/<area>` outputs (GeoPackages include
