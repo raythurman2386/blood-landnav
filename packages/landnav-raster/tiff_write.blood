@@ -12,6 +12,11 @@
 
 namespace landnav_raster
 
+/// Fast zlib level for GeoTIFF strips. Parity compares metadata/pixels and strip
+/// blocking, not compressed stream bytes; level 1 keeps the same format and layout
+/// while avoiding the much slower default level-6 search on Float32 DEM outputs.
+priv const DEFLATE_LEVEL: u8 = 1u8
+
 priv fn align8(n: u64) -> u64 {
     let rem = n % 8u64
     if rem == 0u64 { n } else { n + (8u64 - rem) }
@@ -72,37 +77,67 @@ priv fn encode_samples_le(r: Raster) -> Vec<u8> {
     match r.data {
         RasterData.U8(v) => {
             let out: Vec<u8> = Vec.with_capacity<u8>(v.len())
-            for x in v { out.push_byte(x) }
+            out.push_bytes(v)
             out
         },
         RasterData.U16(v) => {
-            let out: Vec<u8> = Vec.with_capacity<u8>(v.len() * 2u64)
-            for x in v { out.push_u16_le(x) }
+            let out: Vec<u8> = Vec.zeroed_u8(v.len() * 2u64)
+            let dst: [u8] = std.Vec.view_of_mut(mut out)
+            let i: u64 = 0u64
+            while i < v.len() {
+                std.bytes.store_u16_le_slice(mut dst, i * 2u64, v[i])
+                i += 1u64
+            }
             out
         },
         RasterData.I16(v) => {
-            let out: Vec<u8> = Vec.with_capacity<u8>(v.len() * 2u64)
-            for x in v { out.push_u16_le(x.to_u16()) }
+            let out: Vec<u8> = Vec.zeroed_u8(v.len() * 2u64)
+            let dst: [u8] = std.Vec.view_of_mut(mut out)
+            let i: u64 = 0u64
+            while i < v.len() {
+                std.bytes.store_u16_le_slice(mut dst, i * 2u64, v[i].to_u16())
+                i += 1u64
+            }
             out
         },
         RasterData.U32(v) => {
-            let out: Vec<u8> = Vec.with_capacity<u8>(v.len() * 4u64)
-            for x in v { out.push_u32_le(x) }
+            let out: Vec<u8> = Vec.zeroed_u8(v.len() * 4u64)
+            let dst: [u8] = std.Vec.view_of_mut(mut out)
+            let i: u64 = 0u64
+            while i < v.len() {
+                std.bytes.store_u32_le_slice(mut dst, i * 4u64, v[i])
+                i += 1u64
+            }
             out
         },
         RasterData.I32(v) => {
-            let out: Vec<u8> = Vec.with_capacity<u8>(v.len() * 4u64)
-            for x in v { out.push_u32_le(x.to_u32()) }
+            let out: Vec<u8> = Vec.zeroed_u8(v.len() * 4u64)
+            let dst: [u8] = std.Vec.view_of_mut(mut out)
+            let i: u64 = 0u64
+            while i < v.len() {
+                std.bytes.store_u32_le_slice(mut dst, i * 4u64, v[i].to_u32())
+                i += 1u64
+            }
             out
         },
         RasterData.F32(v) => {
-            let out: Vec<u8> = Vec.with_capacity<u8>(v.len() * 4u64)
-            for x in v { out.push_u32_le(std.f32.to_bits(x)) }
+            let out: Vec<u8> = Vec.zeroed_u8(v.len() * 4u64)
+            let dst: [u8] = std.Vec.view_of_mut(mut out)
+            let i: u64 = 0u64
+            while i < v.len() {
+                std.bytes.store_u32_le_slice(mut dst, i * 4u64, std.f32.to_bits(v[i]))
+                i += 1u64
+            }
             out
         },
         RasterData.F64(v) => {
-            let out: Vec<u8> = Vec.with_capacity<u8>(v.len() * 8u64)
-            for x in v { out.push_u64_le(std.f64.to_bits(x)) }
+            let out: Vec<u8> = Vec.zeroed_u8(v.len() * 8u64)
+            let dst: [u8] = std.Vec.view_of_mut(mut out)
+            let i: u64 = 0u64
+            while i < v.len() {
+                std.bytes.store_u64_le_slice(mut dst, i * 8u64, std.f64.to_bits(v[i]))
+                i += 1u64
+            }
             out
         },
     }
@@ -247,6 +282,11 @@ priv fn write_tiff(r: Raster, compression: u16, block_budget: u64) -> Vec<u8> {
         nodata_inline_val = std.bytes.load_u32_le(padded.view_of(), 0u64)
     }
     let bps = bytes_per_sample(r)
+    let can_mask = match r.mask {
+        .Some(m) => r.cols > 0u64 && r.rows > 0u64 && r.rows <= std.u64.MAX / r.cols && m.len() == r.cols * r.rows,
+        .None => false,
+    }
+    let mask_extra: u64 = if can_mask { 160u64 + r.cols * r.rows } else { 0u64 }
     let row_bytes = r.cols * bps
     let block_y: u64 = if compression == 8u16 && r.rows > 0u64 {
         block_rows_for_budget(r.cols, r.rows, bps, block_budget)
@@ -312,34 +352,11 @@ priv fn write_tiff(r: Raster, compression: u16, block_budget: u64) -> Vec<u8> {
     let data_off = align8(cursor)
     let raw = encode_samples_le(r)
     let raw_view = raw.view_of()
-    let payload: Vec<u8> = []
-    let strip_offsets: Vec<u32> = []
-    let strip_counts: Vec<u32> = []
-    if compression == 8u16 && multi_strip {
-        let s = 0u64
-        while s < nstrips {
-            let row0 = s * block_y
-            let rem = r.rows - row0
-            let chunk_rows = if rem < block_y { rem } else { block_y }
-            let start = row0 * row_bytes
-            let end = start + chunk_rows * row_bytes
-            let comp = std.compress.deflate.deflate_zlib(raw_view[start..end])
-            strip_offsets.push((data_off + payload.len()).to_u32())
-            strip_counts.push(comp.len().to_u32())
-            payload.push_bytes(comp.view_of())
-            s += 1u64
-        }
-    } else if compression == 8u16 {
-        let comp = std.compress.deflate.deflate_zlib(raw_view)
-        strip_offsets.push(data_off.to_u32())
-        strip_counts.push(comp.len().to_u32())
-        payload.push_bytes(comp.view_of())
-    } else {
-        strip_offsets.push(data_off.to_u32())
-        strip_counts.push(raw.len().to_u32())
-        payload.push_bytes(raw_view)
-    }
-    let w: Vec<u8> = Vec.with_capacity<u8>(data_off + payload.len())
+    let scratch: std.compress.deflate.CompressScratch = std.compress.deflate.CompressScratch.new()
+    let wcap: u64 = data_off + raw.len()
+        + (if compression == 8u16 { nstrips * 64u64 } else { 0u64 })
+        + mask_extra
+    let w: Vec<u8> = Vec.with_capacity<u8>(wcap)
     w.push(0x49u8)
     w.push(0x49u8)
     w.push_u16_le(42u16)
@@ -359,7 +376,7 @@ priv fn write_tiff(r: Raster, compression: u16, block_budget: u64) -> Vec<u8> {
     let strip_offsets_value: u32 = if multi_strip {
         strip_offset_off.to_u32()
     } else {
-        strip_offsets[0]
+        0u32
     }
     push_entry(mut w, 273u16, 4u16, nstrips.to_u32(), strip_offsets_value)
     // 277 SamplesPerPixel
@@ -370,7 +387,7 @@ priv fn write_tiff(r: Raster, compression: u16, block_budget: u64) -> Vec<u8> {
     let strip_counts_value: u32 = if multi_strip {
         strip_count_off.to_u32()
     } else {
-        strip_counts[0]
+        0u32
     }
     push_entry(mut w, 279u16, 4u16, nstrips.to_u32(), strip_counts_value)
     // 284 PlanarConfiguration
@@ -408,8 +425,7 @@ priv fn write_tiff(r: Raster, compression: u16, block_budget: u64) -> Vec<u8> {
     w.push_u32_le(0u32)
     if w.len() < extra_start { w.resize_u8(extra_start, 0u8) }
     if multi_strip {
-        for c in strip_counts { w.push_u32_le(c) }
-        for o in strip_offsets { w.push_u32_le(o) }
+        w.resize_u8(strip_offset_off + nstrips * 4u64, 0u8)
     }
     if north_up {
         push_f64_le(mut w, t.dx)
@@ -511,24 +527,36 @@ priv fn write_tiff(r: Raster, compression: u16, block_budget: u64) -> Vec<u8> {
         w.push_bytes(meta_ascii.view_of())
     }
     if w.len() < data_off { w.resize_u8(data_off, 0u8) }
-    w.push_bytes(payload.view_of())
-    let out: Vec<u8> = w
-    let can_mask = match r.mask {
-        .Some(m) => {
-            if r.cols > 0u64 && r.rows > 0u64 && r.rows <= std.u64.MAX / r.cols {
-                m.len() == r.cols * r.rows
-            } else {
-                false
-            }
-        },
-        .None => false,
+    let strip_offsets_entry_at: u64 = 10u64 + 5u64 * 12u64 + 8u64
+    let strip_counts_entry_at: u64 = 10u64 + 8u64 * 12u64 + 8u64
+    if compression == 8u16 && multi_strip {
+        let s = 0u64
+        while s < nstrips {
+            let row0 = s * block_y
+            let rem = r.rows - row0
+            let chunk_rows = if rem < block_y { rem } else { block_y }
+            let start = row0 * row_bytes
+            let end = start + chunk_rows * row_bytes
+            let off = w.len()
+            let written: u64 = std.compress.deflate.deflate_zlib_level_with_scratch_into(raw_view[start..end], DEFLATE_LEVEL, mut scratch, mut w)
+            w.put_u32_le(strip_count_off + s * 4u64, written.to_u32())
+            w.put_u32_le(strip_offset_off + s * 4u64, off.to_u32())
+            s += 1u64
+        }
+    } else if compression == 8u16 {
+        let off = w.len()
+        let written: u64 = std.compress.deflate.deflate_zlib_level_with_scratch_into(raw_view, DEFLATE_LEVEL, mut scratch, mut w)
+        w.put_u32_le(strip_offsets_entry_at, off.to_u32())
+        w.put_u32_le(strip_counts_entry_at, written.to_u32())
+    } else {
+        let off = w.len()
+        w.push_bytes(raw_view)
+        w.put_u32_le(strip_offsets_entry_at, off.to_u32())
+        w.put_u32_le(strip_counts_entry_at, raw.len().to_u32())
     }
+    let out: Vec<u8> = w
     if !can_mask {
         return out
-    }
-    let mask_bits: Vec<bool> = match r.mask {
-        .Some(m) => m.clone(),
-        .None => Vec.new<bool>(),
     }
     let n_cells = r.cols * r.rows
     let mask_ifd_off = align8(out.len())
@@ -565,23 +593,24 @@ priv fn write_tiff(r: Raster, compression: u16, block_budget: u64) -> Vec<u8> {
         mw
     }
     let mask_data_off = align8(mask_ifd_off + mask_ifd_bytes.len())
-    let mask_bytes: Vec<u8> = Vec.with_capacity<u8>(n_cells)
-    let mi: u64 = 0u64
-    while mi < n_cells {
-        mask_bytes.push(if mi < mask_bits.len() && mask_bits[mi] { 255u8 } else { 0u8 })
-        mi += 1u64
-    }
     let next_ptr_at = 8u64 + 2u64 + n_entries * 12u64
     out[next_ptr_at] = (mask_ifd_off & 255u64).to_u8()
     out[next_ptr_at + 1u64] = ((mask_ifd_off >> 8u64) & 255u64).to_u8()
     out[next_ptr_at + 2u64] = ((mask_ifd_off >> 16u64) & 255u64).to_u8()
     out[next_ptr_at + 3u64] = ((mask_ifd_off >> 24u64) & 255u64).to_u8()
-    let pad0 = Vec.zeroed_u8(mask_ifd_off - out.len())
-    out.push_bytes(pad0.view_of())
+    out.resize_u8(mask_ifd_off, 0u8)
     out.push_bytes(mask_ifd_bytes.view_of())
-    let pad1 = Vec.zeroed_u8(mask_data_off - out.len())
-    out.push_bytes(pad1.view_of())
-    out.push_bytes(mask_bytes.view_of())
+    out.resize_u8(mask_data_off, 0u8)
+    match r.mask {
+        .Some(m) => {
+            let mi: u64 = 0u64
+            while mi < n_cells {
+                out.push_byte(if mi < m.len() && m[mi] { 255u8 } else { 0u8 })
+                mi += 1u64
+            }
+        },
+        .None => {},
+    }
     out
 }
 
