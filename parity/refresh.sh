@@ -16,5 +16,5 @@ python3 "$here/parity/extract_fixtures.py" \
   --oracle "$oracle" \
   --out-dir "$here/parity/fixtures"
 python3 "$here/parity/generate_blood_parity.py"
-(cd "$here" && blood build wasm --target wasm32-unknown-unknown --emit cdylib -o landnav_geo.wasm)
+(cd "$here" && blood build adapters/landnav-geo-wasm --target wasm32-unknown-unknown --emit cdylib -o adapters/landnav-geo-wasm/landnav_geo.wasm)
 node "$here/parity/run_parity.js"

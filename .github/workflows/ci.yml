@@ -77,13 +77,13 @@ jobs:
       - name: Build geodetic WASM
         env:
           BLOOD_CC: clang
-        run: blood build wasm --target wasm32-unknown-unknown --emit cdylib -o landnav_geo.wasm
+        run: blood build adapters/landnav-geo-wasm --target wasm32-unknown-unknown --emit cdylib -o adapters/landnav-geo-wasm/landnav_geo.wasm
 
       - name: Build kit WASM
         env:
           BLOOD_CC: clang
         run: >-
-          blood build packages/landnav-kit-wasm
+          blood build adapters/landnav-kit-wasm
           --target wasm32-unknown-unknown --emit cdylib -o demo/landnav_kit.wasm
 
       - name: Build kit CLI

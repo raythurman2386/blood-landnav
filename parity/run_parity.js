@@ -13,9 +13,9 @@ const fs = require('fs');
 const path = require('path');
 
 const repoRoot = path.resolve(__dirname, '..');
-const wasmPath = path.resolve(process.argv[2] || path.join(repoRoot, 'landnav_geo.wasm'));
+const wasmPath = path.resolve(process.argv[2] || path.join(repoRoot, 'adapters', 'landnav-geo-wasm', 'landnav_geo.wasm'));
 const fixturesDir = path.join(__dirname, 'fixtures');
-const geo = require(path.join(repoRoot, 'wasm', 'landnav_geo.js'));
+const geo = require(path.join(repoRoot, 'adapters', 'landnav-geo-wasm', 'landnav_geo.js'));
 
 // Explicit tolerances, chosen from what each oracle actually promises:
 const TOL = {

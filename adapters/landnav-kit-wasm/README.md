@@ -2,8 +2,9 @@
 
 Thin C-ABI / WebAssembly adapter over the pure kernels `landnav-raster`, `landnav-terrain`,
 `landnav-viewshed` and `landnav-geo` metadata helpers. Package manifest: `caps: []`,
-`ffi: Ffi { symbols: ["lk_*"] }`. This package (together with root `wasm/`) is one of the only
-two FFI packages in the workspace; the core packages remain `caps: []` and FFI-free. It has no
+`ffi: Ffi { symbols: ["lk_*"] }`. This package (together with `adapters/landnav-geo-wasm` and the RustGIS plugin
+adapter) is one of the only FFI packages in the workspace; the core packages remain
+`caps: []` and FFI-free. It has no
 filesystem/stdio capability: TIFF bytes go in and GeoTIFF bytes come out in caller-owned
 memory.
 
@@ -40,7 +41,7 @@ lk_info(input, out) -> i32
 
 The committed `demo/landnav_kit.wasm` is **341,599 bytes**, **0 imports**, exports
 `memory`, `__wasm_call_ctors`, `blood_alloc`, `blood_free`, `__blood_last_trap_ptr`, and the
-10 `lk_*` functions above. (`wasm/` separately exports 28 `lg_*` geodetic functions; see
+10 `lk_*` functions above. (`adapters/landnav-geo-wasm` separately exports 28 `lg_*` geodetic functions; see
 [`docs/GEODETIC.md`](../../docs/GEODETIC.md).)
 
 ## Build
@@ -51,7 +52,7 @@ export LD_LIBRARY_PATH=/tmp/opencode/clang-root/usr/lib64
 export BLOOD_CC=/tmp/opencode/clang-root/bin/clang
 export HOME=/tmp/opencode/blood-home
 
-blood build packages/landnav-kit-wasm --target wasm32-unknown-unknown --emit cdylib \
+blood build adapters/landnav-kit-wasm --target wasm32-unknown-unknown --emit cdylib \
   -o demo/landnav_kit.wasm
 ```
 
@@ -69,7 +70,7 @@ and the offline demo.
 
 ## Limitations
 
-- Only terrain/viewshed/info exports are in this adapter; geodetic math is in `wasm/`
+- Only terrain/viewshed/info exports are in this adapter; geodetic math is in `adapters/landnav-geo-wasm/`
   (`landnav_geo.wasm`, 28 `lg_*` exports), and build/vector/OSM/hydro/verify are native-host
   only (no WASM exports yet).
 - Input parsing is classic single-band GeoTIFF through `landnav-raster`; output is always

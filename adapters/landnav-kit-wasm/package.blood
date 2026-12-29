@@ -8,10 +8,10 @@ Package {
     src: "."
     caps: []
     deps: [
-        Dep { name: "landnav-geo", source: .Path { path: "../landnav-geo" } }
-        Dep { name: "landnav-raster", source: .Path { path: "../landnav-raster" } }
-        Dep { name: "landnav-terrain", source: .Path { path: "../landnav-terrain" } }
-        Dep { name: "landnav-viewshed", source: .Path { path: "../landnav-viewshed" } }
+        Dep { name: "landnav-geo", source: .Path { path: "../../packages/landnav-geo" } }
+        Dep { name: "landnav-raster", source: .Path { path: "../../packages/landnav-raster" } }
+        Dep { name: "landnav-terrain", source: .Path { path: "../../packages/landnav-terrain" } }
+        Dep { name: "landnav-viewshed", source: .Path { path: "../../packages/landnav-viewshed" } }
     ]
     ffi: Ffi { symbols: ["lk_*"] }
 }

@@ -1,7 +1,7 @@
 /*
  * landnav-geo WASM glue (no build step).
  *
- * Loads landnav_geo.wasm (built from the nested `landnav-geo.wasm` Blood package) and
+ * Loads landnav_geo.wasm (built from the `landnav-geo.wasm` adapter package) and
  * exposes the pure geospatial API to browser or Node. All string results are written by
  * WASM into caller-owned buffers; this glue owns allocation, memory-growth handling and
  * decoding. No network requests happen after the module is loaded.

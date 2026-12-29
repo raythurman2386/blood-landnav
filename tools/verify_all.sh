@@ -27,8 +27,8 @@ done
 
 echo "== builds =="
 blood build landnav_kit.main -o "$tmp/bin/landnav-kit"
-blood build wasm --target wasm32-unknown-unknown --emit cdylib -o "$tmp/bin/landnav_geo.wasm"
-blood build packages/landnav-kit-wasm --target wasm32-unknown-unknown --emit cdylib -o "$tmp/bin/landnav_kit.wasm"
+blood build adapters/landnav-geo-wasm --target wasm32-unknown-unknown --emit cdylib -o "$tmp/bin/landnav_geo.wasm"
+blood build adapters/landnav-kit-wasm --target wasm32-unknown-unknown --emit cdylib -o "$tmp/bin/landnav_kit.wasm"
 
 echo "== terrio parity: native CLI =="
 python3 tools/terrio-parity/compare.py run \

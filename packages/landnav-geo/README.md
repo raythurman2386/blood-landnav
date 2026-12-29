@@ -3,7 +3,7 @@
 Pure-Blood (`caps: []`, no FFI, no runtime dependencies) geodetic and land-navigation math
 for the LandNav Field Kit and [`landnav-maps`](../../docs/GEODETIC.md). It is a normal
 workspace library package under `packages/`; the thin C-ABI/WebAssembly adapter lives
-separately in `adapters/landnav-geo-wasm`.
+separately in [`adapters/landnav-geo-wasm`](../../adapters/landnav-geo-wasm/README.md).
 
 ## Layout
 

@@ -32,10 +32,10 @@ const N_POLYGONS = Number(arg('polygons', 250));
 const N_FORMAT = Number(arg('format', 5000));
 const N_ZONE = Number(arg('zone-cases', 1500));
 const SEED = Number(arg('seed', 0x5eed1234)) >>> 0;
-const WASM_PATH = path.resolve(arg('wasm', path.join(repoRoot, 'landnav_geo.wasm')));
+const WASM_PATH = path.resolve(arg('wasm', path.join(repoRoot, 'adapters', 'landnav-geo-wasm', 'landnav_geo.wasm')));
 const ORACLE = path.resolve(arg('oracle', path.join(__dirname, 'oracle-rs', 'target', 'release', 'landnav-geo-oracle')));
 const MAP_CORE = path.resolve(arg('map-core', '/mnt/development/landnav-maps/web/js/map-core.js'));
-const geo = require(path.join(repoRoot, 'wasm', 'landnav_geo.js'));
+const geo = require(path.join(repoRoot, 'adapters', 'landnav-geo-wasm', 'landnav_geo.js'));
 
 function makeRng(seed) {
   let s = seed >>> 0 || 1;

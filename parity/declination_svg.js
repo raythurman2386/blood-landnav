@@ -12,9 +12,9 @@ function arg(name, dflt) {
   const i = process.argv.indexOf('--' + name);
   return i >= 0 && i + 1 < process.argv.length ? process.argv[i + 1] : dflt;
 }
-const WASM = path.resolve(arg('wasm', path.join(repoRoot, 'landnav_geo.wasm')));
+const WASM = path.resolve(arg('wasm', path.join(repoRoot, 'adapters', 'landnav-geo-wasm', 'landnav_geo.wasm')));
 const MAPS = path.resolve(arg('landnav-maps', '/mnt/development/landnav-maps'));
-const geo = require(path.join(repoRoot, 'wasm', 'landnav_geo.js'));
+const geo = require(path.join(repoRoot, 'adapters', 'landnav-geo-wasm', 'landnav_geo.js'));
 function deep(a, b) {
   if (a && b && typeof a === 'object' && typeof b === 'object' && !Array.isArray(a)) {
     const out = { ...a };

@@ -15,9 +15,9 @@ function arg(name, dflt) {
   const i = process.argv.indexOf('--' + name);
   return i >= 0 && i + 1 < process.argv.length ? process.argv[i + 1] : dflt;
 }
-const WASM = path.resolve(arg('wasm', path.join(repoRoot, 'landnav_geo.wasm')));
+const WASM = path.resolve(arg('wasm', path.join(repoRoot, 'adapters', 'landnav-geo-wasm', 'landnav_geo.wasm')));
 const CS2CS = arg('cs2cs', 'cs2cs');
-const geo = require(path.join(repoRoot, 'wasm', 'landnav_geo.js'));
+const geo = require(path.join(repoRoot, 'adapters', 'landnav-geo-wasm', 'landnav_geo.js'));
 const TOL_CONV = 1e-8, TOL_UTM = 1e-4, TOL_INV = 1e-8;
 function projUtm(zone, north) {
   return `+proj=utm +zone=${zone} ${north ? '' : '+south '}+datum=WGS84 +units=m +no_defs`;
