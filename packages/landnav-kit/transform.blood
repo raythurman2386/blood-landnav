@@ -85,18 +85,231 @@ pub fn raster_to_terrain_grid(
     }
     let cell_x = t.dx * scales.x
     let cell_y = (0.0 - t.dy) * scales.y
-    let values = landnav_raster.Raster.values_f64(r)
     let phys_nd: Option<f64> = match landnav_raster.Raster.physical_nodata(r) {
         Option.Some(x) => Option.Some(x),
         Option.None => r.nodata,
     }
-    try {
-        let g0 = landnav_terrain.grid(r.cols, r.rows, cell_x, cell_y, values, phys_nd)?
-        g0.mask = r.mask.clone()
-        g0
-    } catch {
-        e => fail terrain_error(e),
+    let values = raster_terrain_values(r)?
+    let g0 = landnav_terrain.DemGrid {
+        cols: r.cols,
+        rows: r.rows,
+        cell_x: cell_x,
+        cell_y: cell_y,
+        values: values,
+        nodata: phys_nd,
+        mask: r.mask.clone(),
     }
+    if !landnav_terrain.check_grid(g0) {
+        fail terrain_error(landnav_terrain.TerrainError.BadGrid)
+    }
+    g0
+}
+
+/// Fast aligned/unmasked conversion: one pass over the typed samples with hoisted validity.
+priv fn terrain_convert_aligned<T>(
+    src: [T],
+    n: u64,
+    scale: f64,
+    offset: f64,
+    nd: f64,
+    fallback: f64,
+    conv: T -> f64 from { conv },
+) -> Vec<f64> {
+    let out: Vec<f64> = Vec.with_capacity<f64>(n)
+    let vals: [T] = src[0..n]
+    for v in vals {
+        let rv = conv(v)
+        if std.f64.is_finite(rv) && rv != nd {
+            out.push(rv * scale + offset)
+        } else {
+            out.push(fallback)
+        }
+    }
+    out
+}
+
+/// Single-pass typed raster -> physical f64 terrain values matching
+/// `landnav_raster.Raster.values_f64` semantics (scale/offset, nodata, masks and ragged data)
+/// without the two intermediate full-size conversions.
+priv fn raster_terrain_values(r: landnav_raster.Raster) -> Vec<f64> fails { KitError } {
+    let n = landnav_raster.cell_count(r)
+    let so_ok = std.f64.is_finite(r.scale) && std.f64.is_finite(r.offset)
+    let fallback: f64 = if so_ok {
+        match r.nodata {
+            .Some(nd) => if std.f64.is_nan(nd) { std.f64.NAN } else { nd * r.scale + r.offset },
+            .None => std.f64.NAN,
+        }
+    } else {
+        std.f64.NAN
+    }
+    let empty_mask: Vec<bool> = Vec.new()
+    let masked = r.mask is .Some(m) && m.len() == n
+    let mask: [bool] = match r.mask {
+        .Some(m) => if m.len() == n { m.view_of() } else { empty_mask.view_of() },
+        .None => empty_mask.view_of(),
+    }
+    let scale = r.scale
+    let offset = r.offset
+    let nd = r.nodata
+    if !masked && so_ok {
+        let nd_check: f64 = match nd {
+            .Some(x) => x,
+            .None => std.f64.NAN,
+        }
+        match r.data {
+            landnav_raster.RasterData.U8(buf) => {
+                let raw: [u8] = buf.view_of()
+                if raw.len() >= n {
+                    return terrain_convert_aligned(raw, n, scale, offset, nd_check, fallback, { x: u8 => x.to_f64() })
+                }
+            },
+            landnav_raster.RasterData.U16(buf) => {
+                let raw: [u16] = buf.view_of()
+                if raw.len() >= n {
+                    return terrain_convert_aligned(raw, n, scale, offset, nd_check, fallback, { x: u16 => x.to_f64() })
+                }
+            },
+            landnav_raster.RasterData.I16(buf) => {
+                let raw: [i16] = buf.view_of()
+                if raw.len() >= n {
+                    return terrain_convert_aligned(raw, n, scale, offset, nd_check, fallback, { x: i16 => x.to_f64() })
+                }
+            },
+            landnav_raster.RasterData.U32(buf) => {
+                let raw: [u32] = buf.view_of()
+                if raw.len() >= n {
+                    return terrain_convert_aligned(raw, n, scale, offset, nd_check, fallback, { x: u32 => x.to_f64() })
+                }
+            },
+            landnav_raster.RasterData.I32(buf) => {
+                let raw: [i32] = buf.view_of()
+                if raw.len() >= n {
+                    return terrain_convert_aligned(raw, n, scale, offset, nd_check, fallback, { x: i32 => x.to_f64() })
+                }
+            },
+            landnav_raster.RasterData.F32(buf) => {
+                let raw: [f32] = buf.view_of()
+                if raw.len() >= n {
+                    return terrain_convert_aligned(raw, n, scale, offset, nd_check, fallback, { x: f32 => x.to_f64() })
+                }
+            },
+            landnav_raster.RasterData.F64(buf) => {
+                let raw: [f64] = buf.view_of()
+                if raw.len() >= n {
+                    return terrain_convert_aligned(raw, n, scale, offset, nd_check, fallback, { x: f64 => x })
+                }
+            },
+        }
+    }
+    let out: Vec<f64> = Vec.with_capacity<f64>(n)
+    match r.data {
+        landnav_raster.RasterData.U8(buf) => {
+            let raw: [u8] = buf.view_of()
+            let i: u64 = 0
+            while i < n {
+                if i < raw.len() {
+                    let rv = raw[i].to_f64()
+                    let ok = std.f64.is_finite(rv) && !landnav_raster.nodata_matches(rv, nd)
+                        && (!masked || mask[i])
+                    if ok && so_ok { out.push(rv * scale + offset) } else { out.push(fallback) }
+                } else {
+                    out.push(fallback)
+                }
+                i += 1
+            }
+        },
+        landnav_raster.RasterData.U16(buf) => {
+            let raw: [u16] = buf.view_of()
+            let i: u64 = 0
+            while i < n {
+                if i < raw.len() {
+                    let rv = raw[i].to_f64()
+                    let ok = std.f64.is_finite(rv) && !landnav_raster.nodata_matches(rv, nd)
+                        && (!masked || mask[i])
+                    if ok && so_ok { out.push(rv * scale + offset) } else { out.push(fallback) }
+                } else {
+                    out.push(fallback)
+                }
+                i += 1
+            }
+        },
+        landnav_raster.RasterData.I16(buf) => {
+            let raw: [i16] = buf.view_of()
+            let i: u64 = 0
+            while i < n {
+                if i < raw.len() {
+                    let rv = raw[i].to_f64()
+                    let ok = std.f64.is_finite(rv) && !landnav_raster.nodata_matches(rv, nd)
+                        && (!masked || mask[i])
+                    if ok && so_ok { out.push(rv * scale + offset) } else { out.push(fallback) }
+                } else {
+                    out.push(fallback)
+                }
+                i += 1
+            }
+        },
+        landnav_raster.RasterData.U32(buf) => {
+            let raw: [u32] = buf.view_of()
+            let i: u64 = 0
+            while i < n {
+                if i < raw.len() {
+                    let rv = raw[i].to_f64()
+                    let ok = std.f64.is_finite(rv) && !landnav_raster.nodata_matches(rv, nd)
+                        && (!masked || mask[i])
+                    if ok && so_ok { out.push(rv * scale + offset) } else { out.push(fallback) }
+                } else {
+                    out.push(fallback)
+                }
+                i += 1
+            }
+        },
+        landnav_raster.RasterData.I32(buf) => {
+            let raw: [i32] = buf.view_of()
+            let i: u64 = 0
+            while i < n {
+                if i < raw.len() {
+                    let rv = raw[i].to_f64()
+                    let ok = std.f64.is_finite(rv) && !landnav_raster.nodata_matches(rv, nd)
+                        && (!masked || mask[i])
+                    if ok && so_ok { out.push(rv * scale + offset) } else { out.push(fallback) }
+                } else {
+                    out.push(fallback)
+                }
+                i += 1
+            }
+        },
+        landnav_raster.RasterData.F32(buf) => {
+            let raw: [f32] = buf.view_of()
+            let i: u64 = 0
+            while i < n {
+                if i < raw.len() {
+                    let rv = raw[i].to_f64()
+                    let ok = std.f64.is_finite(rv) && !landnav_raster.nodata_matches(rv, nd)
+                        && (!masked || mask[i])
+                    if ok && so_ok { out.push(rv * scale + offset) } else { out.push(fallback) }
+                } else {
+                    out.push(fallback)
+                }
+                i += 1
+            }
+        },
+        landnav_raster.RasterData.F64(buf) => {
+            let raw: [f64] = buf.view_of()
+            let i: u64 = 0
+            while i < n {
+                if i < raw.len() {
+                    let rv = raw[i]
+                    let ok = std.f64.is_finite(rv) && !landnav_raster.nodata_matches(rv, nd)
+                        && (!masked || mask[i])
+                    if ok && so_ok { out.push(rv * scale + offset) } else { out.push(fallback) }
+                } else {
+                    out.push(fallback)
+                }
+                i += 1
+            }
+        },
+    }
+    out
 }
 
 /// True when an output value from the core terrain kernel is not a computed cell.
@@ -117,36 +330,31 @@ pub fn terrain_output_raster(
     transform: landnav_raster.GeoTransform,
 ) -> landnav_raster.Raster {
     let n: u64 = out.cols * out.rows
+    let values: [f64] = out.values.view_of()
+    let nd = out.nodata
     let valid_bits: Vec<bool> = Vec.with_capacity<bool>(n)
     let any_invalid = false
-    let i: u64 = 0u64
-    while i < n {
-        let ok = landnav_terrain.cell_valid(out, i);
-        valid_bits.push(ok);
-        if !ok { any_invalid = true }
-        i += 1u64
-    }
-    let out_mask: Option<Vec<bool>> = if any_invalid || out.mask is .Some(_) {
-        .Some(valid_bits.clone())
-    } else {
-        .None
-    }
+    let masked = out.mask is .Some(m) && m.len() == n
     if mode is .Hillshade {
         let bytes: Vec<u8> = Vec.with_capacity<u8>(n)
         let i: u64 = 0u64
         while i < n {
-            if !valid_bits[i] {
+            let v = values[i]
+            let ok = terrain_output_valid(v, nd, out.mask, masked, i)
+            valid_bits.push(ok)
+            if !ok {
+                any_invalid = true
                 bytes.push(0u8)
             } else {
-                let v = out.values[i]
-                if terrain_cell_invalid(v, out.nodata) {
-                    bytes.push(0u8)
-                } else {
-                    let clamped = std.f64.clamp(std.f64.floor(v + 0.5), 0.0, 255.0)
-                    bytes.push(clamped.to_u8())
-                }
+                let clamped = std.f64.clamp(std.f64.floor(v + 0.5), 0.0, 255.0)
+                bytes.push(clamped.to_u8())
             }
             i += 1u64
+        }
+        let out_mask: Option<Vec<bool>> = if any_invalid || out.mask is .Some(_) {
+            .Some(valid_bits)
+        } else {
+            .None
         }
         return landnav_raster.Raster {
             cols: out.cols,
@@ -161,17 +369,21 @@ pub fn terrain_output_raster(
     }
     let floats: Vec<f32> = Vec.with_capacity<f32>(n)
     let zero_flat = mode is .Aspect && zero_for_flat
+    let invalid_value: f64 = if zero_flat { 0.0 } else { -9999.0 }
     let i: u64 = 0u64
     while i < n {
-        let mapped: f64 = if !valid_bits[i] {
-            if zero_flat { 0.0 } else { -9999.0 }
-        } else if terrain_cell_invalid(out.values[i], out.nodata) {
-            if zero_flat { 0.0 } else { -9999.0 }
-        } else {
-            out.values[i]
-        }
+        let v = values[i]
+        let ok = terrain_output_valid(v, nd, out.mask, masked, i)
+        valid_bits.push(ok)
+        if !ok { any_invalid = true }
+        let mapped: f64 = if ok { v } else { invalid_value }
         floats.push(mapped.to_f32())
         i += 1u64
+    }
+    let out_mask: Option<Vec<bool>> = if any_invalid || out.mask is .Some(_) {
+        .Some(valid_bits)
+    } else {
+        .None
     }
     landnav_raster.Raster {
         cols: out.cols,
@@ -183,6 +395,21 @@ pub fn terrain_output_raster(
         pixel_is_point: false,
         mask: out_mask,
     }
+}
+
+priv fn terrain_output_valid(
+    v: f64,
+    nd: Option<f64>,
+    mask: Option<Vec<bool>>,
+    masked: bool,
+    i: u64,
+) -> bool {
+    if !std.f64.is_finite(v) { return false }
+    if nd is .Some(n) && v == n { return false }
+    if masked {
+        if mask is .Some(m) { return m[i] }
+    }
+    true
 }
 
 /// Run the requested terrain product and build its output raster.
