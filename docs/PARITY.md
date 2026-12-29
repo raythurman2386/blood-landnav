@@ -45,7 +45,7 @@ reported pass count is 295/295. Lints for all 19 package names (including `landn
 |---|---|---|
 | Workspace check/tests | `blood check`; `blood test .` | clean; 295/295 pass |
 | Package lints | `blood lint <19 package names>` | 0 findings; both CI and `tools/verify_all.sh` lint all 19 targets |
-| Native/WASM builds | see [`DEVELOPMENT.md`](DEVELOPMENT.md) | CLI builds; `adapters/landnav-geo-wasm/landnav_geo.wasm` 185,525 B, 28 `lg_*` exports, 0 imports; `demo/landnav_kit.wasm` 307,097 B, 10 `lk_*` exports, 0 imports |
+| Native/WASM builds | see [`DEVELOPMENT.md`](DEVELOPMENT.md) | CLI builds; `adapters/landnav-geo-wasm/landnav_geo.wasm` 208,488 B, 28 `lg_*` exports, 0 imports; `demo/landnav_kit.wasm` 334,201 B, 10 `lk_*` exports, 0 imports |
 | Terrio CLI parity | `python3 tools/terrio-parity/compare.py run --cmd "<kit> {subcommand} {args} {input} {output}" ...` | **45/45** cases pass; 7 inputs; includes 4 viewshed cases (`--md 120` crop), 10 aspect fixtures bit-identical |
 | WASM demo smoke/parity | `node demo/smoke.js --strict` | **45/45** cases pass; glue checks (`info`/`parseTiff`, `-1`, `-2`) pass |
 | Geodetic parity | `node tools/parity/run_parity.js` | **4,372/4,372** judged checks (0 failures) |
@@ -214,7 +214,7 @@ the manual `tools/map-run` acceptance harness or the `bench/*` drivers.
   [`bench/README.md`](../bench/README.md)): representative numbers are in
   [`GEODETIC.md`](GEODETIC.md#benchmark). The `bench/results.json` artifact sizes (e.g. WASM
   114,620 B) were recorded before WMM/declination-SVG were added; the current
-  `adapters/landnav-geo-wasm/landnav_geo.wasm` is 185,525 B (see `GEODETIC.md`).
+  `adapters/landnav-geo-wasm/landnav_geo.wasm` is 208,488 B (see `GEODETIC.md`).
 - Clean full-pipeline comparison (`bench/map_pipeline.py`, `bench/map_pipeline_results.json`):
   `declination -> prep -> build -> 300 DPI render` from raw source caches on `rapa_nui`
   (27 files, 42.1 MB), 1 discarded warm-up + 6 rotated trials, fresh isolated checkout per

@@ -39,7 +39,7 @@ Workspace members (`workspace.blood`) and their committed test counts (`blood te
 | Package | Path | Tests | What it does |
 |---|---|---:|---|
 | `landnav-geo` | [`packages/landnav-geo`](packages/landnav-geo) | 51 | WGS 84 ↔ UTM/UPS (Karney), MGRS squares/references/parse/cell centers, DMS, grid convergence, G-M/mils, WMM2020/WMM2025 declination + 1σ uncertainty + SVG, haversine/bearing/area/path length, pure NTv2/GTX datum-grid engine + explicit horizontal/vertical CRS policy (`docs/CRS_DATUM.md`) |
-| `landnav-geo.wasm` | [`adapters/landnav-geo-wasm`](adapters/landnav-geo-wasm) | 0 | Thin C-ABI WASM adapter for `landnav-geo`: 28 `lg_*` exports, 185,525 B, 0 imports |
+| `landnav-geo.wasm` | [`adapters/landnav-geo-wasm`](adapters/landnav-geo-wasm) | 0 | Thin C-ABI WASM adapter for `landnav-geo`: 28 `lg_*` exports, 208,488 B, 0 imports |
 | `landnav-raster` | [`packages/landnav-raster`](packages/landnav-raster) | 39 | Raster model with explicit valid masks, band scale/offset, vertical CRS + datum-grid provenance metadata + classic single-band GeoTIFF reader/writer (Deflate/LZW, predictor 1/2/3, PixelIsPoint, internal masks, vertical/compound GeoTIFF keys, GDAL metadata, official `BLOCKYSIZE` multi-strip DEFLATE), clamp-sea/feet/translate, SRTM HGT, offline DEM source planning, VRT/mosaic, GDAL-compatible NAD83/WGS84/UTM warp plus NTv2 grid warps and GTX vertical conversion |
 | `landnav-terrain` | [`packages/landnav-terrain`](packages/landnav-terrain) | 28 | Hillshade, slope, aspect (+ `aspect_f32`), TRI, TPI, roughness matching terrio 0.15.0 / GDAL 3.12; official science pack (Float32 hillshade/curvature/TPI r5, SPI/CTI, fill depth, depressions/stats); DemGrid warp/resample |
 | `landnav-viewshed` | [`packages/landnav-viewshed`](packages/landnav-viewshed) | 16 | Single-observer NORMAL/DEM/GROUND and cumulative viewsheds using GDAL's Wang edge recurrence; own `DemGrid` contract |
@@ -55,7 +55,7 @@ Workspace members (`workspace.blood`) and their committed test counts (`blood te
 | `landnav-ingest` | [`packages/landnav-ingest`](packages/landnav-ingest) | 7 | Pure data-ingestion utilities: project layer materialization to GeoJSON/GeoPackage with R-tree, ArcGIS pagination/validation state machine, all-six-region Census 2026 Albers GPKG/ACLF parsing and WGS 84 UTM reprojection, read-only SQLite/GPKG reader |
 | `blood-gis` | [`packages/blood-gis`](packages/blood-gis) | 11 | Pure-Blood GIS core foundation: explicit horizontal/vertical CRS descriptors + no-fallback checks, validated Point/LineString/Polygon(holes), planar measures, Vincenty WGS 84 geodesic length, antimeridian-safe Chamberlain-Duquette area, GeoJSON, deterministic project/layer/feature model with provenance/license, attribute/bbox queries |
 | `landnav-kit` | [`packages/landnav-kit`](packages/landnav-kit) | 33 | Native CLI host (`[.Fs, .Stdio, .Env, .Process]`): all commands below, including materialize/fetch-arcgis/census-grid, geo audit, batch declination and live host DEM/OSM fetch; pure parsing/conversion modules with tests |
-| `landnav-kit-wasm` | [`adapters/landnav-kit-wasm`](adapters/landnav-kit-wasm) | 4 | Thin C-ABI WASM adapter over raster/terrain/viewshed: 10 `lk_*` exports; committed `demo/landnav_kit.wasm` 307,097 B, 0 imports |
+| `landnav-kit-wasm` | [`adapters/landnav-kit-wasm`](adapters/landnav-kit-wasm) | 4 | Thin C-ABI WASM adapter over raster/terrain/viewshed: 10 `lk_*` exports; committed `demo/landnav_kit.wasm` 334,201 B, 0 imports |
 | `blood_rustgis_plugin` | [`plugins/rustgis`](plugins/rustgis) | 0 | Pure-Blood RustGIS WASM plugin adapter (ABI 1, `files` permission): `field-check` command + terrain inspect/contours/metric tools; deterministic `env→rustgis` import post-link; official `rustgis-cli` smoke gate |
 
 Core libraries live under `packages/`, WASM adapters under `adapters/`, the plugin adapter
@@ -349,7 +349,7 @@ python3 tools/check_docs_links.py             # relative Markdown links
   geodetic package has **51 tests** (behavior, shrinking properties, WMM/declination, pinned
   parity suites); PROJ 9.9.1 `cs2cs` on 40 sheet centers gives max grid-convergence error
   **5.155e-10°**, UTM forward **4.773e-9 m**, UTM inverse **5.400e-13°**. Declination SVG
-  parity is **35/35** exact. `adapters/landnav-geo-wasm/landnav_geo.wasm` is **185,525 bytes**, **28 `lg_*` exports**,
+  parity is **35/35** exact. `adapters/landnav-geo-wasm/landnav_geo.wasm` is **208,488 bytes**, **28 `lg_*` exports**,
   **0 imports**; see [`docs/GEODETIC.md`](docs/GEODETIC.md).
 - **Map-run acceptance preflight** on official map DEMs (manual harness, read-only):
   `rapa_nui` geodetic checks pass (official audit 6/6), all six terrain modes **exact** (0
@@ -426,7 +426,7 @@ in [`bench/README.md`](bench/README.md) and
 
 The four-backend geodetic benchmark (`bench/full.js`, results in `bench/results.json`) is
 summarized in [`docs/GEODETIC.md`](docs/GEODETIC.md#benchmark); its recorded artifact sizes
-predate WMM/declination SVG while the current WASM artifact is 185,525 B.
+predate WMM/declination SVG while the current WASM artifact is 208,488 B.
 
 ### Verification, summary and portabilize CLI
 

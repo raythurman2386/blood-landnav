@@ -42,7 +42,7 @@ python3 -m http.server 8000
 |---|---|
 | `index.html`, `style.css`, `app.js` | Offline demo UI (classic scripts, no dependencies). |
 | `landnav_kit.js` | Classic-script WASM glue (`window.LandnavKitWasm.create`) + pure-JS classic-TIFF metadata parser and uncompressed raster decoder used to render results. |
-| `landnav_kit.wasm` | Built adapter artifact (`landnav-kit-wasm` package, 307,097 bytes, 0 imports, 10 `lk_*` exports). |
+| `landnav_kit.wasm` | Built adapter artifact (`landnav-kit-wasm` package, 334,201 bytes, 0 imports, 10 `lk_*` exports). |
 | `samples/` | Copies of the two real/synthetic fixture inputs for offline use. |
 | `smoke.js` | Node smoke + terrio-parity runner. |
 

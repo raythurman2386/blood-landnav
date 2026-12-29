@@ -109,7 +109,7 @@ demo smoke; it has no `landnav-maps` checkout.
   span 1σ uncertainty), declination SVG and `geo audit`/batch `declination` host wiring;
   `proj_tmerc.blood` provides PROJ-compatible exact TM used by analysis. The separate
   `adapters/landnav-geo-wasm` package is the geo C-ABI adapter (`landnav-geo.wasm`,
-  28 `lg_*` exports, 185,525 B, 0 imports; committed module at
+  28 `lg_*` exports, 208,488 B, 0 imports; committed module at
   `adapters/landnav-geo-wasm/landnav_geo.wasm`, glue `landnav_geo.js` 12,095 B); parity
   harness in `tools/parity/`, benchmark in `bench/`, JS glue tests/fixtures in
   `tools/parity/fixtures`. Do not add FFI/@export to the core package.
@@ -279,12 +279,12 @@ demo smoke; it has no `landnav-maps` checkout.
   use the read-only `landnav-maps` checkout when present. Hydrological/bloodsheds tools are
   intentionally out of scope for this plugin.
 - **`adapters/landnav-geo-wasm`**: `exports.blood` (`lg_*` 28 exports), `landnav_geo.js`
-  zero-build JS glue and committed `landnav_geo.wasm` (185,525 B, 0 imports); `caps: []`,
+  zero-build JS glue and committed `landnav_geo.wasm` (208,488 B, 0 imports); `caps: []`,
   `ffi: Ffi { symbols: ["lg_*"] }`; depends only on `packages/landnav-geo`.
 - **`adapters/landnav-kit-wasm`**: `exports.blood` (`lk_*` exports: `lk_abi_version`,
   `lk_terrain`, `lk_hillshade`, `lk_slope`, `lk_aspect`, `lk_tri`, `lk_tpi`,
   `lk_roughness`, `lk_viewshed`, `lk_info`), `landnav_kit_wasm_tests.blood` (4 tests).
-  `demo/landnav_kit.wasm` is 307,097 B, 0 imports. Keep WASM output GeoTIFF uncompressed so
+  `demo/landnav_kit.wasm` is 334,201 B, 0 imports. Keep WASM output GeoTIFF uncompressed so
   the browser demo can decode it without inflate. `lk_viewshed` is NORMAL only.
 - **`demo/`**: zero-build static page + `landnav_kit.js` glue (TIFF metadata parser and
   uncompressed raster decoder) + `landnav_kit.wasm` + samples; run `node demo/smoke.js`
@@ -317,7 +317,7 @@ demo smoke; it has no `landnav-maps` checkout.
   `live_dem.py` (`--live`/`LANDNAV_LIVE=1`) validates a real USGS 3DEP tile and skips by
   default; it is not wired into `verify_all.sh`/CI.
 - **`bench/`**: `full.js` four-backend geodetic matrix (`results.json`; historical artifact
-  sizes predate WMM/SVG — current WASM is 185,525 B); `map_pipeline.py` +
+  sizes predate WMM/SVG — current WASM is 208,488 B); `map_pipeline.py` +
   `map_pipeline_results.json` are the clean full-pipeline benchmark (declination -> prep ->
   build -> 300 DPI render) comparing legacy Python, canonical Rust and Blood on
   `rapa_nui` from raw source caches (6 rotated trials; all outputs equivalent).
@@ -343,7 +343,7 @@ demo smoke; it has no `landnav-maps` checkout.
 - `landnav-geo`: **51 tests** and **4,372/4,372** judged Rust/JS/`mgrs-convert` parity checks
   pass; stress harness, PROJ accuracy (40 centers: conv 5.155e-10°, fwd 4.773e-9 m, inv
   5.400e-13°) and 35/35 declination SVG parity pass; `adapters/landnav-geo-wasm/landnav_geo.wasm`
-  is 185,525 bytes,
+  is 208,488 bytes,
   28 `lg_*` exports, 0 imports.
 - Build parity: 36/36 fixtures byte-exact; 40/40 configs match official.
 - Verify parity: audit 36/36 (788 rows equal), commands/summarize/portabilize/fixture 36/36.

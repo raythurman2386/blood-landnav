@@ -53,7 +53,7 @@ blood --version   # blood 0.0.19 (#5e13f0cd, store vintage #c0ae8ad1)
 
 ## Result
 
-`landnav_geo.wasm` (the full core + adapter) as currently committed: **185,525 bytes**,
+`landnav_geo.wasm` (the full core + adapter) as currently committed: **208,488 bytes**,
 **0 imports**, exports: `memory`, `__wasm_call_ctors`, `blood_alloc`, `blood_free`,
 `__blood_last_trap_ptr`, and **28** `lg_*` functions (`lg_abi_version`, UTM/UPS
 forward/inverse/legacy forward, MGRS at/square/from-UTM/normalize-square/normalize/parse/

@@ -243,7 +243,7 @@ export HOME=/tmp/opencode/blood-home
 blood build adapters/landnav-geo-wasm --target wasm32-unknown-unknown --emit cdylib -o adapters/landnav-geo-wasm/landnav_geo.wasm
 ```
 
-- Result: freestanding module, **185,525 bytes**, **zero imports**, 28 `lg_*` exported functions
+- Result: freestanding module, **208,488 bytes**, **zero imports**, 28 `lg_*` exported functions
   (including `lg_declination_svg`) plus `memory`, `__wasm_call_ctors`, `blood_alloc`,
   `blood_free`, `__blood_last_trap_ptr`. The JS glue is 12,095 bytes.
 - ABI: `f64` values pass/return directly as JS numbers; strings are written into a
@@ -410,7 +410,7 @@ checksums, sizes and startup/load timings are in [`../bench/README.md`](../bench
 | `polygon_area_m2` | 63.6 ns (15.7M/s) | 182.3 ns (5.48M/s) | 2447.5 ns (409k/s) | 25.9 ns (38.5M/s) |
 
 Artifacts as recorded in `bench/results.json` (that run predates WMM/declination SVG; the
-current `adapters/landnav-geo-wasm/landnav_geo.wasm` is 185,525 B with 28 `lg_*` exports): Blood native executable
+current `adapters/landnav-geo-wasm/landnav_geo.wasm` is 208,488 B with 28 `lg_*` exports): Blood native executable
 297,912 B (spawn median 1.75 ms), Blood WASM 114,620 B
 (first compile+instantiate 18.84 ms, cached median 0.24 ms), WASM glue 11,697 B (current
 `adapters/landnav-geo-wasm/landnav_geo.js` is 12,095 B), JS `map-core.js` 46,423 B, Rust native 459,928 B (spawn
