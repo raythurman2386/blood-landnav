@@ -27,6 +27,8 @@ const CONFIG_DEFAULTS_JSON: str = r##"{
         "style_order": null,
         "style": {},
         "labels": {},
+        "label_profile": "classic",
+        "label_classes": {},
         "legend": {},
         "contour_note": null,
         "vertical_note": null,
@@ -275,6 +277,86 @@ fn check_look(cfg: JValue, slug: str, names: Vec<str>) -> () fails { BuildError 
     }
     if unknown.len() != 0u64 {
         fail_msg("$slug: labels for layers not in the stack: ${py_repr_strings(unknown)}")?
+    }
+
+    let profile_val: JValue = obj_get_or(cfg.clone(), "label_profile", JValue.Null)
+    let profile_str: str = match obj_get(cfg.clone(), "label_profile") {
+        Option.Some(v) => match as_str_opt(v) {
+            Option.Some(s) => s,
+            Option.None => "",
+        },
+        Option.None => "",
+    }
+    let profile_ok: bool = profile_str == "classic" || profile_str == "cartographic"
+    if !profile_ok {
+        fail_msg("$slug: label_profile ${py_repr(profile_val)} not one of [\"classic\", \"cartographic\"]")?
+    }
+    let classes_opt: Option<Vec<(str, JValue)>> = match obj_get(cfg.clone(), "label_classes") {
+        Option.Some(v) => as_obj_opt(v),
+        Option.None => Option.None,
+    }
+    let classes: Vec<(str, JValue)> = match classes_opt {
+        Option.Some(rows) => rows,
+        Option.None => { fail_msg("$slug: label_classes must be an object")?; Vec.new() },
+    }
+    let cli: u64 = 0u64
+    while cli < classes.len() {
+        let layer: str = classes[cli].0.clone()
+        let layer_json: str = py_json_dumps(jstr(layer.clone()), false)
+        let has_label: bool = false
+        let li: u64 = 0u64
+        while li < labels.len() {
+            if labels[li].0 == layer { has_label = true }
+            li += 1u64
+        }
+        if !has_label {
+            fail_msg("$slug: label_classes layer $layer_json is not in labels")?
+        }
+        let items_v: JValue = classes[cli].1.clone()
+        let items_opt: Option<Vec<JValue>> = as_arr_opt(items_v)
+        let items: Vec<JValue> = match items_opt {
+            Option.Some(a) => a,
+            Option.None => Vec.new(),
+        }
+        if items.len() == 0u64 {
+            fail_msg("$slug: label_classes[$layer_json] must be a non-empty list")?
+        }
+        let ii: u64 = 0u64
+        while ii < items.len() {
+            let item_opt: Option<Vec<(str, JValue)>> = as_obj_opt(items[ii].clone())
+            let item: Vec<(str, JValue)> = match item_opt {
+                Option.Some(rows) => rows,
+                Option.None => {
+                    fail_msg("$slug: label_classes[$layer_json][$ii] must be an object")?
+                    Vec.new()
+                },
+            }
+            let item_v: JValue = JValue.Obj(item)
+            let name_ok: bool = match obj_get(item_v.clone(), "name") {
+                Option.Some(v) => match as_str_opt(v) {
+                    Option.Some(s) => s.trim().len() != 0u64,
+                    Option.None => false,
+                },
+                Option.None => false,
+            }
+            if !name_ok {
+                fail_msg("$slug: label_classes[$layer_json][$ii].name is required")?
+            }
+            match obj_get(item_v.clone(), "where") {
+                Option.Some(w) => {
+                    let where_ok: bool = match as_str_opt(w) {
+                        Option.Some(s) => s.trim().len() != 0u64,
+                        Option.None => false,
+                    }
+                    if !where_ok {
+                        fail_msg("$slug: label_classes[$layer_json][$ii].where must be a non-empty string")?
+                    }
+                },
+                Option.None => {},
+            }
+            ii += 1u64
+        }
+        cli += 1u64
     }
 
     let corners_opt: Option<Vec<JValue>> = match obj_get(cfg, "corner_labels") {

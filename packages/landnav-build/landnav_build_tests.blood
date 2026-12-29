@@ -98,6 +98,21 @@ test "defaults tables and geometry match defaults.rs" {
     assert py_json_dumps(label_defaults("Unknown"), false) == "{}"
     let halo: JValue = label_halo()
     assert py_json_dumps(halo, false) == r##"{"halo":true,"haloColor":"#F7F3E8","haloWidth":1}"##
+    assert py_json_dumps(label_profile("bogus"), false) == "{}"
+    let car_label: JValue = label_defaults_for("cartographic", "Index Contours")
+    assert py_str(obj_get_or(car_label, "placement", jnull())) == "curved"
+    assert py_repr(obj_get_or(car_label, "repeat", jnull())) == "240"
+    assert py_repr(obj_get_or(car_label, "weight", jnull())) == "3"
+    let car_halo: JValue = label_halo_for("cartographic")
+    assert py_str(obj_get_or(car_halo, "haloColor", jnull())) == "#F7F3E8"
+    assert py_float_str(match obj_get(car_halo, "haloWidth") {
+        Option.Some(JValue.Float(x)) => x,
+        Option.Some(JValue.Int(x)) => x.to_f64(),
+        _ => 0.0,
+    }) == "0.9"
+    let peaks_style: JValue = obj_get_or(style_defaults(), "Peaks", jnull())
+    let peaks_outline: JValue = obj_get_or(peaks_style, "layer.outline", jnull())
+    assert py_repr(obj_get_or(peaks_outline, "width", jnull())) == "0.2"
     assert py_json_dumps(grid_defaults(), false).contains(r##""crs":null"##)
     assert brand_text("public") is Option.Some(_)
     assert brand_text("none") is Option.None
@@ -263,6 +278,30 @@ test "config validation checks match config.rs" {
 
     let c: JValue = obj_set(base, "labels", jparse_trusted(r##"{"Nope": {}}"##))
     assert err_of(c).contains("labels for layers not in the stack")
+
+    let label_base: JValue = obj_set(
+        obj_set(base, "layers", jparse_trusted(r##"[["Relief","dem_wgs84.tif"],["Places","places.geojson"]]"##)),
+        "labels",
+        jparse_trusted(r##"{"Places":{}}"##),
+    )
+    let c: JValue = obj_set(label_base, "label_profile", jstr("poster"))
+    assert err_of(c).contains("label_profile")
+    let c: JValue = obj_set(label_base, "label_classes", jparse_trusted(r##"[]"##))
+    assert err_of(c).contains("label_classes must be an object")
+    let c: JValue = obj_set(label_base, "label_classes", jparse_trusted(r##"{"Streams":[]}"##))
+    assert err_of(c).contains("is not in labels")
+    let c: JValue = obj_set(label_base, "label_classes", jparse_trusted(r##"{"Places":[]}"##))
+    assert err_of(c).contains("must be a non-empty list")
+    let c: JValue = obj_set(label_base, "label_classes", jparse_trusted(r##"{"Places":[{"where":"a=1"}]}"##))
+    assert err_of(c).contains("name is required")
+    let c: JValue = obj_set(label_base, "label_classes", jparse_trusted(r##"{"Places":[{"name":"Park","where":" "}]}"##))
+    assert err_of(c).contains("where must be a non-empty string")
+    let c: JValue = obj_set(
+        obj_set(label_base, "label_profile", jstr("cartographic")),
+        "label_classes",
+        jparse_trusted(r##"{"Places":[{"name":"Park","where":"type='park'"}]}"##),
+    )
+    let _ = validate(c, "demo")?
 
     let c: JValue = obj_set(base, "corner_labels", jparse_trusted(r##"["a","b"]"##))
     assert err_of(c).contains("needs 4 corner labels")
@@ -498,5 +537,52 @@ test "minimal build stream emits project, layout, and normalized save" {
     }
     assert joined2.contains(r##"labels.placement={"layer":"Main Roads","position":"parallel","removeDuplicates":350}"##)
     assert joined2.contains(r##"labels.style={"layer":"Main Roads","size":5.5,"color":"#B03A2E","halo":true,"haloColor":"#F7F3E8","haloWidth":1}"##)
+
+    // Cartographic profile and styled label classes emit class-scoped commands.
+    let cfg3: JValue = obj_set(
+        obj_set(
+            obj_set(
+                obj_set(
+                    obj_set(
+                        valid_cfg()?,
+                        "layers",
+                        jparse_trusted(r##"[["Relief","dem_wgs84.tif"],["Places","places.geojson"]]"##),
+                    ),
+                    "labels",
+                    jparse_trusted(r##"{"Places":{}}"##),
+                ),
+                "label_profile",
+                jstr("cartographic"),
+            ),
+            "label_classes",
+            jparse_trusted(r##"{"Places":[{"name":"Park","where":"type='park'","size":9.5}]}"##),
+        ),
+        "style",
+        jparse_trusted("{}"),
+    )
+    let _ = validate(cfg3.clone(), "demo")?
+    let ctx3: BuildContext = BuildContext {
+        root: "/repo",
+        slug: "demo",
+        data_dir: "/repo/data/demo",
+        scripts_dir: "/repo/scripts",
+        scripts_names: Vec.new(),
+        data_names: Vec.new(),
+        dem_source_text: Option.None,
+        project_path: "/repo/projects/demo.rgis",
+    }
+    let cmds3: Vec<str> = build_stream("demo", cfg3, ctx3)?
+    let joined3: str = ""
+    let k: u64 = 0u64
+    while k < cmds3.len() {
+        joined3.push(cmds3[k].clone())
+        joined3.push("\n")
+        k += 1u64
+    }
+    assert joined3.contains(r##"labels.class.add={"layer":"Places","name":"Park","where":"type='park'"}"##)
+    assert joined3.contains(r##"labels.field={"layer":"Places","class":"Park","field":"name"}"##)
+    assert joined3.contains(r##"labels.style={"layer":"Places","class":"Park","size":9.5,"color":"#1B1B1B","halo":true,"haloColor":"#F7F3E8","haloWidth":1.1,"bold":true}"##)
+    assert joined3.contains(r##"labels.placement={"layer":"Places","class":"Park","position":"auto","otherPositions":true,"stack":true,"minSize":7.2,"weight":10,"obstacleWeight":10,"clearance":4}"##)
+    assert joined3.contains(r##"labels.class.update={"layer":"Places","visible":false}"##)
     ()
 }
