@@ -37,29 +37,62 @@ pub struct Mgrs {
     pub precision: u8
 }
 
-priv fn mgrs_ascii_space(b: u8) -> bool {
+@inline priv fn mgrs_ascii_space(b: u8) -> bool {
     b == 32u8 || b == 9u8 || b == 10u8 || b == 12u8 || b == 13u8
 }
 
-priv fn mgrs_upper(b: u8) -> u8 {
+@inline priv fn mgrs_upper(b: u8) -> u8 {
     if b >= 97u8 && b <= 122u8 { b - 32u8 } else { b }
 }
 
-priv fn is_mgrs_digit(b: u8) -> bool {
+@inline priv fn is_mgrs_digit(b: u8) -> bool {
     b >= 48u8 && b <= 57u8
 }
 
-priv fn is_mgrs_letter(b: u8) -> bool {
+@inline priv fn is_mgrs_letter(b: u8) -> bool {
     (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
 }
 
 priv fn pos_of(table: str, c: u8) -> Option<i64> {
+    let tb: [u8] = table
     let i: u64 = 0u64
-    while i < table.len() {
-        if table.byte(i) == c { return .Some(i.to_i64()) }
+    while i < tb.len() {
+        if tb[i] == c { return .Some(i.to_i64()) }
         i += 1u64
     }
     .None
+}
+
+@inline priv fn band_pos(c: u8) -> Option<i64> {
+    if c < 67u8 || c > 88u8 || c == 73u8 || c == 79u8 { return .None }
+    let p: i64 = (c - 67u8).to_i64()
+    if c > 73u8 { p = p - 1i64 }
+    if c > 79u8 { p = p - 1i64 }
+    .Some(p)
+}
+
+@inline priv fn row_pos(c: u8) -> Option<i64> {
+    if c < 65u8 || c > 86u8 || c == 73u8 || c == 79u8 { return .None }
+    let p: i64 = (c - 65u8).to_i64()
+    if c > 73u8 { p = p - 1i64 }
+    if c > 79u8 { p = p - 1i64 }
+    .Some(p)
+}
+
+@inline priv fn col_pos(zone: u8, c: u8) -> Option<i64> {
+    let m: u8 = zone % 3u8
+    if m == 0u8 {
+        if c >= 83u8 && c <= 90u8 { return .Some((c - 83u8).to_i64()) }
+        return .None
+    }
+    if m == 1u8 {
+        if c >= 65u8 && c <= 72u8 { return .Some((c - 65u8).to_i64()) }
+        return .None
+    }
+    if c < 74u8 || c > 82u8 || c == 79u8 { return .None }
+    let p: i64 = (c - 74u8).to_i64()
+    if c > 79u8 { p = p - 1i64 }
+    .Some(p)
 }
 
 priv fn mgrs_band_window(ib: i64) -> (i64, i64) {
@@ -82,13 +115,18 @@ priv fn mgrs_row_exception(cand: i64, ib: i64, col: i64) -> bool {
 
 /// Canonical `mgrs-convert` Display text for parsed MGRS fields.
 pub fn Mgrs.to_text(m: Mgrs) -> str {
-    let out: str = ""
+    let out: str = std.text.with_capacity(32u64)
     let col_letter: u8 = 63u8
     let row_letter: u8 = 63u8
     if m.zone > 0u8 {
-        let z: u64 = m.zone.to_u64()
-        if z < 10u64 { out.push_byte(48u8) }
-        std.text.push_u64(mut out, z)
+        let z: u8 = m.zone
+        if z < 10u8 {
+            out.push_byte(48u8)
+            out.push_byte(48u8 + z)
+        } else {
+            out.push_byte(48u8 + z / 10u8)
+            out.push_byte(48u8 + z % 10u8)
+        }
         let set: str = col_set(m.zone)
         col_letter = letter_at(set, m.col - 1i64)
         row_letter = letter_at(ROW_LETTERS, rem_euclid_i64(m.row + row_shift(m.zone), 20i64))
@@ -116,32 +154,24 @@ pub fn Mgrs.to_text(m: Mgrs) -> str {
 /// an optional 1-2 digit zone 1..=60 (or none for UPS), a band letter, two square letters
 /// and an even digit block of at most 22 digits. Returns `.None` for any invalid form.
 pub fn parse_mgrs(text: str) -> Option<Mgrs> {
-    let n0: u64 = text.len()
-    let scan: u64 = 0u64
-    while scan < n0 {
-        if text.byte(scan) >= 128u8 { return .None }
-        scan += 1u64
-    }
+    let src: [u8] = text
+    if !std.bytes.is_ascii(src) { return .None }
+    let n0: u64 = src.len()
     let start: u64 = 0u64
-    while start < n0 && mgrs_ascii_space(text.byte(start)) { start += 1u64 }
+    while start < n0 && mgrs_ascii_space(src[start]) { start += 1u64 }
     let end: u64 = n0
-    while end > start && mgrs_ascii_space(text.byte(end - 1u64)) { end -= 1u64 }
+    while end > start && mgrs_ascii_space(src[end - 1u64]) { end -= 1u64 }
     if start >= end { return .None }
-    let t: str = text[start..end].clone()
-    let i: u64 = 0u64
-    while i < t.len() {
-        if mgrs_ascii_space(t.byte(i)) { return .None }
-        i += 1u64
-    }
+    let t: [u8] = src[start..end]
     let zone_len: u64 = 0u64
-    while zone_len < t.len() && is_mgrs_digit(t.byte(zone_len)) { zone_len += 1u64 }
+    while zone_len < t.len() && is_mgrs_digit(t[zone_len]) { zone_len += 1u64 }
     if zone_len > 2u64 { return .None }
     let zone: u8 = 0u8
     if zone_len > 0u64 {
         let z: u64 = 0u64
         let k: u64 = 0u64
         while k < zone_len {
-            z = z * 10u64 + (t.byte(k) - 48u8).to_u64()
+            z = z * 10u64 + (t[k] - 48u8).to_u64()
             k += 1u64
         }
         if z < 1u64 || z > 60u64 { return .None }
@@ -149,15 +179,20 @@ pub fn parse_mgrs(text: str) -> Option<Mgrs> {
     }
     let pos: u64 = zone_len
     if pos >= t.len() { return .None }
-    let band: u8 = mgrs_upper(t.byte(pos))
+    let band: u8 = mgrs_upper(t[pos])
+    let band_pos_v: i64 = 0i64
     if zone > 0u8 {
-        if pos_of(BAND_LETTERS, band) is .None { return .None }
+        if band_pos(band) is .Some(bp) {
+            band_pos_v = bp
+        } else {
+            return .None
+        }
     } else if !(band == 65u8 || band == 66u8 || band == 89u8 || band == 90u8) {
         return .None
     }
     if pos + 2u64 >= t.len() { return .None }
-    let col_c0: u8 = t.byte(pos + 1u64)
-    let row_c0: u8 = t.byte(pos + 2u64)
+    let col_c0: u8 = t[pos + 1u64]
+    let row_c0: u8 = t[pos + 2u64]
     if !is_mgrs_letter(col_c0) || !is_mgrs_letter(row_c0) { return .None }
     let col_c: u8 = mgrs_upper(col_c0)
     let row_c: u8 = mgrs_upper(row_c0)
@@ -166,35 +201,31 @@ pub fn parse_mgrs(text: str) -> Option<Mgrs> {
     if digs_len > 22u64 { return .None }
     if digs_len % 2u64 != 0u64 { return .None }
     let half: u64 = digs_len / 2u64
-    let d: u64 = 0u64
-    while d < digs_len {
-        if !is_mgrs_digit(t.byte(digs_at + d)) { return .None }
-        d += 1u64
-    }
     let e_digits: i64 = 0i64
     let k1: u64 = 0u64
     while k1 < half {
-        e_digits = e_digits * 10i64 + (t.byte(digs_at + k1) - 48u8).to_i64()
+        let b: u8 = t[digs_at + k1]
+        if !is_mgrs_digit(b) { return .None }
+        e_digits = e_digits * 10i64 + (b - 48u8).to_i64()
         k1 += 1u64
     }
     let n_digits: i64 = 0i64
     let k2: u64 = 0u64
     while k2 < half {
-        n_digits = n_digits * 10i64 + (t.byte(digs_at + half + k2) - 48u8).to_i64()
+        let b: u8 = t[digs_at + half + k2]
+        if !is_mgrs_digit(b) { return .None }
+        n_digits = n_digits * 10i64 + (b - 48u8).to_i64()
         k2 += 1u64
     }
     let precision: u8 = half.to_u8()
     if zone > 0u8 {
-        let set: str = col_set(zone)
-        let col_pos: Option<i64> = pos_of(set, col_c)
-        if col_pos is .None { return .None }
-        let col: i64 = (col_pos ?? 0i64) + 1i64
-        let row_pos_opt: Option<i64> = pos_of(ROW_LETTERS, row_c)
+        let cpos_opt: Option<i64> = col_pos(zone, col_c)
+        if cpos_opt is .None { return .None }
+        let col: i64 = (cpos_opt ?? 0i64) + 1i64
+        let row_pos_opt: Option<i64> = row_pos(row_c)
         if row_pos_opt is .None { return .None }
         let row_pos: i64 = row_pos_opt ?? 0i64
-        let band_pos_opt: Option<i64> = pos_of(BAND_LETTERS, band)
-        if band_pos_opt is .None { return .None }
-        let ib: i64 = (band_pos_opt ?? 0i64) - 10i64
+        let ib: i64 = band_pos_v - 10i64
         let residue: i64 = rem_euclid_i64(row_pos - row_shift(zone), 20i64)
         let win: (i64, i64) = mgrs_band_window(ib)
         let start_row: i64 = win.0 - 1i64

@@ -244,7 +244,8 @@ priv fn proj_clenshaw_aux(szeta: f64, czeta: f64, f: [f64; 6]) -> f64 {
 }
 
 priv fn proj_auxlat_convert(zeta: f64, f: [f64; 6]) -> f64 {
-    zeta + proj_clenshaw_aux(std.f64.sin(zeta), std.f64.cos(zeta), f)
+    let sc: (f64, f64) = fast_sin_cos(zeta)
+    zeta + proj_clenshaw_aux(sc.0, sc.1, f)
 }
 
 priv fn proj_auxlat_convert_sc(zeta: f64, szeta: f64, czeta: f64, f: [f64; 6]) -> f64 {
@@ -308,16 +309,17 @@ pub fn proj_tmerc_wgs84() -> ProjTmerc {
 /// the central meridian in radians; `phi` is latitude in radians. Returns `(x_east, y_north)`.
 pub fn proj_tmerc_fwd(t: ProjTmerc, lam: f64, phi: f64) -> (f64, f64) {
     let cn: f64 = proj_auxlat_convert(phi, t.cbg)
-    let sin_cn: f64 = std.f64.sin(cn)
-    let cos_cn: f64 = std.f64.cos(cn)
-    let sin_ce: f64 = std.f64.sin(lam)
-    let cos_ce: f64 = std.f64.cos(lam)
+    let sc_cn: (f64, f64) = fast_sin_cos(cn)
+    let sin_cn: f64 = sc_cn.0
+    let cos_cn: f64 = sc_cn.1
+    let sc_ce: (f64, f64) = fast_sin_cos(lam)
+    let sin_ce: f64 = sc_ce.0
+    let cos_ce: f64 = sc_ce.1
     let cos_cn_cos_ce: f64 = cos_cn * cos_ce
-    let cn2: f64 = std.f64.atan2(sin_cn, cos_cn_cos_ce)
-    let inv_denom_tan_ce: f64 = 1.0 / std.f64.hypot(sin_cn, cos_cn_cos_ce)
+    let cn2: f64 = fast_atan2(sin_cn, cos_cn_cos_ce)
+    let inv_denom_tan_ce: f64 = 1.0 / std.f64.sqrt(sin_cn * sin_cn + cos_cn_cos_ce * cos_cn_cos_ce)
     let tan_ce: f64 = sin_ce * cos_cn * inv_denom_tan_ce
-    // asinh(tan_ce)
-    let ce2: f64 = std.f64.ln(tan_ce + std.f64.sqrt(tan_ce * tan_ce + 1.0))
+    let ce2: f64 = asinh_fast(tan_ce)
     let two_inv: f64 = 2.0 * inv_denom_tan_ce
     let two_inv_sq: f64 = two_inv * inv_denom_tan_ce
     let tmp_r: f64 = cos_cn_cos_ce * two_inv_sq
@@ -335,8 +337,9 @@ pub fn proj_tmerc_fwd(t: ProjTmerc, lam: f64, phi: f64) -> (f64, f64) {
 pub fn proj_tmerc_inv(t: ProjTmerc, x: f64, y: f64) -> (f64, f64) {
     let cn: f64 = y / t.qn
     let ce: f64 = x / t.qn
-    let sin_arg_r: f64 = std.f64.sin(2.0 * cn)
-    let cos_arg_r: f64 = std.f64.cos(2.0 * cn)
+    let sc2: (f64, f64) = fast_sin_cos(2.0 * cn)
+    let sin_arg_r: f64 = sc2.0
+    let cos_arg_r: f64 = sc2.1
     let exp_2_ce: f64 = std.f64.exp(2.0 * ce)
     let half_inv: f64 = 0.5 / exp_2_ce
     let sinh_arg_i: f64 = 0.5 * exp_2_ce - half_inv
@@ -344,13 +347,18 @@ pub fn proj_tmerc_inv(t: ProjTmerc, x: f64, y: f64) -> (f64, f64) {
     let d: (f64, f64) = proj_clen_s(t.utg, sin_arg_r, cos_arg_r, sinh_arg_i, cosh_arg_i)
     let cnf: f64 = cn + d.0
     let cef: f64 = ce + d.1
-    let sin_cn: f64 = std.f64.sin(cnf)
-    let cos_cn: f64 = std.f64.cos(cnf)
-    let sinh_ce: f64 = std.f64.sinh(cef)
-    let ce_ang: f64 = std.f64.atan2(sinh_ce, cos_cn)
-    let modulus_ce: f64 = std.f64.hypot(sinh_ce, cos_cn)
-    let rr: f64 = std.f64.hypot(sin_cn, modulus_ce)
-    let cn_ang: f64 = std.f64.atan2(sin_cn, modulus_ce)
+    let sc_cn: (f64, f64) = fast_sin_cos(cnf)
+    let sin_cn: f64 = sc_cn.0
+    let cos_cn: f64 = sc_cn.1
+    let sinh_ce: f64 = if std.f64.abs(cef) <= 0.35 {
+        small_sinh_cosh(cef).0
+    } else {
+        std.f64.sinh(cef)
+    }
+    let ce_ang: f64 = fast_atan2(sinh_ce, cos_cn)
+    let modulus_ce: f64 = hypot_fast(sinh_ce, cos_cn)
+    let rr: f64 = hypot_fast(sin_cn, modulus_ce)
+    let cn_ang: f64 = fast_atan2(sin_cn, modulus_ce)
     let phi: f64 = proj_auxlat_convert_sc(cn_ang, sin_cn / rr, modulus_ce / rr, t.cgb)
     (ce_ang, phi)
 }

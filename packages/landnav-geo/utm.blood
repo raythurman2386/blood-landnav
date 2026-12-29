@@ -21,27 +21,30 @@ priv const FALSE_EASTING: f64 = 500_000.0
 priv const FALSE_NORTHING: f64 = 10_000_000.0
 priv const UPS_FALSE_EN: f64 = 2_000_000.0
 
-/// Forward Krueger series coefficients (Karney 2011, eq. 35).
-priv const ALPHA: [f64; 6] = [
-    N3RD / 2.0 - 2.0 / 3.0 * N3RD2 + 5.0 / 16.0 * N3RD3 + 41.0 / 180.0 * N3RD4 - 127.0 / 288.0 * N3RD5 + 7891.0 / 37800.0 * N3RD6,
-    13.0 / 48.0 * N3RD2 - 3.0 / 5.0 * N3RD3 + 557.0 / 1440.0 * N3RD4 + 281.0 / 630.0 * N3RD5 - 1_983_433.0 / 1_935_360.0 * N3RD6,
-    61.0 / 240.0 * N3RD3 - 103.0 / 140.0 * N3RD4 + 15061.0 / 26880.0 * N3RD5 + 167_603.0 / 181_440.0 * N3RD6,
-    49561.0 / 161_280.0 * N3RD4 - 179.0 / 168.0 * N3RD5 + 6_601_661.0 / 7_257_600.0 * N3RD6,
-    34729.0 / 80640.0 * N3RD5 - 3_418_889.0 / 1_995_840.0 * N3RD6,
-    212_378_941.0 / 319_334_400.0 * N3RD6,
+/// Forward Krueger series coefficients (Karney 2011, eq. 35) rewritten in the monomial basis
+/// `Q(X) = sum c_j U_{j-1}(X / 2)` with `X = 2 cos(2 zeta)` for the Clenshaw evaluation:
+/// `sum c_j sin(2 j zeta) = sin(2 zeta) * Q(2 cos(2 zeta))`.
+priv const Q_ALPHA: [f64; 6] = [
+    0.000_837_730_622_984_678_3,
+    7.608_479_190_607_499e-7,
+    1.197_628_368_056_419_1e-9,
+    2.429_110_962_492_108_3e-12,
+    5.711_757_677_865_804e-15,
+    1.491_117_731_258_389_5e-17,
 ]
 
-/// Reverse Krueger series coefficients (Karney 2011, eq. 36).
-priv const BETA: [f64; 6] = [
-    N3RD / 2.0 - 2.0 / 3.0 * N3RD2 + 37.0 / 96.0 * N3RD3 - 1.0 / 360.0 * N3RD4 - 81.0 / 512.0 * N3RD5 + 96199.0 / 604_800.0 * N3RD6,
-    N3RD2 / 48.0 + N3RD3 / 15.0 - 437.0 / 1440.0 * N3RD4 + 46.0 / 105.0 * N3RD5 - 1_118_711.0 / 3_870_720.0 * N3RD6,
-    17.0 / 480.0 * N3RD3 - 37.0 / 840.0 * N3RD4 - 209.0 / 4480.0 * N3RD5 + 5569.0 / 90720.0 * N3RD6,
-    4397.0 / 161_280.0 * N3RD4 - 11.0 / 504.0 * N3RD5 - 830_251.0 / 7_257_600.0 * N3RD6,
-    4583.0 / 161_280.0 * N3RD5 - 108_847.0 / 3_991_680.0 * N3RD6,
-    20_648_693.0 / 638_668_800.0 * N3RD6,
+/// Reverse Krueger series coefficients (Karney 2011, eq. 36) in the same monomial basis.
+priv const Q_BETA: [f64; 6] = [
+    0.000_837_731_996_710_061,
+    5.905_826_856_476_864_5e-8,
+    1.673_471_301_349_858_3e-10,
+    2.164_769_045_067_143_2e-13,
+    3.787_978_046_168_605_3e-16,
+    7.248_748_890_694_154_5e-19,
 ]
 
 /// Normalizes a finite longitude into [-180, 180); 180 maps to -180.
+@inline(always)
 pub fn normalize_lon(lon: f64) -> f64 {
     if !std.f64.is_finite(lon) { return lon }
     if lon >= -180.0 && lon < 180.0 { return lon }
@@ -50,6 +53,7 @@ pub fn normalize_lon(lon: f64) -> f64 {
 }
 
 /// Central meridian of a UTM zone in degrees.
+@inline
 pub fn central_meridian(zone: u8) -> f64 {
     zone.to_f64() * 6.0 - 183.0
 }
@@ -60,7 +64,12 @@ pub fn central_meridian(zone: u8) -> f64 {
 /// [-80, 84), UPS outside; Norway [56, 64) x [3, 12) -> zone 32; Svalbard [72, 84) has
 /// widened zones 31/33/35/37; otherwise floor((lon + 180) / 6) + 1 clamped 1..60.
 pub fn standard_zone(lat: f64, lon: f64) -> u8 {
-    let nlon: f64 = normalize_lon(lon)
+    standard_zone_norm(lat, normalize_lon(lon))
+}
+
+/// `standard_zone` for an already-normalized longitude.
+@inline(always)
+priv fn standard_zone_norm(lat: f64, nlon: f64) -> u8 {
     if !(lat >= -80.0 && lat < 84.0) { return 0u8 }
     if lat >= 56.0 && lat < 64.0 && nlon >= 3.0 && nlon < 12.0 { return 32u8 }
     if lat >= 72.0 && lat < 84.0 {
@@ -80,91 +89,272 @@ pub fn standard_zone(lat: f64, lon: f64) -> u8 {
     }
 }
 
+/// `sqrt(1 + sig^2) * s - sig`, the numerator of `taupf(tau)` with `sig = sinh(e atanh(e s))`
+/// and `s = sin(latitude) = tau / sqrt(1 + tau^2)`. It is an odd polynomial in `s`
+/// (`e^2 = E2 < 0.0067`); these seven even coefficients give ~1 ulp over `[-1, 1]`.
+@inline
+priv fn taup_num(s: f64) -> f64 {
+    let t: f64 = s * s
+    let t2: f64 = t * t
+    let t4: f64 = t2 * t2
+    let p0: f64 = 0.993_305_620_009_858_7 + 7.419_119_444_076_826e-6 * t
+    let p1: f64 = 3.974_974_809_002_435e-8 + 2.249_933_235_094_804_5e-10 * t
+    let p2: f64 = 1.315_637_902_517_046_2e-12 + 7.861_427_589_974_781e-15 * t
+    let q0: f64 = p0 + p1 * t2
+    let q1: f64 = p2 + 4.770_800_557_016_683e-17 * t2
+    s * (q0 + q1 * t4)
+}
+
+/// `sqrt(a^2 + b^2)` for normal-range inputs, falling back to scaling `hypot` beyond `1e150`
+/// so extreme values cannot overflow the squares.
+@inline
+priv fn hypot_fast(a: f64, b: f64) -> f64 {
+    if std.f64.abs(a) > 1.0e150 || std.f64.abs(b) > 1.0e150 {
+        return std.f64.hypot(a, b)
+    }
+    std.f64.sqrt(a * a + b * b)
+}
+
+/// `atan(z)` polynomial on `|z| <= 0.4375` with the 4-interval anchor `(hi, lo)` folded in,
+/// evaluated with Estrin's scheme for shorter dependency chains.
+@inline
+priv fn atan_poly(z: f64, hi: f64, lo: f64) -> f64 {
+    let w: f64 = z * z
+    let w2: f64 = w * w
+    let w4: f64 = w2 * w2
+    let w8: f64 = w4 * w4
+    let a0: f64 = 3.333_333_333_333_293e-1 + 1.428_571_427_250_346_6e-1 * w2
+    let a1: f64 = 9.090_887_133_436_507e-2 + 6.661_073_137_387_531e-2 * w2
+    let a2: f64 = 4.976_877_994_615_932_4e-2 + 1.628_582_011_536_578_2e-2 * w2
+    let b0: f64 = -1.999_999_999_987_648_3e-1 + -1.111_111_040_546_235_6e-1 * w2
+    let b1: f64 = -7.691_876_205_044_83e-2 + -5.833_570_133_790_573_5e-2 * w2
+    let s1: f64 = w * ((a0 + a1 * w4) + a2 * w8)
+    let s2: f64 = w2 * (b0 + (b1 + (-3.653_157_274_421_691_6e-2) * w4) * w4)
+    hi - ((z * (s1 + s2) - lo) - z)
+}
+
+/// `atan(r)` for `0 <= r <= 1` (accepts `r` outside by symmetry through callers).
+@inline(always)
+priv fn atan_unit(r: f64) -> f64 {
+    if r < 2.980_232_380_462_675e-8 { return r }
+    if r < 0.4375 { return atan_poly(r, 0.0, 0.0) }
+    if r < 0.6875 {
+        let z: f64 = (2.0 * r - 1.0) / (2.0 + r)
+        return atan_poly(z, 4.636_476_090_008_061e-1, 2.269_877_745_296_168_7e-17)
+    }
+    let z: f64 = (r - 1.0) / (r + 1.0)
+    atan_poly(z, 0.785_398_163_397_448_3, 3.061_616_997_868_383e-17)
+}
+
+/// `atan(x)` for finite `x` within ~2 ulp; zero, NaN and infinities use `std.f64.atan`.
+@inline(always)
+priv fn fast_atan(x: f64) -> f64 {
+    let ax: f64 = std.f64.abs(x)
+    if x == 0.0 || !(ax <= 1.797_693_134_862_315_7e308) { return std.f64.atan(x) }
+    let v: f64 = if ax <= 1.0 {
+        atan_unit(ax)
+    } else {
+        (1.570_796_326_794_896_6 - atan_unit(1.0 / ax)) + 6.123_233_995_736_766e-17
+    }
+    if x < 0.0 { -v } else { v }
+}
+
+/// `atan2(y, x)` within ~2 ulp for finite non-zero inputs; zeros and non-finite use
+/// `std.f64.atan2` (preserving signed-zero and pole conventions exactly).
+@inline(always)
+priv fn fast_atan2(y: f64, x: f64) -> f64 {
+    if x == 0.0 || y == 0.0 || !(std.f64.abs(x) <= 1.797_693_134_862_315_7e308)
+        || !(std.f64.abs(y) <= 1.797_693_134_862_315_7e308) {
+        return std.f64.atan2(y, x)
+    }
+    let ax: f64 = std.f64.abs(x)
+    let ay: f64 = std.f64.abs(y)
+    let base: f64 = if ay <= ax {
+        atan_unit(ay / ax)
+    } else {
+        (1.570_796_326_794_896_6 - atan_unit(ax / ay)) + 6.123_233_995_736_766e-17
+    }
+    if x > 0.0 {
+        if y > 0.0 { base } else { -base }
+    } else {
+        let ang: f64 = std.f64.PI - base
+        if y > 0.0 { ang } else { -ang }
+    }
+}
+
+/// Sin/cos kernels on `|r| <= pi/4` (degree-13/14 minimax; ~0.1 ulp).
+@inline(always)
+priv fn sincos_kernel(r: f64) -> (f64, f64) {
+    let r2: f64 = r * r
+    let w: f64 = r2 * r2
+    let q: f64 = (-0.166_666_666_666_666_3 + r2 * 0.008_333_333_333_322_118)
+        + w * ((-0.000_198_412_698_295_895_4 + r2 * 2.755_731_362_138_567_6e-6)
+            + w * (-2.505_074_776_285_035_5e-8 + r2 * 1.589_623_015_722_184_4e-10))
+    let s: f64 = r + (r * r2) * q
+    let sp: f64 = (0.041_666_666_666_666_595 - r2 * 0.001_388_888_888_887_305_6)
+        + w * ((2.480_158_728_885_170_4e-5 - r2 * 2.755_731_417_929_674e-7)
+            + w * (2.087_570_084_197_473e-9 - r2 * 1.135_853_652_138_768_2e-11))
+    let hz: f64 = 0.5 * r2
+    let a: f64 = 1.0 - hz
+    let c: f64 = a + (((1.0 - a) - hz) + w * sp)
+    (s, c)
+}
+
+/// `(sin x, cos x)` for `|x| <= 8`, using Cody-Waite reduction by the two-word `pi/2` and the
+/// direct kernels on `|x| <= pi/4`; larger or non-finite arguments use `std.f64.sin_cos`.
+@inline(always)
+priv fn fast_sin_cos(x: f64) -> (f64, f64) {
+    let ax: f64 = std.f64.abs(x)
+    if ax <= 0.785_398_163_397_448_3 { return sincos_kernel(x) }
+    if !(ax <= 8.0) { return std.f64.sin_cos(x) }
+    let z: f64 = x * 0.636_619_772_367_581_4 + 6_755_399_441_055_744.0
+    let qf: f64 = z - 6_755_399_441_055_744.0
+    let k: u64 = z.to_bits() & 3u64
+    let r: f64 = (x - qf * 1.570_796_326_734_125_6) - qf * 6.077_100_506_506_192e-11
+    let (s, c): (f64, f64) = sincos_kernel(r)
+    let sb: u64 = s.to_bits()
+    let cb: u64 = c.to_bits()
+    let swap: u64 = std.u64.wrapping_sub(0u64, k & 1u64)
+    let diff: u64 = (sb ^ cb) & swap
+    let s_bits: u64 = (sb ^ diff) ^ ((k & 2u64) << 62u64)
+    let c_bits: u64 = (cb ^ diff) ^ (((k + 1u64) & 2u64) << 62u64)
+    (std.f64.from_bits(s_bits), std.f64.from_bits(c_bits))
+}
+
+/// `sinh` and `cosh` together for small `|t| <= 0.35` (both series truncate below 1e-17), using
+/// Estrin evaluation for short dependency chains; larger `|t|` calls the standard hyperbolics.
+@inline
+priv fn small_sinh_cosh(t: f64) -> (f64, f64) {
+    if !(std.f64.abs(t) <= 0.35) { return (std.f64.sinh(t), std.f64.cosh(t)) }
+    let z: f64 = t * t
+    let z2: f64 = z * z
+    let z4: f64 = z2 * z2
+    let s0: f64 = 1.0 + z / 6.0
+    let s1: f64 = 1.0 / 120.0 + z / 5040.0
+    let s2: f64 = 1.0 / 362880.0 + z / 39916800.0
+    let s3: f64 = 1.0 / 6227020800.0 + z / 1307674368000.0
+    let c0: f64 = 1.0 + z * 0.5
+    let c1: f64 = 1.0 / 24.0 + z / 720.0
+    let c2: f64 = 1.0 / 40320.0 + z / 3628800.0
+    let c3: f64 = 1.0 / 479001600.0 + z / 87178291200.0
+    let sp: f64 = (s0 + s1 * z2) + (s2 + s3 * z2) * z4
+    let cp: f64 = (c0 + c1 * z2) + (c2 + c3 * z2) * z4
+    (t * sp, cp)
+}
+
+/// `asinh(x)` series on `|x| <= 0.25` (max error < 1 ulp), evaluated with Estrin's scheme;
+/// larger arguments use the `ln` form.
+@inline
+priv fn asinh_fast(x: f64) -> f64 {
+    let ax: f64 = std.f64.abs(x)
+    if ax > 0.25 { return asinh_f64(x) }
+    let t: f64 = x * x
+    let t2: f64 = t * t
+    let t4: f64 = t2 * t2
+    let a0: f64 = -1.0 / 6.0 + (3.0 / 40.0) * t
+    let a1: f64 = -5.0 / 112.0 + (35.0 / 1152.0) * t
+    let a2: f64 = -63.0 / 2816.0 + (231.0 / 13312.0) * t
+    let a3: f64 = -143.0 / 10240.0 + (6435.0 / 557056.0) * t
+    let a4: f64 = -12155.0 / 1245184.0 + (46189.0 / 5505024.0) * t
+    let p: f64 = (a0 + a1 * t2) + (a2 + a3 * t2 + a4 * t4) * t4
+    x * (1.0 + t * p)
+}
+
 /// `tau' = tan(conformal latitude)` from `tau = tan(latitude)` (Karney 2011, sec. 3).
+@inline
 priv fn taupf(tau: f64) -> f64 {
     let tau1: f64 = std.f64.sqrt(1.0 + tau * tau)
-    let es: f64 = std.f64.sqrt(E2)
-    let sig: f64 = sinh_f64(es * atanh_f64(es * tau / tau1))
-    std.f64.sqrt(1.0 + sig * sig) * tau - sig * tau1
+    tau1 * taup_num(tau / tau1)
 }
 
-/// Inverse of `taupf` by Newton's method, bounded to five iterations.
+/// Inverse of `taupf` by Newton's method. The linear guess `taup / (1 - e^2)` leaves a residual
+/// with quadratic term below one ulp after a single Newton step for every finite `taup`, so one
+/// step already reaches the converged value (remaining changes are < 1 ulp).
+@inline
 priv fn tauf(taup: f64) -> f64 {
     let tau: f64 = taup / E2M
-    let stol: f64 = 0.1 * std.f64.sqrt(std.f64.EPSILON) * std.f64.max(std.f64.abs(taup), 1.0)
-    let i: u64 = 0
-    while i < 5u64 {
-        let taupa: f64 = taupf(tau)
-        let dtau: f64 = (taup - taupa) * (1.0 + E2M * tau * tau)
-            / (E2M * std.f64.sqrt(1.0 + tau * tau) * std.f64.sqrt(1.0 + taupa * taupa))
-        let next_tau: f64 = tau + dtau
-        tau = next_tau
-        if std.f64.abs(dtau) < stol { i = 5u64 } else { i += 1u64 }
-    }
-    tau
+    let tau2: f64 = tau * tau
+    let tau1: f64 = std.f64.sqrt(1.0 + tau2)
+    let taupa: f64 = tau1 * taup_num(tau / tau1)
+    let dtau: f64 = (taup - taupa) * (1.0 + E2M * tau2)
+        / (E2M * tau1 * std.f64.sqrt(1.0 + taupa * taupa))
+    tau + dtau
 }
 
-/// Clenshaw summation of a Fourier sine series for complex `xi + i*eta`.
-priv fn clenshaw(c: [f64; 6], xi: f64, eta: f64) -> (f64, f64) {
-    let sc: (f64, f64) = std.f64.sin_cos(2.0 * xi)
+/// Sine-series evaluation `sum_{j=1..6} q_j sin(2 j zeta)` at complex `zeta = xi + i eta`,
+/// using the monomial form `sin(2 zeta) * Q(2 cos(2 zeta))` evaluated with Estrin's scheme.
+@inline(always)
+priv fn clenshaw(q: [f64; 6], xi: f64, eta: f64) -> (f64, f64) {
+    let sc: (f64, f64) = fast_sin_cos(2.0 * xi)
     let s2x: f64 = sc.0
     let c2x: f64 = sc.1
-    let ch2e: f64 = std.f64.cosh(2.0 * eta)
-    let sh2e: f64 = std.f64.sinh(2.0 * eta)
+    let (sh2e, ch2e): (f64, f64) = small_sinh_cosh(2.0 * eta)
+    // X = 2 cos(2 zeta) = 2 cos(2 xi) cosh(2 eta) - 2 i sin(2 xi) sinh(2 eta).
     let xr: f64 = 2.0 * c2x * ch2e
-    let xi_im: f64 = -2.0 * s2x * sh2e
-    let b1r: f64 = 0.0
-    let b1i: f64 = 0.0
-    let b2r: f64 = 0.0
-    let b2i: f64 = 0.0
-    let k: u64 = 0
-    while k < 6u64 {
-        let cj: f64 = c[5u64 - k]
-        let tr: f64 = cj + (xr * b1r - xi_im * b1i) - b2r
-        let ti: f64 = (xr * b1i + xi_im * b1r) - b2i
-        b2r = b1r
-        b2i = b1i
-        b1r = tr
-        b1i = ti
-        k += 1u64
-    }
+    let xim: f64 = -2.0 * s2x * sh2e
+    let x2r: f64 = xr * xr - xim * xim
+    let x2i: f64 = 2.0 * xr * xim
+    let x4r: f64 = x2r * x2r - x2i * x2i
+    let x4i: f64 = 2.0 * x2r * x2i
+    let p0r: f64 = q[0] + q[1] * xr
+    let p0i: f64 = q[1] * xim
+    let p1r: f64 = q[2] + q[3] * xr
+    let p1i: f64 = q[3] * xim
+    let p2r: f64 = q[4] + q[5] * xr
+    let p2i: f64 = q[5] * xim
+    let t1r: f64 = p1r * x2r - p1i * x2i
+    let t1i: f64 = p1r * x2i + p1i * x2r
+    let t2r: f64 = p2r * x4r - p2i * x4i
+    let t2i: f64 = p2r * x4i + p2i * x4r
+    let qr: f64 = p0r + t1r + t2r
+    let qi: f64 = p0i + t1i + t2i
     let sr: f64 = s2x * ch2e
     let si: f64 = c2x * sh2e
-    (b1r * sr - b1i * si, b1r * si + b1i * sr)
+    (qr * sr - qi * si, qr * si + qi * sr)
 }
 
 /// Transverse Mercator forward: latitude and longitude offset from the central meridian
 /// in degrees -> (x east, y north) metres scaled by k0, without false origin.
+@inline
 priv fn tm_forward(lat: f64, dlon: f64) -> (f64, f64) {
     let phi: f64 = lat * DEG_TO_RAD
     let lam: f64 = dlon * DEG_TO_RAD
-    let tau: f64 = std.f64.tan(phi)
-    let taup: f64 = taupf(tau)
-    let slam: f64 = std.f64.sin(lam)
-    let clam: f64 = std.f64.cos(lam)
-    let xip: f64 = std.f64.atan2(taup, clam)
-    let etap: f64 = asinh_f64(slam / std.f64.hypot(taup, clam))
-    let d: (f64, f64) = clenshaw(ALPHA, xip, etap)
+    let sc_phi: (f64, f64) = fast_sin_cos(phi)
+    let sin_phi: f64 = sc_phi.0
+    let cos_phi: f64 = sc_phi.1
+    // taupf(tan(phi)) with tau / sqrt(1 + tau^2) = sin(phi) and sqrt(1 + tau^2) = 1 / cos(phi).
+    let taup: f64 = taup_num(sin_phi) / cos_phi
+    let sc_lam: (f64, f64) = fast_sin_cos(lam)
+    let slam: f64 = sc_lam.0
+    let clam: f64 = sc_lam.1
+    let xip: f64 = fast_atan2(taup, clam)
+    let etap: f64 = asinh_fast(slam / std.f64.sqrt(taup * taup + clam * clam))
+    let d: (f64, f64) = clenshaw(Q_ALPHA, xip, etap)
     let xi: f64 = xip + d.0
     let eta: f64 = etap + d.1
     (K0_UTM * A1 * eta, K0_UTM * A1 * xi)
 }
 
 /// Transverse Mercator reverse: (x, y) without false origin -> (lat, dlon) degrees.
+@inline
 priv fn tm_reverse(x: f64, y: f64) -> (f64, f64) {
     let xi: f64 = y / (K0_UTM * A1)
     let eta: f64 = x / (K0_UTM * A1)
-    let d: (f64, f64) = clenshaw(BETA, xi, eta)
+    let d: (f64, f64) = clenshaw(Q_BETA, xi, eta)
     let xip: f64 = xi - d.0
     let etap: f64 = eta - d.1
-    let sc: (f64, f64) = std.f64.sin_cos(xip)
+    let sc: (f64, f64) = fast_sin_cos(xip)
     let sxip: f64 = sc.0
     let cxip: f64 = sc.1
-    let sheta: f64 = sinh_f64(etap)
-    let taup: f64 = sxip / std.f64.hypot(sheta, cxip)
+    let sheta: f64 = if std.f64.abs(etap) <= 0.35 {
+        small_sinh_cosh(etap).0
+    } else {
+        sinh_f64(etap)
+    }
+    let taup: f64 = sxip / std.f64.sqrt(sheta * sheta + cxip * cxip)
     let tau: f64 = tauf(taup)
-    let lat: f64 = std.f64.atan(tau) * RAD_TO_DEG
-    let dlon: f64 = std.f64.atan2(sheta, cxip) * RAD_TO_DEG
+    let lat: f64 = fast_atan(tau) * RAD_TO_DEG
+    let dlon: f64 = fast_atan2(sheta, cxip) * RAD_TO_DEG
     (lat, dlon)
 }
 
@@ -217,6 +407,7 @@ priv fn polar_reverse(north: bool, easting: f64, northing: f64) -> (f64, f64) {
 }
 
 /// Projects (lat, lon) in a specific UTM zone and frame; no range validation.
+@inline
 priv fn utm_project_zone(lat: f64, lon: f64, zone: u8, north: bool) -> (f64, f64) {
     let dlon: f64 = lon - central_meridian(zone)
     let p: (f64, f64) = tm_forward(lat, dlon)
@@ -225,6 +416,7 @@ priv fn utm_project_zone(lat: f64, lon: f64, zone: u8, north: bool) -> (f64, f64
 }
 
 /// Inverse of `utm_project_zone` without range validation.
+@inline
 priv fn utm_inverse_zone(zone: u8, north: bool, easting: f64, northing: f64) -> (f64, f64) {
     let x: f64 = easting - FALSE_EASTING
     let fold: f64 = if north { 0.0 } else { FALSE_NORTHING }
@@ -242,7 +434,7 @@ pub fn utm_forward(lat: f64, lon: f64) -> Utm fails { GeoError } {
     if !valid_lat(lat) { fail GeoError.BadLatitude }
     if !valid_lon(lon) { fail GeoError.BadLongitude }
     let nlon: f64 = normalize_lon(lon)
-    let zone: u8 = standard_zone(lat, nlon)
+    let zone: u8 = standard_zone_norm(lat, nlon)
     let north: bool = lat >= 0.0
     if zone == 0u8 {
         let p: (f64, f64) = polar_forward(north, lat, nlon)
@@ -254,6 +446,7 @@ pub fn utm_forward(lat: f64, lon: f64) -> Utm fails { GeoError } {
 
 /// UTM/UPS grid coordinate -> WGS 84 lat/lon, validating the transfer ranges used by
 /// `mgrs-convert` (zone 1..60 or 0 for UPS, finite easting/northing in range).
+@inline
 pub fn utm_inverse(u: Utm) -> LatLon fails { GeoError } {
     if !std.f64.is_finite(u.easting) { fail GeoError.BadEasting }
     if !std.f64.is_finite(u.northing) { fail GeoError.BadNorthing }

@@ -93,7 +93,7 @@ equivalent (map-core.js only exposes 5 pure helpers).
 
 > **Artifact note:** the sizes/load timings above are from the committed `bench/results.json`
 > run, which predates the WMM declination and declination-SVG additions. The current
-> `adapters/landnav-geo-wasm/landnav_geo.wasm` is **185,525 bytes** (28 `lg_*` exports, 0 imports) and
+> `adapters/landnav-geo-wasm/landnav_geo.wasm` is **208,488 bytes** (28 `lg_*` exports, 0 imports) and
 > `adapters/landnav-geo-wasm/landnav_geo.js` is **12,095 bytes**; rerun `node bench/full.js` to refresh the matrix
 > for the current artifacts.
 | WASM glue (`adapters/landnav-geo-wasm/landnav_geo.js`) | 11,697 | require 0.011 ms |

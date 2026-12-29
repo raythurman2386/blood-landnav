@@ -17,35 +17,29 @@ priv const POW10_11MP: [i64; 12] = [
 priv const BAND_LETTERS: str = "CDEFGHJKLMNPQRSTUVWX"
 priv const ROW_LETTERS: str = "ABCDEFGHJKLMNPQRSTUV"
 
-priv fn col_set(zone: u8) -> str {
+@inline priv fn col_set(zone: u8) -> str {
     let m: u8 = zone % 3u8
     if m == 0u8 { "STUVWXYZ" } else if m == 1u8 { "ABCDEFGH" } else { "JKLMNPQR" }
 }
 
-priv fn letter_at(table: str, pos: i64) -> u8 {
+@inline priv fn letter_at(table: str, pos: i64) -> u8 {
     if pos < 0i64 { return 63u8 }
     let p: u64 = pos.to_u64()
-    if p >= table.len() { return 63u8 }
-    table.byte(p)
+    let tb: [u8] = table
+    if p >= tb.len() { return 63u8 }
+    tb[p]
 }
 
-priv fn row_shift(zone: u8) -> i64 {
+@inline priv fn row_shift(zone: u8) -> i64 {
     if zone % 2u8 == 0u8 { 5i64 } else { 0i64 }
 }
 
-priv fn push_ascii_mgrs(mut s: str, b: u8) {
+@inline priv fn push_ascii_mgrs(mut s: str, b: u8) {
     if b < 128u8 { s.push_byte(b) } else { s.push("?") }
 }
 
-priv fn push_padded_u64(mut s: str, value: u64, width: u64) {
-    let digits: u64 = std.text.decimal_len(value)
-    let pad: u64 = if digits < width { width - digits } else { 0u64 }
-    let i: u64 = 0u64
-    while i < pad {
-        s.push_byte(48u8)
-        i += 1u64
-    }
-    std.text.push_u64(mut s, value)
+@inline priv fn push_padded_u64(mut s: str, value: u64, width: u64) {
+    std.text.push_u64_pad_start(mut s, value, width, std.text.Char(48))
 }
 
 /// Truncates one axis to its 100 km tile index and in-tile micrometre offset.
@@ -80,7 +74,7 @@ priv fn ups_nudge(north: bool, e: f64, n: f64) -> (f64, f64) {
 }
 
 /// MGRS latitude band index: floor(lat / 8) clamped to [-10, 9].
-priv fn band_index(lat: f64) -> i64 {
+@inline priv fn band_index(lat: f64) -> i64 {
     let f: f64 = std.f64.floor(lat / 8.0)
     let ib: i64 = if lat < 0.0 && f == 0.0 { -1i64 } else { f.to_i64() }
     if ib < -10i64 { -10i64 } else if ib > 9i64 { 9i64 } else { ib }
@@ -103,7 +97,7 @@ pub fn mgrs_at(lat: f64, lon: f64, precision: u8) -> str fails { GeoError } {
     let nlon: f64 = normalize_lon(lon)
     let zone: u8 = standard_zone(lat, nlon)
     let north: bool = lat >= 0.0
-    let out: str = ""
+    let out: str = std.text.with_capacity(32u64)
     let p: u8 = precision
     if zone == 0u8 {
         let uv: (f64, f64) = polar_forward(north, lat, nlon)
@@ -154,9 +148,14 @@ pub fn mgrs_at(lat: f64, lon: f64, precision: u8) -> str fails { GeoError } {
     let set: str = col_set(zone)
     let col_letter: u8 = letter_at(set, col - 1i64)
     let row_letter: u8 = letter_at(ROW_LETTERS, rem_euclid_i64(row + row_shift(zone), 20i64))
-    let z: u64 = zone.to_u64()
-    if z < 10u64 { out.push_byte(48u8) }
-    std.text.push_u64(mut out, z)
+    let z: u8 = zone
+    if z < 10u8 {
+        out.push_byte(48u8)
+        out.push_byte(48u8 + z)
+    } else {
+        out.push_byte(48u8 + z / 10u8)
+        out.push_byte(48u8 + z % 10u8)
+    }
     push_ascii_mgrs(mut out, band)
     push_ascii_mgrs(mut out, col_letter)
     push_ascii_mgrs(mut out, row_letter)
@@ -177,6 +176,35 @@ pub fn mgrs_square(lat: f64, lon: f64) -> str fails { GeoError } {
 /// Normalizes an MGRS square label the way `landnav geo`'s audit does: strips Unicode
 /// whitespace, uppercases the ASCII suffix, and drops leading zeros from the zone number.
 pub fn normalize_mgrs_square(text: str) -> str {
+    let src: [u8] = text
+    let n: u64 = src.len()
+    if std.bytes.is_ascii(src) {
+        let cap: u64 = if n > 8u64 { n } else { 8u64 }
+        let out: str = std.text.with_capacity(cap)
+        let in_digits: bool = true
+        let started: bool = false
+        let j: u64 = 0u64
+        while j < n {
+            let b: u8 = src[j]
+            if !(b == 32u8 || (b >= 9u8 && b <= 13u8)) {
+                if in_digits && b >= 48u8 && b <= 57u8 {
+                    if b != 48u8 || started {
+                        out.push_byte(b)
+                        started = true
+                    }
+                } else {
+                    if in_digits {
+                        in_digits = false
+                        if !started { out.push_byte(48u8) }
+                    }
+                    if b >= 97u8 && b <= 122u8 { out.push_byte(b - 32u8) } else { out.push_scalar(b.to_u32()) }
+                }
+            }
+            j += 1u64
+        }
+        if in_digits && !started { out.push_byte(48u8) }
+        return out
+    }
     let t: str = text.trim()
     let compact: str = ""
     for ch in t.chars() {

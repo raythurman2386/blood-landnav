@@ -135,8 +135,15 @@ pub fn TriOptions.default() -> TriOptions {
     }
 }
 
+/// Result of the single validation scan over the grid samples.
+@derive(Copy)
+priv struct GridScan {
+    /// True when every sample is finite, not the nodata sentinel, and masked in.
+    all_valid: bool
+}
+
 /// Validate a grid and refuse grids with no usable samples.
-priv fn validate_grid(g: DemGrid) fails { TerrainError } {
+priv fn validate_grid(g: DemGrid) -> GridScan fails { TerrainError } {
     if g.cols == 0u64 || g.rows == 0u64 { fail TerrainError.EmptyGrid }
     if g.cols < 3u64 || g.rows < 3u64 { fail TerrainError.TooSmall }
     if g.cols > std.u64.MAX / g.rows { fail TerrainError.BadGrid }
@@ -144,19 +151,70 @@ priv fn validate_grid(g: DemGrid) fails { TerrainError } {
     if n != g.values.len() { fail TerrainError.BadGrid }
     if !std.f64.is_finite(g.cell_x) || !std.f64.is_finite(g.cell_y) { fail TerrainError.BadGrid }
     if !(g.cell_x > 0.0) || !(g.cell_y > 0.0) { fail TerrainError.BadGrid }
+    let values: [f64] = g.values.view_of()
     let any_valid = false
     let any_finite = false
+    let all_valid = true
     let i: u64 = 0
-    while i < g.values.len() {
-        let v = g.values[i]
-        if std.f64.is_finite(v) { any_finite = true }
-        if cell_valid(g, i) { any_valid = true }
-        i += 1
+    if g.mask is .Some(m) && m.len() == n {
+        let mask: [bool] = m.view_of()
+        if g.nodata is .Some(nd) {
+            while i < n {
+                let v = values[i]
+                let fin = std.f64.is_finite(v)
+                if fin { any_finite = true }
+                if fin && v != nd && mask[i] {
+                    any_valid = true
+                } else {
+                    all_valid = false
+                }
+                i += 1
+            }
+        } else {
+            while i < n {
+                let v = values[i]
+                let fin = std.f64.is_finite(v)
+                if fin { any_finite = true }
+                if fin && mask[i] {
+                    any_valid = true
+                } else {
+                    all_valid = false
+                }
+                i += 1
+            }
+        }
+    } else {
+        if g.nodata is .Some(nd) {
+            while i < n {
+                let v = values[i]
+                let fin = std.f64.is_finite(v)
+                if fin { any_finite = true }
+                if fin && v != nd {
+                    any_valid = true
+                } else {
+                    all_valid = false
+                }
+                i += 1
+            }
+        } else {
+            while i < n {
+                let v = values[i]
+                let fin = std.f64.is_finite(v)
+                if fin { any_finite = true }
+                if fin {
+                    any_valid = true
+                } else {
+                    all_valid = false
+                }
+                i += 1
+            }
+        }
     }
     if !any_valid {
         if !any_finite { fail TerrainError.NonFinite }
         fail TerrainError.NoValidCells
     }
+    GridScan { all_valid: all_valid }
 }
 
 /// The sentinel written into uncomputed output cells. The input's nodata value is preserved;
@@ -616,26 +674,760 @@ priv fn run_3x3(g: DemGrid, op: WindowOp, edges: bool, dst_nd: f64) -> DemGrid {
     }
 }
 
+priv fn finite_or(v: f64, dst_nd: f64) -> f64 {
+    if std.f64.is_finite(v) { v } else { dst_nd }
+}
+
+/// Border cell evaluation for the all-valid fast paths; borders stay on the generic
+/// GDAL/terrio edge recurrence so extrapolation and OOB behaviour are unchanged.
+priv fn fast_border(
+    g: DemGrid,
+    op: WindowOp,
+    edges: bool,
+    x: u64,
+    y: u64,
+    dst_nd: f64,
+) -> f64 {
+    if !edges { return dst_nd }
+    let w = build_window(g, x, y, true)
+    eval_checked(g, op, w, true, dst_nd)
+}
+
+/// Border cell evaluation for the all-valid Float32-source fast paths: same Float32 window
+/// construction and checks as the generic `aspect_f32`/`slope_f32`/`tri_f32` loops.
+priv fn fast_border_f32(
+    g: DemGrid,
+    op: WindowOp,
+    edges: bool,
+    x: u64,
+    y: u64,
+    dst_nd: f64,
+) -> f64 {
+    if !edges { return dst_nd }
+    let w = build_window_f32(g, x, y, true)
+    match op {
+        .Aspect(o) => eval_checked_aspect_f32(g, o, w, true, dst_nd),
+        .Slope(o) => eval_checked_slope_f32(g, o, w, true, dst_nd),
+        .Tri(o) => eval_checked_tri_f32(o, w, true, dst_nd),
+        _ => dst_nd,
+    }
+}
+
+/// All-valid interior hillshade (non-combined): option trigonometric constants hoisted out of
+/// the per-cell loop and windows read directly from the row-major buffer.
+priv fn run_hillshade_all_valid(g: DemGrid, o: HillshadeOptions, dst_nd: f64) -> DemGrid {
+    let cols = g.cols
+    let rows = g.rows
+    let vals: [f64] = g.values.view_of()
+    let out: Vec<f64> = Vec.with_capacity<f64>(cols * rows)
+    let edges = o.compute_edges
+    let op = WindowOp.Hillshade(o)
+    let inv_ew = 1.0 / (g.cell_x * o.scale)
+    let inv_ns = 1.0 / (-g.cell_y * o.scale)
+    let sin_alt = std.f64.sin(o.altitude * D2R)
+    let cos_alt = std.f64.cos(o.altitude * D2R)
+    let az = o.azimuth * D2R
+    let horn = o.alg is .Horn
+    let z_factor = o.z_factor / if horn { 8.0 } else { 2.0 }
+    let cos_alt_mul_z = cos_alt * z_factor
+    let cos_az = std.f64.cos(az) * cos_alt_mul_z
+    let sin_az = std.f64.sin(az) * cos_alt_mul_z
+    let square_z = z_factor * z_factor
+    let x_top: u64 = 0
+    while x_top < cols {
+        out.push(fast_border(g, op, edges, x_top, 0u64, dst_nd))
+        x_top += 1
+    }
+    let y_mid: u64 = 1
+    while y_mid + 1u64 < rows {
+        let row = y_mid * cols
+        out.push(fast_border(g, op, edges, 0u64, y_mid, dst_nd))
+        let up: [f64] = vals[row - cols .. row]
+        let cur: [f64] = vals[row .. row + cols]
+        let dn_start = row + cols
+        let dn: [f64] = vals[dn_start .. dn_start + cols]
+        for x in 1u64 .. cols - 1u64 {
+            let w0 = up[x - 1u64]
+            let w1 = up[x]
+            let w2 = up[x + 1u64]
+            let w3 = cur[x - 1u64]
+            let w5 = cur[x + 1u64]
+            let w6 = dn[x - 1u64]
+            let w7 = dn[x]
+            let w8 = dn[x + 1u64]
+            let nx: f64 = if horn {
+                (w0 + w3 + w3 + w6) - (w2 + w5 + w5 + w8)
+            } else {
+                w3 - w5
+            }
+            let ny: f64 = if horn {
+                (w6 + w7 + w7 + w8) - (w0 + w1 + w1 + w2)
+            } else {
+                w7 - w1
+            }
+            let gx = nx * inv_ew
+            let gy = ny * inv_ns
+            let xx_plus_yy = gx * gx + gy * gy
+            let cang = (254.0 * sin_alt
+                - (gy * cos_az * 254.0 - gx * sin_az * 254.0))
+                / (1.0 + square_z * xx_plus_yy).sqrt()
+            let shade = if cang <= 0.0 { 1.0 } else { 1.0 + cang }
+            let rounded = std.f64.floor(shade + 0.5)
+            let clamped = std.f64.clamp(rounded, 0.0, 255.0)
+            out.push(finite_or(clamped, dst_nd))
+        }
+        out.push(fast_border(g, op, edges, cols - 1u64, y_mid, dst_nd))
+        y_mid += 1
+    }
+    let x_bot: u64 = 0
+    while x_bot < cols {
+        out.push(fast_border(g, op, edges, x_bot, rows - 1u64, dst_nd))
+        x_bot += 1
+    }
+    DemGrid {
+        cols: cols,
+        rows: rows,
+        cell_x: g.cell_x,
+        cell_y: g.cell_y,
+        values: out,
+        nodata: g.nodata,
+        mask: g.mask.clone(),
+    }
+}
+
+/// All-valid interior slope with hoisted scale divisors and algorithm selection.
+priv fn run_slope_all_valid(g: DemGrid, o: SlopeOptions, dst_nd: f64) -> DemGrid {
+    let cols = g.cols
+    let rows = g.rows
+    let vals: [f64] = g.values.view_of()
+    let out: Vec<f64> = Vec.with_capacity<f64>(cols * rows)
+    let edges = o.compute_edges
+    let op = WindowOp.Slope(o)
+    let denom_x = g.cell_x * o.scale
+    let denom_y = -g.cell_y * o.scale
+    let inv_x = 1.0 / denom_x
+    let inv_y = 1.0 / denom_y
+    let recip_ok = std.f64.is_finite(inv_x) && std.f64.is_finite(inv_y)
+        && inv_x != 0.0 && inv_y != 0.0
+    let horn = o.alg is .Horn
+    let div = if horn { 8.0 } else { 2.0 }
+    let percent = o.percent
+    let x_top: u64 = 0
+    while x_top < cols {
+        out.push(fast_border(g, op, edges, x_top, 0u64, dst_nd))
+        x_top += 1
+    }
+    let y_mid: u64 = 1
+    while y_mid + 1u64 < rows {
+        let row = y_mid * cols
+        out.push(fast_border(g, op, edges, 0u64, y_mid, dst_nd))
+        let up: [f64] = vals[row - cols .. row]
+        let cur: [f64] = vals[row .. row + cols]
+        let dn_start = row + cols
+        let dn: [f64] = vals[dn_start .. dn_start + cols]
+        for x in 1u64 .. cols - 1u64 {
+            let w0 = up[x - 1u64]
+            let w1 = up[x]
+            let w2 = up[x + 1u64]
+            let w3 = cur[x - 1u64]
+            let w5 = cur[x + 1u64]
+            let w6 = dn[x - 1u64]
+            let w7 = dn[x]
+            let w8 = dn[x + 1u64]
+            let nx: f64 = if horn {
+                (w0 + w3 + w3 + w6) - (w2 + w5 + w5 + w8)
+            } else {
+                w3 - w5
+            }
+            let ny: f64 = if horn {
+                (w6 + w7 + w7 + w8) - (w0 + w1 + w1 + w2)
+            } else {
+                w7 - w1
+            }
+            let dx: f64 = if recip_ok { nx * inv_x } else { nx / denom_x }
+            let dy: f64 = if recip_ok { ny * inv_y } else { ny / denom_y }
+            let tangent = (dx * dx + dy * dy).sqrt() / div
+            let value: f64 = if percent { 100.0 * tangent } else { std.f64.atan(tangent) * R2D }
+            out.push(finite_or(value, dst_nd))
+        }
+        out.push(fast_border(g, op, edges, cols - 1u64, y_mid, dst_nd))
+        y_mid += 1
+    }
+    let x_bot: u64 = 0
+    while x_bot < cols {
+        out.push(fast_border(g, op, edges, x_bot, rows - 1u64, dst_nd))
+        x_bot += 1
+    }
+    DemGrid {
+        cols: cols,
+        rows: rows,
+        cell_x: g.cell_x,
+        cell_y: g.cell_y,
+        values: out,
+        nodata: g.nodata,
+        mask: g.mask.clone(),
+    }
+}
+
+/// All-valid interior Float32 aspect matching `aspect_f32` arithmetic exactly.
+priv fn run_aspect_f32_all_valid(g: DemGrid, o: AspectOptions, dst_nd: f64) -> DemGrid {
+    let cols = g.cols
+    let rows = g.rows
+    let vals: [f64] = g.values.view_of()
+    let out: Vec<f64> = Vec.with_capacity<f64>(cols * rows)
+    let edges = o.compute_edges
+    let op = WindowOp.Aspect(o)
+    let horn = o.alg is .Horn
+    let trig = o.trigonometric
+    let flat = if o.zero_for_flat { 0.0 } else { dst_nd }
+    let x_top: u64 = 0
+    while x_top < cols {
+        out.push(fast_border_f32(g, op, edges, x_top, 0u64, dst_nd))
+        x_top += 1
+    }
+    let y_mid: u64 = 1
+    while y_mid + 1u64 < rows {
+        let row = y_mid * cols
+        out.push(fast_border_f32(g, op, edges, 0u64, y_mid, dst_nd))
+        let up: [f64] = vals[row - cols .. row]
+        let cur: [f64] = vals[row .. row + cols]
+        let dn_start = row + cols
+        let dn: [f64] = vals[dn_start .. dn_start + cols]
+        for x in 1u64 .. cols - 1u64 {
+            let w0 = up[x - 1u64].to_f32()
+            let w1 = up[x].to_f32()
+            let w2 = up[x + 1u64].to_f32()
+            let w3 = cur[x - 1u64].to_f32()
+            let w5 = cur[x + 1u64].to_f32()
+            let w6 = dn[x - 1u64].to_f32()
+            let w7 = dn[x].to_f32()
+            let w8 = dn[x + 1u64].to_f32()
+            let dx: f32 = if horn {
+                let sp = w2 + w5
+                let sp = sp + w5
+                let sp = sp + w8
+                let sn = w0 + w3
+                let sn = sn + w3
+                let sn = sn + w6
+                sp - sn
+            } else {
+                w5 - w3
+            }
+            let dy: f32 = if horn {
+                let sp = w6 + w7
+                let sp = sp + w7
+                let sp = sp + w8
+                let sn = w0 + w1
+                let sn = sn + w1
+                let sn = sn + w2
+                sp - sn
+            } else {
+                w7 - w1
+            }
+            let value: f64 = if dx == 0.0f32 && dy == 0.0f32 {
+                flat
+            } else {
+                let a0: f32 = (std.f64.atan2(dy.to_f64(), -dx.to_f64()) / D2R).to_f32()
+                let a: f32 = if trig {
+                    if a0 < 0.0f32 { a0 + 360.0f32 } else { a0 }
+                } else {
+                    if a0 > 90.0f32 { 450.0f32 - a0 } else { 90.0f32 - a0 }
+                }
+                let result: f32 = if a == 360.0f32 { 0.0f32 } else { a }
+                result.to_f64()
+            }
+            out.push(finite_or(value, dst_nd))
+        }
+        out.push(fast_border_f32(g, op, edges, cols - 1u64, y_mid, dst_nd))
+        y_mid += 1
+    }
+    let x_bot: u64 = 0
+    while x_bot < cols {
+        out.push(fast_border_f32(g, op, edges, x_bot, rows - 1u64, dst_nd))
+        x_bot += 1
+    }
+    DemGrid {
+        cols: cols,
+        rows: rows,
+        cell_x: g.cell_x,
+        cell_y: g.cell_y,
+        values: out,
+        nodata: g.nodata,
+        mask: g.mask.clone(),
+    }
+}
+
+/// All-valid interior TRI matching `eval_tri` (f64) arithmetic and summation order exactly.
+priv fn run_tri_all_valid(g: DemGrid, o: TriOptions, dst_nd: f64) -> DemGrid {
+    let cols = g.cols
+    let rows = g.rows
+    let vals: [f64] = g.values.view_of()
+    let out: Vec<f64> = Vec.with_capacity<f64>(cols * rows)
+    let edges = o.compute_edges
+    let op = WindowOp.Tri(o)
+    let riley = o.alg is .Riley
+    let x_top: u64 = 0
+    while x_top < cols {
+        out.push(fast_border(g, op, edges, x_top, 0u64, dst_nd))
+        x_top += 1
+    }
+    let y_mid: u64 = 1
+    while y_mid + 1u64 < rows {
+        let row = y_mid * cols
+        out.push(fast_border(g, op, edges, 0u64, y_mid, dst_nd))
+        let up: [f64] = vals[row - cols .. row]
+        let cur: [f64] = vals[row .. row + cols]
+        let dn_start = row + cols
+        let dn: [f64] = vals[dn_start .. dn_start + cols]
+        for x in 1u64 .. cols - 1u64 {
+            let c = cur[x]
+            let w0 = up[x - 1u64]
+            let w1 = up[x]
+            let w2 = up[x + 1u64]
+            let w3 = cur[x - 1u64]
+            let w5 = cur[x + 1u64]
+            let w6 = dn[x - 1u64]
+            let w7 = dn[x]
+            let w8 = dn[x + 1u64]
+            let value: f64 = if riley {
+                let sum: f64 = 0.0
+                let d = w0 - c
+                sum += d * d
+                let d = w1 - c
+                sum += d * d
+                let d = w2 - c
+                sum += d * d
+                let d = w3 - c
+                sum += d * d
+                let d = w5 - c
+                sum += d * d
+                let d = w6 - c
+                sum += d * d
+                let d = w7 - c
+                sum += d * d
+                let d = w8 - c
+                sum += d * d
+                std.f64.sqrt(sum)
+            } else {
+                let s = (w0 - c).abs() + (w1 - c).abs() + (w2 - c).abs() + (w3 - c).abs()
+                    + (w5 - c).abs() + (w6 - c).abs() + (w7 - c).abs() + (w8 - c).abs()
+                s * 0.125
+            }
+            out.push(finite_or(value, dst_nd))
+        }
+        out.push(fast_border(g, op, edges, cols - 1u64, y_mid, dst_nd))
+        y_mid += 1
+    }
+    let x_bot: u64 = 0
+    while x_bot < cols {
+        out.push(fast_border(g, op, edges, x_bot, rows - 1u64, dst_nd))
+        x_bot += 1
+    }
+    DemGrid {
+        cols: cols,
+        rows: rows,
+        cell_x: g.cell_x,
+        cell_y: g.cell_y,
+        values: out,
+        nodata: g.nodata,
+        mask: g.mask.clone(),
+    }
+}
+
+/// All-valid interior 3x3 roughness.
+priv fn run_roughness_all_valid(g: DemGrid, edges: bool, dst_nd: f64) -> DemGrid {
+    let cols = g.cols
+    let rows = g.rows
+    let vals: [f64] = g.values.view_of()
+    let out: Vec<f64> = Vec.with_capacity<f64>(cols * rows)
+    let op = WindowOp.Roughness
+    let x_top: u64 = 0
+    while x_top < cols {
+        out.push(fast_border(g, op, edges, x_top, 0u64, dst_nd))
+        x_top += 1
+    }
+    let y_mid: u64 = 1
+    while y_mid + 1u64 < rows {
+        let row = y_mid * cols
+        out.push(fast_border(g, op, edges, 0u64, y_mid, dst_nd))
+        let up: [f64] = vals[row - cols .. row]
+        let cur: [f64] = vals[row .. row + cols]
+        let dn_start = row + cols
+        let dn: [f64] = vals[dn_start .. dn_start + cols]
+        for x in 1u64 .. cols - 1u64 {
+            let w0 = up[x - 1u64]
+            let w1 = up[x]
+            let w2 = up[x + 1u64]
+            let w3 = cur[x - 1u64]
+            let w4 = cur[x]
+            let w5 = cur[x + 1u64]
+            let w6 = dn[x - 1u64]
+            let w7 = dn[x]
+            let w8 = dn[x + 1u64]
+            let lo = w0
+            let hi = w0
+            if w1 > hi { hi = w1 }
+            if w1 < lo { lo = w1 }
+            if w2 > hi { hi = w2 }
+            if w2 < lo { lo = w2 }
+            if w3 > hi { hi = w3 }
+            if w3 < lo { lo = w3 }
+            if w4 > hi { hi = w4 }
+            if w4 < lo { lo = w4 }
+            if w5 > hi { hi = w5 }
+            if w5 < lo { lo = w5 }
+            if w6 > hi { hi = w6 }
+            if w6 < lo { lo = w6 }
+            if w7 > hi { hi = w7 }
+            if w7 < lo { lo = w7 }
+            if w8 > hi { hi = w8 }
+            if w8 < lo { lo = w8 }
+            out.push(finite_or(hi - lo, dst_nd))
+        }
+        out.push(fast_border(g, op, edges, cols - 1u64, y_mid, dst_nd))
+        y_mid += 1
+    }
+    let x_bot: u64 = 0
+    while x_bot < cols {
+        out.push(fast_border(g, op, edges, x_bot, rows - 1u64, dst_nd))
+        x_bot += 1
+    }
+    DemGrid {
+        cols: cols,
+        rows: rows,
+        cell_x: g.cell_x,
+        cell_y: g.cell_y,
+        values: out,
+        nodata: g.nodata,
+        mask: g.mask.clone(),
+    }
+}
+
+/// All-valid interior TPI with radius 1: same summation order as the generic radius loop.
+priv fn run_tpi_radius1_all_valid(g: DemGrid, edges: bool, dst_nd: f64) -> DemGrid {
+    let cols = g.cols
+    let rows = g.rows
+    let vals: [f64] = g.values.view_of()
+    let out: Vec<f64> = Vec.with_capacity<f64>(cols * rows)
+    let op = WindowOp.Tpi
+    let x_top: u64 = 0
+    while x_top < cols {
+        out.push(fast_border(g, op, edges, x_top, 0u64, dst_nd))
+        x_top += 1
+    }
+    let y_mid: u64 = 1
+    while y_mid + 1u64 < rows {
+        let row = y_mid * cols
+        out.push(fast_border(g, op, edges, 0u64, y_mid, dst_nd))
+        let up: [f64] = vals[row - cols .. row]
+        let cur: [f64] = vals[row .. row + cols]
+        let dn_start = row + cols
+        let dn: [f64] = vals[dn_start .. dn_start + cols]
+        for x in 1u64 .. cols - 1u64 {
+            let c = cur[x]
+            let sum: f64 = 0.0
+            sum += up[x - 1u64]
+            sum += up[x]
+            sum += up[x + 1u64]
+            sum += cur[x - 1u64]
+            sum += cur[x + 1u64]
+            sum += dn[x - 1u64]
+            sum += dn[x]
+            sum += dn[x + 1u64]
+            let val = c - sum / 8.0
+            out.push(finite_or(val, dst_nd))
+        }
+        out.push(fast_border(g, op, edges, cols - 1u64, y_mid, dst_nd))
+        y_mid += 1
+    }
+    let x_bot: u64 = 0
+    while x_bot < cols {
+        out.push(fast_border(g, op, edges, x_bot, rows - 1u64, dst_nd))
+        x_bot += 1
+    }
+    DemGrid {
+        cols: cols,
+        rows: rows,
+        cell_x: g.cell_x,
+        cell_y: g.cell_y,
+        values: out,
+        nodata: g.nodata,
+        mask: g.mask.clone(),
+    }
+}
+
+/// All-valid interior f64 aspect with the generic `eval_aspect` arithmetic and angle rules.
+priv fn run_aspect_all_valid(g: DemGrid, o: AspectOptions, dst_nd: f64) -> DemGrid {
+    let cols = g.cols
+    let rows = g.rows
+    let vals: [f64] = g.values.view_of()
+    let out: Vec<f64> = Vec.with_capacity<f64>(cols * rows)
+    let edges = o.compute_edges
+    let op = WindowOp.Aspect(o)
+    let horn = o.alg is .Horn
+    let trig = o.trigonometric
+    let flat = if o.zero_for_flat { 0.0 } else { dst_nd }
+    let x_top: u64 = 0
+    while x_top < cols {
+        out.push(fast_border(g, op, edges, x_top, 0u64, dst_nd))
+        x_top += 1
+    }
+    let y_mid: u64 = 1
+    while y_mid + 1u64 < rows {
+        let row = y_mid * cols
+        out.push(fast_border(g, op, edges, 0u64, y_mid, dst_nd))
+        let up: [f64] = vals[row - cols .. row]
+        let cur: [f64] = vals[row .. row + cols]
+        let dn_start = row + cols
+        let dn: [f64] = vals[dn_start .. dn_start + cols]
+        for x in 1u64 .. cols - 1u64 {
+            let w0 = up[x - 1u64]
+            let w1 = up[x]
+            let w2 = up[x + 1u64]
+            let w3 = cur[x - 1u64]
+            let w5 = cur[x + 1u64]
+            let w6 = dn[x - 1u64]
+            let w7 = dn[x]
+            let w8 = dn[x + 1u64]
+            let dx: f64 = if horn {
+                (w2 + w5 + w5 + w8) - (w0 + w3 + w3 + w6)
+            } else {
+                w5 - w3
+            }
+            let dy: f64 = if horn {
+                (w6 + w7 + w7 + w8) - (w0 + w1 + w1 + w2)
+            } else {
+                w7 - w1
+            }
+            let value: f64 = if dx == 0.0 && dy == 0.0 {
+                flat
+            } else {
+                let a0 = std.f64.atan2(dy, -dx) * R2D
+                let a: f64 = if trig {
+                    if a0 < 0.0 { a0 + 360.0 } else { a0 }
+                } else {
+                    if a0 > 90.0 { 450.0 - a0 } else { 90.0 - a0 }
+                }
+                if a == 360.0 { 0.0 } else { a }
+            }
+            out.push(finite_or(value, dst_nd))
+        }
+        out.push(fast_border(g, op, edges, cols - 1u64, y_mid, dst_nd))
+        y_mid += 1
+    }
+    let x_bot: u64 = 0
+    while x_bot < cols {
+        out.push(fast_border(g, op, edges, x_bot, rows - 1u64, dst_nd))
+        x_bot += 1
+    }
+    DemGrid {
+        cols: cols,
+        rows: rows,
+        cell_x: g.cell_x,
+        cell_y: g.cell_y,
+        values: out,
+        nodata: g.nodata,
+        mask: g.mask.clone(),
+    }
+}
+
+/// All-valid interior Float32-source slope matching `eval_slope_f32` arithmetic exactly.
+priv fn run_slope_f32_all_valid(g: DemGrid, o: SlopeOptions, dst_nd: f64) -> DemGrid {
+    let cols = g.cols
+    let rows = g.rows
+    let vals: [f64] = g.values.view_of()
+    let out: Vec<f64> = Vec.with_capacity<f64>(cols * rows)
+    let edges = o.compute_edges
+    let op = WindowOp.Slope(o)
+    let denom_x = g.cell_x * o.scale
+    let denom_y = 0.0 - g.cell_y * o.scale
+    let horn = o.alg is .Horn
+    let percent = o.percent
+    let x_top: u64 = 0
+    while x_top < cols {
+        out.push(fast_border_f32(g, op, edges, x_top, 0u64, dst_nd))
+        x_top += 1
+    }
+    let y_mid: u64 = 1
+    while y_mid + 1u64 < rows {
+        let row = y_mid * cols
+        out.push(fast_border_f32(g, op, edges, 0u64, y_mid, dst_nd))
+        let up: [f64] = vals[row - cols .. row]
+        let cur: [f64] = vals[row .. row + cols]
+        let dn_start = row + cols
+        let dn: [f64] = vals[dn_start .. dn_start + cols]
+        for x in 1u64 .. cols - 1u64 {
+            let w0 = up[x - 1u64].to_f32()
+            let w1 = up[x].to_f32()
+            let w2 = up[x + 1u64].to_f32()
+            let w3 = cur[x - 1u64].to_f32()
+            let w5 = cur[x + 1u64].to_f32()
+            let w6 = dn[x - 1u64].to_f32()
+            let w7 = dn[x].to_f32()
+            let w8 = dn[x + 1u64].to_f32()
+            let nx: f64 = if horn {
+                let s0 = w0 + w3
+                let s0 = s0 + w3
+                let s0 = s0 + w6
+                let s2 = w2 + w5
+                let s2 = s2 + w5
+                let s2 = s2 + w8
+                (s0 - s2).to_f64()
+            } else {
+                (w3 - w5).to_f64()
+            }
+            let ny: f64 = if horn {
+                let s6 = w6 + w7
+                let s6 = s6 + w7
+                let s6 = s6 + w8
+                let s0 = w0 + w1
+                let s0 = s0 + w1
+                let s0 = s0 + w2
+                (s6 - s0).to_f64()
+            } else {
+                (w7 - w1).to_f64()
+            }
+            let dx = nx / denom_x
+            let dy = ny / denom_y
+            let tangent = std.f64.sqrt(dx * dx + dy * dy) / if horn { 8.0 } else { 2.0 }
+            let value: f64 = if percent {
+                (100.0 * tangent).to_f32().to_f64()
+            } else {
+                (std.f64.atan(tangent) * R2D).to_f32().to_f64()
+            }
+            out.push(finite_or(value, dst_nd))
+        }
+        out.push(fast_border_f32(g, op, edges, cols - 1u64, y_mid, dst_nd))
+        y_mid += 1
+    }
+    let x_bot: u64 = 0
+    while x_bot < cols {
+        out.push(fast_border_f32(g, op, edges, x_bot, rows - 1u64, dst_nd))
+        x_bot += 1
+    }
+    DemGrid {
+        cols: cols,
+        rows: rows,
+        cell_x: g.cell_x,
+        cell_y: g.cell_y,
+        values: out,
+        nodata: g.nodata,
+        mask: g.mask.clone(),
+    }
+}
+
+/// All-valid interior Float32-source TRI matching `eval_tri_f32` arithmetic exactly.
+priv fn run_tri_f32_all_valid(g: DemGrid, o: TriOptions, dst_nd: f64) -> DemGrid {
+    let cols = g.cols
+    let rows = g.rows
+    let vals: [f64] = g.values.view_of()
+    let out: Vec<f64> = Vec.with_capacity<f64>(cols * rows)
+    let edges = o.compute_edges
+    let op = WindowOp.Tri(o)
+    let riley = o.alg is .Riley
+    let x_top: u64 = 0
+    while x_top < cols {
+        out.push(fast_border_f32(g, op, edges, x_top, 0u64, dst_nd))
+        x_top += 1
+    }
+    let y_mid: u64 = 1
+    while y_mid + 1u64 < rows {
+        let row = y_mid * cols
+        out.push(fast_border_f32(g, op, edges, 0u64, y_mid, dst_nd))
+        let up: [f64] = vals[row - cols .. row]
+        let cur: [f64] = vals[row .. row + cols]
+        let dn_start = row + cols
+        let dn: [f64] = vals[dn_start .. dn_start + cols]
+        for x in 1u64 .. cols - 1u64 {
+            let c = cur[x].to_f32()
+            let w0 = up[x - 1u64].to_f32()
+            let w1 = up[x].to_f32()
+            let w2 = up[x + 1u64].to_f32()
+            let w3 = cur[x - 1u64].to_f32()
+            let w5 = cur[x + 1u64].to_f32()
+            let w6 = dn[x - 1u64].to_f32()
+            let w7 = dn[x].to_f32()
+            let w8 = dn[x + 1u64].to_f32()
+            let value: f64 = if riley {
+                let sum: f64 = 0.0
+                let d = (w0 - c).to_f64()
+                sum += d * d
+                let d = (w1 - c).to_f64()
+                sum += d * d
+                let d = (w2 - c).to_f64()
+                sum += d * d
+                let d = (w3 - c).to_f64()
+                sum += d * d
+                let d = (w5 - c).to_f64()
+                sum += d * d
+                let d = (w6 - c).to_f64()
+                sum += d * d
+                let d = (w7 - c).to_f64()
+                sum += d * d
+                let d = (w8 - c).to_f64()
+                sum += d * d
+                std.f64.sqrt(sum).to_f32().to_f64()
+            } else {
+                let s = std.f32.abs(w0 - c)
+                let s = s + std.f32.abs(w1 - c)
+                let s = s + std.f32.abs(w2 - c)
+                let s = s + std.f32.abs(w3 - c)
+                let s = s + std.f32.abs(w5 - c)
+                let s = s + std.f32.abs(w6 - c)
+                let s = s + std.f32.abs(w7 - c)
+                let s = s + std.f32.abs(w8 - c)
+                (s * 0.125f32).to_f64()
+            }
+            out.push(finite_or(value, dst_nd))
+        }
+        out.push(fast_border_f32(g, op, edges, cols - 1u64, y_mid, dst_nd))
+        y_mid += 1
+    }
+    let x_bot: u64 = 0
+    while x_bot < cols {
+        out.push(fast_border_f32(g, op, edges, x_bot, rows - 1u64, dst_nd))
+        x_bot += 1
+    }
+    DemGrid {
+        cols: cols,
+        rows: rows,
+        cell_x: g.cell_x,
+        cell_y: g.cell_y,
+        values: out,
+        nodata: g.nodata,
+        mask: g.mask.clone(),
+    }
+}
+
 /// Shaded relief, rounded to the 0–255 byte scale of `gdaldem hillshade`.
 pub fn hillshade(g: DemGrid, o: HillshadeOptions) -> DemGrid fails { TerrainError } {
-    validate_grid(g)?
+    let scan = validate_grid(g)?
     check_hillshade(o)?
     let dst_nd = output_nodata(g)
+    if scan.all_valid && !o.combined {
+        return run_hillshade_all_valid(g, o, dst_nd)
+    }
     run_3x3(g, .Hillshade(o), o.compute_edges, dst_nd)
 }
 
 /// Slope in degrees, or percent with `o.percent`.
 pub fn slope(g: DemGrid, o: SlopeOptions) -> DemGrid fails { TerrainError } {
-    validate_grid(g)?
+    let scan = validate_grid(g)?
     check_slope(o)?
     let dst_nd = output_nodata(g)
+    if scan.all_valid {
+        return run_slope_all_valid(g, o, dst_nd)
+    }
     run_3x3(g, .Slope(o), o.compute_edges, dst_nd)
 }
 
 /// Aspect as an azimuth clockwise from north, or a trigonometric angle with `o.trigonometric`.
 pub fn aspect(g: DemGrid, o: AspectOptions) -> DemGrid fails { TerrainError } {
-    validate_grid(g)?
+    let scan = validate_grid(g)?
     let dst_nd = output_nodata(g)
+    if scan.all_valid {
+        return run_aspect_all_valid(g, o, dst_nd)
+    }
     run_3x3(g, .Aspect(o), o.compute_edges, dst_nd)
 }
 
@@ -648,8 +1440,11 @@ pub fn aspect(g: DemGrid, o: AspectOptions) -> DemGrid fails { TerrainError } {
 /// semantics match [`aspect`]; this is the variant to use for parity with terrio/GDAL Float32
 /// rasters (including the geographic `stone_mountain` fixture).
 pub fn aspect_f32(g: DemGrid, o: AspectOptions) -> DemGrid fails { TerrainError } {
-    validate_grid(g)?
+    let scan = validate_grid(g)?
     let dst_nd = output_nodata(g)
+    if scan.all_valid {
+        return run_aspect_f32_all_valid(g, o, dst_nd)
+    }
     let cols = g.cols
     let rows = g.rows
     let out: Vec<f64> = Vec.with_capacity<f64>(cols * rows)
@@ -687,9 +1482,12 @@ pub fn aspect_f32(g: DemGrid, o: AspectOptions) -> DemGrid fails { TerrainError 
 /// cast to `f32`, matching `terrio::ops::dem::slope` for a Float32 raster. Values are returned
 /// in the `DemGrid`'s `f64` buffer.
 pub fn slope_f32(g: DemGrid, o: SlopeOptions) -> DemGrid fails { TerrainError } {
-    validate_grid(g)?
+    let scan = validate_grid(g)?
     check_slope(o)?
     let dst_nd = output_nodata(g)
+    if scan.all_valid {
+        return run_slope_f32_all_valid(g, o, dst_nd)
+    }
     let cols = g.cols
     let rows = g.rows
     let out: Vec<f64> = Vec.with_capacity<f64>(cols * rows)
@@ -770,8 +1568,11 @@ priv fn eval_checked_slope_f32(
 /// final `f32` cast; Wilson accumulates the mean absolute difference in `f32`, matching
 /// `terrio::ops::dem::tri` for a Float32 raster.
 pub fn tri_f32(g: DemGrid, o: TriOptions) -> DemGrid fails { TerrainError } {
-    validate_grid(g)?
+    let scan = validate_grid(g)?
     let dst_nd = output_nodata(g)
+    if scan.all_valid {
+        return run_tri_f32_all_valid(g, o, dst_nd)
+    }
     let cols = g.cols
     let rows = g.rows
     let out: Vec<f64> = Vec.with_capacity<f64>(cols * rows)
@@ -857,8 +1658,11 @@ priv fn eval_checked_tri_f32(
 
 /// Terrain Ruggedness Index (Riley or Wilson) in elevation units.
 pub fn tri(g: DemGrid, o: TriOptions) -> DemGrid fails { TerrainError } {
-    validate_grid(g)?
+    let scan = validate_grid(g)?
     let dst_nd = output_nodata(g)
+    if scan.all_valid {
+        return run_tri_all_valid(g, o, dst_nd)
+    }
     run_3x3(g, .Tri(o), o.compute_edges, dst_nd)
 }
 
@@ -874,9 +1678,12 @@ pub fn tpi(g: DemGrid, radius: u64) -> DemGrid fails { TerrainError } {
 /// `tpi` with explicit `compute_edges` behavior. Radius 1 with `compute_edges` uses the same
 /// 3x3 GDAL/terrio edge recurrence as hillshade/slope/aspect/TRI/roughness.
 pub fn tpi_with_edges(g: DemGrid, radius: u64, compute_edges: bool) -> DemGrid fails { TerrainError } {
-    validate_grid(g)?
+    let scan = validate_grid(g)?
     if radius == 0u64 { fail TerrainError.BadOptions }
     let dst_nd = output_nodata(g)
+    if radius == 1u64 && scan.all_valid {
+        return run_tpi_radius1_all_valid(g, compute_edges, dst_nd)
+    }
     if radius == 1u64 && compute_edges {
         return run_3x3(g, .Tpi, true, dst_nd)
     }
@@ -967,7 +1774,10 @@ pub fn roughness(g: DemGrid) -> DemGrid fails { TerrainError } {
 /// Roughness with `compute_edges` matching terrio/GDAL edge extrapolation and nodata-center
 /// replacement.
 pub fn roughness_with_edges(g: DemGrid, compute_edges: bool) -> DemGrid fails { TerrainError } {
-    validate_grid(g)?
+    let scan = validate_grid(g)?
     let dst_nd = output_nodata(g)
+    if scan.all_valid {
+        return run_roughness_all_valid(g, compute_edges, dst_nd)
+    }
     run_3x3(g, .Roughness, compute_edges, dst_nd)
 }

@@ -180,14 +180,13 @@ priv fn undo_predictor3(
     if row_bytes == 0u64 { fail RasterError.BadGeometry }
     if chunk.len() != row_bytes * chunk_rows { fail RasterError.BadData }
     let out: Vec<u8> = Vec.with_capacity<u8>(chunk.len())
+    let work: Vec<u8> = Vec.zeroed_u8(row_bytes)
     let row: u64 = 0u64
     while row < chunk_rows {
         let row_start: u64 = row * row_bytes
-        let work: Vec<u8> = Vec.with_capacity<u8>(row_bytes)
-        let i: u64 = 0u64
-        while i < row_bytes {
-            work.push(chunk[row_start + i])
-            i += 1u64
+        {
+            let dst: [u8] = std.Vec.view_of_mut(mut work)
+            std.slice.copy_bytes(mut dst[0u64..row_bytes], chunk[row_start..row_start + row_bytes])
         }
         // Undo horizontal differencing across the byte-plane concatenation (stride = 1).
         let k: u64 = 1u64
@@ -355,6 +354,16 @@ priv fn place_chunk(
     out_cols: u64, mut raw: Vec<u8>,
 ) -> () fails { RasterError } {
     let bps = spec.bps
+    if spec.predictor == 1u16 && spec.little && bps > 0u64 && chunk_cols == valid_cols
+        && dst_x == 0u64 && valid_cols == out_cols {
+        let total = (chunk_cols * valid_rows) * bps
+        let dst_at = (dst_y * out_cols) * bps
+        if total <= chunk.len() && dst_at <= raw.len() && total <= raw.len() - dst_at {
+            let dst: [u8] = std.Vec.view_of_mut(mut raw)
+            std.slice.copy_bytes(mut dst[dst_at..dst_at + total], chunk[0u64..total])
+            return ()
+        }
+    }
     let mask: u64 = if bps == 1u64 { 0xffu64 }
         else if bps == 2u64 { 0xffffu64 }
         else if bps == 4u64 { 0xffff_ffffu64 }
@@ -430,6 +439,44 @@ priv fn inflate_chunk(compressed: [u8], expected: u64) -> Vec<u8> fails { Raster
     buf
 }
 
+priv fn inflate_chunk_into(
+    compressed: [u8], expected: u64, mut scratch: std.compress.deflate.InflateScratch, mut out: Vec<u8>,
+) -> () fails { RasterError } {
+    out.clear()
+    let opts = std.compress.deflate.Options {
+        max_out: expected,
+        max_blocks: 1_000_000u64,
+        size_hint: expected,
+    }
+    let got: u64 = try {
+        std.compress.deflate.inflate_zlib_with_scratch_into(compressed, opts, mut scratch, mut out)?
+    } catch {
+        _ => fail RasterError.Decompress,
+    }
+    if got != expected || out.len() != expected { fail RasterError.Decompress }
+}
+
+priv fn finish_chunk(
+    decoded: [u8], spec: SampleSpec, dst_x: u64, dst_y: u64,
+    chunk_cols: u64, valid_cols: u64, valid_rows: u64, chunk_rows: u64,
+    out_cols: u64, mut raw: Vec<u8>,
+) -> () fails { RasterError } {
+    let spec2 = SampleSpec {
+        kind: spec.kind,
+        bits: spec.bits,
+        format: spec.format,
+        predictor: if spec.predictor == 3u16 { 1u16 } else { spec.predictor },
+        little: spec.little,
+        bps: spec.bps,
+    }
+    if spec.predictor == 3u16 {
+        let prepared: Vec<u8> = undo_predictor3(decoded, chunk_cols, chunk_rows, spec.bps, spec.little)?
+        place_chunk(prepared.view_of(), spec2, dst_x, dst_y, chunk_cols, valid_cols, valid_rows, out_cols, mut raw)?
+    } else {
+        place_chunk(decoded, spec2, dst_x, dst_y, chunk_cols, valid_cols, valid_rows, out_cols, mut raw)?
+    }
+}
+
 priv fn get_offsets_and_counts(
     bytes: [u8], little: bool, entries_start: u64, entry_count: u64,
     off_tag: u16, byte_count_tag: u16,
@@ -449,6 +496,8 @@ priv fn decode_strips(
     let strips = rows / rps + (if rows % rps != 0u64 { 1u64 } else { 0u64 })
     let (offsets, counts) = get_offsets_and_counts(bytes, little, entries_start, entry_count, 273u16, 279u16)?
     if offsets.len() != strips || counts.len() != strips { fail RasterError.BadData }
+    let scratch: std.compress.deflate.InflateScratch = std.compress.deflate.InflateScratch.new()
+    let buf: Vec<u8> = Vec.with_capacity<u8>(0u64)
     let s: u64 = 0u64
     while s < strips {
         let row0 = s * rps
@@ -459,21 +508,16 @@ priv fn decode_strips(
         let count = counts[s]
         if off > bytes.len() || count > bytes.len() - off { fail RasterError.Truncated }
         let chunk = bytes[off..off + count]
-        let decoded: Vec<u8> = decode_chunk(compression, chunk, expected)?
-        let prepared: Vec<u8> = if spec.predictor == 3u16 {
-            undo_predictor3(decoded.view_of(), cols, chunk_rows, spec.bps, spec.little)?
+        if compression == 8u16 {
+            inflate_chunk_into(chunk, expected, mut scratch, mut buf)?
+            finish_chunk(buf.view_of(), spec, 0u64, row0, cols, cols, chunk_rows, chunk_rows, cols, mut raw)?
+        } else if compression == 1u16 {
+            if chunk.len() < expected { fail RasterError.Truncated }
+            finish_chunk(chunk[0u64..expected], spec, 0u64, row0, cols, cols, chunk_rows, chunk_rows, cols, mut raw)?
         } else {
-            decoded
+            let decoded: Vec<u8> = decode_chunk(compression, chunk, expected)?
+            finish_chunk(decoded.view_of(), spec, 0u64, row0, cols, cols, chunk_rows, chunk_rows, cols, mut raw)?
         }
-        let spec2 = SampleSpec {
-            kind: spec.kind,
-            bits: spec.bits,
-            format: spec.format,
-            predictor: if spec.predictor == 3u16 { 1u16 } else { spec.predictor },
-            little: spec.little,
-            bps: spec.bps,
-        }
-        place_chunk(prepared.view_of(), spec2, 0u64, row0, cols, cols, chunk_rows, cols, mut raw)?
         s += 1u64
     }
 }
@@ -495,6 +539,8 @@ priv fn decode_tiles(
     let tile_count = across * down
     let (offsets, counts) = get_offsets_and_counts(bytes, little, entries_start, entry_count, 324u16, 325u16)?
     if offsets.len() != tile_count || counts.len() != tile_count { fail RasterError.BadData }
+    let scratch: std.compress.deflate.InflateScratch = std.compress.deflate.InflateScratch.new()
+    let buf: Vec<u8> = Vec.with_capacity<u8>(0u64)
     let ty: u64 = 0u64
     while ty < down {
         let row0 = ty * tl
@@ -508,21 +554,16 @@ priv fn decode_tiles(
             let count = counts[idx]
             if off > bytes.len() || count > bytes.len() - off { fail RasterError.Truncated }
             let chunk = bytes[off..off + count]
-            let decoded: Vec<u8> = decode_chunk(compression, chunk, expected)?
-            let prepared: Vec<u8> = if spec.predictor == 3u16 {
-                undo_predictor3(decoded.view_of(), tw, tl, spec.bps, spec.little)?
+            if compression == 8u16 {
+                inflate_chunk_into(chunk, expected, mut scratch, mut buf)?
+                finish_chunk(buf.view_of(), spec, col0, row0, tw, valid_cols, valid_rows, tl, cols, mut raw)?
+            } else if compression == 1u16 {
+                if chunk.len() < expected { fail RasterError.Truncated }
+                finish_chunk(chunk[0u64..expected], spec, col0, row0, tw, valid_cols, valid_rows, tl, cols, mut raw)?
             } else {
-                decoded
+                let decoded: Vec<u8> = decode_chunk(compression, chunk, expected)?
+                finish_chunk(decoded.view_of(), spec, col0, row0, tw, valid_cols, valid_rows, tl, cols, mut raw)?
             }
-            let spec2 = SampleSpec {
-                kind: spec.kind,
-                bits: spec.bits,
-                format: spec.format,
-                predictor: if spec.predictor == 3u16 { 1u16 } else { spec.predictor },
-                little: spec.little,
-                bps: spec.bps,
-            }
-            place_chunk(prepared.view_of(), spec2, col0, row0, tw, valid_cols, valid_rows, cols, mut raw)?
             tx += 1u64
         }
         ty += 1u64
@@ -732,10 +773,11 @@ priv fn raw_to_typed(move raw: Vec<u8>, kind: u8) -> RasterData {
     let bytes: [u8] = raw.view_of()
     let len: u64 = bytes.len()
     if kind == 7u8 {
-        let out: Vec<i16> = Vec.with_capacity<i16>(len)
+        let out: Vec<i16> = Vec.filled(len, 0i16)
+        let dst: [i16] = std.Vec.view_of_mut(mut out)
         let i: u64 = 0u64
         while i < len {
-            out.push(bytes[i].to_i8().to_i16())
+            dst[i] = bytes[i].to_i8().to_i16()
             i += 1u64
         }
         return RasterData.I16(out)
@@ -744,60 +786,78 @@ priv fn raw_to_typed(move raw: Vec<u8>, kind: u8) -> RasterData {
         else if kind == 3u8 || kind == 4u8 || kind == 5u8 { 4u64 }
         else { 8u64 }
     let count = len / width
+    let usable = count * width
     if kind == 1u8 {
-        let out: Vec<u16> = Vec.with_capacity<u16>(count)
+        let out: Vec<u16> = Vec.filled(count, 0u16)
+        let dst: [u16] = std.Vec.view_of_mut(mut out)
         let at: u64 = 0u64
-        while at + width <= len {
-            out.push(std.bytes.load_u16_le(bytes, at))
+        let i: u64 = 0u64
+        while at < usable {
+            dst[i] = std.bytes.load_u16_le(bytes, at)
             at += width
+            i += 1u64
         }
         return RasterData.U16(out)
     }
     if kind == 2u8 {
-        let out: Vec<i16> = Vec.with_capacity<i16>(count)
+        let out: Vec<i16> = Vec.filled(count, 0i16)
+        let dst: [i16] = std.Vec.view_of_mut(mut out)
         let at: u64 = 0u64
-        while at + width <= len {
-            out.push(std.bytes.load_u16_le(bytes, at).to_i16())
+        let i: u64 = 0u64
+        while at < usable {
+            dst[i] = std.bytes.load_u16_le(bytes, at).to_i16()
             at += width
+            i += 1u64
         }
         return RasterData.I16(out)
     }
     if kind == 3u8 {
-        let out: Vec<u32> = Vec.with_capacity<u32>(count)
+        let out: Vec<u32> = Vec.filled(count, 0u32)
+        let dst: [u32] = std.Vec.view_of_mut(mut out)
         let at: u64 = 0u64
-        while at + width <= len {
-            out.push(std.bytes.load_u32_le(bytes, at))
+        let i: u64 = 0u64
+        while at < usable {
+            dst[i] = std.bytes.load_u32_le(bytes, at)
             at += width
+            i += 1u64
         }
         return RasterData.U32(out)
     }
     if kind == 4u8 {
-        let out: Vec<i32> = Vec.with_capacity<i32>(count)
+        let out: Vec<i32> = Vec.filled(count, 0i32)
+        let dst: [i32] = std.Vec.view_of_mut(mut out)
         let at: u64 = 0u64
-        while at + width <= len {
-            out.push(std.bytes.load_u32_le(bytes, at).to_i32())
+        let i: u64 = 0u64
+        while at < usable {
+            dst[i] = std.bytes.load_u32_le(bytes, at).to_i32()
             at += width
+            i += 1u64
         }
         return RasterData.I32(out)
     }
     if kind == 5u8 {
-        let out: Vec<f32> = Vec.with_capacity<f32>(count)
+        let out: Vec<f32> = Vec.filled(count, 0.0f32)
+        let dst: [f32] = std.Vec.view_of_mut(mut out)
         let at: u64 = 0u64
-        while at + width <= len {
-            out.push(std.f32.from_bits(std.bytes.load_u32_le(bytes, at)))
+        let i: u64 = 0u64
+        while at < usable {
+            dst[i] = std.f32.from_bits(std.bytes.load_u32_le(bytes, at))
             at += width
+            i += 1u64
         }
         return RasterData.F32(out)
     }
-    let out: Vec<f64> = Vec.with_capacity<f64>(count)
+    let out: Vec<f64> = Vec.filled(count, 0.0f64)
+    let dst: [f64] = std.Vec.view_of_mut(mut out)
     let at: u64 = 0u64
-    while at + width <= len {
-        out.push(std.f64.from_bits(std.bytes.load_u64_le(bytes, at)))
+    let i: u64 = 0u64
+    while at < usable {
+        dst[i] = std.f64.from_bits(std.bytes.load_u64_le(bytes, at))
         at += width
+        i += 1u64
     }
     RasterData.F64(out)
 }
-
 
 /// Find a literal byte needle within `bytes[start..end]` (empty needle matches start).
 priv fn find_bytes(bytes: [u8], start: u64, end: u64, needle: str) -> Option<u64> {

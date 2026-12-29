@@ -117,7 +117,8 @@ pub fn clamp_sea(r: Raster) -> Raster {
         scale: r.scale,
         offset: r.offset,
     }
-    copy_crs_metadata(out, r)
+    copy_crs_metadata_into(mut out, r)
+    out
 }
 
 /// One stats value converted like GDAL's output type conversion (round half up for
@@ -192,7 +193,8 @@ pub fn raster_from_values(
         cols, rows, data, nodata, epsg, transform, pixel_is_point,
         mask: .None, scale: template.scale, offset: template.offset,
     }
-    copy_crs_metadata(out, template)
+    copy_crs_metadata_into(mut out, template)
+    out
 }
 
 /// Linear rescaling of every sample exactly as `gdal_translate -scale s1 s2 d1 d2`
@@ -263,9 +265,11 @@ pub fn scale_linear(r: Raster, src_min: f64, src_max: f64, dst_min: f64, dst_max
     let out = Raster {
         cols: r.cols, rows: r.rows, data, nodata: r.nodata, epsg: r.epsg,
         transform: r.transform, pixel_is_point: r.pixel_is_point,
-        mask: r.mask.clone(), scale: r.scale, offset: r.offset,
+        mask: match r.mask { .Some(m) => .Some(m.clone()), .None => .None },
+        scale: r.scale, offset: r.offset,
     }
-    copy_crs_metadata(out, r)
+    copy_crs_metadata_into(mut out, r)
+    out
 }
 
 /// Convert a metre DEM to feet using the exact official scale
@@ -326,10 +330,9 @@ pub fn translate_projwin(r: Raster, ulx: f64, uly: f64, lrx: f64, lry: f64, resa
     let values: Vec<f64> = Vec.with_capacity<f64>(ow * oh)
     let out_valid: Vec<bool> = Vec.with_capacity<bool>(ow * oh)
     let fill = match r.nodata { .Some(nd) => nd, .None => 0.0 }
-    let n = r.cols * r.rows
-    let all = Raster.raw_values_f64(r)
-    let valid = Raster.valid_mask(r)
+    let n = cell_count(r)
     let explicit: bool = match r.mask { .Some(m) => m.len() == cell_count(r), .None => false }
+    let has_mask = explicit
     let j: u64 = 0u64
     while j < oh {
         let i: u64 = 0u64
@@ -342,9 +345,18 @@ pub fn translate_projwin(r: Raster, ulx: f64, uly: f64, lrx: f64, lry: f64, resa
                 let ok = false
                 if cx >= 0.0 && cy >= 0.0 && cx < r.cols.to_f64() && cy < r.rows.to_f64() {
                     let idx = cy.to_u64() * r.cols + cx.to_u64()
-                    if idx < n && idx < valid.len() && valid[idx] {
-                        values.push(all[idx])
-                        ok = true
+                    if idx < n {
+                        match raw_at_index(r, idx) {
+                            .Some(v) => {
+                                if value_is_valid(v, r.nodata) && (!has_mask || mask_permits(r, idx)) {
+                                    values.push(v)
+                                    ok = true
+                                } else {
+                                    values.push(fill)
+                                }
+                            },
+                            .None => values.push(fill),
+                        }
                     } else {
                         values.push(fill)
                     }
@@ -369,10 +381,16 @@ pub fn translate_projwin(r: Raster, ulx: f64, uly: f64, lrx: f64, lry: f64, resa
                     let wgt = c[2]
                     if cx >= 0.0 && cy >= 0.0 && cx < r.cols.to_f64() && cy < r.rows.to_f64() {
                         let idx = cy.to_u64() * r.cols + cx.to_u64()
-                        if idx < n && idx < valid.len() && valid[idx] {
-                            let v = all[idx]
-                            acc += v * wgt
-                            div += wgt
+                        if idx < n {
+                            match raw_at_index(r, idx) {
+                                .Some(v) => {
+                                    if value_is_valid(v, r.nodata) && (!has_mask || mask_permits(r, idx)) {
+                                        acc += v * wgt
+                                        div += wgt
+                                    }
+                                },
+                                .None => {},
+                            }
                         }
                     }
                 }

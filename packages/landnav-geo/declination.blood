@@ -15,7 +15,7 @@ pub fn grid_convergence_deg(zone: u8, north: bool, easting: f64, northing: f64) 
     let lat2: f64 = ll.lat + 0.05
     if lat2 > 90.0 { fail GeoError.BadLatitude }
     let p: (f64, f64) = utm_project_zone(lat2, ll.lon, zone, north)
-    -std.f64.atan2(p.0 - easting, p.1 - northing) * RAD_TO_DEG
+    -fast_atan2(p.0 - easting, p.1 - northing) * RAD_TO_DEG
 }
 
 /// Convenience wrapper for `grid_convergence_deg` taking a UTM coordinate.
