@@ -1,4 +1,4 @@
-/// `ui.handoff`: vendored subset of Blood 0.0.19 (`pkg/ui/handoff`), MIT.
+/// Versioned state records and resident motion samples.
 Package {
     name: "ui.handoff"
     caps: []

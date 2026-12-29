@@ -29,7 +29,7 @@ From this directory:
 On this workstation the native UI headers/wgpu-native are not installed system-wide;
 the checked-in scripts pick up the local sysroot wrapper at `/tmp/opencode/ui-cc` and
 the pinned Blood toolchain at `/tmp/opencode/blood-toolchain` when present. With
-Blood 0.0.19 on `PATH` plus system Clang and UI dev libraries, plain
+Blood 0.0.26 on `PATH` plus system Clang and UI dev libraries, plain
 `blood build landnav_studio.main -o landnav-studio` works without them.
 
 ## What you can do
@@ -121,7 +121,7 @@ showing cached or procedural ink.
 | `assets/world_map.png` | Baked 1264×712 Natural Earth 110m country locator (transparent overlay pins drawn live) |
 | `studio_tests.blood` | Model, timeline, formatting and preview-decode tests |
 | `docs/landnav-studio-demo.mp4` | Captured live-app demo with `CACHE OFF` + auto-replay (1560×960, 30 fps, H.264) |
-| `vendor/blood/` | Vendored Blood 0.0.19 UI/image subset (MIT; see `vendor/blood/VENDORED.md`) |
+| `vendor/blood/` | Vendored Blood 0.0.26 UI/image/color/gpu/motion subset (MIT; see `vendor/blood/VENDORED.md`) |
 | `tools/` | Build/run/screenshot/test wrappers, the asset generator, and `location_build.py` (geocode + clean config + full data/build/render pipeline) |
 
 ## Tests and checks

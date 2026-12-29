@@ -1,4 +1,4 @@
-/// `image`: vendored subset of Blood 0.0.19 (`pkg/image`), MIT.
+/// Pure Blood image probing, decoding, resizing, encoding, and normalization.
 Package {
     name: "image"
     src: "."

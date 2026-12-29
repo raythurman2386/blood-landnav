@@ -1,4 +1,4 @@
-/// `ui.doc`: vendored subset of Blood 0.0.19 (`pkg/ui/doc`), MIT.
+/// A committed UTF-8 document shared by independent editor sessions.
 Package {
     name: "ui.doc"
     caps: []

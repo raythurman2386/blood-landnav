@@ -11,7 +11,7 @@ if [ -z "${BLOOD_CC:-}" ] && [ -x /tmp/opencode/ui-cc ]; then
   export BLOOD_CC=/tmp/opencode/ui-cc
 fi
 if ! command -v blood >/dev/null 2>&1; then
-  echo "landnav-studio: Blood 0.0.19 is required on PATH (or at /tmp/opencode/blood-toolchain)" >&2
+  echo "landnav-studio: Blood 0.0.26 is required on PATH (or at /tmp/opencode/blood-toolchain)" >&2
   exit 1
 fi
 if [ -z "${HOME:-}" ] || [ ! -d "${HOME:-}" ]; then
