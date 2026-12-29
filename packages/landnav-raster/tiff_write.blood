@@ -69,17 +69,43 @@ pub fn terrio_deflate_block_rows(cols: u64, rows: u64, sample_bytes: u64) -> u64
 }
 
 priv fn encode_samples_le(r: Raster) -> Vec<u8> {
-    let out: Vec<u8> = []
     match r.data {
-        RasterData.U8(v) => for x in v { out.push_byte(x) },
-        RasterData.U16(v) => for x in v { out.push_u16_le(x) },
-        RasterData.I16(v) => for x in v { out.push_u16_le(x.to_u16()) },
-        RasterData.U32(v) => for x in v { out.push_u32_le(x) },
-        RasterData.I32(v) => for x in v { out.push_u32_le(x.to_u32()) },
-        RasterData.F32(v) => for x in v { out.push_u32_le(std.f32.to_bits(x)) },
-        RasterData.F64(v) => for x in v { out.push_u64_le(std.f64.to_bits(x)) },
+        RasterData.U8(v) => {
+            let out: Vec<u8> = Vec.with_capacity<u8>(v.len())
+            for x in v { out.push_byte(x) }
+            out
+        },
+        RasterData.U16(v) => {
+            let out: Vec<u8> = Vec.with_capacity<u8>(v.len() * 2u64)
+            for x in v { out.push_u16_le(x) }
+            out
+        },
+        RasterData.I16(v) => {
+            let out: Vec<u8> = Vec.with_capacity<u8>(v.len() * 2u64)
+            for x in v { out.push_u16_le(x.to_u16()) }
+            out
+        },
+        RasterData.U32(v) => {
+            let out: Vec<u8> = Vec.with_capacity<u8>(v.len() * 4u64)
+            for x in v { out.push_u32_le(x) }
+            out
+        },
+        RasterData.I32(v) => {
+            let out: Vec<u8> = Vec.with_capacity<u8>(v.len() * 4u64)
+            for x in v { out.push_u32_le(x.to_u32()) }
+            out
+        },
+        RasterData.F32(v) => {
+            let out: Vec<u8> = Vec.with_capacity<u8>(v.len() * 4u64)
+            for x in v { out.push_u32_le(std.f32.to_bits(x)) }
+            out
+        },
+        RasterData.F64(v) => {
+            let out: Vec<u8> = Vec.with_capacity<u8>(v.len() * 8u64)
+            for x in v { out.push_u64_le(std.f64.to_bits(x)) }
+            out
+        },
     }
-    out
 }
 
 priv fn push_entry(

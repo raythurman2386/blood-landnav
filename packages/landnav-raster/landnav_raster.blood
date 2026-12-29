@@ -152,17 +152,43 @@ pub fn cell_count(r: Raster) -> u64 {
 /// row-major order. The result has the same element order and count as the underlying
 /// typed buffer (which may be ragged; see [[Raster.valid_mask]]).
 pub fn Raster.raw_values_f64(r: Raster) -> Vec<f64> {
-    let out: Vec<f64> = []
     match r.data {
-        RasterData.U8(v) => for x in v { out.push(x.to_f64()) },
-        RasterData.U16(v) => for x in v { out.push(x.to_f64()) },
-        RasterData.I16(v) => for x in v { out.push(x.to_f64()) },
-        RasterData.U32(v) => for x in v { out.push(x.to_f64()) },
-        RasterData.I32(v) => for x in v { out.push(x.to_f64()) },
-        RasterData.F32(v) => for x in v { out.push(x.to_f64()) },
-        RasterData.F64(v) => for x in v { out.push(x) },
+        RasterData.U8(v) => {
+            let out: Vec<f64> = Vec.with_capacity<f64>(v.len())
+            for x in v { out.push(x.to_f64()) }
+            out
+        },
+        RasterData.U16(v) => {
+            let out: Vec<f64> = Vec.with_capacity<f64>(v.len())
+            for x in v { out.push(x.to_f64()) }
+            out
+        },
+        RasterData.I16(v) => {
+            let out: Vec<f64> = Vec.with_capacity<f64>(v.len())
+            for x in v { out.push(x.to_f64()) }
+            out
+        },
+        RasterData.U32(v) => {
+            let out: Vec<f64> = Vec.with_capacity<f64>(v.len())
+            for x in v { out.push(x.to_f64()) }
+            out
+        },
+        RasterData.I32(v) => {
+            let out: Vec<f64> = Vec.with_capacity<f64>(v.len())
+            for x in v { out.push(x.to_f64()) }
+            out
+        },
+        RasterData.F32(v) => {
+            let out: Vec<f64> = Vec.with_capacity<f64>(v.len())
+            for x in v { out.push(x.to_f64()) }
+            out
+        },
+        RasterData.F64(v) => {
+            let out: Vec<f64> = Vec.with_capacity<f64>(v.len())
+            for x in v { out.push(x) }
+            out
+        },
     }
-    out
 }
 
 /// True when scale/offset are finite so physical values are well defined.
@@ -183,6 +209,31 @@ pub fn Raster.physical_nodata(r: Raster) -> Option<f64> {
     }
 }
 
+/// Raw stored sample at buffer index `idx` without mask/nodata checks.
+priv fn raw_at_index(r: Raster, idx: u64) -> Option<f64> {
+    match r.data {
+        RasterData.U8(v) => if idx < v.len() { .Some(v[idx].to_f64()) } else { .None },
+        RasterData.U16(v) => if idx < v.len() { .Some(v[idx].to_f64()) } else { .None },
+        RasterData.I16(v) => if idx < v.len() { .Some(v[idx].to_f64()) } else { .None },
+        RasterData.U32(v) => if idx < v.len() { .Some(v[idx].to_f64()) } else { .None },
+        RasterData.I32(v) => if idx < v.len() { .Some(v[idx].to_f64()) } else { .None },
+        RasterData.F32(v) => if idx < v.len() { .Some(v[idx].to_f64()) } else { .None },
+        RasterData.F64(v) => if idx < v.len() { .Some(v[idx]) } else { .None },
+    }
+}
+
+/// Whether the explicit mask permits cell `idx` (malformed-length masks are ignored).
+priv fn mask_permits(r: Raster, idx: u64) -> bool {
+    match r.mask {
+        .Some(m) => if m.len() == cell_count(r) { m[idx] } else { true },
+        .None => true,
+    }
+}
+
+priv fn value_is_valid(v: f64, nd: Option<f64>) -> bool {
+    std.f64.is_finite(v) && !nodata_matches(v, nd)
+}
+
 /// Resolve effective per-cell validity (length `cols * rows`): the optional explicit
 /// mask AND a buffered finite raw sample that is not the numeric nodata sentinel.
 /// Cells beyond a ragged sample buffer are invalid. A malformed-length explicit mask is
@@ -190,26 +241,65 @@ pub fn Raster.physical_nodata(r: Raster) -> Option<f64> {
 pub fn Raster.valid_mask(r: Raster) -> Vec<bool> {
     let n = cell_count(r)
     let out: Vec<bool> = Vec.with_capacity<bool>(n)
-    let raw = r.raw_values_f64()
-    let explicit: Option<Vec<bool>> = match r.mask {
-        .Some(m) => if m.len() == n { .Some(m.clone()) } else { .None },
-        .None => .None,
-    }
-    let i: u64 = 0u64
-    while i < n {
-        let ok = false
-        if i < raw.len() {
-            let v = raw[i]
-            ok = std.f64.is_finite(v) && !nodata_matches(v, r.nodata)
-        }
-        if ok {
-            match explicit {
-                .Some(m) => if !m[i] { ok = false },
-                .None => {},
+    let nd = r.nodata
+    let has_mask = match r.mask { .Some(m) => m.len() == n, .None => false }
+    match r.data {
+        RasterData.U8(v) => {
+            let i: u64 = 0u64
+            while i < n {
+                let ok = i < v.len() && value_is_valid(v[i].to_f64(), nd) && (!has_mask || mask_permits(r, i))
+                out.push(ok)
+                i += 1u64
             }
-        }
-        out.push(ok)
-        i += 1u64
+        },
+        RasterData.U16(v) => {
+            let i: u64 = 0u64
+            while i < n {
+                let ok = i < v.len() && value_is_valid(v[i].to_f64(), nd) && (!has_mask || mask_permits(r, i))
+                out.push(ok)
+                i += 1u64
+            }
+        },
+        RasterData.I16(v) => {
+            let i: u64 = 0u64
+            while i < n {
+                let ok = i < v.len() && value_is_valid(v[i].to_f64(), nd) && (!has_mask || mask_permits(r, i))
+                out.push(ok)
+                i += 1u64
+            }
+        },
+        RasterData.U32(v) => {
+            let i: u64 = 0u64
+            while i < n {
+                let ok = i < v.len() && value_is_valid(v[i].to_f64(), nd) && (!has_mask || mask_permits(r, i))
+                out.push(ok)
+                i += 1u64
+            }
+        },
+        RasterData.I32(v) => {
+            let i: u64 = 0u64
+            while i < n {
+                let ok = i < v.len() && value_is_valid(v[i].to_f64(), nd) && (!has_mask || mask_permits(r, i))
+                out.push(ok)
+                i += 1u64
+            }
+        },
+        RasterData.F32(v) => {
+            let i: u64 = 0u64
+            while i < n {
+                let ok = i < v.len() && value_is_valid(v[i].to_f64(), nd) && (!has_mask || mask_permits(r, i))
+                out.push(ok)
+                i += 1u64
+            }
+        },
+        RasterData.F64(v) => {
+            let i: u64 = 0u64
+            while i < n {
+                let ok = i < v.len() && value_is_valid(v[i], nd) && (!has_mask || mask_permits(r, i))
+                out.push(ok)
+                i += 1u64
+            }
+        },
     }
     out
 }
@@ -220,13 +310,10 @@ pub fn Raster.is_valid_cell(r: Raster, x: u64, y: u64) -> bool {
     if x >= r.cols || y >= r.rows || n == 0u64 { return false }
     if y > (std.u64.MAX - x) / r.cols { return false }
     let idx = y * r.cols + x
-    let raw = r.raw_values_f64()
-    if idx >= raw.len() { return false }
-    let v = raw[idx]
-    if !std.f64.is_finite(v) || nodata_matches(v, r.nodata) { return false }
-    match r.mask {
-        .Some(m) => if m.len() == n { m[idx] } else { true },
-        .None => true,
+    if idx >= n { return false }
+    match raw_at_index(r, idx) {
+        .Some(v) => value_is_valid(v, r.nodata) && mask_permits(r, idx),
+        .None => false,
     }
 }
 
@@ -235,8 +322,6 @@ pub fn Raster.is_valid_cell(r: Raster, x: u64, y: u64) -> bool {
 /// physical nodata sentinel when present, otherwise NaN. Length is `cols * rows`.
 pub fn Raster.values_f64(r: Raster) -> Vec<f64> {
     let n = cell_count(r)
-    let valid = r.valid_mask()
-    let raw = r.raw_values_f64()
     let so_ok = r.scale_offset_valid()
     let fallback: f64 = if so_ok {
         match r.nodata {
@@ -247,14 +332,88 @@ pub fn Raster.values_f64(r: Raster) -> Vec<f64> {
         std.f64.NAN
     }
     let out: Vec<f64> = Vec.with_capacity<f64>(n)
-    let i: u64 = 0u64
-    while i < n {
-        if i < valid.len() && valid[i] && so_ok && i < raw.len() {
-            out.push(raw[i] * r.scale + r.offset)
-        } else {
-            out.push(fallback)
-        }
-        i += 1u64
+    let nd = r.nodata
+    let scale = r.scale
+    let offset = r.offset
+    let has_mask = match r.mask { .Some(m) => m.len() == n, .None => false }
+    match r.data {
+        RasterData.U8(v) => {
+            let i: u64 = 0u64
+            while i < n {
+                if so_ok && i < v.len() && value_is_valid(v[i].to_f64(), nd) && (!has_mask || mask_permits(r, i)) {
+                    out.push(v[i].to_f64() * scale + offset)
+                } else {
+                    out.push(fallback)
+                }
+                i += 1u64
+            }
+        },
+        RasterData.U16(v) => {
+            let i: u64 = 0u64
+            while i < n {
+                if so_ok && i < v.len() && value_is_valid(v[i].to_f64(), nd) && (!has_mask || mask_permits(r, i)) {
+                    out.push(v[i].to_f64() * scale + offset)
+                } else {
+                    out.push(fallback)
+                }
+                i += 1u64
+            }
+        },
+        RasterData.I16(v) => {
+            let i: u64 = 0u64
+            while i < n {
+                if so_ok && i < v.len() && value_is_valid(v[i].to_f64(), nd) && (!has_mask || mask_permits(r, i)) {
+                    out.push(v[i].to_f64() * scale + offset)
+                } else {
+                    out.push(fallback)
+                }
+                i += 1u64
+            }
+        },
+        RasterData.U32(v) => {
+            let i: u64 = 0u64
+            while i < n {
+                if so_ok && i < v.len() && value_is_valid(v[i].to_f64(), nd) && (!has_mask || mask_permits(r, i)) {
+                    out.push(v[i].to_f64() * scale + offset)
+                } else {
+                    out.push(fallback)
+                }
+                i += 1u64
+            }
+        },
+        RasterData.I32(v) => {
+            let i: u64 = 0u64
+            while i < n {
+                if so_ok && i < v.len() && value_is_valid(v[i].to_f64(), nd) && (!has_mask || mask_permits(r, i)) {
+                    out.push(v[i].to_f64() * scale + offset)
+                } else {
+                    out.push(fallback)
+                }
+                i += 1u64
+            }
+        },
+        RasterData.F32(v) => {
+            let i: u64 = 0u64
+            while i < n {
+                if so_ok && i < v.len() && value_is_valid(v[i].to_f64(), nd) && (!has_mask || mask_permits(r, i)) {
+                    out.push(v[i].to_f64() * scale + offset)
+                } else {
+                    out.push(fallback)
+                }
+                i += 1u64
+            }
+        },
+        RasterData.F64(v) => {
+            let i: u64 = 0u64
+            while i < n {
+                if so_ok && i < v.len() && value_is_valid(v[i], nd) && (!has_mask || mask_permits(r, i)) {
+                    out.push(v[i] * scale + offset)
+                } else {
+                    out.push(fallback)
+                }
+                i += 1u64
+            }
+        },
     }
     out
 }
@@ -263,15 +422,74 @@ pub fn Raster.values_f64(r: Raster) -> Vec<f64> {
 /// Raw stored samples with invalid/masked/missing cells replaced by NaN. Useful for
 /// resampling kernels that expect an invalid cell to look non-finite.
 pub fn Raster.sampling_values_f64(r: Raster) -> Vec<f64> {
-    let raw = r.raw_values_f64()
-    let valid = r.valid_mask()
-    let out: Vec<f64> = Vec.with_capacity<f64>(raw.len())
-    let i: u64 = 0u64
-    while i < raw.len() {
-        if i < valid.len() && valid[i] { out.push(raw[i]) } else { out.push(std.f64.NAN) }
-        i += 1u64
+    let n = cell_count(r)
+    let nd = r.nodata
+    let has_mask = match r.mask { .Some(m) => m.len() == n, .None => false }
+    match r.data {
+        RasterData.U8(v) => {
+            let out: Vec<f64> = Vec.with_capacity<f64>(v.len())
+            let i: u64 = 0u64
+            while i < v.len() {
+                if i < n && value_is_valid(v[i].to_f64(), nd) && (!has_mask || mask_permits(r, i)) { out.push(v[i].to_f64()) } else { out.push(std.f64.NAN) }
+                i += 1u64
+            }
+            out
+        },
+        RasterData.U16(v) => {
+            let out: Vec<f64> = Vec.with_capacity<f64>(v.len())
+            let i: u64 = 0u64
+            while i < v.len() {
+                if i < n && value_is_valid(v[i].to_f64(), nd) && (!has_mask || mask_permits(r, i)) { out.push(v[i].to_f64()) } else { out.push(std.f64.NAN) }
+                i += 1u64
+            }
+            out
+        },
+        RasterData.I16(v) => {
+            let out: Vec<f64> = Vec.with_capacity<f64>(v.len())
+            let i: u64 = 0u64
+            while i < v.len() {
+                if i < n && value_is_valid(v[i].to_f64(), nd) && (!has_mask || mask_permits(r, i)) { out.push(v[i].to_f64()) } else { out.push(std.f64.NAN) }
+                i += 1u64
+            }
+            out
+        },
+        RasterData.U32(v) => {
+            let out: Vec<f64> = Vec.with_capacity<f64>(v.len())
+            let i: u64 = 0u64
+            while i < v.len() {
+                if i < n && value_is_valid(v[i].to_f64(), nd) && (!has_mask || mask_permits(r, i)) { out.push(v[i].to_f64()) } else { out.push(std.f64.NAN) }
+                i += 1u64
+            }
+            out
+        },
+        RasterData.I32(v) => {
+            let out: Vec<f64> = Vec.with_capacity<f64>(v.len())
+            let i: u64 = 0u64
+            while i < v.len() {
+                if i < n && value_is_valid(v[i].to_f64(), nd) && (!has_mask || mask_permits(r, i)) { out.push(v[i].to_f64()) } else { out.push(std.f64.NAN) }
+                i += 1u64
+            }
+            out
+        },
+        RasterData.F32(v) => {
+            let out: Vec<f64> = Vec.with_capacity<f64>(v.len())
+            let i: u64 = 0u64
+            while i < v.len() {
+                if i < n && value_is_valid(v[i].to_f64(), nd) && (!has_mask || mask_permits(r, i)) { out.push(v[i].to_f64()) } else { out.push(std.f64.NAN) }
+                i += 1u64
+            }
+            out
+        },
+        RasterData.F64(v) => {
+            let out: Vec<f64> = Vec.with_capacity<f64>(v.len())
+            let i: u64 = 0u64
+            while i < v.len() {
+                if i < n && value_is_valid(v[i], nd) && (!has_mask || mask_permits(r, i)) { out.push(v[i]) } else { out.push(std.f64.NAN) }
+                i += 1u64
+            }
+            out
+        },
     }
-    out
 }
 
 /// Stored raw sample at `(x, y)` without scale/offset or mask/nodata substitution.
@@ -281,14 +499,9 @@ pub fn Raster.raw_sample(r: Raster, x: u64, y: u64) -> f64 {
     if r.cols == 0u64 || r.rows == 0u64 || x >= r.cols || y >= r.rows { return fallback }
     if y > (std.u64.MAX - x) / r.cols { return fallback }
     let idx = y * r.cols + x
-    match r.data {
-        RasterData.U8(v) => if v.get_cloned(idx) is .Some(val) { val.to_f64() } else { fallback },
-        RasterData.U16(v) => if v.get_cloned(idx) is .Some(val) { val.to_f64() } else { fallback },
-        RasterData.I16(v) => if v.get_cloned(idx) is .Some(val) { val.to_f64() } else { fallback },
-        RasterData.U32(v) => if v.get_cloned(idx) is .Some(val) { val.to_f64() } else { fallback },
-        RasterData.I32(v) => if v.get_cloned(idx) is .Some(val) { val.to_f64() } else { fallback },
-        RasterData.F32(v) => if v.get_cloned(idx) is .Some(val) { val.to_f64() } else { fallback },
-        RasterData.F64(v) => if v.get_cloned(idx) is .Some(val) { val } else { fallback },
+    match raw_at_index(r, idx) {
+        .Some(v) => v,
+        .None => fallback,
     }
 }
 
@@ -312,30 +525,42 @@ pub fn Raster.sample(r: Raster, x: u64, y: u64) -> f64 {
 }
 
 
+/// Copy explicit horizontal/vertical CRS and datum-grid provenance metadata from `src`
+/// into an existing raster without cloning its sample buffer.
+pub fn copy_crs_metadata_into(mut dst: Raster, src: Raster) {
+    dst.vertical_epsg = src.vertical_epsg
+    dst.vertical_citation = match src.vertical_citation { .Some(v) => .Some(v.clone()), .None => .None }
+    dst.vertical_units = src.vertical_units
+    dst.horizontal_grid = match src.horizontal_grid { .Some(v) => .Some(v.clone()), .None => .None }
+    dst.horizontal_method = match src.horizontal_method { .Some(v) => .Some(v.clone()), .None => .None }
+    dst.horizontal_accuracy_m = src.horizontal_accuracy_m
+    dst.vertical_grid = match src.vertical_grid { .Some(v) => .Some(v.clone()), .None => .None }
+    dst.vertical_method = match src.vertical_method { .Some(v) => .Some(v.clone()), .None => .None }
+    dst.vertical_accuracy_m = src.vertical_accuracy_m
+}
+
 /// Copy explicit horizontal/vertical CRS and datum-grid provenance metadata from `src`.
 pub fn copy_crs_metadata(dst: Raster, src: Raster) -> Raster {
     let out = dst.clone()
-    out.vertical_epsg = src.vertical_epsg
-    out.vertical_citation = match src.vertical_citation { .Some(v) => .Some(v.clone()), .None => .None }
-    out.vertical_units = src.vertical_units
-    out.horizontal_grid = match src.horizontal_grid { .Some(v) => .Some(v.clone()), .None => .None }
-    out.horizontal_method = match src.horizontal_method { .Some(v) => .Some(v.clone()), .None => .None }
-    out.horizontal_accuracy_m = src.horizontal_accuracy_m
-    out.vertical_grid = match src.vertical_grid { .Some(v) => .Some(v.clone()), .None => .None }
-    out.vertical_method = match src.vertical_method { .Some(v) => .Some(v.clone()), .None => .None }
-    out.vertical_accuracy_m = src.vertical_accuracy_m
+    copy_crs_metadata_into(mut out, src)
     out
+}
+
+/// Copy only the vertical CRS and vertical grid provenance metadata from `src` into an
+/// existing raster without cloning its sample buffer.
+pub fn copy_vertical_metadata_into(mut dst: Raster, src: Raster) {
+    dst.vertical_epsg = src.vertical_epsg
+    dst.vertical_citation = match src.vertical_citation { .Some(v) => .Some(v.clone()), .None => .None }
+    dst.vertical_units = src.vertical_units
+    dst.vertical_grid = match src.vertical_grid { .Some(v) => .Some(v.clone()), .None => .None }
+    dst.vertical_method = match src.vertical_method { .Some(v) => .Some(v.clone()), .None => .None }
+    dst.vertical_accuracy_m = src.vertical_accuracy_m
 }
 
 /// Copy only the vertical CRS and vertical grid provenance metadata from `src`.
 pub fn copy_vertical_metadata(dst: Raster, src: Raster) -> Raster {
     let out = dst.clone()
-    out.vertical_epsg = src.vertical_epsg
-    out.vertical_citation = match src.vertical_citation { .Some(v) => .Some(v.clone()), .None => .None }
-    out.vertical_units = src.vertical_units
-    out.vertical_grid = match src.vertical_grid { .Some(v) => .Some(v.clone()), .None => .None }
-    out.vertical_method = match src.vertical_method { .Some(v) => .Some(v.clone()), .None => .None }
-    out.vertical_accuracy_m = src.vertical_accuracy_m
+    copy_vertical_metadata_into(mut out, src)
     out
 }
 
