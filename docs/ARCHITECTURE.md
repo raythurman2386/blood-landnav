@@ -45,7 +45,7 @@ its Python-compatible formatting rules differ from the build package's JSON modu
 | `landnav-raster` | `packages/landnav-raster` | `[]` | none | 39 |
 | `landnav-terrain` | `packages/landnav-terrain` | `[]` | none | 28 |
 | `landnav-viewshed` | `packages/landnav-viewshed` | `[]` | none | 16 |
-| `landnav-build` | `packages/landnav-build` | `[]` | none | 11 |
+| `landnav-build` | `packages/landnav-build` | `[]` | none | 12 |
 | `landnav-vector` | `packages/landnav-vector` | `[]` | none | 24 |
 | `landnav-osm` | `packages/landnav-osm` | `[]` | none | 12 |
 | `landnav-hydro` | `packages/landnav-hydro` | `[]` | none | 11 |
@@ -59,7 +59,7 @@ its Python-compatible formatting rules differ from the build package's JSON modu
 | `landnav-kit` (`landnav_kit`) | `packages/landnav-kit` | `[.Fs, .Stdio, .Env, .Process]` | none | 33 |
 | `landnav-kit-wasm` | `adapters/landnav-kit-wasm` | `[]` | `Ffi { symbols: ["lk_*"] }` | 4 |
 | `blood_rustgis_plugin` | `plugins/rustgis` | `[]` | `Ffi { symbols: ["host_call", "host_result", "blood_alloc", "rustgis_*"] }` | 0 |
-| **Total** | | | | **294** |
+| **Total** | | | | **295** |
 
 All pure packages list `verify` only as a `test_deps` entry (`source: .Blood`); there are no
 runtime dependencies. `bench/native` is a workspace member for benchmarking only.

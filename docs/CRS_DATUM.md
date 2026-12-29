@@ -360,7 +360,7 @@ landnav-kit geo vertical <grid.gtx> <lat> <lon> <height_m> [--inverse]
 ```sh
 blood check
 blood test . -k "NTv2|GTX|CRS" --show-output   # 10 pure datum/CRS tests, no external files
-blood test .                                   # workspace: 294 tests
+blood test .                                   # workspace: 295 tests
 blood lint landnav-geo
 blood lint landnav-raster
 blood lint landnav-prep

@@ -438,6 +438,11 @@ const LABEL_PROFILES_JSON: str = r##"{
 
 pub const LABEL_PROFILE_NAMES: [str; 2] = ["classic", "cartographic"]
 
+/// Return whether `name` is one of the known shared label profiles.
+pub fn is_label_profile(name: str) -> bool {
+    name == "classic" || name == "cartographic"
+}
+
 /// Return the shared label profile named `name` (`classic` default).
 pub fn label_profile(name: str) -> JValue {
     let profiles = jparse_trusted(LABEL_PROFILES_JSON)

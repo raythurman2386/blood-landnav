@@ -57,20 +57,34 @@ Blood 0.0.26 on `PATH` plus system Clang and UI dev libraries, plain
   5. **Ink + proof** (5.0–6.8 s) — the real rendered sheet fades in under a red scanline,
      then a proof seal stamps home. The overall progress bar is elapsed / 6.8 s and the
      step log timestamps match the same windows.
-- **Search a new location** — the `SEARCH A NEW LOCATION` field accepts a place
-  name/address/landmark (OpenStreetMap Nominatim, closest relevance match) or a
-  coordinate pair such as `36.15, -95.99`. `BUILD` launches the real pipeline in the
-  background: geocode → half-km-aligned UTM detail-sheet plan → clean area config →
-  `landnav prep` (cached DEM + OSM API + vector layers + contours) → DEM-range index
-  contour levels → declination prongs → `landnav build` (RustGIS project) →
-  `rustgis-cli` 250 DPI PNG export → 900×1200 preview JPEG. The small bar under the
-  search box tracks this **data pipeline** by real phase progress; when it finishes,
-  the new sheet is selected and the right-hand **BUILD SEQUENCE** bars replay the same
-  6.8-second blood-cartography sequence as a catalog sheet. Library files live under
-  `$LANDNAV_STUDIO_LIBRARY` or `~/.local/share/landnav-studio/library`
-  (`areas/`, `data/`, `projects/`, `maps/`, `previews/`, `status/`); the canonical
-  `landnav-maps` checkout is read-only and never modified. Network access is required
-  for geocoding, DEM tiles and OSM data; failures appear in the status line and log.
+- **Workbench modes (`1`–`4` or header pills)** — switch between:
+  - **Atelier (`1`)**: 5-stage blood-cartography build sequence (driven directly by real
+    `job_progress` while a live build is running), expandable live pipeline log, metadata
+    grid, and `BUILD SHEET` / `REPLAY` / `AUTO` / `CACHE` controls.
+  - **Analyze (`2`)**: real-time pure-Blood **Field Check** (MGRS 1 m reference, WGS 84
+    DMS, UTM zone/E/N, grid convergence, G-M NATO mils for the sheet center or any clicked
+    point on the sheet) plus one-click `landnav-kit` terrain (`hillshade`, `slope`, `aspect`,
+    `tri`) and `viewshed` sandbox actions.
+  - **Audit (`3`)**: instant pure-Blood **Geodetic Audit** (UTM center, grid convergence,
+    G-M consistency, MGRS square) plus one-click `landnav-kit geo audit`, `verify`, and
+    `provenance show`.
+  - **Export (`4`)**: one-click `landnav-kit export science-pack | geolibre | field-pack`
+    and `OPEN FOLDER` (writes only under the studio library, never `landnav-maps`).
+- **Interactive sheet inspector** — scroll wheel or `+`/`-`/`0` zooms (`1.0×`–`3.5×`),
+  left-drag pans when zoomed, and clicking anywhere on the sheet drops a tactical Field
+  Check crosshair with live pure-Blood MGRS/DMS/convergence readout.
+- **Persistent user library & click-to-build** — built sheets persist metadata in
+  `$LANDNAV_STUDIO_LIBRARY/meta/*.txt`, reload automatically on launch, appear as emerald
+  pins on the world locator, and can be filtered with `ALL | CAT | MY (N)`. Clicking open
+  country on the world map shows live MGRS/convergence and a **BUILD SHEET HERE** button.
+- **Pre-build options & cancelable pure-Blood pipeline** — configure `DETAIL/FULL/COUNTY`,
+  `20 m / 40 m / 100 m / 40 ft`, `RELIEF OFF / 35`, and `BASE / +HYDRO / +TERRAIN /
+  +VIEWSHED / +ALL` before clicking `BUILD`, cancel in-flight jobs (`CANCEL`), or retry
+  failed builds (`RETRY`). `tools/location_build.py` runs **`landnav-kit`** first for
+  `geo`, `prep`, `declination`, and `build` (no Rust `landnav` binary required), emitting
+  `label_profile: "cartographic"` configs.
+- **Keyboard shortcuts** — `↑`/`↓` step through sheets, `Enter` builds/replays, `1`–`4`
+  switch modes, `+`/`-`/`0` zoom/reset, `Esc` quits.
 - **Toggles** — `AUTO` controls replay-on-select. `CACHE ON` preloads the real sheet
   preview as soon as a location is selected. `CACHE OFF` defers the JPEG decode/upload
   until just before the ink stage (or immediately when the sheet is already finished),
@@ -112,9 +126,11 @@ showing cached or procedural ink.
 
 | File | Role |
 | --- | --- |
-| `main.blood` | Entry point, CLI/headless options, preview JPEG decode/upload, live and offscreen loops |
-| `state.blood` | Studio model, messages, selection/pin/search logic, formatters, timeline, `ui.App` impl |
-| `ui_draw.blood` | Declarative layout: header, locator, catalog, stage stack, build sequence, engine log, footer |
+| `main.blood` | Entry point, CLI/headless options, persistent user library loader, job/cancel/kit-action runner, live/offscreen loops |
+| `state.blood` | Studio model, modes, user library, sheet inspector, build options, messages, timeline, `ui.App` impl |
+| `geo_field.blood` | Pure-Blood real-time WGS 84 UTM forward/inverse, MGRS 1 m, DMS, grid convergence, NATO mils, and sheet geodetic audit |
+| `panels.blood` | Workbench right-hand panels for Analyze, Audit, and Export modes plus `landnav-kit` output console |
+| `ui_draw.blood` | Declarative layout: header mode switcher, locator, tabs/catalog, interactive stage, build sequence, footer |
 | `paint.blood` | Canvas painters: world locator, parchment map, blueprint grid, compass, blood FX and seal |
 | `catalog.blood` / `world_data.blood` | Generated catalog and locator geometry |
 | `assets/previews/` | Checked-in cached sheet previews |
@@ -127,7 +143,7 @@ showing cached or procedural ink.
 ## Tests and checks
 
 ```sh
-./tools/test.sh          # eight native model/timeline/cache/asset/new-sheet tests
+./tools/test.sh          # ten native model/geodesy/library/timeline/asset tests
 ./tools/build.sh         # blood build landnav_studio.main -o landnav-studio
 ```
 

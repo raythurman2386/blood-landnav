@@ -47,6 +47,13 @@ pub fn sheet_rect(w: f32, h: f32, aspect: f32) -> ui.Rect {
     ui.Rect.new((w - sw) * 0.5, (h - sh) * 0.5, sw, sh)
 }
 
+pub fn zoomed_sheet_rect(st: Studio, w: f32, h: f32) -> ui.Rect {
+    let base: ui.Rect = sheet_rect(w, h, cur_aspect(st))
+    let sw: f32 = base.w * st.zoom
+    let sh: f32 = base.h * st.zoom
+    ui.Rect.new((w - sw) * 0.5 + st.pan_x, (h - sh) * 0.5 + st.pan_y, sw, sh)
+}
+
 pub fn world_x(lon: f32) -> f32 {
     7.0 + ((lon + 180.0) / 360.0) * (WORLD_W - 14.0)
 }
@@ -180,6 +187,16 @@ pub fn paint_world_pins(mut c: ui.canvas.Ctx, now_ms: u64, m: WorldMarks) {
         c.line(ui.canvas.Pt.new(p.x, p.y - 10.0), ui.canvas.Pt.new(p.x, p.y - 4.0), ring)
         c.line(ui.canvas.Pt.new(p.x, p.y + 4.0), ui.canvas.Pt.new(p.x, p.y + 10.0), ring)
         fill_circle(mut c, p.x, p.y, 2.2, ui.Color.srgb(255u8, 204u8, 112u8, 1.0), 6u64)
+    }
+}
+
+pub fn paint_user_world_pins(mut c: ui.canvas.Ctx, st: Studio) {
+    let emerald = ui.Color.srgb(88u8, 214u8, 152u8, 0.90)
+    let dot = ui.canvas.StrokeStyle { width: 5.5, ink: emerald, caps: ui.CAP_ROUND }
+    for i in 0..st.user_sheets.len() {
+        let u = st.user_sheets[i]
+        let p = ui.canvas.Pt.new(world_x(u.lon), world_y(u.lat))
+        c.line(ui.canvas.Pt.new(p.x - 0.2, p.y), ui.canvas.Pt.new(p.x + 0.2, p.y), dot)
     }
 }
 
@@ -585,5 +602,20 @@ pub fn paint_stage_fx(mut c: ui.canvas.Ctx, st: Studio, w: f32, h: f32) {
             let p1 = ui.canvas.Pt.new(sx + std.f32.cos(ang) * (r + 5.5), sy + std.f32.sin(ang) * (r + 5.5))
             c.line(p0, p1, thin)
         }
+    }
+
+    // Tactical Field Check crosshair when user clicks on the sheet.
+    if st.probe_active {
+        let zsr: ui.Rect = zoomed_sheet_rect(st, w, h)
+        let px: f32 = zsr.x + zsr.w * st.probe_u
+        let py: f32 = zsr.y + zsr.h * st.probe_v
+        let ring = ui.canvas.StrokeStyle { width: 1.5, ink: c_amber(), caps: ui.CAP_ROUND }
+        let cross = ui.canvas.StrokeStyle { width: 1.2, ink: c_blood_hot(), caps: ui.CAP_ROUND }
+        c.arc(ui.canvas.Pt.new(px, py), 9.0, 0.0, motion.TAU, ring)
+        c.line(ui.canvas.Pt.new(px - 15.0, py), ui.canvas.Pt.new(px - 4.0, py), cross)
+        c.line(ui.canvas.Pt.new(px + 4.0, py), ui.canvas.Pt.new(px + 15.0, py), cross)
+        c.line(ui.canvas.Pt.new(px, py - 15.0), ui.canvas.Pt.new(px, py - 4.0), cross)
+        c.line(ui.canvas.Pt.new(px, py + 4.0), ui.canvas.Pt.new(px, py + 15.0), cross)
+        fill_circle(mut c, px, py, 2.2, c_amber(), 8u64)
     }
 }

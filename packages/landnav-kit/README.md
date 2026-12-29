@@ -314,11 +314,11 @@ With the workspace including this package:
 
 ```sh
 blood check
-blood test .          # workspace: 294 tests (this package: 33)
+blood test .          # workspace: 295 tests (this package: 33)
 blood lint landnav_kit
 ```
 
-Results in this environment: `blood check` ok; workspace `blood test .` 294/294 passed;
+Results in this environment: `blood check` ok; workspace `blood test .` 295/295 passed;
 `blood lint landnav_kit` 0 findings.
 
 > Note: both CI and `tools/verify_all.sh` lint all 17 targets, including

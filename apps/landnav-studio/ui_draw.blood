@@ -33,6 +33,17 @@ fn pad2(i: u64) -> str {
     if i < 10u64 { "0${i}" } else { "${i}" }
 }
 
+fn stage_input_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
+    match e.kind {
+        .Wheel { dy, .. } => .Send(.ZoomDelta(if dy < 0.0 { 0.25 } else { -0.25 })),
+        .Down { button: .Left, .. } => .Send(.StageDown { x: e.x, y: e.y, w: e.rect.w, h: e.rect.h }),
+        .Move => .Send(.StageMove { x: e.x, y: e.y }),
+        .Up { .. } => .Send(.StageUp),
+        .Cancel => .Send(.StageUp),
+        _ => .Pass,
+    }
+}
+
 fn world_pin_reply(move e: ui.InputEvent) -> ui.Reply<Msg> {
     if e.kind is .Down { button: .Left, .. } {
         let u: f32 = clamp01((e.x - 7.0) / (WORLD_W - 14.0))
@@ -105,7 +116,7 @@ pub fn draw_studio(s: Studio, mut v: ui.View<Msg>) {
     let fade: f32 = image_fade(s, t)
     let overall: f32 = progress_between(t, 0u64, TOTAL_MS)
     let stage_ix: u64 = stage_index(t)
-    let sr: ui.Rect = sheet_rect(stage_w, stage_h, cur_aspect(s))
+    let sr: ui.Rect = zoomed_sheet_rect(s, stage_w, stage_h)
     let hud_lat: str = fmt_lat(cur_lat(s))
     let hud_lon: str = fmt_lon(cur_lon(s))
 
@@ -130,6 +141,17 @@ pub fn draw_studio(s: Studio, mut v: ui.View<Msg>) {
 
     v.col("root", ui.Box { h: .Fill, w: .Fill, gap: GAP, style: root_st }) { mut v =>
         v.key(ui.KeyIn.Escape, ui.Mods {}, Msg.Quit)
+        v.key(ui.KeyIn.Up, ui.Mods {}, Msg.CycleSheet(-1i64))
+        v.key(ui.KeyIn.Down, ui.Mods {}, Msg.CycleSheet(1i64))
+        v.key(ui.KeyIn.Enter, ui.Mods {}, Msg.Build)
+        v.key(ui.KeyIn.Char { ch: 49u32 }, ui.Mods {}, Msg.SetMode(MODE_ATELIER))
+        v.key(ui.KeyIn.Char { ch: 50u32 }, ui.Mods {}, Msg.SetMode(MODE_ANALYZE))
+        v.key(ui.KeyIn.Char { ch: 51u32 }, ui.Mods {}, Msg.SetMode(MODE_AUDIT))
+        v.key(ui.KeyIn.Char { ch: 52u32 }, ui.Mods {}, Msg.SetMode(MODE_EXPORT))
+        v.key(ui.KeyIn.Char { ch: 43u32 }, ui.Mods {}, Msg.ZoomDelta(0.25f32))
+        v.key(ui.KeyIn.Char { ch: 61u32 }, ui.Mods {}, Msg.ZoomDelta(0.25f32))
+        v.key(ui.KeyIn.Char { ch: 45u32 }, ui.Mods {}, Msg.ZoomDelta(-0.25f32))
+        v.key(ui.KeyIn.Char { ch: 48u32 }, ui.Mods {}, Msg.ZoomReset)
 
         // ---------------- header ----------------
         v.row("header", ui.Box { w: .Fill, h: .Fixed(HEADER_H), gap: 11.0, align: .Center }) { mut v =>
@@ -139,6 +161,20 @@ pub fn draw_studio(s: Studio, mut v: ui.View<Msg>) {
                 v.text("brand-line", "BLOOD CARTOGRAPHY ATELIER  /  NATIVE BLOOD UI", brand_s)
             }
             v.space()
+            let mode_on = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x34121au32, 1.0)), border_w: 1.0, border: .Some(c_border_hi()), radius: 13.0 })
+            let mode_off = v.style(ui.Style { bg: .Some(c_card()), border_w: 1.0, border: .Some(c_border()), radius: 13.0 })
+            let mode_lbl_on = v.style(ui.Style { font: ui.Font.sized(9.0, ui.FACE_BOLD), color: .Some(c_text()) })
+            let mode_lbl_off = v.style(ui.Style { font: ui.Font.sized(9.0, ui.FACE_BOLD), color: .Some(c_muted()) })
+            let mode_hit = v.style(ui.Style {
+                bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.from_rgb(0xffffffu32, 0.08)), pressed_bg: .Some(ui.Color.from_rgb(0x000000u32, 0.16))
+                radius: 13.0, pad: ui.Insets.zero(), color: .Some(ui.Color.clear()), font: ui.Font.sized(0.0, ui.FACE_REGULAR)
+            })
+            v.row("modes", ui.Box { w: .Hug, h: .Fixed(26.0), gap: 5.0, align: .Center }) { mut v =>
+                pill_button(mut v, "m-0", "ATELIER", .Fixed(76.0), .Fixed(26.0), if s.mode == MODE_ATELIER { mode_on } else { mode_off }, if s.mode == MODE_ATELIER { mode_lbl_on } else { mode_lbl_off }, mode_hit, .SetMode(MODE_ATELIER))
+                pill_button(mut v, "m-1", "ANALYZE", .Fixed(76.0), .Fixed(26.0), if s.mode == MODE_ANALYZE { mode_on } else { mode_off }, if s.mode == MODE_ANALYZE { mode_lbl_on } else { mode_lbl_off }, mode_hit, .SetMode(MODE_ANALYZE))
+                pill_button(mut v, "m-2", "AUDIT", .Fixed(66.0), .Fixed(26.0), if s.mode == MODE_AUDIT { mode_on } else { mode_off }, if s.mode == MODE_AUDIT { mode_lbl_on } else { mode_lbl_off }, mode_hit, .SetMode(MODE_AUDIT))
+                pill_button(mut v, "m-3", "EXPORT", .Fixed(70.0), .Fixed(26.0), if s.mode == MODE_EXPORT { mode_on } else { mode_off }, if s.mode == MODE_EXPORT { mode_lbl_on } else { mode_lbl_off }, mode_hit, .SetMode(MODE_EXPORT))
+            }
             let chip_row = v.style(ui.Style { bg: .Some(c_card()), border_w: 1.0, border: .Some(c_border()), radius: 13.0, pad: ui.Insets.xy(11.0, 0.0) })
             let chip_red = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x2a0d13u32, 1.0)), border_w: 1.0, border: .Some(c_border_hi()), radius: 13.0, pad: ui.Insets.xy(11.0, 0.0) })
             let chip_txt = v.style(ui.Style { font: ui.Font.sized(9.2, ui.FACE_BOLD), color: .Some(c_text()) })
@@ -147,11 +183,8 @@ pub fn draw_studio(s: Studio, mut v: ui.View<Msg>) {
                 v.row("chip-pure", ui.Box { style: chip_red, w: .Hug, h: .Fixed(26.0), align: .Center, justify: .Center }) { mut v =>
                     v.text("t", "PURE BLOOD 0.0.26", chip_txt_red)
                 }
-                v.row("chip-ui", ui.Box { style: chip_row, w: .Hug, h: .Fixed(26.0), align: .Center, justify: .Center }) { mut v =>
-                    v.text("t", "NATIVE WGPU  /  NO WEBVIEW", chip_txt)
-                }
                 v.row("chip-sh", ui.Box { style: chip_row, w: .Hug, h: .Fixed(26.0), align: .Center, justify: .Center }) { mut v =>
-                    v.text("t", "${SITE_COUNT} SHEETS INDEXED", chip_txt)
+                    v.text("t", "${SITE_COUNT + s.user_sheets.len()} SHEETS", chip_txt)
                 }
             }
         }
@@ -185,6 +218,7 @@ pub fn draw_studio(s: Studio, mut v: ui.View<Msg>) {
                         } else {
                             paint_world_pins(mut c, s.now_ms, marks)
                         }
+                        paint_user_world_pins(mut c, s)
                     })
                     v.on_input(world_pin_reply)
                 }
@@ -211,18 +245,18 @@ pub fn draw_studio(s: Studio, mut v: ui.View<Msg>) {
                     v.text("coords", "$lat_s   $lon_s", mono_st)
                     v.text("utm", "UTM $zone_s   E $e_s   N $n_s   ·   $contour_s m", mono_sm)
                     if s.custom {
-                        let near_txt: str = truncate(SITES[s.nearest_idx].title, 28)
+                        let pin_tel: FieldTelemetry = geo_field_check(s.custom_lat.to_f64(), s.custom_lon.to_f64())
+                        v.text("pin-mgrs", "MGRS ${pin_tel.mgrs_full}  ·  ${fmt_signed(pin_tel.convergence_deg.to_f32(), 2u64)}", mono_sm)
                         v.row("near-row", ui.Box { w: .Fill, h: .Fixed(25.0), align: .Center, gap: 6.0 }) { mut v =>
-                            let nt = v.style(ui.Style { font: ui.Font.sized(8.8, ui.FACE_MEDIUM), color: .Some(c_muted()) })
-                            let snap_bg = v.style(ui.Style { bg: .Some(c_red_lo()), radius: 6.0 })
+                            let snap_bg = v.style(ui.Style { bg: .Some(c_card()), border_w: 1.0, border: .Some(c_border()), radius: 6.0 })
+                            let bld_bg = v.style(ui.Style { bg: .Some(c_red_lo()), border_w: 1.0, border: .Some(c_border_hi()), radius: 6.0 })
                             let snap_lbl = v.style(ui.Style { font: ui.Font.sized(8.0, ui.FACE_BOLD), color: .Some(c_text()) })
                             let hit_clear = v.style(ui.Style {
                                 bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.from_rgb(0xffffffu32, 0.09)), pressed_bg: .Some(ui.Color.from_rgb(0x000000u32, 0.18))
                                 radius: 6.0, pad: ui.Insets.zero(), color: .Some(ui.Color.clear()), font: ui.Font.sized(0.0, ui.FACE_REGULAR)
                             })
-                            v.text("nearest", "NEAREST  $near_txt", nt)
-                            v.space()
-                            pill_button(mut v, "snap", "SNAP TO SHEET", .Fixed(88.0), .Fixed(23.0), snap_bg, snap_lbl, hit_clear, .SnapNearest)
+                            pill_button(mut v, "pin-bld", "BUILD SHEET HERE", .Fill, .Fixed(23.0), bld_bg, snap_lbl, hit_clear, .BuildAtPin)
+                            pill_button(mut v, "snap", "SNAP NEAREST", .Fixed(92.0), .Fixed(23.0), snap_bg, snap_lbl, hit_clear, .SnapNearest)
                         }
                     }
                 }
@@ -245,9 +279,29 @@ pub fn draw_studio(s: Studio, mut v: ui.View<Msg>) {
                     bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.from_rgb(0xffffffu32, 0.08)), pressed_bg: .Some(ui.Color.from_rgb(0x000000u32, 0.18))
                     radius: 8.0, pad: ui.Insets.zero(), color: .Some(ui.Color.clear()), font: ui.Font.sized(0.0, ui.FACE_REGULAR)
                 })
-                v.row("new-row", ui.Box { w: .Fill, h: .Fixed(32.0), gap: 6.0, align: .Center }) { mut v =>
-                    v.field("new-place", "City, landmark or lat, lon…", s.new_query, ui.FieldSpec { w: .Fill, h: .Fixed(32.0), style: nfld_st }, |move text| .NewQuery(move text))
-                    pill_button(mut v, "new-go", if s.job_state == 1u8 { "…" } else { "BUILD" }, .Fixed(62.0), .Fixed(32.0), nb_bg, nb_lbl, nb_hit, .NewBuild)
+                v.row("new-row", ui.Box { w: .Fill, h: .Fixed(30.0), gap: 6.0, align: .Center }) { mut v =>
+                    v.field("new-place", "City, landmark or lat, lon…", s.new_query, ui.FieldSpec { w: .Fill, h: .Fixed(30.0), style: nfld_st }, |move text| .NewQuery(move text))
+                    if s.job_state == 1u8 {
+                        pill_button(mut v, "new-cancel", "CANCEL", .Fixed(62.0), .Fixed(30.0), nb_bg, nb_lbl, nb_hit, .CancelJob)
+                    } else if s.job_state == 3u8 {
+                        pill_button(mut v, "new-retry", "RETRY", .Fixed(62.0), .Fixed(30.0), nb_bg, nb_lbl, nb_hit, .RetryJob)
+                    } else {
+                        pill_button(mut v, "new-go", "BUILD", .Fixed(62.0), .Fixed(30.0), nb_bg, nb_lbl, nb_hit, .NewBuild)
+                    }
+                }
+                let opt_bg = v.style(ui.Style { bg: .Some(c_panel()), border_w: 1.0, border: .Some(c_border()), radius: 6.0 })
+                let opt_on = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x2c1118u32, 1.0)), border_w: 1.0, border: .Some(c_border_hi()), radius: 6.0 })
+                let opt_lbl = v.style(ui.Style { font: ui.Font.sized(7.6, ui.FACE_BOLD), color: .Some(c_muted()) })
+                let opt_lbl_on = v.style(ui.Style { font: ui.Font.sized(7.6, ui.FACE_BOLD), color: .Some(c_text()) })
+                let opt_hit = v.style(ui.Style {
+                    bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.from_rgb(0xffffffu32, 0.07)), pressed_bg: .Some(ui.Color.from_rgb(0x000000u32, 0.16))
+                    radius: 6.0, pad: ui.Insets.zero(), color: .Some(ui.Color.clear()), font: ui.Font.sized(0.0, ui.FACE_REGULAR)
+                })
+                v.row("new-opts", ui.Box { w: .Fill, h: .Fixed(22.0), gap: 4.0, align: .Center }) { mut v =>
+                    pill_button(mut v, "o-prof", opt_profile_label(s.opt_profile), .Fill, .Fixed(22.0), if s.opt_profile > 0u8 { opt_on } else { opt_bg }, if s.opt_profile > 0u8 { opt_lbl_on } else { opt_lbl }, opt_hit, .CycleProfile)
+                    pill_button(mut v, "o-int", opt_interval_label(s.opt_interval), .Fixed(50.0), .Fixed(22.0), if s.opt_interval > 0u8 { opt_on } else { opt_bg }, if s.opt_interval > 0u8 { opt_lbl_on } else { opt_lbl }, opt_hit, .CycleInterval)
+                    pill_button(mut v, "o-rel", if s.opt_relief_on { "RELIEF 35" } else { "RELIEF OFF" }, .Fixed(68.0), .Fixed(22.0), if s.opt_relief_on { opt_on } else { opt_bg }, if s.opt_relief_on { opt_lbl_on } else { opt_lbl }, opt_hit, .ToggleRelief)
+                    pill_button(mut v, "o-an", opt_analyses_label(s.opt_analyses), .Fixed(64.0), .Fixed(22.0), if s.opt_analyses > 0u8 { opt_on } else { opt_bg }, if s.opt_analyses > 0u8 { opt_lbl_on } else { opt_lbl }, opt_hit, .CycleAnalyses)
                 }
                 if s.job_state == 1u8 {
                     let jm = v.style(ui.Style { font: ui.Font.sized(8.6, ui.FACE_MEDIUM), color: .Some(c_amber_ui()) })
@@ -281,25 +335,64 @@ pub fn draw_studio(s: Studio, mut v: ui.View<Msg>) {
                     v.text("job-hint", "Geocode → config → DEM/OSM → build → render", jh)
                 }
 
-                // search
-                v.row("cat-head", ui.Box { w: .Fill, h: .Fixed(16.0), align: .Center }) { mut v =>
-                    v.text("l", "SHEET CATALOG", section_st)
+                // search + library tabs
+                v.row("cat-head", ui.Box { w: .Fill, h: .Fixed(20.0), align: .Center, gap: 4.0 }) { mut v =>
+                    v.text("l", "SHEETS", section_st)
                     v.space()
-                    v.text("count", "${s.filtered.len()} / ${SITE_COUNT}", tiny_st)
+                    let tab_on = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x2e1118u32, 1.0)), border_w: 1.0, border: .Some(c_border_hi()), radius: 6.0 })
+                    let tab_off = v.style(ui.Style { bg: .Some(c_panel()), border_w: 1.0, border: .Some(c_border()), radius: 6.0 })
+                    let tl_on = v.style(ui.Style { font: ui.Font.sized(7.6, ui.FACE_BOLD), color: .Some(c_text()) })
+                    let tl_off = v.style(ui.Style { font: ui.Font.sized(7.6, ui.FACE_BOLD), color: .Some(c_muted()) })
+                    let th = v.style(ui.Style {
+                        bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.from_rgb(0xffffffu32, 0.06)), pressed_bg: .Some(ui.Color.from_rgb(0x000000u32, 0.14))
+                        radius: 6.0, pad: ui.Insets.zero(), color: .Some(ui.Color.clear()), font: ui.Font.sized(0.0, ui.FACE_REGULAR)
+                    })
+                    pill_button(mut v, "t-all", "ALL", .Fixed(36.0), .Fixed(19.0), if s.catalog_tab == TAB_ALL { tab_on } else { tab_off }, if s.catalog_tab == TAB_ALL { tl_on } else { tl_off }, th, .SetTab(TAB_ALL))
+                    pill_button(mut v, "t-cat", "CAT", .Fixed(38.0), .Fixed(19.0), if s.catalog_tab == TAB_CATALOG { tab_on } else { tab_off }, if s.catalog_tab == TAB_CATALOG { tl_on } else { tl_off }, th, .SetTab(TAB_CATALOG))
+                    pill_button(mut v, "t-lib", "MY (${s.user_sheets.len()})", .Fixed(52.0), .Fixed(19.0), if s.catalog_tab == TAB_LIBRARY { tab_on } else { tab_off }, if s.catalog_tab == TAB_LIBRARY { tl_on } else { tl_off }, th, .SetTab(TAB_LIBRARY))
                 }
                 let fld_st = v.style(ui.Style {
                     bg: .Some(c_panel()), border_w: 1.0, border: .Some(c_border()), radius: 8.0, pad: ui.Insets.xy(9.0, 0.0)
                     color: .Some(c_text()), font: ui.Font.sized(11.0, ui.FACE_REGULAR), caret_ink: .Some(c_red_hi())
                 })
-                v.stack("search-wrap", ui.Box { w: .Fill, h: .Fixed(32.0) }) { mut v =>
-                    v.field("search", "Search places, regions or countries", s.query, ui.FieldSpec { w: .Fill, h: .Fixed(32.0), style: fld_st }, |move text| .Query(move text))
+                v.stack("search-wrap", ui.Box { w: .Fill, h: .Fixed(30.0) }) { mut v =>
+                    v.field("search", "Search places, regions or countries", s.query, ui.FieldSpec { w: .Fill, h: .Fixed(30.0), style: fld_st }, |move text| .Query(move text))
                 }
 
-                // scrollable filtered catalog
+                // scrollable filtered catalog + user library
                 v.scroll("catalog", ui.Box { gap: 4.0, w: .Fill, h: .Fill }, |mut v| {
-                    if s.filtered.len() == 0u64 {
+                    if s.filtered.len() == 0u64 && s.filtered_user.len() == 0u64 {
                         let empty_st = v.style(ui.Style { font: ui.Font.sized(10.5, ui.FACE_MEDIUM), color: .Some(c_muted()), pad: ui.Insets.xy(8.0, 14.0) })
-                        v.text("empty", "No sheets match that search.", empty_st)
+                        v.text("empty", "No sheets match that filter.", empty_st)
+                    }
+                    for uk in 0..s.filtered_user.len() {
+                        let ui_idx: u64 = s.filtered_user[uk]
+                        let u = s.user_sheets[ui_idx]
+                        let active: bool = s.library_site && s.selected_user == .Some(ui_idx)
+                        let row_bg: ui.Color = if active { ui.Color.from_rgb(0x132620u32, 1.0) } else { ui.Color.from_rgb(0x0f1614u32, 1.0) }
+                        let row_border: ui.Color = if active { ui.Color.srgb(88u8, 214u8, 152u8, 0.85) } else { ui.Color.from_rgb(0x1f362du32, 1.0) }
+                        let row_st = v.style(ui.Style {
+                            bg: .Some(row_bg), hover_bg: .Some(ui.Color.from_rgb(0x172b24u32, 1.0)), pressed_bg: .Some(ui.Color.from_rgb(0x1d342cu32, 1.0))
+                            border_w: 1.0, border: .Some(row_border), radius: 8.0, clip_children: true
+                        })
+                        let iname = v.style(ui.Style { font: ui.Font.sized(10.2, ui.FACE_BOLD), color: .Some(c_text()) })
+                        let isub = v.style(ui.Style { font: ui.Font.sized(8.8, ui.FACE_MEDIUM), color: .Some(c_muted()) })
+                        let ilib = v.style(ui.Style { font: ui.Font.sized(8.2, ui.FACE_BOLD), color: .Some(ui.Color.srgb(88u8, 214u8, 152u8, 1.0)) })
+                        let row_hit = v.style(ui.Style {
+                            bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.from_rgb(0xffffffu32, 0.055)), pressed_bg: .Some(ui.Color.from_rgb(0x000000u32, 0.16))
+                            radius: 8.0, pad: ui.Insets.zero(), color: .Some(ui.Color.clear()), font: ui.Font.sized(0.0, ui.FACE_REGULAR)
+                        })
+                        v.stack("ucat-$uk", ui.Box { w: .Fill, h: .Fixed(46.0), style: row_st }) { mut v =>
+                            v.row("c", ui.Box { w: .Fill, h: .Fill, align: .Center, gap: 7.0, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+                                v.text("ix", "MY", ilib)
+                                v.col("meta", ui.Box { w: .Fill, h: .Hug, gap: 1.0 }) { mut v =>
+                                    v.text("nm", truncate(u.title, 28), iname)
+                                    v.text("rg", truncate("${u.area} · ${u.profile}", 32), isub)
+                                }
+                                v.text("zn", zone_text(u.zone, u.south), ilib)
+                            }
+                            v.button_box("hit", u.title, .Fill, .Fill, row_hit, .SelectUser(ui_idx))
+                        }
                     }
                     for k in 0..s.filtered.len() {
                         let idx: u64 = s.filtered[k]
@@ -343,13 +436,22 @@ pub fn draw_studio(s: Studio, mut v: ui.View<Msg>) {
                         v.text("ct", cur_title(s), title_st)
                         v.text("cs", truncate(cur_subtitle(s), 72), sub_st)
                     }
-                    v.row("pills", ui.Box { w: .Hug, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+                    v.row("pills", ui.Box { w: .Hug, h: .Hug, gap: 5.0, align: .Center }) { mut v =>
                         let p1 = v.style(ui.Style { bg: .Some(c_card_hi()), border_w: 1.0, border: .Some(c_border()), radius: 13.0, pad: ui.Insets.xy(9.0, 5.0) })
                         let p2 = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x291116u32, 1.0)), border_w: 1.0, border: .Some(c_border_hi()), radius: 13.0, pad: ui.Insets.xy(9.0, 5.0) })
-                        let p1t = v.style(ui.Style { font: ui.Font.sized(8.8, ui.FACE_BOLD), color: .Some(c_muted()) })
-                        let p2t = v.style(ui.Style { font: ui.Font.sized(8.8, ui.FACE_BOLD), color: .Some(c_red_hi()) })
+                        let p1t = v.style(ui.Style { font: ui.Font.sized(8.6, ui.FACE_BOLD), color: .Some(c_muted()) })
+                        let p2t = v.style(ui.Style { font: ui.Font.sized(8.6, ui.FACE_BOLD), color: .Some(c_red_hi()) })
+                        let zbtn = v.style(ui.Style { bg: .Some(c_panel()), border_w: 1.0, border: .Some(c_border()), radius: 10.0 })
+                        let zlbl = v.style(ui.Style { font: ui.Font.sized(8.6, ui.FACE_BOLD), color: .Some(c_text()) })
+                        let zhit = v.style(ui.Style {
+                            bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.from_rgb(0xffffffu32, 0.08)), pressed_bg: .Some(ui.Color.from_rgb(0x000000u32, 0.16))
+                            radius: 10.0, pad: ui.Insets.zero(), color: .Some(ui.Color.clear()), font: ui.Font.sized(0.0, ui.FACE_REGULAR)
+                        })
+                        pill_button(mut v, "zm-out", "−", .Fixed(22.0), .Fixed(22.0), zbtn, zlbl, zhit, .ZoomDelta(-0.25f32))
+                        pill_button(mut v, "zm-rst", "${fmt_fixed(s.zoom, 1u64)}×", .Fixed(40.0), .Fixed(22.0), zbtn, zlbl, zhit, .ZoomReset)
+                        pill_button(mut v, "zm-in", "+", .Fixed(22.0), .Fixed(22.0), zbtn, zlbl, zhit, .ZoomDelta(0.25f32))
                         v.col("zpill", ui.Box { style: p1, w: .Hug, h: .Hug }) { mut v => v.text("t", "UTM $zone_s", p1t) }
-                        v.col("cpill", ui.Box { style: p2, w: .Hug, h: .Hug }) { mut v => v.text("t", "$contour_s m CONTOURS", p2t) }
+                        v.col("cpill", ui.Box { style: p2, w: .Hug, h: .Hug }) { mut v => v.text("t", "$contour_s m", p2t) }
                     }
                 }
 
@@ -425,6 +527,25 @@ pub fn draw_studio(s: Studio, mut v: ui.View<Msg>) {
                             }
                         }
                     }
+                    if s.probe_active {
+                        let ptel: FieldTelemetry = geo_field_check(s.probe_lat, s.probe_lon)
+                        let pbg = v.style(ui.Style {
+                            bg: .Some(ui.Color.srgb(16u8, 10u8, 12u8, 0.90)), border_w: 1.0, border: .Some(c_border_hi()), radius: 8.0, pad: ui.Insets.xy(10.0, 5.0)
+                        })
+                        let pt1 = v.style(ui.Style { font: ui.Font.sized(8.6, ui.FACE_BOLD), color: .Some(c_amber_ui()) })
+                        let pt2 = v.style(ui.Style { font: ui.Font.sized(8.6, ui.FACE_TABULAR_MONO), color: .Some(c_text()) })
+                        v.col("probe-wrap", ui.Box { w: .Fixed(stage_w), h: .Fixed(stage_h), pad: ui.Insets.all(10.0) }) { mut v =>
+                            v.space()
+                            v.row("probe-hud", ui.Box { style: pbg, w: .Fill, h: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                                v.text("pl", "FIELD CHECK", pt1)
+                                v.text("pm", ptel.mgrs_full, pt2)
+                                v.text("pd", ptel.dms, pt2)
+                                v.space()
+                                v.text("pc", "CONV ${fmt_signed(ptel.convergence_deg.to_f32(), 2u64)}", pt1)
+                            }
+                        }
+                    }
+                    v.on_input(stage_input_reply)
                 }
 
                 // stage footer with build progress
@@ -452,8 +573,15 @@ pub fn draw_studio(s: Studio, mut v: ui.View<Msg>) {
                 }
             }
 
-            // ===== right: build sequence + engine =====
+            // ===== right: mode-switched workbench panel =====
             v.col("right", ui.Box { style: card_st, w: .Fixed(RIGHT_W), h: .Fill, gap: 10.0 }) { mut v =>
+              if s.mode == MODE_ANALYZE {
+                draw_analyze_panel(s, mut v)
+              } else if s.mode == MODE_AUDIT {
+                draw_audit_panel(s, mut v)
+              } else if s.mode == MODE_EXPORT {
+                draw_export_panel(s, mut v)
+              } else {
                 let status_txt: str = if s.job_state == 1u8 { "● PIPELINE" } else if s.animating { "● LIVE BUILD" } else if has_image { if s.use_cache { "● CACHED READY" } else { "● SHEET READY" } } else { "● FIELD READY" }
                 let status_bg = v.style(ui.Style {
                     bg: .Some(ui.Color.from_rgb(0x2a0d13u32, 1.0)), border_w: 1.0, border: .Some(c_border_hi()), radius: 11.0, pad: ui.Insets.xy(9.0, 4.0)
@@ -500,25 +628,38 @@ pub fn draw_studio(s: Studio, mut v: ui.View<Msg>) {
                     }
                 })
 
-                // engine log
+                // engine log (toggleable between 6-stage summary and full live pipeline tail)
                 let log_card = v.style(ui.Style { bg: .Some(c_panel()), border_w: 1.0, border: .Some(c_border()), radius: 10.0, pad: ui.Insets.xy(10.0, 8.0), clip_children: true })
+                let lg_btn_bg = v.style(ui.Style { bg: .Some(c_card_hi()), border_w: 1.0, border: .Some(c_border()), radius: 5.0 })
+                let lg_btn_lbl = v.style(ui.Style { font: ui.Font.sized(7.4, ui.FACE_BOLD), color: .Some(c_amber_ui()) })
+                let lg_btn_hit = v.style(ui.Style {
+                    bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.from_rgb(0xffffffu32, 0.08)), pressed_bg: .Some(ui.Color.from_rgb(0x000000u32, 0.16))
+                    radius: 5.0, pad: ui.Insets.zero(), color: .Some(ui.Color.clear()), font: ui.Font.sized(0.0, ui.FACE_REGULAR)
+                })
                 v.col("log", ui.Box { style: log_card, w: .Fill, h: .Fill, min_h: 110.0, gap: 5.0 }) { mut v =>
-                    v.row("log-head", ui.Box { w: .Fill, h: .Fixed(14.0), align: .Center }) { mut v =>
-                        v.text("l", "ENGINE LOG", tiny_st)
+                    v.row("log-head", ui.Box { w: .Fill, h: .Fixed(16.0), align: .Center, gap: 6.0 }) { mut v =>
+                        v.text("l", if s.log_expanded { "LIVE PIPELINE LOG" } else { "ENGINE LOG" }, tiny_st)
                         v.space()
-                        let live_txt = v.style(ui.Style { font: ui.Font.sized(8.2, ui.FACE_SEMIBOLD), color: .Some(c_dim()) })
-                        v.text("r", if s.animating { "STREAMING" } else { "IDLE" }, live_txt)
+                        pill_button(mut v, "lg-tog", if s.log_expanded { "STAGES" } else { "FULL LOG" }, .Fixed(54.0), .Fixed(15.0), lg_btn_bg, lg_btn_lbl, lg_btn_hit, .ToggleLog)
                     }
                     let log_on = v.style(ui.Style { font: ui.Font.sized(8.7, ui.FACE_TABULAR_MONO), color: .Some(ui.Color.from_rgb(0xdcc6c2u32, 1.0)) })
                     let log_off = v.style(ui.Style { font: ui.Font.sized(8.7, ui.FACE_TABULAR_MONO), color: .Some(ui.Color.from_rgb(0x4d3a3du32, 1.0)) })
                     let log_now = v.style(ui.Style { font: ui.Font.sized(8.7, ui.FACE_TABULAR_MONO), color: .Some(c_amber_ui()) })
-                    v.col("lines", ui.Box { gap: 4.0, w: .Fill, h: .Fill }, |mut v| {
-                        let last_on: u64 = if t >= TOTAL_MS { 5u64 } else { stage_ix }
-                        for i in 0..6u64 {
-                            let on: bool = t >= log_threshold(i)
-                            let ls = if on && i == last_on && t < TOTAL_MS { log_now } else if on { log_on } else { log_off }
-                            let txt: str = if on { log_entry(i, s) } else { "··  awaiting stage" }
-                            v.text("lg-$i", truncate(txt, 42), ls)
+                    v.col("lines", ui.Box { gap: 3.0, w: .Fill, h: .Fill }, |mut v| {
+                        if s.log_expanded && s.job_log.len() > 0u64 {
+                            let n: u64 = s.job_log.len()
+                            let start: u64 = if n > 7u64 { n - 7u64 } else { 0u64 }
+                            for i in start..n {
+                                v.text("jl-$i", truncate(s.job_log[i], 42), log_on)
+                            }
+                        } else {
+                            let last_on: u64 = if t >= TOTAL_MS { 5u64 } else { stage_ix }
+                            for i in 0..6u64 {
+                                let on: bool = t >= log_threshold(i)
+                                let ls = if on && i == last_on && t < TOTAL_MS { log_now } else if on { log_on } else { log_off }
+                                let txt: str = if on { log_entry(i, s) } else { "··  awaiting stage" }
+                                v.text("lg-$i", truncate(txt, 42), ls)
+                            }
                         }
                     })
                 }
@@ -580,15 +721,16 @@ pub fn draw_studio(s: Studio, mut v: ui.View<Msg>) {
                     pill_button(mut v, "cache", if s.use_cache { "CACHE  ON" } else { "CACHE  OFF" }, .Fill, .Fixed(28.0),
                         if s.use_cache { small_on } else { small_off }, if s.use_cache { sm_on_lbl } else { sm_off_lbl }, hit_sm, .ToggleCache)
                 }
+              }
             }
         }
 
         // ---------------- footer ----------------
         let foot_l = v.style(ui.Style { font: ui.Font.sized(8.6, ui.FACE_SEMIBOLD), color: .Some(c_dim()) })
         v.row("footer", ui.Box { w: .Fill, h: .Fixed(FOOTER_H), align: .Center, gap: 10.0 }) { mut v =>
-            v.text("fl", "PURE BLOOD FIELD KERNEL  ·  NATIVE WGPU UI  ·  LOCAL-FIRST PREVIEWS", foot_l)
+            v.text("fl", "PURE BLOOD FIELD KERNEL  ·  NATIVE WGPU UI  ·  1-4 MODES  ·  SCROLL ZOOM", foot_l)
             v.space()
-            v.text("fr", "CLICK WORLD MAP TO DROP A PIN   ·   ESC QUIT", foot_l)
+            v.text("fr", "↑/↓ SHEETS  ·  CLICK SHEET TO PROBE  ·  ENTER BUILD  ·  ESC QUIT", foot_l)
         }
     }
 }

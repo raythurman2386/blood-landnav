@@ -51,7 +51,7 @@ Blood 0.0.26 docs ship with the toolchain (`share/guide/`, or run `blood guide`)
 cd /mnt/development/blood-landnav
 blood pkg fetch
 blood check
-blood test .                         # 294/294 workspace tests (some cached)
+blood test .                         # 295/295 workspace tests (some cached)
 sh tools/verify_all.sh               # full local validation chain
 ```
 

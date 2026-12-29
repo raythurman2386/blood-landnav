@@ -15,7 +15,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = Path(__file__).resolve().parents[3]
-MAPS = Path(os.environ.get("LANDNAV_MAPS_ROOT", "/mnt/development/landnav-maps"))
+_default_maps = Path("/mnt/development/landnav-maps")
+if not (_default_maps / "areas").exists() and (Path.home() / "Projects" / "landnav-maps" / "areas").exists():
+    _default_maps = Path.home() / "Projects" / "landnav-maps"
+MAPS = Path(os.environ.get("LANDNAV_MAPS_ROOT", str(_default_maps)))
 CHOCTAW = Path(os.environ.get("LANDNAV_CHOCTAW_ROOT", "/mnt/development/choctaw-county-map"))
 
 REGIONS = {
@@ -37,10 +40,13 @@ REGIONS = {
     "mammoth_cave": ("Green River Basin", "Kentucky, USA"),
     "monte_capanne": ("Isola d'Elba", "Italy"),
     "mount_everest": ("Khumbu Himal", "Nepal"),
+    "mount_foraker": ("Denali National Park", "Alaska, USA"),
     "mount_rainier": ("Cascade Range", "Washington, USA"),
     "mount_st_helens": ("Cascade Range", "Washington, USA"),
     "niagara_escarpment": ("Niagara Gorge", "New York, USA"),
+    "north_pole": ("Fairbanks North Star", "Alaska, USA"),
     "petra": ("Wadi Musa", "Jordan"),
+    "pioneertown": ("Mojave Desert", "California, USA"),
     "rapa_nui": ("Easter Island", "Chile"),
     "san_antonio": ("South Texas", "USA"),
     "slade": ("Red River Gorge", "Kentucky, USA"),

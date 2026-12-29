@@ -55,10 +55,10 @@ normalized.
 
 ## Tests and parity
 
-`landnav_build_tests.blood` (11 tests) pins Python/JSON formatting, defaults/geometry
-(including detail/full/county page/frame derivation and portrait/landscape orientation),
-config validation (including `label_profile`/`label_classes`), DEM family, cartography math
-and normalization.
+`landnav_build_tests.blood` (12 tests) pins Python/JSON formatting, defaults/geometry
+(including detail/full/county page/frame derivation, `Peaks` dark outline, and
+`classic`/`cartographic` shared label profiles), config validation (including
+`label_profile`/`label_classes`), DEM family, cartography math and normalization.
 
 Fixture parity (36/36 byte-exact; all 40 configs match the official binary):
 

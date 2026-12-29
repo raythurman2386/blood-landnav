@@ -1,7 +1,7 @@
 # AGENTS.md — Blood LandNav Field Kit
 
 Workspace project (`workspace.blood`) with a pure-Blood geospatial kernel, native CLI host,
-C-ABI WASM adapters, parity fixtures, and an offline browser demo. Current tree: **294
+C-ABI WASM adapters, parity fixtures, and an offline browser demo. Current tree: **295
 workspace tests**, all lints clean, `tools/verify_all.sh` passing.
 
 ## First rules
@@ -48,7 +48,7 @@ Blood 0.0.26 docs ship with the toolchain (`share/guide/`, or run `blood guide`)
 ```sh
 blood pkg fetch
 blood check
-blood test .          # 294 tests across all members (some cached)
+blood test .          # 295 tests across all members (some cached)
 blood lint landnav-geo
 blood lint landnav-geo.wasm
 blood lint landnav-raster
@@ -143,14 +143,13 @@ demo smoke; it has no `landnav-maps` checkout.
   `ViewshedOptions.nodata_as_elevation`; pure output never cropped.
 - **`packages/landnav-build`**: pure build command-stream port (`json.blood`,
   `config.blood`, `defaults.blood`, `dem.blood`, `cartography.blood`, `stream.blood`,
-  `build.blood`, tests 11). Adds the Blood-only `county` sheet profile (`frame_size_km`, `scale`-derived page/frame/collar/page-orientation geometry). `python3 tools/parity/build_commands.py --all-configs` pins 36/36
-  fixtures and 40/40 area configs exact against official binary; see
-  `docs/BUILD_COMMANDS.md`. Package has no I/O; host non-dry-run `build` invokes
-  `rustgis-cli` and portabilizes the saved project. `label_profile` selects the shared
-  `classic`/`cartographic` label table, `label_classes` emits class-scoped labels, and
-  per-area label specs can opt into placement/style tuning (`removeDuplicates`, `weight`,
-  `clearance`, `overrun`, `minSize`, `lineOffset`, `font`/`spacing`/etc.) without changing
-  existing fixtures/default streams.
+  `build.blood`, tests 12). Implements the shared `classic`/`cartographic` label profiles,
+  `label_classes`, full label style/placement keys, `Peaks` dark outline, and the Blood-only
+  `county` sheet profile (`frame_size_km`, `scale`-derived page/frame/collar/page-orientation
+  geometry). `python3 tools/parity/build_commands.py --all-configs` pins 36/36 fixtures and
+  40/40 area configs exact against official binary; see `docs/BUILD_COMMANDS.md`. Package
+  has no I/O; host non-dry-run `build` invokes `rustgis-cli` and portabilizes the saved
+  project.
 - **`packages/landnav-vector`**: exact contour tracing + 4/8-connected polygonize + compact
   GeoJSON + pure SQLite/GeoPackage writer with R-tree (`rtree.blood`; `contour_layer_gpkg`/
   `contour_gpkg`; 1228-byte packed nodes, max 51 cells, shadow tables, `gpkg_rtree_index`
@@ -373,7 +372,7 @@ demo smoke; it has no `landnav-maps` checkout.
   `dem.rs` (8 KiB) and terrio default (64 KiB) budgets; direct 455 MB single-stream fetch hit
   the 300 s curl timeout at ~1.3 MB/s; raw tiles remain uncommitted and `tools/parity/live_dem.py`
   validates on demand (skips by default).
-- Workspace: `blood check`, `blood test .` (**294/294**), all package lints, native CLI +
+- Workspace: `blood check`, `blood test .` (**295/295**), all package lints, native CLI +
   both WASM builds, strict demo smoke, CLI/WASM terrio parity and
   `tools/verify_all.sh` pass end to end on this environment (including optional maps gates;
   full default run ~4 minutes local (231 s measured); `LANDNAV_VERIFY_SKIP_SLOW=1` skips QA parity and the
