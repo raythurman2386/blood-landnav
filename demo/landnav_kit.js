@@ -376,7 +376,7 @@
       if (typeof e[exportName] !== 'function') throw kitError('wasm export not found: ' + exportName);
       var bytes = asU8(input);
       var inSize = Math.max(bytes.length, 1);
-      var inPtr = 0, outPtr = 0, outCap = 0;
+      var inPtr = 0, outPtr = 0, outCap = 0, trapped = false;
       try {
         inPtr = e.blood_alloc(inSize, 16) >>> 0;
         if (inPtr === 0) throw kitError('wasm input allocation failed (' + bytes.length + ' bytes)');
@@ -402,9 +402,16 @@
           return result;
         }
         throw kitError('output buffer too small even after retries');
+      } catch (err) {
+        if (typeof WebAssembly.RuntimeError === 'function' && err instanceof WebAssembly.RuntimeError) trapped = true;
+        throw err;
       } finally {
-        if (outPtr !== 0) e.blood_free(outPtr, outCap);
-        if (inPtr !== 0) e.blood_free(inPtr, inSize);
+        // Blood 0.0.27+ retires a wasm instance after a trap, so blood_free would trap
+        // again and hide the original error. Skip cleanup once the instance has trapped.
+        if (!trapped) {
+          if (outPtr !== 0) e.blood_free(outPtr, outCap);
+          if (inPtr !== 0) e.blood_free(inPtr, inSize);
+        }
       }
     }
 

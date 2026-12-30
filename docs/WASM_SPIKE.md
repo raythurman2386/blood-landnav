@@ -1,4 +1,4 @@
-# WASM feasibility spike (recorded on Blood 0.0.19; project toolchain now 0.0.26)
+# WASM feasibility spike (recorded on Blood 0.0.19; project toolchain now 0.0.28)
 
 Part of the [LandNav Field Kit documentation](README.md). This page records the original
 feasibility spike; current artifact sizes and API details are in
