@@ -84,7 +84,7 @@ Supporting tree:
 
 ### Prerequisites
 
-- **Blood 0.0.26** (pinned; CI installs the release tarball and verifies SHA-256).
+- **Blood 0.0.28** (pinned; CI installs the release tarball and verifies SHA-256).
 - **Clang + lld** for `wasm32-unknown-unknown` builds (`BLOOD_CC` points at clang).
 - **Python 3 standard library** for fixtures/parity/harness scripts (no third-party packages).
 - **Node.js** for geodetic/demo parity and the JS glue.
