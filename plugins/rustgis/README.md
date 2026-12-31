@@ -39,14 +39,14 @@ scripts/patch_imports.py: env.host_call → rustgis.call, env.host_result → ru
 dist/blood-landnav/ + dist/blood-landnav-0.1.0.rgplugin
 ```
 
-The post-link rewriter is needed because Blood 0.0.28 currently emits undefined `extern
+The post-link rewriter is needed because Blood 0.0.29 currently emits undefined `extern
 service` imports in module `env`; RustGIS provides only `rustgis.call`, `rustgis.result` and
 `rustgis.log`. The raw module also contains SIMD unless built with `BLOOD_CPU=-mno-simd128`,
 so `scripts/package.py` sets that environment variable for RustGIS's wasmtime host.
 
 ## Build, package and verify
 
-Requirements: Blood 0.0.28 on `PATH` (with the pinned local toolchain setup from the parent
+Requirements: Blood 0.0.29 on `PATH` (with the pinned local toolchain setup from the parent
 repo's `AGENTS.md`), Python 3.11+, and the official `rustgis-cli` (verified against RustGIS
 **0.11.0**).
 
