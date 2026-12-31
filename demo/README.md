@@ -116,7 +116,7 @@ treated as ordinary elevations, matching GDAL/terrio viewshed.
 
 ## Build the WASM from Blood
 
-Requirements: Blood 0.0.28 and the environment in the repo README/AGENTS:
+Requirements: Blood 0.0.29 and the environment in the repo README/AGENTS:
 
 ```sh
 export PATH=/tmp/opencode/blood-toolchain:/tmp/opencode/clang-root/bin:$PATH
@@ -128,7 +128,7 @@ cd /mnt/development/blood-landnav
 blood build adapters/landnav-kit-wasm --target wasm32-unknown-unknown --emit cdylib -o demo/landnav_kit.wasm
 ```
 
-Blood 0.0.28 resolves path dependencies only between workspace members. The root
+Blood 0.0.29 resolves path dependencies only between workspace members. The root
 `workspace.blood` lists `packages/landnav-geo`, the other `packages/*` libraries,
 `adapters/landnav-geo-wasm`, `adapters/landnav-kit-wasm`, `plugins/rustgis`, and
 `bench/native`, so the build command above works directly from the repository root.

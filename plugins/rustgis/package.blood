@@ -13,7 +13,9 @@ Package {
     caps: []
     ffi: Ffi {
         symbols: ["host_call", "host_result", "blood_alloc", "rustgis_*"]
-        common: Link { ld_flags: ["--allow-undefined"] }
+        links: [
+            Link { ld_flags: ["--allow-undefined"] }
+        ]
     }
     deps: [
         Dep { name: "landnav-geo", source: .Path { path: "../../packages/landnav-geo" } }

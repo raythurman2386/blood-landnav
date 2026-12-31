@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Full local verification for the Blood LandNav Field Kit workspace.
-# Run from anywhere with the Blood 0.0.28 toolchain on PATH (see README/AGENTS):
+# Run from anywhere with the Blood 0.0.29 toolchain on PATH (see README/AGENTS):
 #   export PATH=/tmp/opencode/blood-toolchain:/tmp/opencode/clang-root/bin:$PATH
 #   export LD_LIBRARY_PATH=/tmp/opencode/clang-root/usr/lib64
 #   export BLOOD_CC=/tmp/opencode/clang-root/bin/clang

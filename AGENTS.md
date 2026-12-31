@@ -31,7 +31,7 @@ workspace tests**, all lints clean, `tools/verify_all.sh` passing.
 
 ## Blood environment
 
-Pinned toolchain is Blood 0.0.28; WASM needs Clang/lld (`BLOOD_CC`).
+Pinned toolchain is Blood 0.0.29; WASM needs Clang/lld (`BLOOD_CC`).
 
 ```sh
 export PATH=/tmp/opencode/blood-toolchain:/tmp/opencode/clang-root/bin:$PATH
@@ -41,7 +41,7 @@ export HOME=/tmp/opencode/blood-home
 ```
 
 `HOME` is overridden for Blood commands; use absolute paths and do not rely on `~` there.
-Blood 0.0.28 docs ship with the toolchain (`share/guide/`, or run `blood guide`); source tag is `v0.0.28`.
+Blood 0.0.29 docs ship with the toolchain (`share/guide/`, or run `blood guide`); source tag is `v0.0.29`.
 
 ## Checks (workspace root)
 
@@ -184,7 +184,7 @@ demo smoke; it has no `landnav-maps` checkout.
   reprojection; polygonize/GeoJSON/stats. Committed `tools/parity/analyses.py` fresh-official
   parity: `stone_mountain` flow_accum exact, TWI 8/HAND 2 cells within Float32 tolerance,
   terrain aspect/slope/TRI within Float32 tolerance (6/6/18 cells), viewshed raster exact,
-  terrain stats JSON exact/≤1e-12 and viewshed stats within 1e-12 abs / 1e-15 rel (0.0.28
+  terrain stats JSON exact/≤1e-12 and viewshed stats within 1e-12 abs / 1e-15 rel (0.0.29
   correctly rounded trig vs Rust libm 1 ULP on observer coordinates), cliffs 77/77, depressions 257/257 (coords
   ≤2.84e-14°), science `rapa_nui` exact, stone science within Float32 tolerance (TPI 227
   cells). UTM EPSG:326xx/327xx only; physical band scale/offset applied; explicit masks/nodata holes propagate through warp/crop and are marked invalid (conservative window invalidation / open drains).
