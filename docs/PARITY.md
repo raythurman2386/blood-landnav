@@ -78,7 +78,7 @@ gates because they need read-only `landnav-maps` data or precomputed expectation
   HAND 1 cell/ULP, stats byte-exact, streams/basins properties/counts exact, coordinates
   ≤3e-14°.
 - Analysis vs fresh official Rust: `stone_mountain` viewshed raster exact, terrain stats
-  byte-exact, viewshed stats within 1e-12 abs / 1e-15 rel (0.0.29 correctly rounded trig vs
+  byte-exact, viewshed stats within 1e-12 abs / 1e-15 rel (0.0.30 correctly rounded trig vs
   Rust libm 1 ULP on observer coordinates), cliffs 77/77, depressions 257/257, coordinates
   ≤2.8e-14°; science
   `rapa_nui` exact, `stone_mountain` ≤227 cells/ULP.
@@ -181,7 +181,7 @@ gates because they need read-only `landnav-maps` data or precomputed expectation
 
 ## CI vs `tools/verify_all.sh`
 
-`.github/workflows/ci.yml` (Ubuntu, pinned Blood 0.0.29, Clang/lld, no `landnav-maps`
+`.github/workflows/ci.yml` (Ubuntu, pinned Blood 0.0.30, Clang/lld, no `landnav-maps`
 checkout) runs:
 
 1. `blood pkg fetch`, `blood check`, `blood test .`

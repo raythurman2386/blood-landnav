@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Rewrite Blood's default `env.*` WASM host imports to RustGIS's `rustgis.*` module.
 
-Blood 0.0.29 emits `extern service` operations as undefined imports in module ``env``
+Blood 0.0.30 emits `extern service` operations as undefined imports in module ``env``
 with the chosen symbol. RustGIS only provides imports in module ``rustgis`` named
 ``call``, ``result`` and ``log``. This deterministic post-link pass rewrites the
 import section and leaves every other section and byte unchanged.

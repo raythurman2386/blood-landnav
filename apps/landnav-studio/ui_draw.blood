@@ -181,7 +181,7 @@ pub fn draw_studio(s: Studio, mut v: ui.View<Msg>) {
             let chip_txt_red = v.style(ui.Style { font: ui.Font.sized(9.2, ui.FACE_BOLD), color: .Some(c_red_hi()) })
             v.row("chips", ui.Box { w: .Hug, h: .Fixed(26.0), gap: 7.0, align: .Center }) { mut v =>
                 v.row("chip-pure", ui.Box { style: chip_red, w: .Hug, h: .Fixed(26.0), align: .Center, justify: .Center }) { mut v =>
-                    v.text("t", "PURE BLOOD 0.0.29", chip_txt_red)
+                    v.text("t", "PURE BLOOD 0.0.30", chip_txt_red)
                 }
                 v.row("chip-sh", ui.Box { style: chip_row, w: .Hug, h: .Fixed(26.0), align: .Center, justify: .Center }) { mut v =>
                     v.text("t", "${SITE_COUNT + s.user_sheets.len()} SHEETS", chip_txt)

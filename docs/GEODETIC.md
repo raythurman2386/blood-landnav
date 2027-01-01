@@ -31,7 +31,7 @@ Capabilities include:
   GeoTIFF vertical/compound metadata, `vertical-convert` and `prep.dem` config.
 
 The core package (`packages/landnav-geo`) has no I/O and no FFI. A separate adapter package,
-`adapters/landnav-geo-wasm` (`landnav-geo.wasm`), owns the `@export` C ABI because Blood 0.0.29
+`adapters/landnav-geo-wasm` (`landnav-geo.wasm`), owns the `@export` C ABI because Blood 0.0.30
 requires `ffi: Ffi { symbols: [...] }` to name exported C symbols; keeping that declaration out
 of the core keeps the core strictly `caps: []`.
 

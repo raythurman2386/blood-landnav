@@ -29,7 +29,7 @@ From this directory:
 On this workstation the native UI headers/wgpu-native are not installed system-wide;
 the checked-in scripts pick up the local sysroot wrapper at `/tmp/opencode/ui-cc` and
 the pinned Blood toolchain at `/tmp/opencode/blood-toolchain` when present. With
-Blood 0.0.29 on `PATH` plus system Clang and UI dev libraries, plain
+Blood 0.0.30 on `PATH` plus system Clang and UI dev libraries, plain
 `blood build landnav_studio.main -o landnav-studio` works without them.
 
 ## What you can do
